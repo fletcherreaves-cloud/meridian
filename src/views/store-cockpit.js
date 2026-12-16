@@ -429,7 +429,7 @@ function VarianceTrace({ trace, sessions }) {
   const pathOf = vals => vals.map((v, i) => (i === 0 ? 'M' : 'L') + xOf(i).toFixed(1) + ',' + yOf(v).toFixed(1)).join(' ');
   const maxAbsIdx = vals => vals.reduce((best, v, i) => Math.abs(v) > Math.abs(vals[best]) ? i : best, 0);
   const dLbl = d => { try { return new Date(d + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch { return d; } };
-  const money = v => (v >= 0 ? '+' : '') + '$' + Math.round(v).toLocaleString();
+  const money = v => (v >= 0 ? '+' : '') + f$(v);
 
   // Count-session touchpoints (owner, live, 2026-11-12: "Still need to wire in the weekly and
   // daily counts to this chart") — only the sessions whose date actually falls inside this

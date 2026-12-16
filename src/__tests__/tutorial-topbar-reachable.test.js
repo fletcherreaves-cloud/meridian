@@ -18,11 +18,11 @@ describe('TutorialOverlay leaves the topbar reachable (dispatch 2026-11-13)', ()
     expect(overlayFn).not.toMatch(/position:\s*'fixed',\s*inset:\s*0/);
   });
 
-  it('starts the backdrop below the topbar height (top:44)', () => {
+  it('starts the backdrop below the topbar height (measured, 44 fallback)', () => {
     const overlayFn = src.slice(src.indexOf('export function TutorialOverlay'));
     const styleBlock = overlayFn.slice(0, overlayFn.indexOf('onClick:'));
     expect(styleBlock).toMatch(/position:\s*'fixed'/);
-    expect(styleBlock).toMatch(/top:\s*44/);
+    expect(styleBlock).toMatch(/top:\s*barTop/); // measured bar bottom, 44 fallback (2026-12-16)
     expect(styleBlock).toMatch(/left:\s*0/);
     expect(styleBlock).toMatch(/right:\s*0/);
     expect(styleBlock).toMatch(/bottom:\s*0/);

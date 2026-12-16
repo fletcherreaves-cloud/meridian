@@ -11,6 +11,7 @@ import { InfoIcon } from '../engine/forecast.js';
 // can reuse them without importing this 76KB view component — same split #214 already did for
 // INV_MASTER/classifyInvArea. Behavior unchanged; imported back here for this panel's own use.
 import { invDist, invSameState, formatXferQty, rollupByWRIN, computeTransfers } from '../engine/inventory-transfers.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 // Local, not imported from attention-now.js (same one-liner as unpad there) — importing a
 // React-hook-heavy view module just for this would drag its whole dependency graph into
@@ -179,17 +180,17 @@ function generateBulkInventoryReport(allInvRows, threshold, excldWrap, classKey,
     if(level==='gm')return`<p>This report shows your current inventory status for ${classKey} items. Focus on Section 3 — you have items on hand above the ${threshold}-day threshold that represent tied-up cash and transfer opportunities. Review action items first, then coordinate with your supervisor on any transfers.</p>`;
     if(level==='supervisor'){
       const topLoc=byLoc[0];
-      return`<p>Supervisor Summary — ${locs.length} locations analyzed. <strong>Total excess value: $${totalVal.toFixed(2)}</strong> in ${classKey} items above the ${threshold}-day threshold. ${topLoc?'Highest excess: '+topLoc.name+' ($'+topLoc.val.toFixed(2)+')':''} — review transfers within your patch before ordering additional product.</p>`;
+      return`<p>Supervisor Summary — ${locs.length} locations analyzed. <strong>Total excess value: ${fmtMoney(totalVal)}</strong> in ${classKey} items above the ${threshold}-day threshold. ${topLoc?'Highest excess: '+topLoc.name+' ('+fmtMoney(topLoc.val)+')':''} — review transfers within your patch before ordering additional product.</p>`;
     }
     if(level==='operator'){
-      const topN=byLoc.slice(0,3).map(l=>l.name+' ($'+l.val.toFixed(2)+')').join(', ');
-      return`<p>Operator Summary — District total excess ${classKey} value: <strong>$${totalVal.toFixed(2)}</strong> across ${locs.length} locations. Top overstock: ${topN}. Review transfer opportunities to redistribute product before expiration or waste. Locations with negative on-hand items need immediate count corrections — this affects MB Order Proposals.</p>`;
+      const topN=byLoc.slice(0,3).map(l=>l.name+' ('+fmtMoney(l.val)+')').join(', ');
+      return`<p>Operator Summary — District total excess ${classKey} value: <strong>${fmtMoney(totalVal)}</strong> across ${locs.length} locations. Top overstock: ${topN}. Review transfer opportunities to redistribute product before expiration or waste. Locations with negative on-hand items need immediate count corrections — this affects MB Order Proposals.</p>`;
     }
     // org level
     const okLocs=locs.filter(l=>coord(l).state==='OK');const flLocs=locs.filter(l=>coord(l).state==='FL');
     const okVal=byLoc.filter(l=>coord(l.loc).state==='OK').reduce((a,l)=>a+l.val,0);
     const flVal=byLoc.filter(l=>coord(l.loc).state==='FL').reduce((a,l)=>a+l.val,0);
-    return`<p>Organization Summary — ${locs.length} total locations (${okLocs.length} Oklahoma, ${flLocs.length} Florida). Total excess ${classKey} inventory: <strong>$${totalVal.toFixed(2)}</strong> (OK: $${okVal.toFixed(2)} / FL: $${flVal.toFixed(2)}). Locations ranked by overstock value below. Transfer opportunities within each state are identified in individual location reports.</p>`;
+    return`<p>Organization Summary — ${locs.length} total locations (${okLocs.length} Oklahoma, ${flLocs.length} Florida). Total excess ${classKey} inventory: <strong>${fmtMoney(totalVal)}</strong> (OK: ${fmtMoney(okVal)} / FL: ${fmtMoney(flVal)}). Locations ranked by overstock value below. Transfer opportunities within each state are identified in individual location reports.</p>`;
   };
 
   const locSection=(loc)=>{
@@ -198,7 +199,7 @@ function generateBulkInventoryReport(allInvRows, threshold, excldWrap, classKey,
     const inv=INV_ORG_COORDS[loc]||{};
     const{svc,prod,overstk,actionItems}=computeInvSections(rows,threshold,excldWrap,true);
     const excessVal=overstk.reduce((a,r)=>a+(r.excessValue||0),0);
-    const f2=n=>'$'+Number(n||0).toFixed(2);
+    const f2=n=>fmtMoney(Number(n||0));
     const thS='font-size:7.5px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#475569;border-bottom:.5px solid rgba(255,255,255,.1);padding:5px 8px;text-align:left;background:#111827;';
     const iR=(r,i)=>`<tr style="${i%2?'background:rgba(255,255,255,.015)':''}"><td style="padding:4px 8px"><span style="font-size:8px;font-family:monospace;color:#64748b;margin-right:5px">${r.wrin||''}</span>${r.description}${r.isRolledUp?'<span style="font-size:7px;padding:1px 4px;border-radius:3px;background:rgba(245,188,0,.12);color:#f5bc00;margin-left:4px">⊕ merged</span>':''}</td><td style="padding:4px 8px;font-family:monospace;text-align:right">${(r.usageDay||0).toFixed(3)}</td><td style="padding:4px 8px;font-family:monospace;text-align:right;color:#60a5fa">${(r.usage1000||0).toFixed(4)}</td><td style="padding:4px 8px;font-family:monospace;text-align:right;color:${r.daysSupply<7?'var(--crit)':r.daysSupply<14?'var(--warn)':'#94a3b8'}">${(r.daysSupply||0).toFixed(1)}d</td><td style="padding:4px 8px;font-family:monospace;text-align:right;color:#10b981">${Math.round((r.usageDay||0)*(r.caseSize||1)*1.1)} ea/day</td></tr>`;
     const oR=(r,i)=>`<tr style="${i%2?'background:rgba(255,255,255,.015)':''}${r.inactive?';opacity:.7':''}"><td style="padding:4px 8px"><span style="font-size:8px;font-family:monospace;color:#64748b;margin-right:5px">${r.wrin||''}</span>${r.description}${r.inactive?' <span style="font-size:7px;color:var(--crit);font-weight:700">🚫 INACTIVE</span>':''}</td><td style="padding:4px 8px;text-align:right;font-family:monospace;color:#f97316">${(r.daysSupply||0).toFixed(0)}d</td><td style="padding:4px 8px;text-align:right;font-family:monospace">${(r.excessDays||0).toFixed(0)}d</td><td style="padding:4px 8px;text-align:right;font-family:monospace;color:var(--warn)">${(r.excessCases||0).toFixed(2)} cs</td><td style="padding:4px 8px;text-align:right;font-family:monospace;color:#ef4444">${f2(r.excessValue)}</td></tr>`;
@@ -209,7 +210,7 @@ function generateBulkInventoryReport(allInvRows, threshold, excldWrap, classKey,
           <h2 style="font-size:18px;font-weight:800;letter-spacing:-.4px;color:#f5bc00">${name}</h2>
           <div style="font-size:9px;color:#64748b">Supervisor: ${whoRan(loc,new Date())||inv.sup||'—'} · Operator: ${inv.op||'—'} · Delivery: ${inv.del||'—'} · ${classKey} items</div></div>
         <div style="text-align:right;font-family:monospace;font-size:10px">
-          <div style="color:#f97316;font-weight:700;font-size:14px">$${excessVal.toFixed(2)}</div>
+          <div style="color:#f97316;font-weight:700;font-size:14px">${fmtMoney(excessVal)}</div>
           <div style="color:#64748b;font-size:8px">excess value</div></div></div>
       <p style="font-size:9px;color:#94a3b8;margin-bottom:14px;line-height:1.5">${summaryByLevel('gm')}</p>
       ${actionItems&&actionItems.length?`<div style="background:rgba(239,68,68,.08);border:.5px solid rgba(239,68,68,.3);border-radius:6px;padding:10px;margin-bottom:14px"><div style="font-weight:700;color:#ef4444;margin-bottom:6px;font-size:10px">⚠ ${actionItems.length} Item${actionItems.length!==1?'s':''} Require Immediate Action</div>${actionItems.map(r=>`<div style="padding:4px 0;border-bottom:.5px solid rgba(239,68,68,.15);font-size:8.5px"><strong style="color:#f0f4ff">${r.description}</strong> <span style="color:#f59e0b">${(r.daysSupply||0).toFixed(1)}d</span> — <span style="color:#f59e0b">${r.actionMsg}</span></div>`).join('')}</div>`:''}
@@ -217,9 +218,9 @@ function generateBulkInventoryReport(allInvRows, threshold, excldWrap, classKey,
         <tbody>${svc.map(iR).join('')}</tbody></table></div>`:''}
       ${prod.length?`<div style="margin-bottom:16px"><div style="font-size:11px;font-weight:700;color:#60a5fa;margin-bottom:4px">Section 2 — Production Items (Top ${prod.length})</div><table style="width:100%;border-collapse:collapse;font-size:9px">${hdr(['Description','Usage/Day','Usage/$1000','Days Supply','Daily Target'])}
         <tbody>${prod.map(iR).join('')}</tbody></table></div>`:''}
-      ${overstk.length?`<div style="margin-bottom:12px"><div style="font-size:11px;font-weight:700;color:#f97316;margin-bottom:4px">Section 3 — Overstock (${overstk.length} items · $${excessVal.toFixed(2)} excess)</div><table style="width:100%;border-collapse:collapse;font-size:9px">${hdr(['Description','Days Supply','Excess Days','Excess Cases','Excess Value'])}
+      ${overstk.length?`<div style="margin-bottom:12px"><div style="font-size:11px;font-weight:700;color:#f97316;margin-bottom:4px">Section 3 — Overstock (${overstk.length} items · ${fmtMoney(excessVal)} excess)</div><table style="width:100%;border-collapse:collapse;font-size:9px">${hdr(['Description','Days Supply','Excess Days','Excess Cases','Excess Value'])}
         <tbody>${overstk.map(oR).join('')}</tbody>
-        <tfoot><tr><td colspan="4" style="padding:5px 8px;font-weight:700;color:#f97316">Total Excess Value</td><td style="padding:5px 8px;text-align:right;font-weight:800;color:#ef4444;font-family:monospace">$${excessVal.toFixed(2)}</td></tr></tfoot></table></div>`:''}
+        <tfoot><tr><td colspan="4" style="padding:5px 8px;font-weight:700;color:#f97316">Total Excess Value</td><td style="padding:5px 8px;text-align:right;font-weight:800;color:#ef4444;font-family:monospace">${fmtMoney(excessVal)}</td></tr></tfoot></table></div>`:''}
     </div>`;
   };
 
@@ -234,8 +235,8 @@ function generateBulkInventoryReport(allInvRows, threshold, excldWrap, classKey,
   const toc=`<div style="page-break-after:always"><div style="border-bottom:2px solid #f5bc00;margin-bottom:20px;padding-bottom:12px"><div style="font-size:9px;color:#64748b;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Meridian · Inventory Intelligence</div><h1 style="font-size:22px;font-weight:800;letter-spacing:-.5px">District Inventory Report</h1><div style="font-size:10px;color:#64748b;margin-top:4px">${now} · Class: ${classKey} · Threshold: ${threshold} days · ${allLocs.length} locations</div></div>
   <div style="margin-bottom:16px"><div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#64748b;margin-bottom:6px">Organization Overview</div>${summaryByLevel('org')}</div>
   <div style="margin-bottom:14px"><div style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:#f97316;margin-bottom:6px">Locations Ranked by Excess Value</div>
-  <table style="width:100%;border-collapse:collapse;font-size:9px"><thead><tr><th style="text-align:left;padding:4px 8px;border-bottom:.5px solid rgba(255,255,255,.1);color:#64748b">Location</th><th style="text-align:left;padding:4px 8px;border-bottom:.5px solid rgba(255,255,255,.1);color:#64748b">Supervisor</th><th style="text-align:right;padding:4px 8px;border-bottom:.5px solid rgba(255,255,255,.1);color:#64748b">Overstock Items</th><th style="text-align:right;padding:4px 8px;border-bottom:.5px solid rgba(255,255,255,.1);color:#64748b">Excess Value</th></tr></thead><tbody>${byLoc.map((l,i)=>`<tr style="${i%2?'background:rgba(255,255,255,.02)':''}"><td style="padding:4px 8px;font-weight:800;font-size:11px;color:#f5bc00">${l.name}</td><td style="padding:4px 8px;color:#94a3b8">${whoRan(l.loc,new Date())||(INV_ORG_COORDS[l.loc]||{}).sup||'—'}</td><td style="padding:4px 8px;text-align:right;font-family:monospace;color:#f97316">${computeInvSections(classRows(l.loc),threshold,excldWrap,true).overstk.length}</td><td style="padding:4px 8px;text-align:right;font-family:monospace;font-weight:700;color:#ef4444">$${l.val.toFixed(2)}</td></tr>`).join('')}</tbody>
-  <tfoot><tr><td colspan="3" style="padding:5px 8px;font-weight:700;color:#f97316">District Total</td><td style="padding:5px 8px;text-align:right;font-weight:800;color:#ef4444;font-family:monospace">$${totalVal.toFixed(2)}</td></tr></tfoot></table></div></div>`;
+  <table style="width:100%;border-collapse:collapse;font-size:9px"><thead><tr><th style="text-align:left;padding:4px 8px;border-bottom:.5px solid rgba(255,255,255,.1);color:#64748b">Location</th><th style="text-align:left;padding:4px 8px;border-bottom:.5px solid rgba(255,255,255,.1);color:#64748b">Supervisor</th><th style="text-align:right;padding:4px 8px;border-bottom:.5px solid rgba(255,255,255,.1);color:#64748b">Overstock Items</th><th style="text-align:right;padding:4px 8px;border-bottom:.5px solid rgba(255,255,255,.1);color:#64748b">Excess Value</th></tr></thead><tbody>${byLoc.map((l,i)=>`<tr style="${i%2?'background:rgba(255,255,255,.02)':''}"><td style="padding:4px 8px;font-weight:800;font-size:11px;color:#f5bc00">${l.name}</td><td style="padding:4px 8px;color:#94a3b8">${whoRan(l.loc,new Date())||(INV_ORG_COORDS[l.loc]||{}).sup||'—'}</td><td style="padding:4px 8px;text-align:right;font-family:monospace;color:#f97316">${computeInvSections(classRows(l.loc),threshold,excldWrap,true).overstk.length}</td><td style="padding:4px 8px;text-align:right;font-family:monospace;font-weight:700;color:#ef4444">${fmtMoney(l.val)}</td></tr>`).join('')}</tbody>
+  <tfoot><tr><td colspan="3" style="padding:5px 8px;font-weight:700;color:#f97316">District Total</td><td style="padding:5px 8px;text-align:right;font-weight:800;color:#ef4444;font-family:monospace">${fmtMoney(totalVal)}</td></tr></tfoot></table></div></div>`;
 
   const html=`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>District Inventory Report</title><style>${css}</style></head><body><div class="page">${toc}${allLocs.map(locSection).join('')}</div></body></html>`;
   const blob=new Blob([html],{type:'text/html'});
@@ -351,7 +352,7 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
     td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',fontSize:'9px',fontWeight:700,color:'#f97316'}},r.daysSupply.toFixed(0)+'d'),
     td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',fontSize:'9px'}},(r.excessDays||0).toFixed(0)+'d'),
     td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',fontSize:'9px',fontWeight:600,color:'#f59e0b'}},(r.excessCases||0).toFixed(2)+' cs'),
-    td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',fontSize:'9px',fontWeight:700,color:'#ef4444'}},'$'+(r.excessValue||0).toFixed(2))
+    td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',fontSize:'9px',fontWeight:700,color:'#ef4444'}},fmtMoney(r.excessValue||0))
   );
 
   const tRow=(r,i)=>tr({key:i,style:{borderBottom:'.5px solid var(--bdr)',
@@ -376,7 +377,7 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
       (r.dist!=null?r.dist+'mi':'—')),
     td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',fontSize:'9px',
       color:r.noRecipient?'#f59e0b':'#10b981'}},
-      r.value>0?'$'+r.value.toFixed(2):'—')
+      r.value>0?fmtMoney(r.value):'—')
   );
 
   const thStyle={fontSize:'8px',fontWeight:700,textTransform:'uppercase',letterSpacing:'.5px',
@@ -509,7 +510,7 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
           ['Production',locRows.filter(r=>r.area==='Production').length,'#60a5fa'],
           ['Overstock >'+threshold+'d',overstk.length,'#f97316'],
           actionItems&&actionItems.length?['⚠ Needs Action',actionItems.length,'#ef4444']:null,
-          ['Excess Value ($)','$'+totalExcessVal.toFixed(2),'#ef4444'],
+          ['Excess Value ($)',fmtMoney(totalExcessVal),'#ef4444'],
           activeSection===4&&transfers.length?['Transfers',transfers.length,'#a5b4fc']:null,
         ].filter(Boolean).map(([l,v,c],i)=>div({key:i,style:{textAlign:'center'}},
           div({style:{fontSize:'14px',fontFamily:'var(--mono)',fontWeight:700,color:c}},''+v),
@@ -555,7 +556,7 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
             h('tbody',null,overstk.map((r,i)=>oRow(r,i))),
             h('tfoot',null,tr({style:{borderTop:'1px solid rgba(249,115,22,.3)',background:'rgba(249,115,22,.06)'}},
               td({style:{padding:'6px 8px',fontWeight:700,fontSize:'9px',color:'#f97316'},colSpan:5},'Total Excess Value'),
-              td({style:{padding:'6px 8px',textAlign:'right',fontWeight:800,fontSize:'11px',color:'#ef4444',fontFamily:'var(--mono)'}},'$'+totalExcessVal.toFixed(2)))))),
+              td({style:{padding:'6px 8px',textAlign:'right',fontWeight:800,fontSize:'11px',color:'#ef4444',fontFamily:'var(--mono)'}},fmtMoney(totalExcessVal)))))),
         // SECTION 4: Transfers
         activeSection===4&&div(null,
           !viewTransfers?div({style:{textAlign:'center',padding:32,color:'var(--text3)'}},
@@ -586,7 +587,7 @@ function generateInventoryReportHTML(loc, allRows, svc, prod, overstk, transfers
   const storeName = loc ? sName(loc) : 'District Summary';
   const dateStr = new Date().toLocaleDateString('en-US',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
   const totalExcessVal = overstk.reduce((a,r)=>a+(r.excessValue||0),0);
-  const f2 = n => ('$'+Number(n||0).toFixed(2));
+  const f2 = n => fmtMoney(Number(n||0));
   const invSvcHeaders = ['#','Description','UOM / Case','Days Supply','Usage/Day (cs)','Usage / $1000','Daily Target (each)'];
   const ovHeaders = ['Description','Class','Days Supply','Excess Days','Excess Cases','Excess Value ($)'];
   const xfrHeaders = ['Item','Sending Location','Days Supply','→','Receiving Location','Days Supply','Qty (cases)','Distance','Est. Value'];
@@ -680,7 +681,7 @@ ${actionItems&&actionItems.length?`<div class="section" style="margin-bottom:16p
   ${makeTable(invSvcHeaders,prod,prod.map(itemRow).join(''))}
 </div>
 <div class="section" style="page-break-before:always">
-  <div class="section-hdr"><h2 style="color:#f97316">Section 3 — Overstock On-Hand &nbsp;<span style="font-size:10px;font-weight:400;color:#64748b">Items exceeding ${threshold}-day supply</span></h2><div class="section-meta">${overstk.length} items · $${totalExcessVal.toFixed(2)} total excess value</div></div>
+  <div class="section-hdr"><h2 style="color:#f97316">Section 3 — Overstock On-Hand &nbsp;<span style="font-size:10px;font-weight:400;color:#64748b">Items exceeding ${threshold}-day supply</span></h2><div class="section-meta">${overstk.length} items · ${fmtMoney(totalExcessVal)} total excess value</div></div>
   <div class="section-note">Items where current on-hand quantity exceeds ${threshold} days of supply based on current usage rate. Excess Value = (Excess Days × Usage/Day × Cost/Case). INACTIVE = items with on-hand stock but zero current usage.</div>
   ${overstk.length?makeTable(ovHeaders,overstk,overstk.map(ovRow).join('')+`<tr style="background:rgba(249,115,22,.08)"><td colspan="6" style="font-weight:700;padding:6px 8px;color:#f97316">Total Excess Value</td><td style="text-align:right;font-weight:800;font-size:11px;color:#ef4444;font-family:monospace;padding:6px 8px">${f2(totalExcessVal)}</td></tr>`):'<div style="text-align:center;padding:24px;color:#10b981">✅ No items exceed the '+threshold+'-day threshold.</div>'}
 </div>

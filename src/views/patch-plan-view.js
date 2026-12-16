@@ -9,7 +9,7 @@
 // Plan (the exact GamePlanFormat component a GM would see), not a simplified summary of it --
 // one real drill-down per tier, composable (Bridge will embed The Patch the same way later).
 import * as React from 'react';
-import { withAlpha } from '../utils/fmt.js';
+import { withAlpha, fmtMoney } from '../utils/fmt.js';
 import { computePatchRollup, computePatchMap, rankNeedsAttention, computePatchStandings } from '../engine/patch-plan.js';
 import { GamePlanFormat } from './game-plan-view.js';
 
@@ -40,7 +40,7 @@ const SEV_DOT = { RED: 'var(--crit,#f43f5e)', AMBER: 'var(--amber,#f59e0b)', GRE
 
 // Exported for reuse by src/views/operator-ledger-view.js — same formatting, no second copy.
 export function fmtPct(v, digits = 1) { return v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(digits) + '%'; }
-export function fmtDollar(v) { return v == null ? '—' : '$' + Math.round(v).toLocaleString('en-US'); }
+export function fmtDollar(v) { return fmtMoney(v, { cents: 'never' }); }
 
 export function RollupStat({ label, value, tone }) {
   return div({ style: { flex: '1 1 110px', minWidth: 100, background: 'var(--surf,#fffdf7)',

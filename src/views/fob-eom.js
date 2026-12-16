@@ -1,7 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import * as XLSX from 'xlsx';
-import { escapeHtml as esc } from '../utils/fmt.js';
+import { escapeHtml as esc, fmtMoney } from '../utils/fmt.js';
 import { printHtml } from '../utils/print-html.js';
 import { loadQsrVarianceStat, loadQsrOnHand, loadQsrFob, loadQsrInventorySummary, saveOnHandManual, saveVarianceManual } from '../lib/supabase.js';
 import { streamByKey, severityColor } from '../engine/stream-freshness.js';
@@ -509,7 +509,8 @@ function buildCountTip(v) {
 }
 
 // ── Formatting helpers ────────────────────────────────────────────────────────
-const f$ = v => '$'+Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+// Magnitude-only (callers add the words/sign: "Over $x"); commas always, cents under $1,000 (shared fmtMoney).
+const f$ = v => fmtMoney(Math.abs(v));
 const fPct = v => (v*100).toFixed(2)+'%';
 const sev = s => s==='critical'?'#ef4444':s==='high'?'#f59e0b':'#6b7280';
 const sevBg = s => s==='critical'?'rgba(239,68,68,.1)':s==='high'?'rgba(245,158,11,.08)':'rgba(107,114,128,.06)';
@@ -668,7 +669,7 @@ function RecountSection({recountList}) {
               div({style:{fontWeight:600,fontSize:'11px'}},v.desc),
               div({style:{fontSize:'9px',color:'var(--text3)',fontFamily:'var(--mono)'}},'WRIN ',v.wrin)
             ),
-            td({style:tdS({textAlign:'right',fontFamily:'var(--mono)',color:'#ef4444',fontWeight:700})},'('+f$(v.dolDiff)+')'),
+            td({style:tdS({textAlign:'right',fontFamily:'var(--mono)',color:'#ef4444',fontWeight:700})},fmtMoney(v.dolDiff)),
             td({style:tdS({textAlign:'right',fontFamily:'var(--mono)',color:'var(--text2)',fontSize:'10px'})},v.variance.toLocaleString('en-US',{maximumFractionDigits:1})),
             td({style:tdS({textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'10px'})},v.expUsage.toLocaleString('en-US',{maximumFractionDigits:1})),
             td({style:tdS({textAlign:'right',fontFamily:'var(--mono)',color:'var(--text2)',fontSize:'10px'})},v.actUsage.toLocaleString('en-US',{maximumFractionDigits:1})),
@@ -720,9 +721,9 @@ function CountAnomalySection({countAlerts}) {
             td({style:tdS({textAlign:'right',fontFamily:'var(--mono)'})},
               span({style:{color:sev(dosSev),fontWeight:600}},dos.toFixed(1),'d')
             ),
-            td({style:tdS({textAlign:'right',fontFamily:'var(--mono)',color:'var(--text2)'})},'$'+item.onHandAmt.toFixed(2)),
+            td({style:tdS({textAlign:'right',fontFamily:'var(--mono)',color:'var(--text2)'})},fmtMoney(item.onHandAmt)),
             td({style:tdS({textAlign:'right',fontFamily:'var(--mono)',color:varColor,fontWeight:item.dolDiff!==0?600:400})},
-              item.dolDiff!==0?(item.dolDiff<0?'(':'')+f$(item.dolDiff)+(item.dolDiff<0?')':''):'—'
+              item.dolDiff!==0?fmtMoney(item.dolDiff):'—'
             ),
             td({style:tdS({fontSize:'10px',color:'var(--text3)'})},
               dos>14?'Verify — very high days supply. Check unit (case vs bag/pack)':
@@ -781,7 +782,7 @@ function OperationalIssuesSection({noOH}) {
         div({style:{fontSize:'9px',color:'var(--text3)',fontFamily:'var(--mono)'}},'WRIN ',v.wrin)
       ),
       div({style:{textAlign:'right'}},
-        div({style:{fontFamily:'var(--mono)',fontWeight:700,color:'#ef4444',fontSize:'12px'}},'('+f$(v.dolDiff)+')'),
+        div({style:{fontFamily:'var(--mono)',fontWeight:700,color:'#ef4444',fontSize:'12px'}},fmtMoney(v.dolDiff)),
         div({style:{fontSize:'9px',color:'var(--text3)'}},'Variance: '+v.variance.toLocaleString('en-US',{maximumFractionDigits:1})+' units')
       ),
       div({style:{fontSize:'9px',color:'#f59e0b',fontStyle:'italic',maxWidth:160}},
@@ -809,7 +810,7 @@ function PrintReport({analysis, storeName, period, selClasses}) {
       `═══ PRIORITY RECOUNT LIST (Last chance before EOM close) ═════════`,
       ...(recountList||[]).slice(0,15).map((v,i)=>[
         `  ${(i+1).toString().padStart(2)}. [${v.severity.toUpperCase()}] ${v.desc} (${v.wrin})`,
-        `      Dollar Gap: ($${Math.abs(v.dolDiff).toFixed(2)})  |  Variance: ${v.variance.toLocaleString('en-US',{maximumFractionDigits:1})} units`,
+        `      Dollar Gap: ${fmtMoney(v.dolDiff)}  |  Variance: ${v.variance.toLocaleString('en-US',{maximumFractionDigits:1})} units`,
         `      Count: ${v.countTip}`,
       ].join('\n')),
       ``,
@@ -823,7 +824,7 @@ function PrintReport({analysis, storeName, period, selClasses}) {
       ...(complianceIssues||[]).map(c=>`    - ${c.desc} (${c.wrin})`),
       ``,
       `═══ OPERATIONAL ISSUES (Cannot fix with recount) ════════════════`,
-      ...(noOH||[]).map(v=>`  ${v.desc} (${v.wrin})  —  ($${Math.abs(v.dolDiff).toFixed(2)}) gap, ${v.variance.toLocaleString('en-US',{maximumFractionDigits:1})} units variance`),
+      ...(noOH||[]).map(v=>`  ${v.desc} (${v.wrin})  —  ${fmtMoney(v.dolDiff)} gap, ${v.variance.toLocaleString('en-US',{maximumFractionDigits:1})} units variance`),
       ``,
       `─── Instructions for GM/Supervisor ─────────────────────────────`,
       `1. Start with Priority Recount items — physically locate and count each one.`,

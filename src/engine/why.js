@@ -5,6 +5,7 @@ import { fetchWx, getForecastWeather, forecastDay, InfoIcon } from '../engine/fo
 import { metricDaily, metricSeries } from '../engine/metric-source.js';
 import { DEFAULT_TARGETS, STORE_NAMES, STORE_COORDS, DOW_BASE } from '../constants.js';
 import { callSageOnce } from '../lib/sage-client.js';
+import { storeTownState } from './locality.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -85,15 +86,16 @@ async function lookupMissEvent(date, affectedStores, wRow, setResult, affectedLo
   // still falling back to the nonexistent `loc`. Computed once, up front, from the one input
   // that actually carries it.
   const loc=typeof affectedStores==='string'?affectedStores.split(',')[0]:String(affectedStores||'');
-  const thisCoord=STORE_COORDS[loc]||{};
-  const thisCity=thisCoord.city||'Oklahoma';
+  // Town/state from locality.js (2026-12-16): STORE_COORDS has no city/state fields, so this used
+  // to fall through to 'Oklahoma' for every store -- Florida misses were searched in Oklahoma.
+  const thisPlace=storeTownState(loc);
+  const thisCity=thisPlace?thisPlace.town:'Oklahoma';
   const affectedCities=affectedLocs&&affectedLocs.length
-    ?[...new Set([thisCity,...affectedLocs.map(l=>(STORE_COORDS[l.loc]||{}).city||l.name.split(' ')[0]).filter(Boolean)])].slice(0,8)
+    ?[...new Set([thisCity,...affectedLocs.map(l=>(storeTownState(l.loc)||{}).town||l.name.split(' ')[0]).filter(Boolean)])].slice(0,8)
     :[thisCity];
   const cityList=affectedCities.join(', ');
-  const storeCoords=STORE_COORDS[loc]||{};
-  const stateStr=storeCoords.state||'Oklahoma';
-  const isFL=stateStr==='FL';
+  const stateStr=thisPlace?thisPlace.stateName:'Oklahoma';
+  const isFL=thisPlace?thisPlace.state==='FL':false;
   const regionNote=(affectedCities.length>3?'Multiple stores affected.':'Isolated to 1-2 stores — likely local.')
     +' '+(isFL?'Florida Panhandle region.':'South-central Oklahoma.');
   const searchCity=affectedCities[0];

@@ -18,7 +18,7 @@ import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COOR
 import { dKey, addD, mwStart, spanTagInfo, businessDate, lastClosedBusinessDay } from '../utils/date.js';
 import { forecastDay, modelHealthScore, getStoreOrg, computeMAPEDrift, computeStoreSigma, locRows, fetchRecentActual, InfoIcon } from '../engine/forecast.js';
 import { computeEventFactors } from '../utils/events.js';
-import { f$, fP, fmtCompact$ } from '../utils/fmt.js';
+import { f$, fP, fmtCompact$, fmtMoney } from '../utils/fmt.js';
 import { districtOpportunity, mtdRange } from '../engine/opportunity-district.js';
 import { reconcile as _recon } from '../lib/accuracy.js';
 import { supabase, loadSagePromptRuns, loadEomCountStatus, loadQsrRawItemDetail, loadQsrVarianceStat, saveUserSetting, loadUserSetting, loadGradedVisits, loadQsrOnHand } from '../lib/supabase.js';
@@ -813,7 +813,7 @@ function TrackingToPlanTile({ ds, stores, darRows, onNav }) {
     div({ style: { fontSize: display ? 11 : 16, fontWeight: 800, fontFamily: display ? 'inherit' : 'var(--mono)', color: paceColor(pct), marginTop: 2 } }, display || (pct == null ? '—' : Math.round(pct) + '%')),
     sub && div({ style: { fontSize: 8.5, color: 'var(--text3)', marginTop: 1 } }, sub));
 
-  const money = n => '$' + Math.round(n || 0).toLocaleString();
+  const money = n => f$(n);
   const dailyPct = intraday && intraday.fullProj > 0 ? (intraday.projectedEOD / intraday.fullProj * 100) : null;
   return card(head,
     div({ style: { display: 'flex', flexWrap: 'wrap' } },
@@ -4353,7 +4353,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
               {label:'T-Red Before %',val:ctrlSec.tRedBPct,ok:ctrlSec.okTRedBPct,fl:ctrlSec.flTRedBPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low',unavailable:!ctrlSec.hasTRed},
               {label:'Promo/Disc %',val:ctrlSec.promoPct,ok:ctrlSec.okPromoPct,fl:ctrlSec.flPromoPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
               {label:'Cash O/S %'+(ctrlSec.cashWindow?' · '+ctrlSec.cashWindow:''),val:ctrlSec.cashOSPct,ok:ctrlSec.okCashOSPct,fl:ctrlSec.flCashOSPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
-              {label:'Cash O/S $'+(ctrlSec.cashWindow?' · '+ctrlSec.cashWindow:''),val:ctrlSec.cashOSAmt,ok:null,fl:null,fmt:v=>(v<0?'(':'')+'$'+Math.abs(v).toFixed(2)+(v<0?')':''),goodDir:'low'},
+              {label:'Cash O/S $'+(ctrlSec.cashWindow?' · '+ctrlSec.cashWindow:''),val:ctrlSec.cashOSAmt,ok:null,fl:null,fmt:v=>fmtMoney(v),goodDir:'low'},
               {label:'Cash Refunds',val:ctrlSec.cashRefCnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low'},
               {label:'POS Overrings',val:ctrlSec.overringCnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low'},
               // 'OT Hours' used to repeat here as a 2nd row (Duet third-check card 13(b), 2026-12-15:

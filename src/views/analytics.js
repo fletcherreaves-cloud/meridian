@@ -18,9 +18,10 @@ import { weightedMean, ratioOfSums, ratioOfSumsDerived } from '../engine/weighte
 import { calibrateStore } from '../engine/backtest.js';
 import { computeEventFactors } from '../utils/events.js';
 import { EventEntryModal, EventRegistryModal, generateReviewPack } from '../features/calendar.js';
-import { TH, f$, fN, escapeHtml as esc, withAlpha } from '../utils/fmt.js';
+import { TH, f$, fN, escapeHtml as esc, withAlpha, fmtMoney, fmtCompact$ } from '../utils/fmt.js';
 import { printHtml } from '../utils/print-html.js';
 import { storeDistance, regionalRadius } from '../features/morning-brief.js';
+import { storeTownState } from '../engine/locality.js';
 import { idbClearAll, opfsClear } from '../db/index.js';
 import { ExportDropdown, StoreCard, mdToNodes } from './store-dash.js';
 import { useAttentionFeed, unpad } from './attention-now.js';
@@ -2582,7 +2583,7 @@ function DistrictPriorityBrief({stores, ds, settings, userEvents, onSelectStore,
       : (lowerBetter ? '▲ over' : '▼ low');
 
     const salesVal = s.pSales>0
-      ? '$'+(s.pSales>=1e6?(s.pSales/1e6).toFixed(1)+'M':(s.pSales/1e3).toFixed(1)+'K') : '—';
+      ? fmtCompact$(s.pSales) : '—';
     const salesTrendCol = t2w!=null?(t2w>=.02?'#10b981':t2w<=-.02?'#ef4444':'var(--text3)'):'var(--text3)';
     const salesTrendLbl = t2w!=null
       ? (t2w>=.02?'▲':t2w<=-.02?'▼':'—')+' '+(t2w>=0?'+':'')+((t2w*100).toFixed(2))+'%'
@@ -3492,7 +3493,7 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
          bg:bfood.target>0&&bfood.diffPct>0.005?'rgba(239,68,68,.06)':bfood.target>0?'rgba(16,185,129,.06)':'rgba(148,163,184,.04)'},
         {label:'Components Over Target',val:aboveCount+' / '+FOB_COMP.filter(c=>c.lower).length,sub:'categories above threshold',
          col:aboveCount>3?'#ef4444':aboveCount>1?'#f59e0b':'#10b981',bg:'var(--surf2)'},
-        {label:'Net Sales (Period)',val:'$'+(metrics.totalSales/1000).toFixed(0)+'K',sub:metrics.locCount+' location'+(metrics.locCount!==1?'s':'')+' · '+metrics.rowCount+' records',
+        {label:'Net Sales (Period)',val:fmtCompact$(metrics.totalSales),sub:metrics.locCount+' location'+(metrics.locCount!==1?'s':'')+' · '+metrics.rowCount+' records',
          col:'#a5b4fc',bg:'rgba(165,180,252,.04)'},
       // Daybreak crispening (2026-12-13) -- these 5 stat cards used to carry a whole-card
       // translucent-alpha `k.bg` wash; now a neutral surface + a solid left accent bar in the
@@ -3611,7 +3612,7 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
        col:bfood.target>0?fCol(bfood.diffPct,true):'#94a3b8'},
       {label:'Components Over Target',val:aboveCount+' / '+FOB_COMP.filter(c=>c.lower).length,sub:'categories above threshold',
        col:aboveCount>3?'#ef4444':aboveCount>1?'#f59e0b':'#10b981'},
-      {label:'Net Sales (Period)',val:'$'+(metrics.totalSales/1000).toFixed(0)+'K',sub:metrics.locCount+' location'+(metrics.locCount!==1?'s':'')+' · '+metrics.rowCount+' records',col:'#3730a3'},
+      {label:'Net Sales (Period)',val:fmtCompact$(metrics.totalSales),sub:metrics.locCount+' location'+(metrics.locCount!==1?'s':'')+' · '+metrics.rowCount+' records',col:'#3730a3'},
     ];
     const kpiHTML='<div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px">'+
       kpis.map(k=>'<div style="flex:1 1 150px;min-width:150px;border:1px solid #ccc;border-left:4px solid '+k.col+';border-radius:4px;padding:8px 12px">'+
@@ -4902,10 +4903,12 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
   const lookupAnomalyForBatch = async (row) => {
     if(cancelBatchRef.current) return null;
     const key=row.loc+'_'+(nDK(row.dKeyStr)||row.dateStr);
-    const coords=STORE_COORDS[row.loc];
-    const stateStr=coords&&coords.state==='FL'?'Florida':'Oklahoma';
+    // Town/state come from locality.js -- STORE_COORDS has no city/state (that read sent every
+    // Florida store to the AI as Oklahoma with city "undefined").
+    const place=storeTownState(row.loc);
+    const stateStr=place?place.stateName:((INV_ORG_COORDS[row.loc]||{}).state==='FL'?'Florida':'Oklahoma');
     const cityRaw=STORE_NAMES[row.loc]||row.loc;
-    const city=coords?coords.city:(cityRaw.replace(/[^a-zA-Z0-9\s,]/g,'').split('-').pop().trim());
+    const city=place?place.town:(cityRaw.replace(/[^a-zA-Z0-9\s,]/g,'').split('-').pop().trim());
     const dir=row.varPct<0?'UNDER':'OVER';
     const prompt='Investigate McDonald\'s sales anomaly.\n'+
       'Store: '+cityRaw+' ('+city+', '+stateStr+')\n'+
@@ -5770,7 +5773,7 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
             border:'none',color:'var(--text2)',fontSize:20,cursor:'pointer'}},'✕')),
         div({style:{overflowY:'auto',padding:'12px 18px',flex:1}},
           pendingRegional.map((event,ei)=>{
-            const coords=STORE_COORDS[event.primaryRow.loc];
+            const place=storeTownState(event.primaryRow.loc);
             // Daybreak crispening (2026-12-13) -- was a whole-card translucent-alpha wash; now
             // a neutral surface + solid left accent bar, same move as this pass's other cards.
             return div({key:ei,style:{marginBottom:16,background:'var(--surf2)',
@@ -5780,7 +5783,7 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
                   div({style:{fontSize:'11px',fontWeight:700,color:'var(--amber)'}},'⚠ '+event.tagLabel),
                   div({style:{fontSize:'9px',color:'var(--text3)',marginTop:2}},
                     'Detected at: '+(STORE_NAMES[event.primaryRow.loc]||event.primaryRow.loc)+
-                    ' · '+(coords?coords.city+', '+coords.state:'Unknown')+
+                    ' · '+(place?place.label:'Unknown location')+
                     ' · '+event.primaryRow.dateStr)),
                 btn({className:'btn btn-sm btn-red',onClick:()=>setPendingRegional(p=>p.filter((_,i)=>i!==ei))},'✕ Dismiss')),
               div({style:{fontSize:'9px',color:'var(--text2)',marginBottom:8,lineHeight:1.5}},event.event.summary||''),
@@ -8605,7 +8608,7 @@ function buildEmailReportHTML(mt, ds, settings, selPeriod) {
   const unassigned = [...knownLocs].filter(l => !assignedLocs.has(l));
   if (unassigned.length > 0) groups.push({ opName: 'Other', locs: unassigned });
 
-  const f$ = v => v != null ? '$'+(v/1000).toFixed(0)+'K' : '—';
+  const f$ = v => v != null ? fmtCompact$(v) : '—';
   const fpct = v => v != null ? (v*100).toFixed(2)+'%' : '—';
   const fdelta = (a, t) => {
     if (a == null || t == null) return '—';
@@ -9215,7 +9218,7 @@ export function CurrentMonthPaceSection({ ds, stores, settings, mt, locs, groupV
   const daysInMonth = new Date(period.year, period.month, 0).getDate();
   const dayOfMax = hasActuals ? new Date(actuals.maxDate+'T12:00:00').getDate() : 0;
   const frac = dayOfMax>0 ? dayOfMax/daysInMonth : 0;
-  const money = v => v==null ? '—' : '$'+Math.round(v).toLocaleString();
+  const money = v => fmtMoney(v, { cents: 'never' });
   const pctCol = v => v==null ? 'var(--text3)' : v>=0 ? '#10b981' : v<-3 ? '#ef4444' : '#f59e0b';
 
   // Drop a store that hasn't opened yet as of the END of the VIEWED period (owner-reported
