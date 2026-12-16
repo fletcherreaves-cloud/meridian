@@ -71,6 +71,7 @@ export const PANEL_LABELS = {
   "workflow": "Workflow",
   "troubleshoot": "Troubleshooting",
   "role-explainer": "What You Can Do",
+  "account-setup": "Account Setup",
   "legal": "Terms & Privacy",
   "inventory": "On-Hand and Product Usage",
   "kb": "Knowledge Base",
