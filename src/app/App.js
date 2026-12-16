@@ -176,6 +176,7 @@ const _AtAGlanceInner = React.lazy(() => _ataglance().then(m => ({ default: m.At
 const AtAGlance = (props) => React.createElement(React.Suspense, { fallback: null }, React.createElement(_AtAGlanceInner, props));
 
 const _laborTools = () => import('../views/labor-tools.js');
+const TargetsUploadPreview = lazyPanel(() => import('../views/targets-upload-preview.js').then(m => ({ default: m.TargetsUploadPreview })), 'targets-upload-preview');
 const ChecklistFillPanel  = lazyPanel(() => import('../views/checklist-fill.js').then(m => ({ default: m.ChecklistFillPanel })), 'checklist-fill');
 const DARDaypartPanel     = lazyPanel(() => _laborTools().then(m => ({ default: m.DARDaypartPanel })), 'dar-daypart');
 const ProductMixPanel     = lazyPanel(() => _laborTools().then(m => ({ default: m.ProductMixPanel })), 'product-mix-panel');
@@ -423,7 +424,7 @@ import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pus
 import { holdGroupsFor, holdInfoFor, HOLD_ADMIN_NOTE } from '../engine/panel-bundles.js';
 import { PanelHoldContext, HoldTabScope, HoldPill, holdContextForApp, tabHiddenByHold, isHeldForViewer } from '../components/PanelHold.js';
 import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, isPanelKilledForRole, panelGateFor, routeStillAllowed, canSeePanel } from '../engine/permissions.js';
-import { canOwnPanel } from '../engine/panel-ownership.js';
+import { canOwnPanel, canEditOfficialTargets, OFFICIAL_TARGETS_PANEL, targetsUploadRefusalEntry } from '../engine/panel-ownership.js';
 import { SignOutBtn } from '../components/AuthGate.js';
 import { OnboardingTour } from '../components/OnboardingTour.js';
 // RecordDayPanel -- RETIRED as a standalone import (dispatch #203, 2026-08-28): merged into
@@ -464,6 +465,7 @@ const CuratedHomePanel = lazyPanel(() => import('../views/curated-home.js').then
 import { loadRecurringRules, saveRecurringRules, expandRecurringRule, getRecurringInstancesNeedingConfirm, searchUpcomingEvents } from '../features/calendar.js';
 import { ErrorBoundary, mfExportSession, mfRestoreSession, mfIDBLoad, mfIDBSave, mfIDBClear, _mfOpenDB, _mfSerDS, _mfDeserDS, _mfSessionMeta, SessionBanner } from '../features/session.js';
 import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags, activeBuildLocs, buildDrillStore } from '../engine/pipeline.js';
+import { takeAllStagedTargetsUploads, clearStagedTargetsUploads } from '../engine/targets-upload-preview.js';
 import { initialRosterSource, rosterSourceReduce, isRosterKnown, ROSTER_WATCHDOG_MS } from '../engine/roster-source.js';
 import { supplementLaborWithSched } from '../engine/labor-supplement.js';
 import { dailyScheduleVariance } from '../engine/schedule-discipline.js';
@@ -542,13 +544,13 @@ const PLANNING_TABS = [
   { id: 'smart',   label: 'Smart',       icon: '🧭' },
 ];
 export function PlanningHubPanel({ ds, stores, settings, customSignalDefs, initialTab, onUpdateSettings, onClose,
-  canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners }) {
+  canOwnProjections, canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners }) {
   const [tab, setTab] = useState(initialTab && PLANNING_TABS.some(t => t.id === initialTab) ? initialTab : 'targets');
   // Projection/Targets ownership (owner request 2026-11-07) — Targets/Monthly/Yearly/Smart all
   // share the SAME ownership zone as Projections lock ("the same zone" per the owner), so one
   // prop set spreads into every tab via `common` rather than threading each separately.
   const common = { ds, stores, settings, onUpdateSettings, onClose, embedded: true,
-    canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners };
+    canOwnProjections, canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners };
   const active =
     tab === 'targets' ? h(UnifiedTargetsPanel, common) :
     tab === 'monthly' ? h(MonthlyProjectionsPanel, { ...common, customSignalDefs }) :
@@ -2078,6 +2080,9 @@ function App() {
     return () => { stopped = true; };
   }, [userId]);
   const [projOwnerGrants,      setProjOwnerGrants]      = useState([]);
+  // Official-targets assignees (owner decision 2026-12-16) -- panel_owner_grants rows in their OWN
+  // zone, never the 'projections' one. See canEditOfficialTargets() in src/engine/panel-ownership.js.
+  const [targetEditGrants,     setTargetEditGrants]     = useState([]);
   const [betaMode,            setBetaMode]            = useState(()=>{try{return JSON.parse(localStorage.getItem('mf_beta_mode')||'false');}catch{return false;}});
   const toggleBetaMode = React.useCallback(()=>setBetaMode(v=>{const nv=!v;try{localStorage.setItem('mf_beta_mode',JSON.stringify(nv));}catch{}return nv;}),[]);
   // Developer Strip toggle (topbar/status-strip audit, 2026-12-08) -- same per-device,
@@ -2200,6 +2205,7 @@ function App() {
   const [userTargets, setUserTargets]  = useState(()=>{try{return JSON.parse(localStorage.getItem('mf_targets')||'{}');}catch{return {};}});
   const [loadMsg, setLoadMsg]          = useState(null);
   const [uploadReport, setUploadReport]= useState(null); // per-batch content summary
+  const [targetsPreview, setTargetsPreview]= useState([]); // queue of staged targets uploads awaiting approval (nothing saved yet)
   const [isDragging, setIsDragging]    = useState(false);
   const dragCounter                    = useRef(0);
   const [sessionRestoring, setSessionRestoring] = useState(false);
@@ -2730,6 +2736,7 @@ function App() {
       if (!user) { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); return; }
       setUserId(user.id);
       loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
+      loadPanelOwnerGrants(OFFICIAL_TARGETS_PANEL).then(setTargetEditGrants).catch(()=>{});
       supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
         .then(({ data, error: profErr }) => {
           setUserName(data?.name || data?.email || user.email || '');
@@ -4816,6 +4823,8 @@ function App() {
   const critCount = stores.reduce((a,s)=>a+s.findings.filter(f=>f.t==='crit').length,0);
 
   const dsRef = useRef(ds);
+  // Latest official-targets gate answer for handleFiles' stable (empty-deps) callback.
+  const canEditTargetsRef = useRef(false);
   useEffect(()=>{dsRef.current=ds;},[ds]);
 
   // Track which pending_reports IDs this device has already processed
@@ -4879,7 +4888,9 @@ function App() {
     const isBackground = !!opts && opts.background === true;
     const fileArr=Array.from(files);
     setLoadMsg('⏳ Reading '+fileArr.length+' file'+(fileArr.length>1?'s…':'…'));
+    clearStagedTargetsUploads(); // nothing left over from an earlier parse may surface in this batch
     let currentDS=dsRef.current||buildDS([]);
+    const _targetsAtStart={targets:currentDS.targets,monthlyTargets:currentDS.monthlyTargets,allMonthlyTargets:currentDS.allMonthlyTargets,monthlyTargetsMeta:currentDS.monthlyTargetsMeta};
     const loaded=[];
     const _skipped=[]; // period-summary Operations Reports refused (no daily dates)
     const _errored=[]; // files that threw during parse (surfaced in the upload summary)
@@ -5254,7 +5265,19 @@ function App() {
             }
             const _bD=(currentDS.darRows||[]).length;
             const _bL=currentDS.laborRows.length,_bF=(currentDS.fobRows||[]).length,_bO=currentDS.opsRows.length,_bC=currentDS.ctrlRows.length,_bOS=(currentDS.opsSalesRows||[]).length,_bPS=(currentDS.peaksSvcRows||[]).length,_bPA=(currentDS.peaksSalesRows||[]).length,_bA=(currentDS.auditRows||[]).length,_bOH=(currentDS.onHandRows||[]).length,_bVR=(currentDS.varianceRows||[]).length;
-            currentDS=mergeDS(currentDS,wb,type,file.name);
+            currentDS=mergeDS(currentDS,wb,type,file.name,{canEditTargets:canEditTargetsRef.current===true});
+            // Official-targets gate (owner decision 2026-12-16): a yearly/monthly targets workbook
+            // from someone who may not change official targets is refused whole -- nothing applied,
+            // nothing saved, and not synced to the cloud for another device to auto-ingest.
+            if(currentDS._targetsUploadRefused){
+              delete currentDS._targetsUploadRefused;
+              // Hand-picked upload: say so. Background auto-ingest (pending_reports / cross-device sync): skip
+              // silently -- that data already lives in monthly_targets/yearly_targets from whoever uploaded
+              // it, and the gate may not have finished loading its grants yet (no false refusal).
+              const _refusal=targetsUploadRefusalEntry({background:isBackground,name:file.name,type});
+              if(_refusal) loaded.push(_refusal);
+              continue;
+            }
             // #236: exclude Sales Ledger's sales-only supplement rows (parseSalesLedger tags them
             // _salesLedgerSupplement) from what gets pushed to the labor_rows table. They stay in
             // the in-memory ds.laborRows above (still usable there for DI-calibration sales
@@ -5292,6 +5315,12 @@ function App() {
             // own comment on _monthlyTargetsSavePromise for the full incident this closes.
             const _mtSavePromise=currentDS._monthlyTargetsSavePromise;
             if(_mtSavePromise){ delete currentDS._monthlyTargetsSavePromise; }
+            // Yearly/monthly targets are STAGED by mergeDS, not saved: open the preview, which is the
+            // only thing that persists them (cancel puts this session's targets back as they were).
+            const _stagedTargets=takeAllStagedTargetsUploads();
+            // A background auto-ingest (pending_reports / cross-device sync) never opens the preview: that file was
+            // already approved and saved by whoever uploaded it, so its rows are already in the tables.
+            if(_stagedTargets.length&&!isBackground) setTargetsPreview(q=>[...q,..._stagedTargets.map(st=>({...st,_restore:st.kind==='yearly'?{targets:_targetsAtStart.targets}:{monthlyTargets:_targetsAtStart.monthlyTargets,allMonthlyTargets:_targetsAtStart.allMonthlyTargets,monthlyTargetsMeta:_targetsAtStart.monthlyTargetsMeta}}))]);
             let _mtSaveErr=null;
             if(_mtSavePromise&&!_mtUndetected){
               try{ const _r=await _mtSavePromise; if(_r&&_r.errors&&_r.errors.length) _mtSaveErr=_r.errors[0]; }
@@ -5571,6 +5600,11 @@ function App() {
   // panel_owner_grants holder. Same effectiveRole convention as perm() above: previewing as a
   // lower role (view-as-role sandbox) correctly previews that role's own lock/apply/save access.
   const canOwnProjections = canOwnPanel('projections', effectiveRole, projOwnerGrants, userId, orgRoles);
+  // Official targets (Smart Targets Apply, monthly + yearly upload and edit) -- ONLY the person an Admin
+  // designated (no role passes by itself). VP/DO keep canOwnProjections above but NOT this. Same effectiveRole
+  // convention, so view-as previews the real answer for that role.
+  const canEditTargets = canEditOfficialTargets(effectiveRole, targetEditGrants, userId);
+  canEditTargetsRef.current = canEditTargets;
   // Owner request 2026-11-02: "role-based panel active/inactive toggles" — finer-grained than
   // perm() above (several panels share one perm key; this is one specific panel id per role).
   // isPanelGloballyEnabled checked FIRST and with no bypass -- a systemwide-disabled panel stays
@@ -5863,6 +5897,9 @@ function App() {
         },
       }),
       uploadReport && h(UploadSummaryModal, { report: uploadReport, onClose: () => setUploadReport(null) }),
+      targetsPreview.length > 0 && h(TargetsUploadPreview, { key: targetsPreview[0].filename + targetsPreview[0].kind, staged: targetsPreview[0],
+        onCancel: () => { const r = targetsPreview[0]._restore; setTargetsPreview(q => q.slice(1)); if (r) setDs(prev => prev ? { ...prev, ...r } : prev); },
+        onDone: (m) => { setTargetsPreview(q => q.slice(1)); setLoadMsg('✓ ' + m); } }),
     );
   }
 
@@ -6433,7 +6470,7 @@ function App() {
       // planning — Dispatch #207: moved to the routePanel gate in the main content area
       // (RoutePanelShell now lives inside PlanningHubPanel itself; see routePanel==='planning').
       routePanel==='planning'&&h(PlanningHubPanel,{ds,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
-        canOwnProjections,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
+        canOwnProjections,canEditTargets,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
       routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores:scopedStores,ds,settings,userRole:effectiveRole,orgRoles,
         initialTab:perfReviewsEntry?.tab, initialCustomizeSection:perfReviewsEntry?.section,
         dataReady:cloudStreamsReady, userId,
@@ -6780,6 +6817,9 @@ function App() {
     showKB&&h(KnowledgeBasePanel,{onClose:()=>setShowKB(false)}),
     showEmailDigests&&h(EmailDigestSubscriptionsPanel,{onClose:()=>setShowEmailDigests(false)}),
     uploadReport&&h(UploadSummaryModal,{report:uploadReport,onClose:()=>setUploadReport(null)}),
+    targetsPreview.length>0&&h(TargetsUploadPreview,{key:targetsPreview[0].filename+targetsPreview[0].kind,staged:targetsPreview[0],
+      onCancel:()=>{ const r=targetsPreview[0]._restore; setTargetsPreview(q=>q.slice(1)); if(r) setDs(prev=>prev?{...prev,...r}:prev); },
+      onDone:(m)=>{ setTargetsPreview(q=>q.slice(1)); setLoadMsg('✓ '+m); }}),
     // showSmartTargets/SmartTargetPanel — RETIRED (2026-12-04 strategic review): the v1 panel
     // had no reachable nav entry or in-app link, only a dead URL deep-link nobody used. Its one
     // genuinely live export (trendSlope) was relocated to engine/fob-reference.js; its one real,

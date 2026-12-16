@@ -19,7 +19,7 @@ cadence gate (`shouldSkipRun`) then skipped, so Dec 15 was missing until a hand-
 
 **Fix:** the DAR re-upload and stacking half shipped as v6.187 (#2509, Briggs): App.js saves every row
 each file parsed, and both DB writers replace each store-day (upsert, then prune). A parallel draft
-(#2508) built the same thing; once #2509 merged, #2508 was cut down to the speed pull only (v6.189):
+(#2508) built the same thing; once #2509 merged, #2508 was cut down to the speed pull only (v6.190):
 MCP pull runs when the last closed Central business day is missing (`yesterdayMissingPure`), pause
 still wins, dates via `centralLastClosedBusinessDateISO` (scripts/lib/count-window.mjs). pg_cron
 backstop SQL written, NOT applied: `supabase/schema-external-heartbeat-qsrsoft-mcp-pull-2026-12-16.sql`.

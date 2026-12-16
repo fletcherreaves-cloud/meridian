@@ -62,7 +62,7 @@ describe('Yearly Targets in-app editor (task #61, 2026-11-03)', () => {
 
   async function openTargetCategories(ds) {
     await act(async () => {
-      root.render(React.createElement(YearlyProjectionsPanel, { ds, stores: [], settings: {}, onClose: () => {}, embedded: true, canOwnProjections: true }));
+      root.render(React.createElement(YearlyProjectionsPanel, { ds, stores: [], settings: {}, onClose: () => {}, embedded: true, canEditTargets: true }));
     });
     const tabBtn = [...container.querySelectorAll('button')].find(b => /Target Categories/.test(b.textContent));
     await act(async () => { tabBtn.click(); });
@@ -89,9 +89,28 @@ describe('Yearly Targets in-app editor (task #61, 2026-11-03)', () => {
     const [targets, year, source] = saveYearlyTargets.mock.calls[0];
     expect(year).toBe(YEAR);
     expect(source).toBe('override');
-    // Full row preserved (tHeadcount untouched), not just the one edited field -- saveYearlyTargets
-    // upserts a whole row per loc/year, so a partial object would null out every other column.
-    expect(targets['3708']).toEqual({ tOepe: 125, tOsatB2B: 0.02, tHeadcount: 52 });
+    // Only the edited column is sent: saveYearlyTargets is a partial upsert, so every other column
+    // (headcount, bonus, per-peak, ...) is untouched in the database rather than re-sent or nulled.
+    expect(targets['3708']).toEqual({ tOepe: 125 });
+  });
+
+  it('editing TPPH sends only TPPH: bonus, per-peak and total-day fields are never in the save (so never nulled)', async () => {
+    const ds = freshDs();
+    const rich = { tOepe: 140, tTpph: 5.5, tBonusLabor: 0.2155, tBonusFOB: 0.0415, tBonusOepe: 149, tOepePk1: 111, tOepeDay: 161, tHeadcount: 52 };
+    ds.targets = { '3708': rich };
+    ds.allYearlyTargets = { [YEAR]: { '3708': rich } };
+    await openTargetCategories(ds);
+    const lab = [...container.querySelectorAll('button')].find(b => /Labor & FOB/.test(b.textContent));
+    await act(async () => { lab.click(); });
+    const cell = [...container.querySelectorAll('td')].find(td => td.textContent === '5.50');
+    expect(cell, 'TPPH cell not found').toBeTruthy();
+    await act(async () => { cell.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const input = container.querySelector('input[type="number"]');
+    await act(async () => { setNativeValue(input, '5.8'); });
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    expect(saveYearlyTargets).toHaveBeenCalledTimes(1);
+    const [targets] = saveYearlyTargets.mock.calls[0];
+    expect(targets['3708']).toEqual({ tTpph: 5.8 });
   });
 
   it('a percent field (OSAT B2B) converts the typed percent back to a stored fraction', async () => {
@@ -155,7 +174,7 @@ describe('Yearly Targets in-app editor (task #61, 2026-11-03)', () => {
 
   it('a non-owner sees no Start button and an explicit access message instead', async () => {
     await act(async () => {
-      root.render(React.createElement(YearlyProjectionsPanel, { ds: { targets: {}, allYearlyTargets: {} }, stores: [], settings: {}, onClose: () => {}, embedded: true, canOwnProjections: false }));
+      root.render(React.createElement(YearlyProjectionsPanel, { ds: { targets: {}, allYearlyTargets: {} }, stores: [], settings: {}, onClose: () => {}, embedded: true, canEditTargets: false }));
     });
     const tabBtn = [...container.querySelectorAll('button')].find(b => /Target Categories/.test(b.textContent));
     await act(async () => { tabBtn.click(); });

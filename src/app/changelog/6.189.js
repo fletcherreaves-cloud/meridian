@@ -1,9 +1,10 @@
 // @ts-nocheck
-export default {version:'6.189', date:'2026-12-16', headline:'The daily speed pull now catches up when yesterday is missing.', changes:[
-  'Measured 2026-12-15/16: the MCP speed pull\'s GitHub tick landed about 18 hours late, and its 24-hour cadence gate then skipped the run, '
-  + 'so Dec 15 never reached qsr_mcp_service_time_stats or qsr_mcp_time_slice_summary until a hand-run.',
-  'Fix: scripts/qsrsoft-mcp-pull.mjs runs when yesterday is missing from either speed table, even inside its 24-hour cadence (a pause still wins), '
-  + 'and counts business days in Central time with the 4 AM cutover instead of UTC (scripts/lib/count-window.mjs).',
-  'A pg_cron backstop (supabase/schema-external-heartbeat-qsrsoft-mcp-pull-2026-12-16.sql) is written but not applied; it needs the owner\'s go-ahead.',
-  'The DAR re-upload half of the original Dec 15 fix shipped separately as v6.187 (#2509).',
+export default {version:'6.189', date:'2026-12-16', headline:'Yearly and monthly targets uploads now show a preview first and save nothing until you approve it.', changes:[
+  'The yearly targets reader now handles the new yearly workbook: it reads every target sub-column of the target year by its header text instead of taking the first match, and takes the year from the file itself rather than the file name.',
+  'New yearly fields, kept apart from the monthly ones: bonus labor, bonus FOB, bonus OEPE without parked cars open to 11pm, per-peak OEPE / R2P / KVS / KVS usage / parked %, the total-day versions, crew trainer staffing, and the yearly sales and guest-count targets. McDelivery wait time now comes from its own duration column.',
+  'Only store rows load. Roll-up rows (organization, owner, patch) and the closed store are skipped. A value typed with a note mark, such as "82%*", reads as the percent.',
+  'Uploading a yearly or monthly targets workbook now opens a preview: stores by metrics, with every blank or unreadable cell named by store and metric. Nothing is saved until you approve; cancel puts this session back as it was.',
+  'Monthly upload: street-address rows are no longer read as stores. A re-upload writes only the cells that changed, so an unchanged re-upload does nothing and a value applied by Smart Targets is kept unless the preview lists it and you tick replace.',
+  'Yearly re-upload and the inline yearly editor are now partial saves: only changed cells are written, an unchanged file does nothing, and a value that is blank in the new file is kept unless the preview lists it as will-clear and you tick it. Editing one yearly cell can no longer blank the other columns. Two targets files in one batch each get their own preview, and a file with more than one target year shows a warning.',
+  'Needs supabase/schema-yearly-targets-2027-columns-2026-12-16.sql run once for the new yearly columns to persist; until then the save drops them and still saves the rest.',
 ]};

@@ -54,12 +54,12 @@ describe('Monthly Projections — "Start this month" (owner request 2026-11-09)'
   let container, root;
   afterEach(() => { if (root) act(() => root.unmount()); if (container) container.remove(); });
 
-  async function render({ canOwnProjections = true } = {}) {
+  async function render({ canEditTargets = true } = {}) {
     container = document.createElement('div'); document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
       root.render(React.createElement(MonthlyProjectionsPanel, {
-        ds: emptyDs(), stores: STORES, settings: {}, onClose: () => {}, canOwnProjections,
+        ds: emptyDs(), stores: STORES, settings: {}, onClose: () => {}, canEditTargets,
       }));
     });
     await act(async () => { await Promise.resolve(); });
@@ -128,7 +128,7 @@ describe('Monthly Projections — "Start this month" (owner request 2026-11-09)'
   it('a non-owner sees no Start button and an explicit access message instead -- never a silent dead end', async () => {
     seededPeriods = new Set();
     loadMonthlyTargets.mockClear();
-    await render({ canOwnProjections: false });
+    await render({ canEditTargets: false });
     await pickDecember();
     expect([...container.querySelectorAll('button')].some(b => b.textContent === '▶ Start December 2026 Projections')).toBe(false);
     expect(container.textContent).toMatch(/don't have edit access for Projections/);
