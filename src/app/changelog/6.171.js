@@ -23,4 +23,6 @@ export default {version:'6.171', date:'2026-12-16', headline:'Performance Trends
   + 'owner\'s table exactly (all six cells) and Labor Sep matches exactly; the remaining Labor and FOB cells (Oct/Nov/Dec Labor, Nov/Dec FOB) are within '
   + '0.08 points. The rest is data this database does not hold (the closed store\'s final FOB count, December crew labor dollars after Nov 17, the live '
   + 'December FOB snapshot): see memory/finding-trends-comps-ops-report-2026-12-16.md. Store Detail mode is unchanged.',
+  'If the Operations Report numbers fail to load, the Email Summary says so in a small muted line ("Operations Report numbers not loaded; showing the daily '
+  + 'feed.") instead of silently showing the daily feed. A store that had not opened yet is excluded from earlier months by an explicit open date, not by guessing from which rows exist.',
 ]};

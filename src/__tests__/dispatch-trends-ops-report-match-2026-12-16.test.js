@@ -129,6 +129,26 @@ describe('store set (owner: "November 18213 closed, so 28 stores org wide and 21
   });
 });
 
+describe('44689 (Lindsay, opened 2026-11-16) with STRAY sales rows in Sep and Oct -- explicitly out of those months, in from its opening month', () => {
+  // The live data has no 44689 rows before Nov 6 (zero-filled), so this injects the case the owner worries about: rows that exist.
+  const STRAY = [];
+  for (const m of ['2026-09', '2026-10']) for (let d = 1; d <= 28; d++) STRAY.push({ loc: '44689', date: `${m}-${String(d).padStart(2, '0')}`, sales: 9000, gc: 800 });
+  const withStray = (extra) => computeScopeSummary({}, [...DAR, ...STRAY], ACTIVE, PERIODS, { closedLocs: ['18213'], settled: SETTLED, ...extra });
+  it('Sep / Oct Combined still equal the owner\'s table and count 27 stores; Nov counts 28 including 44689', () => {
+    const rows = withStray();
+    expect([strip(rows[0].salesPct), strip(rows[0].gcPct)]).toEqual(OWNER.Combined[0]);
+    expect([strip(rows[1].salesPct), strip(rows[1].gcPct)]).toEqual(OWNER.Combined[1]);
+    expect(rows.map(r => r.storeCount)).toEqual([27, 27, 28, 27]);
+    expect(rows[2].salesComp.noLyLocs).toContain('44689');
+  });
+  it('control (fails if the open-date rule is removed): treating 44689 as always open pulls its stray rows into Sep / Oct and moves the comps', () => {
+    const rows = withStray({ openDates: { '44689': '1900-01-01' } });
+    expect(rows[0].storeCount).toBe(28);
+    expect(strip(rows[0].salesPct)).not.toBe(OWNER.Combined[0][0]);
+    expect(strip(rows[1].salesPct)).not.toBe(OWNER.Combined[1][0]);
+  });
+});
+
 describe('where the old numbers came from -- LY alignment is a property of each export, not assumed', () => {
   const chain = new Map();
   for (const r of DAR) chain.set(r.loc + '|' + r.date, r.sales);
@@ -237,5 +257,42 @@ describe('TrendReportPanel Email Summary (real render, as of 2026-12-14, default
     expect(header).toEqual(expect.arrayContaining(['Sales vs LY', 'GC vs LY']));
     expect(container.textContent).toContain('Comparable stores');
     expect(container.textContent).toContain('SAME CALENDAR DATES');
+  });
+});
+
+describe('the settled overlay failing to load is visible, not silent', () => {
+  let container, root;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 15, 10, 0, 0));
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+  });
+  afterEach(() => { act(() => { root.unmount(); }); container.remove(); vi.useRealTimers(); supa.loadSettledSalesRows.mockImplementation(() => Promise.resolve(SETTLED)); });
+  const stores = ACTIVE.map(loc => ({ loc }));
+  async function open() {
+    await act(async () => { root.render(React.createElement(TrendReportPanel, { ds: {}, stores, closedLocs: ['18213'], onClose: () => {} })); for (let i = 0; i < 4; i++) await Promise.resolve(); });
+    const pill = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Email Summary'));
+    await act(async () => { pill.click(); for (let i = 0; i < 8; i++) await Promise.resolve(); });
+  }
+  const NOTE = 'Operations Report numbers not loaded; showing the daily feed';
+  it('loaded: no note', async () => {
+    await open();
+    expect(container.querySelector('[data-testid="settled-missing"]')).toBeNull();
+  });
+  it('the loader rejects: the note shows and the table still renders from the daily feed', async () => {
+    supa.loadSettledSalesRows.mockImplementation(() => Promise.reject(new Error('boom')));
+    await open();
+    expect(container.querySelector('[data-testid="settled-missing"]').textContent).toContain(NOTE);
+    expect(container.querySelectorAll('table').length).toBe(3);
+  });
+  it('a table read failed (named in `failed`): the note shows even though the other table loaded', async () => {
+    supa.loadSettledSalesRows.mockImplementation(() => Promise.resolve({ ...SETTLED, failed: ['qsr_sales_mix'] }));
+    await open();
+    expect(container.querySelector('[data-testid="settled-missing"]').textContent).toContain(NOTE);
+  });
+  it('both reads came back empty: the note shows', async () => {
+    supa.loadSettledSalesRows.mockImplementation(() => Promise.resolve({ ops: [], mix: [], failed: [] }));
+    await open();
+    expect(container.querySelector('[data-testid="settled-missing"]')).toBeTruthy();
   });
 });

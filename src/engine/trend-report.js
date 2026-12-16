@@ -12,7 +12,7 @@
 // primitives Trend Explorer, Signals and the At-A-Glance tiles already read for these fields.
 import { metricRate, metricSeries, metricDirection, metricSumRatio } from './metric-source.js';
 import { lastClosedBusinessDay } from '../utils/date.js';
-import { locsForWindow, unpadLoc } from '../constants.js';
+import { locsForWindow, unpadLoc, isStoreActiveInWindow, FALLBACK_STORE_OPEN_DATES } from '../constants.js';
 import { lyBasisForRange, lyDateFor } from './trading-days.js';
 
 const _iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -618,14 +618,10 @@ export function computeScopeSummary(ds, actRows, activeLocs, periods, extra) {
   // overlaid rows too, so a labor-$ numerator is never divided by a DAR glitch-day denominator the report disagrees with
   // (Sep/Oct: crew labor $ / report product sales reproduces the owner's 21.78 / 21.37 / 23.02 exactly).
   const rateDs = rows !== actRows ? { ...ds, qsrActSummaryRows: rows } : ds;
-  // First day each store ever shows real sales in the rows we hold: a store that has not opened by a period's
-  // end is not part of that period (owner 2026-12-16: "for September and October, make sure 44689 not showing").
-  const firstSales = new Map();
-  for (const r of rows || []) {
-    if (!r || !(r.sales > 0) || !r.date) continue;
-    const L = _lKey(r.loc), d = _dKey(r);
-    if (!firstSales.has(L) || d < firstSales.get(L)) firstSales.set(L, d);
-  }
+  // A store that had not opened by a period's end is not part of that period (owner 2026-12-16: "for September and October, make
+  // sure 44689 not showing"). Explicit open dates (constants FALLBACK_STORE_OPEN_DATES, overridden by settings.storeOpenDates), not a
+  // guess from which rows exist: a stray early row must not smuggle a store into a month it had not opened.
+  const openDates = { ...FALLBACK_STORE_OPEN_DATES, ...((extra && extra.openDates) || {}) };
   return periods.map(period => {
     const range = { s: period.s, e: period.e };
     // A store that closed mid-window still traded part of it, so it is widened in for any period that overlaps its
@@ -633,8 +629,8 @@ export function computeScopeSummary(ds, actRows, activeLocs, periods, extra) {
     // Owner 2026-12-16: "November 18213 closed, so 28 stores org wide and 21 for OK ... December, drop 18213." The
     // old second widening (for the SAME dates last year) is gone: it kept a closed store's last-year dollars in the
     // denominator after it stopped trading, which is exactly what made December read +4.20 against the report.
-    const widened = locsForWindow(activeLocs, extra && extra.closedLocs, period.s, period.e, extra && extra.lifecycle, extra && extra.openDates);
-    const locs = widened.filter(l => !(firstSales.has(_lKey(l)) && firstSales.get(_lKey(l)) > period.e));
+    const widened = locsForWindow(activeLocs, extra && extra.closedLocs, period.s, period.e, extra && extra.lifecycle, openDates);
+    const locs = widened.filter(l => isStoreActiveInWindow(l, period.s, period.e, extra && extra.lifecycle, openDates));
     // HEADLINE = ALL stores in the set (this period's total vs the same CALENDAR dates last year), which is the
     // figure the Operations Report prints; the comparable-store comp (a store-day counts only when it has real
     // sales both years) rides along as the labeled second line. salesComp/gcComp keep the full detail.

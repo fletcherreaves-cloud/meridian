@@ -12,8 +12,8 @@ the data to do so." His target table (what QSRSoft / the Operations Report show)
 Store set (owner): Nov = 28 combined / 21 OK (closed 18213 IN); Dec drops 18213; Sep and Oct explicitly without 44689.
 
 ## Result
-All 24 Sales / GC cells now equal the table to 2 decimals. FOB Sep and Oct (6 cells) and Labor Sep (3 cells) are exact. The other Labor / FOB cells
-are within 0.08 pt (listed below). Test: `src/__tests__/dispatch-trends-ops-report-match-2026-12-16.test.js` (fixture
+All 24 Sales / GC cells now equal the table to 2 decimals. Of the 24 Labor / FOB cells, 11 are exact (FOB Sep + Oct = 6, FOB Nov FL = 1, Labor Sep = 3,
+Labor Oct OK = 1); the other 13 are within 0.08 pt (listed below, observed values for all 48 cells in the PR notes). Test: `src/__tests__/dispatch-trends-ops-report-match-2026-12-16.test.js` (fixture
 `fixtures/trends-ops-settled-2026-12-16.json`, live rows measured this day, competing DAR rows that DISAGREE with the reports).
 
 ## Root cause (measured; service-role reads, date-filtered, ~70 GETs)
@@ -39,12 +39,16 @@ are within 0.08 pt (listed below). Test: `src/__tests__/dispatch-trends-ops-repo
    `fmtCompPct` now never prints a signed zero.
 
 ## What the code does now
-- `loadSettledSalesRows` (src/lib/supabase.js): two narrow best-effort reads, `ops_sales_daily` and `qsr_sales_mix` (JSON-path aliases, 4 numbers per row), loc
+- `loadSettledSalesRows` (src/lib/supabase.js): two narrow best-effort reads, `ops_sales_daily` and `qsr_sales_mix` (JSON-path aliases, 4 numbers per row; verified live
+  with one GET: HTTP 200, loc comes back zero-padded, every alias is a string; unit test `dispatch-settled-sales-loader-2026-12-16.test.js`), loc
   unpadded via `_unpadLocStr`, paged through `_bestEffortPages` (now takes an optional upper bound; Supabase 1000-row cap handled). Missing table -> [].
 - `applySettledRows` (src/engine/trend-report.js): per (store, date, field) the first of ops, mix with a value > 0 replaces the DAR stream; TY first, then re-keyed LY
   (`lyAlignments`). Anything neither report holds stays DAR. Same array back when there is nothing to overlay.
 - `computeScopeSummary`: headline = all-stores comp; `salesComparablePct` / `salesCompLine` = same-store line; `storeCount`; a store whose first real sales day is after
-  a period's end is not in that period (44689 in Sep / Oct); Labor / FOB get the overlaid rows as their sales leg (`rateDs`).
+  a period's end is not in that period: explicit open date (`FALLBACK_STORE_OPEN_DATES` in constants.js, '44689': '2026-11-16' = first real sales day in
+  ops_sales_daily; `settings.storeOpenDates` overrides), tested with stray 44689 rows injected into Sep / Oct. Labor / FOB get the overlaid rows as their sales leg (`rateDs`).
+- Overlay failure is visible: `loadSettledSalesRows` returns `failed: [...]` for any table whose read errored; the panel shows a muted line "Operations Report numbers not
+  loaded; showing the daily feed." when the loader rejects, names a failed table, or returns nothing.
 - View: "Sales vs LY" / "GC vs LY", comparable line beneath, store count on the month label's title, CSV gains "same-store" columns and Stores.
 
 ## Per-metric exception (CLAUDE.md candidate; I did not edit CLAUDE.md)
@@ -77,6 +81,23 @@ Through the real engine on live rows (`crew_labor_dollars`, glimpse + ctrl labor
 | FOB Dec | 3.62 / 3.75 / 3.17 | 3.66 / 3.78 / 3.24 | the Dec 14 Contributors snapshot is ~$4.3k short of the report (earlier finding); FL has 7 stores so moves most |
 Before the overlay the same engine read FOB Nov 4.23 / Dec 4.31 (the DAR stream was the snapshot-base check's denominator and failed it), so the overlay is a large net
 improvement even where it is not exact. The pre-existing finding (`finding-trends-vs-ops-report-wiring-2026-12-15.md`) on ctrlRows-first Labor and snapshot FOB stands.
+
+## Round 2 (reviewer follow-up): can the Operations Report tables close the Labor / FOB gaps? Measured: no.
+Candidates measured against the owner's 12 Labor cells, weighted by report product sales (service-role reads, date-filtered):
+- `labor_analysis_daily` (email-fed through today; sales, punch/crew/total labor %): punch x product sales = Comb 21.55 / 20.82 / 21.43 / 20.99, OK 21.22 / 20.53 / 21.01 / 20.57,
+  FL 22.57 / 21.75 / 22.82 / 22.43 (max error 0.45 pt, Sep worst). `punch_labor_pct` equals crew $ / product sales on only 1,190 of 1,642 store-days (the emailed report is an
+  intraday snapshot on the rest, ratios 0.19 to 1.24); `total_labor_pct` includes salaried manager $ (3.5 pt high); act_hrs x avg_rate is 0.3 to 1.1 pt high.
+- `ctrl_rows` (Operations Report Controls sheet, through today): Nov 21.42 / 20.99 / 22.82, Dec 21.00 / 20.57 / 22.44. `labor_rows` has no labor % beyond Nov 30 for most stores and carries Sales / OT only.
+- Same-window check, Nov 1-16 (both legs exist): crew $ / product sales = 21.376 (Comb) / 20.852 (OK) / 23.082 (FL); ctrl x sales = 21.407 / 20.854 / 23.206; glimpse = 21.407 / 20.904 / 23.045.
+  The three labor sources disagree with each other by up to 0.12 pt on the same store-days, and the owner's Sep / Oct match is crew $ (`qsr_labor_summary`), which stops 2026-11-17.
+  `qsr_punch_times` is stale (last write 2026-08-25). So Labor Nov 18 - Dec 14 has no final-dollar source in this database; the engine's ctrl-% x report-sales is the best held proxy (0.03 to 0.07 pt under).
+- FOB Nov: the 0.06 pt gap is store 18213 (OK 4.02 vs 4.08, FL exact 3.66): `qsr_fob` holds its Nov 1-17 snapshot only (prod base $61,854.55, a -$4,380 unexplained that the owner's final count
+  reversed); `fob_rows` skips the closed store. FOB Dec: all 27 Dec 14 rows are Contributors snapshots with no prod base; resolved against report sales it reads 3.62 / 3.75 / 3.17 vs
+  3.66 / 3.78 / 3.24 -- the Contributors totals are an earlier snapshot than the owner's. Neither is in a table we hold.
+
+## Eager-size correction
+Measured with the repo's own budget script (`npm run build`, empty VITE_* vars): base (origin PM branch) eager total 704.79 KB gzip (entry + 22 modulepreload chunks); this branch 704.86 KB (+0.07 KB).
+The first PR note's 703.88 was a pre-merge build (21 chunks), not a comparable before/after.
 
 Not verified: the live in-browser table (no authenticated session here; verified through the panel render in the test with the live-row fixture); `qsr_sales_mix` LY
 alignment for any month other than Sep / Oct (Nov 1-16 mix rows are shadowed by ops anyway).

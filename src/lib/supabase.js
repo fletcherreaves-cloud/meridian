@@ -3284,20 +3284,25 @@ export async function loadOpsSalesDaily(daysBack = 120) {
 //   mix  qsr_sales_mix   -- the QSRSoft API pull: product_sales_amt, gross_sales_qty (= STW GC: equals the ledger's gc
 //                           on 1,647 of 1,647 Sep-Oct store-days), ly_product_sales_amt, ly_gross_sales_qty. Read through
 //                           the JSON-path aliases so only these four numbers travel, not the ~50-key metrics blob.
-// Consumed by engine/trend-report.js's applySettledRows. A missing table (DDL pending) just reads as [].
+// Consumed by engine/trend-report.js applySettledRows. `failed` names any table whose read errored (a missing table reads as failed), so the panel can say so.
 export async function loadSettledSalesRows({ start, end } = {}) {
-  if (!supabase || !start) return { ops: [], mix: [] };
+  if (!supabase || !start) return { ops: [], mix: [], failed: ['client'] };
   const d10 = (v) => String(v).slice(0, 10);
   const num = (v) => (v == null || v === '' ? null : Number(v));
-  const ops = (await _bestEffortPages('ops_sales_daily', 'loc,date,product_sales,product_sales_ly,stw_gc,stw_gc_ly', 'date', start, end)) || [];
-  const mix = (await _bestEffortPages('qsr_sales_mix',
-    'loc,dt,ps:metrics->>product_sales_amt,lps:metrics->>ly_product_sales_amt,gq:metrics->>gross_sales_qty,lgq:metrics->>ly_gross_sales_qty',
-    'dt', start, end)) || [];
+  const opsRaw = await _bestEffortPages('ops_sales_daily', 'loc,date,product_sales,product_sales_ly,stw_gc,stw_gc_ly', 'date', start, end);
+  const mixRaw = await _bestEffortPages('qsr_sales_mix', SETTLED_MIX_SELECT, 'dt', start, end);
+  const failed = [];
+  if (opsRaw == null) failed.push('ops_sales_daily');   // a null page read = the read FAILED (an empty table is [])
+  if (mixRaw == null) failed.push('qsr_sales_mix');
   return {
-    ops: ops.map(r => ({ loc: _unpadLocStr(r.loc), date: d10(r.date), sales: r.product_sales, salesLy: r.product_sales_ly, gc: r.stw_gc, gcLy: r.stw_gc_ly })),
-    mix: mix.map(r => ({ loc: _unpadLocStr(r.loc), date: d10(r.dt), sales: num(r.ps), salesLy: num(r.lps), gc: num(r.gq), gcLy: num(r.lgq) })),
+    failed,
+    ops: (opsRaw || []).map(r => ({ loc: _unpadLocStr(r.loc), date: d10(r.date), sales: r.product_sales, salesLy: r.product_sales_ly, gc: r.stw_gc, gcLy: r.stw_gc_ly })),
+    mix: (mixRaw || []).map(r => ({ loc: _unpadLocStr(r.loc), date: d10(r.dt), sales: num(r.ps), salesLy: num(r.lps), gc: num(r.gq), gcLy: num(r.lgq) })),
   };
 }
+// PostgREST JSON-path aliases (`alias:column->>key`): only these four numbers of the ~50-key metrics blob travel. Measured live
+// 2026-12-16 (one narrow GET): each alias comes back as a STRING ("10135.51"), so the loader Number()s them.
+export const SETTLED_MIX_SELECT = 'loc,dt,ps:metrics->>product_sales_amt,lps:metrics->>ly_product_sales_amt,gq:metrics->>gross_sales_qty,lgq:metrics->>ly_gross_sales_qty';
 
 export async function saveCtrlRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };

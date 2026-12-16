@@ -314,6 +314,9 @@ export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
   const [sumData, setSumData] = useState(null);   // {act, labor, fob} fetched for Email Summary; null = not fetched yet
   const actRows = sumData ? sumData.act : null;
   const settled = sumData ? sumData.settled : null;
+  // loadSettledSalesRows rejected (null), named a failed table, or came back with nothing at all.
+  const settledMissing = !!sumData && (!settled || (settled.failed && settled.failed.length > 0)
+    || ((settled.ops || []).length + (settled.mix || []).length === 0));
   const [actLoading, setActLoading] = useState(false);
   // How many days back `sumData` was fetched for. The window depends on the As-of date (an older As-of needs a
   // deeper one), so a fetch is redone only when the current As-of needs more than we hold.
@@ -487,6 +490,10 @@ const scopeLabel = locationScopeLabel(scopeValue, tree);
         ? div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } },
           'Loading ~' + Math.round(needDays / 30) + ' months of sales history for accurate year-over-year comps…')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 16, padding: 16 } },
+          // The settled overlay is best-effort by design (a failed read must not blank the table); when it did not load the numbers are
+          // the daily feed's, which can differ from the Operations Report, so say so instead of degrading silently.
+          settledMissing && div({ 'data-testid': 'settled-missing', style: { fontSize: 10.5, color: 'var(--text3)', padding: '0 4px' } },
+            'Operations Report numbers not loaded; showing the daily feed.'),
           ...scopeTables.map(t => h(ScopeSummaryTable, { key: t.title, ...t })),
           div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
             COMP_NOTE + ' ' +
