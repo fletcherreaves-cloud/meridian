@@ -3,6 +3,7 @@ import { loadXLSX } from '../lib/xlsx-lazy.js';
 import { DEFAULT_TARGETS, STORE_NAMES } from '../constants.js';
 import { weekStartOf } from '../engine/schedule-summary.js';
 import { hmsToSec } from '../engine/people-reports.js';
+import { parseYearlyTargets2027 } from './yearly-targets-2027.js';
 import { detectOnHandWorkbook, detectVarianceWorkbook } from './inventory-parse.js';
 
 // #248 — xlsx lazy-loaded (see lib/xlsx-lazy.js's header for the full rationale). The only
@@ -840,7 +841,11 @@ function parseMonthlyTargets(wb){
   for(let i=hi+1;i<raw.length;i++){
     const r=raw[i]; if(!r)continue;
     const rawLoc=String(r[C.loc]||'').trim();
-    const m=rawLoc.match(/^(\d{4,6})/); if(!m)continue;
+    // A store row is "3708" or "3708 - NAME". A street address ("1291 N Main St") also starts with
+    // 4-6 digits and used to load as a store (monthly_targets for 2026-05..07 held 34 rows, not 27);
+    // anything else must be a known store number to count.
+    const m=rawLoc.match(/^(\d{4,6})(?:$|\s*[-\u2013\u2014:]\s*\S)/)||(STORE_NAMES[(rawLoc.match(/^(\d{4,6})\b/)||[])[1]]?rawLoc.match(/^(\d{4,6})/):null);
+    if(!m)continue;
     const loc=m[1];
     const t={};
     if(C.crewLabor>=0&&parsePct(r[C.crewLabor]))  t.tCrewLabor=parsePct(r[C.crewLabor]);
@@ -870,7 +875,21 @@ function parseMonthlyTargets(wb){
 // ── YEARLY TARGETS PARSER ──────────────────────────────────────────────────
 // Reads MCDOK yearly targets file (Table 1 sheet) — OEPE/Park/KVS/R2P/Labor/TPPH.
 // Yearly values are the baseline; monthly targets override when available.
+// 2027-layout reader (src/parsers/yearly-targets-2027.js): reads every "<year> Target" sub-column by
+// header text. Returns null for the older layout so the legacy reader below still handles it.
+function parseYearlyTargetsDetailed(wb){
+  const sheetName=wb.SheetNames.includes('Table 1')?'Table 1':wb.SheetNames[0];
+  return parseYearlyTargets2027(parseRaw(wb,sheetName),wb.Sheets[sheetName]);
+}
 function parseYearlyTargets(wb){
+  const d27=parseYearlyTargetsDetailed(wb);
+  if(d27){
+    // Year comes from the file's own sub-column headers. `_meta` is non-enumerable so every
+    // existing caller that iterates the returned {loc:{...}} map is unaffected.
+    const out={...d27.targets};
+    Object.defineProperty(out,'_meta',{value:d27,enumerable:false});
+    return out;
+  }
   const sheetName=wb.SheetNames.includes('Table 1')?'Table 1':wb.SheetNames[0];
   const raw=parseRaw(wb,sheetName);
   // Header row: contains 'OEPE' AND a store column ('Restaurant'/'Loc'/'Store'). Requiring the
@@ -3424,6 +3443,6 @@ function parsePeopleSkillsWb(wb){
   return parsePeopleSkills(parseRaw(wb, wb.SheetNames[0]));
 }
 
-export { opsLocCell, parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseOpsSalesData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, parseOrgStructureContacts, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, detectLifelenzEmployeeRosterManual, parseLifelenzEmployeeRosterManual, ROSTER_MANUAL_ALLOWED_HEADERS };
+export { opsLocCell, parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseOpsSalesData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parseYearlyTargetsDetailed, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, parseOrgStructureContacts, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, detectLifelenzEmployeeRosterManual, parseLifelenzEmployeeRosterManual, ROSTER_MANUAL_ALLOWED_HEADERS };
 export { parseConversionEfficiencyPDF } from './conversion-efficiency.js';
 export { parseOilEfficiencyPDF } from './oil-efficiency.js';

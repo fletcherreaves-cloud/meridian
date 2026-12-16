@@ -42,6 +42,7 @@ import { SmartTargetsPanel, METRICS } from '../views/smart-targets.js';
 import { canEditOfficialTargets, targetsUploadRefusalEntry, OFFICIAL_TARGETS_PANEL, OFFICIAL_TARGETS_ASSIGNER_ROLES } from '../engine/panel-ownership.js';
 import { ensureParsersXLSXReady } from '../parsers/index.js';
 import { mergeDS, buildDS } from '../engine/pipeline.js';
+import { takeAllStagedTargetsUploads } from '../engine/targets-upload-preview.js';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -229,14 +230,17 @@ describe('monthly + yearly uploads (real mergeDS)', () => {
     await tick();
     expect(_upserts.length).toBe(0);
   });
-  it('DONE-2: an allowed (designated) user uploads both and they save', async () => {
+  it('DONE-2: an allowed (designated) user uploads both and they reach the approval preview (saved only on approve)', async () => {
+    takeAllStagedTargetsUploads();
     const m = mergeDS(buildDS([]), wbFromAOA('S', MONTHLY_AOA), 'projections', 'January 2027 - Restaurant Projections.xlsx', { canEditTargets: true });
     expect(m._targetsUploadRefused).toBeUndefined();
     const y = mergeDS(buildDS([]), wbFromAOA('Table 1', YEARLY_AOA), 'targets', 'Yearly Targets 2027.xlsx', { canEditTargets: true });
     expect(y._targetsUploadRefused).toBeUndefined();
     await tick();
-    expect(_upserts.some(u => u.table === 'monthly_targets' && u.rows[0].month === 1 && u.rows[0].year === 2027)).toBe(true);
-    expect(_upserts.some(u => u.table === 'yearly_targets')).toBe(true);
+    const staged = takeAllStagedTargetsUploads();
+    expect(staged.map(x => x.kind).sort()).toEqual(['monthly', 'yearly']);
+    expect(staged.find(x => x.kind === 'monthly')).toEqual(expect.objectContaining({ year: 2027, month: 1 }));
+    expect(_upserts.filter(u => u.table === 'monthly_targets' || u.table === 'yearly_targets')).toEqual([]);
   });
   it('the real gate decides it: an admin with no designation is refused, a designated user is not', () => {
     const wb = () => wbFromAOA('S', MONTHLY_AOA);

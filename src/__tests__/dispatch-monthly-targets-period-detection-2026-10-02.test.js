@@ -51,6 +51,7 @@ vi.mock('@supabase/supabase-js', () => ({
 }));
 
 const { mergeDS, buildDS } = await import('../engine/pipeline.js');
+const { takeStagedTargetsUpload } = await import('../engine/targets-upload-preview.js');
 await ensureParsersXLSXReady();
 
 function wbFromAOA(sheets) {
@@ -68,7 +69,7 @@ const TARGETS_AOA = [
   ['3708 - ARDMORE-BROADWAY', '21.0%', '23.0%'],
 ];
 
-beforeEach(() => { _upsertedRows = null; });
+beforeEach(() => { _upsertedRows = null; takeStagedTargetsUpload(); });
 
 describe('mergeDS — monthly-targets period detection (real October 2026 incident)', () => {
   it('regression: a dated filename still detects correctly and saves', async () => {
@@ -77,9 +78,12 @@ describe('mergeDS — monthly-targets period detection (real October 2026 incide
     expect(ds.monthlyTargetsMeta).toEqual(expect.objectContaining({ year: 2026, month: 10 }));
     expect(ds.allMonthlyTargets['2026-10']).toBeTruthy();
     expect(ds._monthlyTargetsUndetected).toBeUndefined();
-    await Promise.resolve(); await Promise.resolve(); // let the fire-and-forget upsert land
-    expect(_upsertedRows).toBeTruthy();
-    expect(_upsertedRows[0]).toEqual(expect.objectContaining({ loc: '3708', year: 2026, month: 10 }));
+    // Cards ...001/...007: a parse STAGES the upload for a preview; nothing is written until approved.
+    await Promise.resolve(); await Promise.resolve();
+    expect(_upsertedRows).toBeNull();
+    const staged = takeStagedTargetsUpload();
+    expect(staged).toEqual(expect.objectContaining({ kind: 'monthly', year: 2026, month: 10 }));
+    expect(Object.keys(staged.targets)).toEqual(['3708']);
   });
 
   it('new: a "." separator in a numeric filename (e.g. Windows-style "10.2026") now detects', async () => {
@@ -145,6 +149,7 @@ describe('mergeDS — monthly-targets scoped to this org\'s own stores (real mul
     const wb = wbFromAOA([['Sheet1', MULTI_OP_AOA]]);
     mergeDS(buildDS([]), wb, 'projections', 'October 2026 - Restaurant Projections.xlsx', { canEditTargets: true });
     await Promise.resolve(); await Promise.resolve();
-    expect(_upsertedRows.map(r => r.loc)).toEqual(['3708']);
+    expect(_upsertedRows).toBeNull(); // staged, not saved
+    expect(Object.keys(takeStagedTargetsUpload().targets)).toEqual(['3708']); // the foreign store is never staged
   });
 });
