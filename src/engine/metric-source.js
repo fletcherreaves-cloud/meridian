@@ -458,7 +458,7 @@ export const METRIC_SOURCES = {
   // where both exist, so the emailed all_net_sales is a sound fill for the post-pause days. Kept as
   // its OWN key (not widened onto netSalesAmt) so discPct/tRed* Sum/Sum math is not silently
   // extended onto days whose numerator has a different source.
-  cashSalesBase: { mode: 'pos', srcs: [['opsCashRows', 'netSalesAmt'], ['cashRows', 'allNetSales'], ['glimpseRows', 'allNetSales']] },
+  cashSalesBase: { mode: 'pos', srcs: [['opsCashRows', 'netSalesAmt'], ['cashRows', 'allNetSales'], ['glimpseRows', 'allNetSales'], ['opsSalesRows', 'allNetSales']] },
   // T-Reds Before/After % — manual Controls, then the cloud-fresh Operations Report cash-sheet
   // (treds $ ÷ net sales, same net-sales-weighted math as discPct). Closes #37 for T-Reds.
   tRedAPct:  { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'tRedAPct'], ['ctrlRows', 'tRedAPct']],
@@ -505,8 +505,11 @@ export const METRIC_SOURCES = {
   // (-> tPosOverPct), not the daily Controls row. So this is derivation-only, like avgRate/spph/
   // primeCostPct: the same net-sales-weighted derive the other ratio metrics here use
   // (posOverAmt ÷ netSalesAmt), same shape as discPct/tRedAPct/tRedBPct above.
+  // 2026-12-16: cashSalesBase, not netSalesAmt -- Daily Targets showed "No data for this period" for POS Over % on every store. netSalesAmt is
+  // opsCashRows-only and that stream has been paused since 2026-11-17, while the numerator (posOverAmt) keeps arriving through ctrlRows / the
+  // emailed sheets: a numerator with no denominator after the pause. Same fix, same reason, as cashOSPct.
   posOverPct:     { mode: 'any', direction: 'lower',
-                    derive: { inputs: ['posOverAmt', 'netSalesAmt'], fn: (a, s) => (s > 0 ? a / s : null), kind: 'ratio' } },
+                    derive: { inputs: ['posOverAmt', 'cashSalesBase'], fn: (a, s) => (s > 0 ? a / s : null), kind: 'ratio' } },
   posOverCnt:     { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'posOverCnt'], ['glimpseRows', 'posOverCnt'], ['cashRows', 'posOverCnt'], ['ctrlRows', 'posOverCnt']] },
 
   // Promo $ / % — auto-first (dispatch #180): the auto-pulled Operations Report cash-sheet
