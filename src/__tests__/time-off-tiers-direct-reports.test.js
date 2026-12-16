@@ -4,6 +4,7 @@
 // the approval-routing SUGGESTION (owner ask, 2026-12-06). Design notes:
 // memory/finding-timeoff-tiers-direct-reports-2026-12-06.md.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';

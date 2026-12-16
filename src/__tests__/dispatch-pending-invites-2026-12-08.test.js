@@ -24,6 +24,7 @@
 // doesn't pass one explicitly, rather than leaving it null/unrestricted. This file covers that
 // default-resolution logic directly, plus the two richer invite surfaces' new controls.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';

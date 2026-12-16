@@ -7,6 +7,7 @@
 // parse/match/diff logic, and views/bulk-import.js's BulkImportTool component (mocked
 // '../lib/supabase.js', same convention as the pending-invites test file).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';

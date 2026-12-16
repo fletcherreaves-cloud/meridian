@@ -38,6 +38,7 @@ import {
   supabase, stagePendingInvite, loadPendingInvites, loadOrgEmailDirectory, savePanelAccessOverridesBatch,
   markPendingInviteSent,
 } from '../lib/supabase.js';
+import { sendInviteLink } from '../lib/invite-send.js';
 import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import {
@@ -379,9 +380,7 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
     for (const email of selectedSend) {
       const pend = readyToSend.find(p => p.email === email);
       const nameMatch = rows.find(r => r.email === email)?.name;
-      const { error } = await supabase.auth.signInWithOtp({
-        email, options: { emailRedirectTo: _redirectTo(), data: nameMatch ? { name: nameMatch } : undefined },
-      });
+      const { error } = await sendInviteLink(supabase, email, { redirectTo: _redirectTo(), name: nameMatch });
       if (error) { msgs[email] = 'Could not send: ' + error.message; continue; }
       msgs[email] = 'Sign-in link sent.';
       await markPendingInviteSent(email); // so a reload mid-batch can't make this look un-sent

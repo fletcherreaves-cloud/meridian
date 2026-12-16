@@ -13,6 +13,7 @@
 // invite"): the same Account Access Type / Time Off Admin / Super Admin options
 // RosterInviteModal has, set BEFORE clicking Invite, applied to whichever row gets invited.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
