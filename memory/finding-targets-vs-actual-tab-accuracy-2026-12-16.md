@@ -28,3 +28,24 @@ before the dynamic import (no source guard needed for that).
   worst 10034 +12s), KVS 20/27 within 1s, R2P 22/27 within 3s (44689 +30s). Not root-caused: workbook gives only the YTD total, so which months drift is unknown.
   44689 (Lindsay, opened mid-year) is the worst store on most Yearly rows.
 - `fobRows` loader returned exactly 1,000 rows — looks capped (pagination); check before relying on it for history.
+
+## Update — second pass (owner supplied the monthly, daily and Dec-15 daily exports; "paramount that these numbers match")
+Settled-report-first for FOB legs on windows starting the 1st shipped (owner: "Yes, build it"). It is an exception to auto-first, not a repeal.
+`fob_rows` dating is NOT uniform: historical monthly rows are stamped the 1st of the month they DESCRIBE (2026-01-01 = January); month-end rows
+are stamped the last day; upload-day snapshots cover through the day before. A first cut read a Feb-1 row as "covers Jan 31" and made January
+answer with February's numbers — caught by the monthly workbook, fixed (`_settledSnapshotValue`).
+
+Checked against the exports (all 27 stores): Daily single days Dec 3/7/10/13, Nov 15, Oct 10, Jun 5 — OEPE, KVS, Parked, Avg Check, T-Red A/B,
+Cash O/S, Promo, POS Overring, Drawer Opens agree on essentially every store-day (a handful of 3-7 s service-time misses). Monthly Jan-Nov and Dec 1-14: every
+FOB leg and both P&L lines now agree for all stores. Stored-data repairs (before-values in the session scratchpad,
+`repair-rollback-2026-12-16.json`, `fob-rollback-2026-12-16.json`, `fobdec-rollback-2026-12-16.json`): 59 `ctrl_rows` store-days + 1 `ops_rows`
+(in-progress captures never corrected: Jul 13-15 and Dec 13-15 — e.g. 5985 Dec 13 cash O/S -$4,030 vs +$7.63), 45 missing Nov-Dec `ctrl_rows`,
+36 `fob_rows` store-months (May 10, Jul 26), 27 Dec-16 `fob_rows` (comp/raw waste stored 0). `ops_sales_daily` matched the export exactly (1,200/1,200).
+TPPH root cause #2: `qsr_labor_summary`'s 2026-11-17 row is a 0.75-hour stub; settled `ctrlRows` crew hours now lead `tpphHrs`.
+
+Still not matching, measured: product Sales $ differs by $3-$66 per store-month median (up to $1,630: 31357 Jan, 10915 Apr) — DAR vs report day totals, not diagnosed;
+Crew Labor % 0.1-0.3 pt on 31357 Jan, 43701 Mar, 10422 Dec, 44689 Nov; Lindsay (44689) is the worst store on Yearly rows (opened mid-year);
+Yearly OEPE 14/27 within 3 s and R2P 22/27 (cause not found: YTD totals only, no monthly breakdown for the service sheet was cross-checked yet);
+ctrl_rows `promo_pct` 43701 2026-03-05 stored -0.7688 vs -76.88 in the report (unit glitch, unrepaired); 3,000+ historical Controls store-days (Jul-Oct) are not
+in `ctrl_rows` at all (auto streams covered them; loading them is optional); the new Jan-Dec15 export writes store 18213 as "18213 (Closed) (18213)" — the parsers
+normalise it to 18213 but a Data Manager upload of that file should be checked once.

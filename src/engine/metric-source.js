@@ -364,8 +364,9 @@ export const METRIC_SOURCES = {
   // 2026-12-16: tpph's Sum/Sum denominator is CREW labor hours (tpphHrs), not actHrs. actHrs is punched hours INCLUDING salaried
   // managers (ctrl_rows 38609 Dec 1: act 204.85 = crew 185.85 + salaried 19), so a store with a salaried manager read 0.05-0.37 TPPH
   // low against the Operations Report, whose TPPH is GC / Crew Labor Hours (18 of 27 stores off, 0 after). Stored per-day tpph
-  // (ctrl_rows.tpph) was already crew-based. tpphHrs = crew hours first, then actHrs for any day no crew-hours source covers.
-  tpphHrs:   { mode: 'pos', srcs: [['opsLaborRows', 'crewHrs'], ['ctrlRows', 'crewHrs'], ['qsrActSummaryRows', 'actHrs'], ['lifelenzDarDailyRows', 'actualPunchHours'], ['ctrlRows', 'actHrs']] },
+  // (ctrl_rows.tpph) was already crew-based. tpphHrs = crew hours (the settled Operations Report's ctrlRows first: the paused qsr_labor_summary pull's
+  // 2026-11-17 row is a 0.75-hour partial-day stub that inflated November's TPPH by 3.4%), then the pull, then actHrs for any day no crew-hours source covers.
+  tpphHrs:   { mode: 'pos', srcs: [['ctrlRows', 'crewHrs'], ['opsLaborRows', 'crewHrs'], ['qsrActSummaryRows', 'actHrs'], ['lifelenzDarDailyRows', 'actualPunchHours'], ['ctrlRows', 'actHrs']] },
   tpph:      { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'tpph'], ['ctrlRows', 'tpph'], ['laborRows', 'tpph']],
                     derive: { inputs: ['gc', 'tpphHrs'], fn: (gc, hrs) => (hrs > 0 && gc > 0 ? gc / hrs : null), kind: 'ratio' } },
   // TPPH = transactions ÷ actual hours. TRANSACTIONS AND GUEST COUNTS ARE THE SAME THING

@@ -278,6 +278,43 @@ function _fobManualWindowAvg(ds, loc, field, start, end) {
   return n ? sum / n : null;
 }
 
+
+// fob_rows dating is NOT uniform (measured 2026-12-16 against the owner's monthly Operations Report export, store 6972):
+//  - every historical monthly row is stamped the 1st of the month it DESCRIBES (2026-01-01 = January's closed numbers);
+//  - a month-end row is stamped the last day of its month and covers that day;
+//  - anything else is an upload-day snapshot that covers month-to-date through the day BEFORE.
+// Reading a 1st-stamped row as "covers the day before" made January answer with February's numbers. A snapshot "covers" a window ending
+// E when its coverage date is E..E+2 (older understates the window; more than two days newer is a different period); a 1st-stamped
+// row answers only the FULL month it names.
+const _SETTLED_MAX_OVERSHOOT_DAYS = 2;
+function _settledSnapshotValue(ds, loc, field, range) {
+  const s = range?.s, e = range?.e;
+  if (!(s instanceof Date) || !(e instanceof Date)) return null;
+  if (s.getDate() !== 1 || s.getFullYear() !== e.getFullYear() || s.getMonth() !== e.getMonth()) return null;
+  const L = _normLoc(loc);
+  const eDay = new Date(e.getFullYear(), e.getMonth(), e.getDate());
+  const fullMonth = eDay.getDate() === new Date(eDay.getFullYear(), eDay.getMonth() + 1, 0).getDate();
+  let best = null; // closest coverage to E wins; ties go to the later upload
+  for (const r of (ds?.fobRows || [])) {
+    if (_normLoc(r.loc) !== L) continue;
+    const d = _asDate(r.date);
+    if (isNaN(d)) continue;
+    const lastOfMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    let cov;
+    if (d.getDate() === 1) { if (!fullMonth || d.getFullYear() !== s.getFullYear() || d.getMonth() !== s.getMonth()) continue; cov = eDay; }
+    else if (d.getDate() === lastOfMonth) cov = d;
+    else cov = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
+    const gap = Math.round((cov - eDay) / 86400000);
+    if (gap < 0 || gap > _SETTLED_MAX_OVERSHOOT_DAYS) continue;
+    if (cov.getFullYear() !== s.getFullYear() || cov.getMonth() !== s.getMonth()) continue;
+    const v = r[field];
+    if (v == null || isNaN(v)) continue;
+    if (!v && _districtWideZeroGap(ds, field, d)) continue; // a template/column gap's 0, not a measured 0
+    if (!best || gap < best.gap || (gap === best.gap && d > best.d)) best = { gap, d, v };
+  }
+  return best ? best.v : null;
+}
+
 // ── Date window helpers ───────────────────────────────────────────────────────────────────────
 const _mStart = d => new Date(d.getFullYear(), d.getMonth(), 1);
 const _mEnd   = d => new Date(d.getFullYear(), d.getMonth() + 1, 0);
@@ -330,6 +367,12 @@ function _resolveWindow(ds, loc, metric, range, deltasForLoc) {
   // can't answer (thin/absent, or present but with an unusable $0 sales leg) -- see
   // _fobManualWindowAvg's own comment for the 2026-12-15 finding that motivated this.
   if (metric.fobLeg) {
+    // Owner-approved per-metric exception, 2026-12-16 (an exception to auto-first, not a repeal of it): on a window that starts on the 1st of
+    // a month, the stored Operations Report FOB snapshot that COVERS the window end is the settled number the owner reads, so it leads.
+    // Measured against his Dec 1-14 export: the stored Dec 16 snapshot equals it on every FOB leg and both P&L lines for 26 of 27 stores,
+    // while the auto path (contributor snapshots one day older) was 0.75 point low on Base Food. Anything not covered falls through to auto.
+    const settled = _settledSnapshotValue(ds, loc, metric.fobLeg, range);
+    if (settled != null) return settled;
     const auto = _fobWindowRatio(deltasForLoc, metric.fobLeg, range.s, range.e);
     return auto != null ? auto : _fobManualWindowAvg(ds, loc, metric.fobLeg, range.s, range.e);
   }

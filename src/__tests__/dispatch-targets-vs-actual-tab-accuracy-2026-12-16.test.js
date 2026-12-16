@@ -57,6 +57,11 @@ describe('TPPH divides by crew hours, not punched hours that include salaried ma
   it('GC / crew hours', () => {
     expect(metricRate({ ctrlRows, glimpseRows }, ['38609'], r, 'tpph')).toBeCloseTo(1124 / 185.85, 4); // 6.05 (the report); actHrs basis gave 5.49
   });
+  it('a partial-day stub from the paused labor pull does not outrank the settled Operations Report hours', () => {
+    // qsr_labor_summary's 2026-11-17 row is a 0.75-hour stub; the Operations Report row for the same day is the full 316 hours
+    const opsLaborRows = [{ loc: '38609', date: D('2026-12-01'), crewHrs: 0.75 }];
+    expect(metricRate({ ctrlRows, glimpseRows, opsLaborRows }, ['38609'], r, 'tpph')).toBeCloseTo(1124 / 185.85, 4);
+  });
   it('falls back to punched hours when no crew-hours source covers the day', () => {
     const rows = ctrlRows.map(x => ({ ...x, crewHrs: undefined }));
     expect(metricRate({ ctrlRows: rows, glimpseRows }, ['38609'], r, 'tpph')).toBeCloseTo(1124 / 204.85, 4);
@@ -66,5 +71,38 @@ describe('TPPH divides by crew hours, not punched hours that include salaried ma
 describe('Daily tab label', () => {
   it('reads POS Overring %', () => {
     expect(DAILY_TARGET_METRICS.find(m => m.key === 'posOverPct').label).toBe('POS Overring %');
+  });
+});
+
+describe('Settled Operations Report snapshot leads on windows that start on the 1st', () => {
+  const snap = (date, v) => ({ loc: '5985', date: D(date), baseFoodPct: v, pLFoodPct: v + 0.04, compWaste: 0.0019, rawWaste: 0.0012 });
+  const ds = (rows, extra = {}) => ({ fobRows: rows, ...extra });
+  const dec = { s: D('2026-12-01'), e: D('2026-12-14') };
+  it('a snapshot dated two days after the window end (covering through the day before) is the answer', () => {
+    // Dec 4 snapshot is too early to cover Dec 14; the Dec 16 snapshot covers through Dec 15 (E+1)
+    const v = resolveMetricForRange(ds([snap('2026-12-04', 0.2229), snap('2026-12-16', 0.2239)]), '5985', 'baseFoodPct', dec);
+    expect(v).toBeCloseTo(0.2239, 6);
+    expect(resolveMetricForRange(ds([snap('2026-12-04', 0.2229), snap('2026-12-16', 0.2239)]), '5985', 'totalFoodCostPct', dec)).toBeCloseTo(0.2639, 6);
+  });
+  it('a snapshot that ends before the window end does not count (falls to auto, then the older manual average)', () => {
+    const v = resolveMetricForRange(ds([snap('2026-12-04', 0.2229)]), '5985', 'baseFoodPct', dec);
+    expect(v).toBeCloseTo(0.2229, 6); // via the existing manual fallback, not the settled tier
+  });
+  it('a month-end row covers its last day; a row stamped the 1st describes THAT month, never the month before', () => {
+    const nov = { s: D('2026-11-01'), e: D('2026-11-30') };
+    expect(resolveMetricForRange(ds([snap('2026-11-30', 0.2254)]), '5985', 'baseFoodPct', nov)).toBeCloseTo(0.2254, 6);
+    // historical monthly rows are stamped the 1st of the month they describe (store 6972: 2026-01-01 = January's .0561, 2026-02-01 = February's .0873)
+    const jan = { s: D('2026-01-01'), e: D('2026-01-31') };
+    const rows = [snap('2026-01-01', 0.2265), snap('2026-02-01', 0.227)];
+    expect(resolveMetricForRange(ds(rows), '5985', 'baseFoodPct', jan)).toBeCloseTo(0.2265, 6); // not February's 0.227
+    expect(resolveMetricForRange(ds([snap('2026-02-01', 0.227)]), '5985', 'baseFoodPct', jan)).toBeNull(); // no January row at all -> auto path
+  });
+  it('windows that do not start on the 1st, or span months, are untouched (auto path)', () => {
+    const rows = [snap('2026-12-16', 0.2239)];
+    expect(resolveMetricForRange(ds(rows), '5985', 'baseFoodPct', { s: D('2026-12-02'), e: D('2026-12-14') })).toBeNull();
+  });
+  it('a stored 0 in a district-wide gap column is not taken as a measured 0', () => {
+    const rows = Array.from({ length: 6 }, (_, i) => ({ loc: String(5985 + i), date: D('2026-12-16'), baseFoodPct: 0.22, compWaste: 0, rawWaste: 0 }));
+    expect(resolveMetricForRange(ds(rows), '5985', 'compWastePct', dec)).toBeNull();
   });
 });
