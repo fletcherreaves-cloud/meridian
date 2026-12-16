@@ -307,7 +307,7 @@ function aggregate(rows) {
 // with ds.targets (flattened "most recent year", may include a same-session upload
 // not yet round-tripped through Supabase) preferred for the current calendar year.
 function TargetCategoriesView({ ds, year, thisYear, onExportReady, settings, onUpdateSettings,
-  canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners, scopedLocs }) {
+  canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners, scopedLocs }) {
   const { useState, useMemo, useEffect } = React;
   // Target field customization (owner-requested 2026-11-04) -- "add or remove metrics and
   // categories on monthly and yearly." applyCategoryConfig flattens/reapplies/regroups
@@ -349,7 +349,7 @@ function TargetCategoriesView({ ds, year, thisYear, onExportReady, settings, onU
   // intentionally different from that file's seed shape, not a copy-paste miss.
   const [starting, setStarting] = useState(false);
   const handleStartYear = async () => {
-    if (starting || !canOwnProjections) return;
+    if (starting || !canEditTargets) return;
     setStarting(true);
     const seedRows = Object.fromEntries(ALL_LOCS.map(l => [locNum(l), { tOepe: null }]));
     await saveYearlyTargets(seedRows, year, 'override').catch(() => {});
@@ -426,7 +426,7 @@ function TargetCategoriesView({ ds, year, thisYear, onExportReady, settings, onU
     // Projection/Targets ownership (owner request 2026-11-07) -- "the same zone" as Projections
     // lock/edit and Monthly Targets. EditableTargetCell's own disabled state already keeps a
     // non-owner from reaching this at all; this defensive check covers any other caller.
-    if (!canOwnProjections) return;
+    if (!canEditTargets) return;
     setEdits(prev => ({ ...prev, [loc]: { ...(prev[loc] || {}), [fieldKey]: value } }));
     // Task #93 -- a custom metric (no column in yearly_targets) saves to its own table instead,
     // one field at a time, same shape saveDaypartTpphTarget already established.
@@ -460,7 +460,7 @@ function TargetCategoriesView({ ds, year, thisYear, onExportReady, settings, onU
     return div({ style: { textAlign: 'center', padding: '48px', color: 'var(--text3)', fontSize: 12,
         display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 } },
       div(null, 'No yearly targets started for ' + year + ' yet.'),
-      canOwnProjections
+      canEditTargets
         ? btn({ onClick: handleStartYear, disabled: starting, style: {
             padding: '9px 18px', fontSize: 13, fontWeight: 700, borderRadius: 6, cursor: starting ? 'default' : 'pointer',
             background: 'var(--accent)', color: '#fff', border: 'none', opacity: starting ? .6 : 1 } },
@@ -494,8 +494,8 @@ function TargetCategoriesView({ ds, year, thisYear, onExportReady, settings, onU
           ...rows.map(loc => h('tr', { key: loc },
             h('td', { style: { ...td, textAlign: 'left', fontWeight: 600, fontFamily: 'inherit' } }, storeNm(loc) + ' ', span({ style: { color: 'var(--text3)', fontWeight: 400, fontSize: 9 } }, '#' + loc)),
             ...active.fields.map(f => h(EditableTargetCell, { key: f.k, loc, field: f, value: (effectiveByLoc[loc] || {})[f.k], onSave: handleSaveField,
-              disabled: !canOwnProjections,
-              disabledTitle: 'Only a Projections & Targets owner (DO/VP and above, or a granted user) can edit yearly targets' })))),
+              disabled: !canEditTargets,
+              disabledTitle: 'Only the person an Admin has put in charge of targets can edit official targets' })))),
           [['Oklahoma', ok], ['Florida', fl], ['Grand Total', rows]].map(([label, locs]) => locs.length ? h('tr', { key: label, style: { background: 'rgba(245,188,0,.06)' } },
             h('td', { style: { ...td, textAlign: 'left', fontWeight: 800, fontFamily: 'inherit', color: 'var(--amber)' } }, label + ' ', span({ style: { color: 'var(--text3)', fontWeight: 400, fontSize: 9 } }, '(' + locs.length + ')')),
             ...active.fields.map(f => h('td', { key: f.k, style: { ...td, fontWeight: 800 } }, f.fmt(catAgg(locs, f))))) : null)))),
@@ -513,7 +513,7 @@ function TargetCategoriesView({ ds, year, thisYear, onExportReady, settings, onU
 }
 
 export function YearlyProjectionsPanel({ ds, stores, settings, onClose, embedded, onUpdateSettings,
-  canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners }) {
+  canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners }) {
   const { useState, useMemo, useEffect, useCallback } = React;
   const now = new Date();
   const thisYear = now.getFullYear();
@@ -653,7 +653,7 @@ export function YearlyProjectionsPanel({ ds, stores, settings, onClose, embedded
       div({ style: { flex: 1, overflowY: 'auto', padding: '12px 16px' } },
         view === 'targets'
           ? h(TargetCategoriesView, { ds, year, thisYear, onExportReady: setTargetsData, settings, onUpdateSettings,
-              canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners, scopedLocs })
+              canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners, scopedLocs })
           : [
         loading
           ? div({ key: 'load', style: { textAlign: 'center', padding: '48px', color: 'var(--text3)', fontSize: 12 } }, 'Loading ' + year + ' actuals…')

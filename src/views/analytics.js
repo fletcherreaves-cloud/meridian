@@ -9276,7 +9276,7 @@ export function CurrentMonthPaceSection({ ds, stores, settings, mt, locs, groupV
 }
 
 function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDefs, embedded, onUpdateSettings,
-  canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners}) {
+  canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners}) {
   const {useState, useEffect, useMemo} = React;
   const [periods,      setPeriods]      = useState([]);
   const [selPeriod,    setSelPeriod]    = useState(null); // {year, month} or null = use ds
@@ -9392,7 +9392,7 @@ function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDef
     // Projection/Targets ownership (owner request 2026-11-07) -- "the same zone" as Projections
     // lock/edit per the owner. EditableProjCell's own disabled state already keeps a non-owner
     // from reaching this at all; this defensive check covers any other caller.
-    if (!canOwnProjections) return;
+    if (!canEditTargets) return;
     setEdits(prev => ({...prev, [loc]: {...(prev[loc]||{}), [fieldKey]: value}}));
     if (customFieldKeySet.has(fieldKey)) {
       saveCustomMetricTarget(loc, fieldKey, 'monthly', value).catch(()=>{});
@@ -9609,8 +9609,8 @@ function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDef
       return h(EditableProjCell, {key:f.key, loc, field:f, value:v,
         tdStyle:{...tdS,textAlign:'right',fontFamily:'var(--mono)',color:v==null?'var(--text3)':'var(--text)'},
         onSave:handleSaveProjField,
-        disabled: !canOwnProjections,
-        disabledTitle: 'Only a Projections & Targets owner (DO/VP and above, or a granted user) can edit monthly targets',
+        disabled: !canEditTargets,
+        disabledTitle: 'Only the person an Admin has put in charge of targets can edit official targets',
         suggestion: suggestionFor(loc, f.key)});
     });
     return h('tr',{key:loc},
@@ -9725,7 +9725,7 @@ function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDef
   };
 
   const handleStartMonth = async () => {
-    if (starting || !canOwnProjections) return;
+    if (starting || !canEditTargets) return;
     const period = selPeriod || {year:new Date().getFullYear(), month:new Date().getMonth()+1};
     setStarting(true);
     const seedLocs = (stores||[]).map(s=>String(s.loc));
@@ -9972,7 +9972,7 @@ function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDef
           div(null, selPeriod
             ? `No projections started yet for ${MONTH_NAMES[selPeriod.month-1]} ${selPeriod.year}.`
             : 'No monthly target data loaded yet.'),
-          canOwnProjections
+          canEditTargets
             ? btn({onClick:handleStartMonth, disabled:starting, style:{
                 padding:'9px 18px',fontSize:13,fontWeight:700,borderRadius:6,cursor:starting?'default':'pointer',
                 background:'var(--accent)',color:'#fff',border:'none',opacity:starting?.6:1}},

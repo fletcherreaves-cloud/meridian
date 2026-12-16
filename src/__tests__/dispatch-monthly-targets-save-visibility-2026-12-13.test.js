@@ -119,7 +119,7 @@ const TARGETS_AOA = [
 describe('mergeDS — stages the monthly upload instead of saving it (cards ...001/...007, supersedes the 2026-12-13 save-promise)', () => {
   it('stages the parsed month for a preview and sets no save promise (nothing reaches Supabase on parse)', () => {
     const wb = wbFromAOA([['Sheet1', TARGETS_AOA]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'December 2026 - Restaurant Projections.xlsx');
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'December 2026 - Restaurant Projections.xlsx', { canEditTargets: true });
     expect(ds._monthlyTargetsSavePromise).toBeUndefined();
     expect(_upsertedBatches).toHaveLength(0);
     expect(takeStagedTargetsUpload()).toEqual(expect.objectContaining({ kind: 'monthly', year: 2026, month: 12 }));
@@ -134,7 +134,7 @@ describe('mergeDS — stages the monthly upload instead of saving it (cards ...0
 
   it('no save promise is set when the period could not be detected at all (the _monthlyTargetsUndetected path, unchanged)', () => {
     const wb = wbFromAOA([['Sheet1', TARGETS_AOA]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'Projections.xlsx'); // no date anywhere
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'Projections.xlsx', { canEditTargets: true }); // no date anywhere
     expect(ds._monthlyTargetsSavePromise).toBeUndefined();
     expect(ds._monthlyTargetsUndetected).toBeTruthy();
   });

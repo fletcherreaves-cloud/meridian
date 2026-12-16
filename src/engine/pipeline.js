@@ -91,8 +91,11 @@ function _yearlyTargetsYear(filename){
 // Fire-and-forget Supabase save for a parsed yearly-targets batch, shared by all three
 // 'targets'-type branches below so a full rebuild (buildDS) and an incremental re-drop
 // (mergeDS) persist identically.
-function _saveYearlyTargetsAsync(yearly,filename){
+function _saveYearlyTargetsAsync(yearly,filename,canEditTargets){
   if(!yearly||!Object.keys(yearly).length) return;
+  // Official-targets gate (owner decision 2026-12-16): fail closed -- a caller that does not
+  // explicitly say the signed-in user may edit official targets never stages them for saving.
+  if(canEditTargets!==true) return;
   // The year comes from the workbook's own "<year> Target" sub-columns when it has them; the filename is
   // only the fallback for the older layout. Nothing is saved here: the upload is STAGED, the app shows a
   // preview (store x metric, every blank cell named), and saveYearlyTargets runs only when it is approved.
@@ -152,7 +155,7 @@ function buildDS(workbooks){
         // incremental re-drop behave identically (else yearly targets land on one path but not the other).
         const yearly=parseYearlyTargets(wb);
         Object.assign(ds.targets, Object.keys(yearly).length>0 ? yearly : parseTargets(wb));
-        _saveYearlyTargetsAsync(yearly,filename);
+        _saveYearlyTargetsAsync(yearly,filename,false); // buildDS has no caller identity -- never persists targets
       }
       else if(type==='peaks'){
         const _pkSvc=parse3PeaksService(wb);
@@ -205,7 +208,7 @@ function buildDS(workbooks){
         if(sh.ops)    ds.opsRows.push(...parseOpsData(wb,sh.ops));
         if(sh.ctrl)   ds.ctrlRows.push(...parseCtrlData(wb,sh.ctrl));
         if(sh.weather)ds.weatherRows.push(...parseWeatherData(wb,sh.weather));
-        if(sh.targets){const yy=parseYearlyTargets(wb);Object.assign(ds.targets,Object.keys(yy).length>0?yy:parseTargets(wb,sh.targets));_saveYearlyTargetsAsync(yy,filename);}
+        if(sh.targets){const yy=parseYearlyTargets(wb);Object.assign(ds.targets,Object.keys(yy).length>0?yy:parseTargets(wb,sh.targets));_saveYearlyTargetsAsync(yy,filename,false);}
       }
     }catch(e){console.warn('Parse error:',type,e);}
   }
@@ -734,9 +737,17 @@ function buildStore(loc,ds,settings){
 
 // SECTION 6: DATE PRESETS
 
-function mergeDS(existing, wb, type, filename) {
+// `opts.canEditTargets` is the official-targets gate (src/engine/panel-ownership.js's
+// canEditOfficialTargets, decided by the caller from the signed-in user). It must be exactly `true`
+// for a yearly-targets ('targets') or monthly-targets ('projections') workbook to be applied OR
+// saved; anything else refuses that workbook entirely -- nothing parsed into ds, nothing written to
+// Supabase -- and sets ds._targetsUploadRefused so the caller can say so. Fail closed by design.
+function mergeDS(existing, wb, type, filename, opts) {
   // type may be a string ('peaks') or a detectType() object ({type:'peaks',...}) — normalize
   if(type && typeof type === 'object') type = type.type || 'unknown';
+  if((type==='targets'||type==='projections') && !(opts && opts.canEditTargets===true)){
+    return {...existing, _targetsUploadRefused:{type, filename}};
+  }
   // Clone existing DS arrays (shallow) and add new parsed rows
   const ds = {
     ...existing,
@@ -772,7 +783,7 @@ function mergeDS(existing, wb, type, filename) {
       const yearly=parseYearlyTargets(wb);
       if(Object.keys(yearly).length>0) Object.assign(ds.targets,yearly);
       else Object.assign(ds.targets,parseTargets(wb));
-      _saveYearlyTargetsAsync(yearly,filename);
+      _saveYearlyTargetsAsync(yearly,filename,true); // gated above: mergeDS returns early unless canEditTargets
     }
     else if(type==='peaks'){ds.peaksSvcRows.push(...parse3PeaksService(wb));ds.peaksSalesRows.push(...parse3PeaksSales(wb));}
     else if(type==='register')ds.auditRows.push(...parseRegisterAudit(wb));

@@ -74,7 +74,7 @@ beforeEach(() => { _upsertedRows = null; takeStagedTargetsUpload(); });
 describe('mergeDS — monthly-targets period detection (real October 2026 incident)', () => {
   it('regression: a dated filename still detects correctly and saves', async () => {
     const wb = wbFromAOA([['Sheet1', TARGETS_AOA]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'October 2026 - Restaurant Projections.xlsx');
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'October 2026 - Restaurant Projections.xlsx', { canEditTargets: true });
     expect(ds.monthlyTargetsMeta).toEqual(expect.objectContaining({ year: 2026, month: 10 }));
     expect(ds.allMonthlyTargets['2026-10']).toBeTruthy();
     expect(ds._monthlyTargetsUndetected).toBeUndefined();
@@ -88,7 +88,7 @@ describe('mergeDS — monthly-targets period detection (real October 2026 incide
 
   it('new: a "." separator in a numeric filename (e.g. Windows-style "10.2026") now detects', async () => {
     const wb = wbFromAOA([['Sheet1', TARGETS_AOA]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'Projections.10.2026.xlsx');
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'Projections.10.2026.xlsx', { canEditTargets: true });
     expect(ds.monthlyTargetsMeta).toEqual(expect.objectContaining({ year: 2026, month: 10 }));
   });
 
@@ -99,14 +99,14 @@ describe('mergeDS — monthly-targets period detection (real October 2026 incide
     ];
     const wb = wbFromAOA([['Sheet1', aoa]]);
     // A real re-download rename -- no date anywhere in the filename itself.
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'Restaurant Projections (1).xlsx');
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'Restaurant Projections (1).xlsx', { canEditTargets: true });
     expect(ds.monthlyTargetsMeta).toEqual(expect.objectContaining({ year: 2026, month: 10 }));
     expect(ds._monthlyTargetsUndetected).toBeUndefined();
   });
 
   it('the exact incident: neither filename nor sheet title carries a date -- flagged, not silently dropped', async () => {
     const wb = wbFromAOA([['Sheet1', TARGETS_AOA]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'Projections.xlsx');
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'Projections.xlsx', { canEditTargets: true });
     expect(ds.monthlyTargetsMeta).toBeFalsy();
     expect(ds.allMonthlyTargets?.['2026-10']).toBeUndefined();
     expect(ds._monthlyTargetsUndetected).toEqual({ filename: 'Projections.xlsx', storeCount: 1 });
@@ -117,7 +117,7 @@ describe('mergeDS — monthly-targets period detection (real October 2026 incide
   it('does not raise the undetected flag when the file carried no real target rows at all (nothing to warn about)', () => {
     const emptyAoa = [['Restaurant', 'Base Food %'], ['not-a-store-row', '']];
     const wb = wbFromAOA([['Sheet1', emptyAoa]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'Projections.xlsx');
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'Projections.xlsx', { canEditTargets: true });
     expect(ds._monthlyTargetsUndetected).toBeUndefined();
   });
 });
@@ -134,20 +134,20 @@ describe('mergeDS — monthly-targets scoped to this org\'s own stores (real mul
 
   it('drops a store number this org does not own, keeps a real one, from ds.monthlyTargets', () => {
     const wb = wbFromAOA([['Sheet1', MULTI_OP_AOA]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'October 2026 - Restaurant Projections.xlsx');
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'October 2026 - Restaurant Projections.xlsx', { canEditTargets: true });
     expect(Object.keys(ds.monthlyTargets)).toEqual(['3708']);
     expect(ds.monthlyTargets['9999']).toBeUndefined();
   });
 
   it('does not count the foreign store toward storeCount in monthlyTargetsMeta', () => {
     const wb = wbFromAOA([['Sheet1', MULTI_OP_AOA]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'October 2026 - Restaurant Projections.xlsx');
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'October 2026 - Restaurant Projections.xlsx', { canEditTargets: true });
     expect(ds.monthlyTargetsMeta.storeCount).toBe(1);
   });
 
   it('never sends the foreign store\'s row to Supabase', async () => {
     const wb = wbFromAOA([['Sheet1', MULTI_OP_AOA]]);
-    mergeDS(buildDS([]), wb, 'projections', 'October 2026 - Restaurant Projections.xlsx');
+    mergeDS(buildDS([]), wb, 'projections', 'October 2026 - Restaurant Projections.xlsx', { canEditTargets: true });
     await Promise.resolve(); await Promise.resolve();
     expect(_upsertedRows).toBeNull(); // staged, not saved
     expect(Object.keys(takeStagedTargetsUpload().targets)).toEqual(['3708']); // the foreign store is never staged

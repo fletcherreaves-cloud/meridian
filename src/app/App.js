@@ -416,6 +416,7 @@ import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
+import { freshDarRows, persistFreshDarFiles } from '../lib/dar-replace.js';
 import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveOpsSalesRows, loadOpsSalesDaily, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
@@ -423,7 +424,7 @@ import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pus
 import { holdGroupsFor, holdInfoFor, HOLD_ADMIN_NOTE } from '../engine/panel-bundles.js';
 import { PanelHoldContext, HoldTabScope, HoldPill, holdContextForApp, tabHiddenByHold, isHeldForViewer } from '../components/PanelHold.js';
 import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, isPanelKilledForRole, panelGateFor, routeStillAllowed, canSeePanel } from '../engine/permissions.js';
-import { canOwnPanel } from '../engine/panel-ownership.js';
+import { canOwnPanel, canEditOfficialTargets, OFFICIAL_TARGETS_PANEL, targetsUploadRefusalEntry } from '../engine/panel-ownership.js';
 import { SignOutBtn } from '../components/AuthGate.js';
 import { OnboardingTour } from '../components/OnboardingTour.js';
 // RecordDayPanel -- RETIRED as a standalone import (dispatch #203, 2026-08-28): merged into
@@ -543,13 +544,13 @@ const PLANNING_TABS = [
   { id: 'smart',   label: 'Smart',       icon: '🧭' },
 ];
 export function PlanningHubPanel({ ds, stores, settings, customSignalDefs, initialTab, onUpdateSettings, onClose,
-  canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners }) {
+  canOwnProjections, canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners }) {
   const [tab, setTab] = useState(initialTab && PLANNING_TABS.some(t => t.id === initialTab) ? initialTab : 'targets');
   // Projection/Targets ownership (owner request 2026-11-07) — Targets/Monthly/Yearly/Smart all
   // share the SAME ownership zone as Projections lock ("the same zone" per the owner), so one
   // prop set spreads into every tab via `common` rather than threading each separately.
   const common = { ds, stores, settings, onUpdateSettings, onClose, embedded: true,
-    canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners };
+    canOwnProjections, canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners };
   const active =
     tab === 'targets' ? h(UnifiedTargetsPanel, common) :
     tab === 'monthly' ? h(MonthlyProjectionsPanel, { ...common, customSignalDefs }) :
@@ -2079,6 +2080,9 @@ function App() {
     return () => { stopped = true; };
   }, [userId]);
   const [projOwnerGrants,      setProjOwnerGrants]      = useState([]);
+  // Official-targets assignees (owner decision 2026-12-16) -- panel_owner_grants rows in their OWN
+  // zone, never the 'projections' one. See canEditOfficialTargets() in src/engine/panel-ownership.js.
+  const [targetEditGrants,     setTargetEditGrants]     = useState([]);
   const [betaMode,            setBetaMode]            = useState(()=>{try{return JSON.parse(localStorage.getItem('mf_beta_mode')||'false');}catch{return false;}});
   const toggleBetaMode = React.useCallback(()=>setBetaMode(v=>{const nv=!v;try{localStorage.setItem('mf_beta_mode',JSON.stringify(nv));}catch{}return nv;}),[]);
   // Developer Strip toggle (topbar/status-strip audit, 2026-12-08) -- same per-device,
@@ -2732,6 +2736,7 @@ function App() {
       if (!user) { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); return; }
       setUserId(user.id);
       loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
+      loadPanelOwnerGrants(OFFICIAL_TARGETS_PANEL).then(setTargetEditGrants).catch(()=>{});
       supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
         .then(({ data, error: profErr }) => {
           setUserName(data?.name || data?.email || user.email || '');
@@ -4818,6 +4823,8 @@ function App() {
   const critCount = stores.reduce((a,s)=>a+s.findings.filter(f=>f.t==='crit').length,0);
 
   const dsRef = useRef(ds);
+  // Latest official-targets gate answer for handleFiles' stable (empty-deps) callback.
+  const canEditTargetsRef = useRef(false);
   useEffect(()=>{dsRef.current=ds;},[ds]);
 
   // Track which pending_reports IDs this device has already processed
@@ -4888,8 +4895,10 @@ function App() {
     const _skipped=[]; // period-summary Operations Reports refused (no daily dates)
     const _errored=[]; // files that threw during parse (surfaced in the upload summary)
     let _retentionImport=null; // Organization Structure "1st Schedule Week" import summary (dispatch #146)
-    const _toDs=r=>r.date instanceof Date?r.date.toISOString().slice(0,10):String(r.date).slice(0,10);
-    const _prevDarKeys   =new Set((currentDS.darRows      ||[]).map(r=>r.loc+'|'+_toDs(r)+'|'+(r.hour||'')));
+    // DAR rows each file contributed to THIS upload (card req-1797374900001): saved as a whole, never a
+    // key diff against what is already loaded -- a fuller re-upload of an already-saved day has the SAME
+    // keys and a diff would save nothing. One entry per file so each file replaces its own store-days.
+    const _freshDarFiles=[];
     // Product Mix save-on-upload (task #52, 2026-12-03) — ds.pmixData is keyed by FILENAME
     // (holding {rows,byFamily} per file), not a flat accumulating array like onHandRows/
     // varianceRows, so it needs its own diff: track which filenames already existed before this
@@ -5254,8 +5263,21 @@ function App() {
               console.warn('[Meridian] Skipped period-summary Operations Report (no daily dates):',file.name);
               continue;
             }
+            const _bD=(currentDS.darRows||[]).length;
             const _bL=currentDS.laborRows.length,_bF=(currentDS.fobRows||[]).length,_bO=currentDS.opsRows.length,_bC=currentDS.ctrlRows.length,_bOS=(currentDS.opsSalesRows||[]).length,_bPS=(currentDS.peaksSvcRows||[]).length,_bPA=(currentDS.peaksSalesRows||[]).length,_bA=(currentDS.auditRows||[]).length,_bOH=(currentDS.onHandRows||[]).length,_bVR=(currentDS.varianceRows||[]).length;
-            currentDS=mergeDS(currentDS,wb,type,file.name);
+            currentDS=mergeDS(currentDS,wb,type,file.name,{canEditTargets:canEditTargetsRef.current===true});
+            // Official-targets gate (owner decision 2026-12-16): a yearly/monthly targets workbook
+            // from someone who may not change official targets is refused whole -- nothing applied,
+            // nothing saved, and not synced to the cloud for another device to auto-ingest.
+            if(currentDS._targetsUploadRefused){
+              delete currentDS._targetsUploadRefused;
+              // Hand-picked upload: say so. Background auto-ingest (pending_reports / cross-device sync): skip
+              // silently -- that data already lives in monthly_targets/yearly_targets from whoever uploaded
+              // it, and the gate may not have finished loading its grants yet (no false refusal).
+              const _refusal=targetsUploadRefusalEntry({background:isBackground,name:file.name,type});
+              if(_refusal) loaded.push(_refusal);
+              continue;
+            }
             // #236: exclude Sales Ledger's sales-only supplement rows (parseSalesLedger tags them
             // _salesLedgerSupplement) from what gets pushed to the labor_rows table. They stay in
             // the in-memory ds.laborRows above (still usable there for DI-calibration sales
@@ -5268,6 +5290,7 @@ function App() {
             // nothing. Root-cause incident: 994 (store,day) rows across all 27 stores had
             // labor_pct=0 with sales>0 (2025-01-22..2026-07-23) before this + the parser fix
             // (labor fields defaulted 0 instead of null) — see memory/project-labor-pct-tail-236.md.
+            _freshDarFiles.push(freshDarRows(_bD,currentDS));
             _freshLaborRows.push(...currentDS.laborRows.slice(_bL).filter(r=>!r._salesLedgerSupplement));
             _freshFobRows.push(...(currentDS.fobRows||[]).slice(_bF));
             _freshOpsRows.push(...currentDS.opsRows.slice(_bO));
@@ -5295,7 +5318,9 @@ function App() {
             // Yearly/monthly targets are STAGED by mergeDS, not saved: open the preview, which is the
             // only thing that persists them (cancel puts this session's targets back as they were).
             const _stagedTargets=takeAllStagedTargetsUploads();
-            if(_stagedTargets.length) setTargetsPreview(q=>[...q,..._stagedTargets.map(st=>({...st,_restore:st.kind==='yearly'?{targets:_targetsAtStart.targets}:{monthlyTargets:_targetsAtStart.monthlyTargets,allMonthlyTargets:_targetsAtStart.allMonthlyTargets,monthlyTargetsMeta:_targetsAtStart.monthlyTargetsMeta}}))]);
+            // A background auto-ingest (pending_reports / cross-device sync) never opens the preview: that file was
+            // already approved and saved by whoever uploaded it, so its rows are already in the tables.
+            if(_stagedTargets.length&&!isBackground) setTargetsPreview(q=>[...q,..._stagedTargets.map(st=>({...st,_restore:st.kind==='yearly'?{targets:_targetsAtStart.targets}:{monthlyTargets:_targetsAtStart.monthlyTargets,allMonthlyTargets:_targetsAtStart.allMonthlyTargets,monthlyTargetsMeta:_targetsAtStart.monthlyTargetsMeta}}))]);
             let _mtSaveErr=null;
             if(_mtSavePromise&&!_mtUndetected){
               try{ const _r=await _mtSavePromise; if(_r&&_r.errors&&_r.errors.length) _mtSaveErr=_r.errors[0]; }
@@ -5385,7 +5410,6 @@ function App() {
     }
     // Persist new rows to Supabase for cross-device sync
     if(supabase){
-      const newDarRows=(currentDS.darRows||[]).filter(r=>!_prevDarKeys.has(r.loc+'|'+_toDs(r)+'|'+(r.hour||'')));
       const _freshPeaksAll=[..._freshPeakSvcRows,..._freshPeakSalesRows];
       // Product Mix: for each newly-uploaded file, derive loc/date from its FILENAME (parsePMixData's
       // own rows carry neither — same convention the Node local-watcher's 'pmix-manual' HANDLERS
@@ -5407,7 +5431,7 @@ function App() {
       if(_freshOpsRows   .length>0) saveOpsRows   (_freshOpsRows   ).catch(e=>console.warn('[ops_rows] save error:',e));
       if(_freshCtrlRows  .length>0) saveCtrlRows  (_freshCtrlRows  ).catch(e=>console.warn('[ctrl_rows] save error:',e));
       if(_freshOpsSalesRows.length>0) saveOpsSalesRows(_freshOpsSalesRows).catch(e=>console.warn('[ops_sales_daily] save error:',e));
-      if(newDarRows      .length>0) saveDarRows   (newDarRows      ).catch(e=>console.warn('[dar_rows] save error:',e));
+      if(_freshDarFiles.some(r=>r.length>0)) persistFreshDarFiles(_freshDarFiles,saveDarRows).catch(e=>console.warn('[dar_rows] save error:',e));
       if(_freshPeaksAll  .length>0) savePeaksRows (_freshPeaksAll  ).catch(e=>console.warn('[peaks_rows] save error:',e));
       if(_freshAuditRows .length>0) saveAuditRows (_freshAuditRows ).catch(e=>console.warn('[audit_rows] save error:',e));
       if(_freshOnHandRows.length>0) saveOnHandManual(_freshOnHandRows).catch(e=>console.warn('[qsr_onhand] manual save error:',e));
@@ -5576,6 +5600,11 @@ function App() {
   // panel_owner_grants holder. Same effectiveRole convention as perm() above: previewing as a
   // lower role (view-as-role sandbox) correctly previews that role's own lock/apply/save access.
   const canOwnProjections = canOwnPanel('projections', effectiveRole, projOwnerGrants, userId, orgRoles);
+  // Official targets (Smart Targets Apply, monthly + yearly upload and edit) -- ONLY the person an Admin
+  // designated (no role passes by itself). VP/DO keep canOwnProjections above but NOT this. Same effectiveRole
+  // convention, so view-as previews the real answer for that role.
+  const canEditTargets = canEditOfficialTargets(effectiveRole, targetEditGrants, userId);
+  canEditTargetsRef.current = canEditTargets;
   // Owner request 2026-11-02: "role-based panel active/inactive toggles" — finer-grained than
   // perm() above (several panels share one perm key; this is one specific panel id per role).
   // isPanelGloballyEnabled checked FIRST and with no bypass -- a systemwide-disabled panel stays
@@ -6441,7 +6470,7 @@ function App() {
       // planning — Dispatch #207: moved to the routePanel gate in the main content area
       // (RoutePanelShell now lives inside PlanningHubPanel itself; see routePanel==='planning').
       routePanel==='planning'&&h(PlanningHubPanel,{ds,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
-        canOwnProjections,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
+        canOwnProjections,canEditTargets,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
       routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores:scopedStores,ds,settings,userRole:effectiveRole,orgRoles,
         initialTab:perfReviewsEntry?.tab, initialCustomizeSection:perfReviewsEntry?.section,
         dataReady:cloudStreamsReady, userId,

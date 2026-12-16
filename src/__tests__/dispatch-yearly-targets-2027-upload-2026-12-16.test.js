@@ -139,7 +139,7 @@ describe('parseYearlyTargets — 2027 layout read by header text', () => {
 
 describe('upload is staged for a preview; nothing saves until approved', () => {
   it('mergeDS stages a yearly preview (year from the file, not the filename) and writes nothing to Supabase', async () => {
-    mergeDS(buildDS([]), buildWorkbook(), 'targets', 'Restaurant_Targets.xlsx');
+    mergeDS(buildDS([]), buildWorkbook(), 'targets', 'Restaurant_Targets.xlsx', { canEditTargets: true });
     await Promise.resolve(); await Promise.resolve();
     expect(_upserts).toEqual([]);
     const staged = takeStagedTargetsUpload();
@@ -248,11 +248,19 @@ describe('yearly re-upload never clears a saved value silently', () => {
 describe('staging is a queue, cleared per batch', () => {
   it('two targets files in one batch both reach a preview, in order', () => {
     const ds = buildDS([]);
-    mergeDS(ds, buildWorkbook(), 'targets', 'a.xlsx');
-    mergeDS(ds, buildWorkbook(), 'targets', 'b.xlsx');
+    mergeDS(ds, buildWorkbook(), 'targets', 'a.xlsx', { canEditTargets: true });
+    mergeDS(ds, buildWorkbook(), 'targets', 'b.xlsx', { canEditTargets: true });
     const all = takeAllStagedTargetsUploads();
     expect(all.map((x) => x.kind)).toEqual(['yearly', 'yearly']);
     expect(takeAllStagedTargetsUploads()).toEqual([]);
+  });
+
+  it('a file from someone not in charge of targets is refused before anything is staged (official-targets gate)', () => {
+    takeAllStagedTargetsUploads();
+    const ds = mergeDS(buildDS([]), buildWorkbook(), 'targets', 'c.xlsx');
+    expect(ds._targetsUploadRefused).toEqual({ type: 'targets', filename: 'c.xlsx' });
+    expect(takeAllStagedTargetsUploads()).toEqual([]);
+    expect(_upserts).toEqual([]);
   });
 
   it('clearStagedTargetsUploads drops a stale entry so it cannot surface on a later upload', () => {

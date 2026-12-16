@@ -115,7 +115,7 @@ describe('runMonthlyBacktest — degrades gracefully', () => {
 
 vi.mock('../lib/supabase.js', () => ({
   loadDailySales: vi.fn(), loadGlimpse: vi.fn(), loadQsrFob: vi.fn(), loadQsrActSummary: vi.fn(),
-  loadSmartTargetAdjustments: vi.fn(), saveSmartTargetAdjustment: vi.fn(), applyOfficialTargets: vi.fn(),
+  loadSmartTargetAdjustments: vi.fn(), saveSmartTargetAdjustment: vi.fn(), applyOfficialTargets: vi.fn(), loadMonthlyTargets: vi.fn().mockResolvedValue({}), loadProfileNames: vi.fn().mockResolvedValue({}),
 }));
 
 import { loadDailySales, loadSmartTargetAdjustments } from '../lib/supabase.js';
