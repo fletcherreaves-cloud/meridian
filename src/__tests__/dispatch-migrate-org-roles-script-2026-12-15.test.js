@@ -63,7 +63,7 @@ describe('migrate-org-roles-bundles.mjs', () => {
     await runForTest([]);
     expect(db.writes).toEqual([]);
     expect(logged()).toContain('PRIMARY KEY (key, tenant_id)');
-    expect(logged()).toContain('payroll.view true -> false');
+    expect(logged()).not.toMatch(/payroll\.view/); // owner decision 2026-12-16: OM keeps it, so the dry run reports no payroll.view change at all
     expect(logged()).toContain('DRY RUN');
     expect(fs.readdirSync(dir)).toEqual([]);                                   // nothing in memory/ (here: the injected backup dir)
     const m = logged().match(/backup written: (\S+)/);
@@ -80,7 +80,10 @@ describe('migrate-org-roles-bundles.mjs', () => {
     await runForTest(['--apply']);
     const roles = db.org_config.find(r => r.key === 'org_roles').data;
     expect(roles.length).toBe(14);
-    expect(roles.find(r => r.id === 'om').permissions['payroll.view']).toBe(false);
+    expect(roles.find(r => r.id === 'om').permissions['payroll.view']).toBe(true); // owner decision 2026-12-16: OM keeps the view
+    for (const r of roles.filter(x => before.find(b => b.key === 'org_roles').data.some(l => l.id === x.id))) {
+      expect(r.permissions, r.id).toEqual(before.find(b => b.key === 'org_roles').data.find(l => l.id === r.id).permissions); // permissions never rewritten
+    }
     expect(roles.find(r => r.id === 'gm').disabledPanels).toEqual(['x-gm']); // never deleted
     const g = db.org_config.find(r => r.key === 'globally_disabled_panels').data;
     expect(g).toContain('already-off'); expect(KILL_SWITCH_IDS.every(id => g.includes(id))).toBe(true);

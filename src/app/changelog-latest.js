@@ -11,4 +11,4 @@
 // `node scripts/gen-changelog-latest.mjs --write` after adding a new src/app/changelog/<version>.js
 // file; src/__tests__/changelog-latest-sync.test.js fails the suite if this drifts from the real
 // max version, so a forgotten regen is caught before it ships, not after (R6, dispatch16).
-export const LATEST_CHANGELOG_ENTRY = {version:'6.169', date:'2026-12-16', headline:'Fixes the Performance Trends tab crash and slow load.'};
+export const LATEST_CHANGELOG_ENTRY = {version:'6.170', date:'2026-12-16', headline:'The Ops Manager role keeps its payroll view through the role migration.'};

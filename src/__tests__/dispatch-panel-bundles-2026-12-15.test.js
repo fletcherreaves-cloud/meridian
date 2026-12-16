@@ -35,7 +35,9 @@ const { AdminPanel } = await import('../views/admin.js');
 // 'inert until migrated' describe below) with ONE exception: `manager` (the role of every uninvited sign-up) fails closed on
 // ['B24'], because a tenant-less sign-up cannot read org_config and runs on DEFAULT_ROLES. LEGACY here is the pre-bundle
 // baseline, so the manager's bundle list is stripped. The bundle model under test is the migration's own output.
-const LEGACY = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
+// The live OM holds payroll.view (owner decision 2026-12-16: "they can keep the view"; the DEFAULT_ROLES template still says false -- left
+// for the owner), so the baseline models it as true: that is what OM sees today (Pay Rate History included).
+const LEGACY = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r.id === 'om' ? { ...r, permissions: { ...r.permissions, 'payroll.view': true } } : r);
 const roles = buildBundleMigration(DEFAULT_ROLES);
 const sees = (roleId, id, extra = {}) => canSeePanel(PANEL_BY_ID[id], { roleId, roles, ...extra });
 const visibleIds = (roleId, extra = {}) => PANELS.filter(p => canSeePanel(p, { roleId, roles, ...extra })).map(p => p.id).sort();
@@ -104,7 +106,7 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
     gm: ['B1', 'B2', 'B3', 'B4', 'B5a', 'B6a', 'B8a', 'B10', 'B11a', 'B16', 'B21', 'B22'],
     sm_am_dm: ['B1', 'B2', 'B3', 'B4', 'B5a', 'B16', 'B21'],
     area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6b', 'B7', 'B8b', 'B10', 'B11b', 'B12b', 'B16', 'B21', 'B22', 'B23'],
-    om: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16', 'B20', 'B21', 'B22'],
+    om: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
     do: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
     vp: ['B1', 'B2', 'B3', 'B5', 'B6c', 'B7a', 'B8c', 'B11', 'B12c', 'B16', 'B20', 'B21', 'B22'],
   };
@@ -126,12 +128,13 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
     for (const id of ['fob-analysis', 'squadle-checklist', 'signals', 'sage']) expect(sees(OM, id)).toBe(false);
     expect(sees('vp', 'fob-analysis')).toBe(false);
   });
-  it('card 3 phrases: GM "events only" gets events (+ its own Impact/Calendar) but not Planning/News; Pay (B15) is DO only (VP withheld: payroll-sensitive, and the live VP does not see it)', () => {
+  it('card 3 phrases: GM "events only" gets events (+ its own Impact/Calendar) but not Planning/News; Pay (B15) is DO and OM only (VP withheld: payroll-sensitive, and the live VP does not see it; OM keeps it by the 2026-12-16 owner decision)', () => {
     expect(sees(GM, 'events')).toBe(true);
     expect(sees(GM, 'planning')).toBe(false);
     expect(sees(GM, 'news')).toBe(false);
     expect(sees('do', 'pay-rate-history')).toBe(true);
-    for (const r of ['vp', OM, AS, GM, 'manager']) expect(sees(r, 'pay-rate-history')).toBe(false);
+    expect(sees(OM, 'pay-rate-history')).toBe(true);
+    for (const r of ['vp', AS, GM, 'manager']) expect(sees(r, 'pay-rate-history')).toBe(false);
   });
   it('admin tools / security never reach a store or district role by default; IT/Tech gets security only (no stream-health: owner "keep as is")', () => {
     for (const r of [GM, OM, AS, 'do', 'vp', 'manager']) for (const id of ['data-manager', 'stream-health', 'settings', 'panel-manager', 'security', 'access-log']) expect(sees(r, id)).toBe(false);
@@ -149,7 +152,7 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
     const table = Object.fromEntries(['gm', 'om', 'area_supervisor', 'do', 'vp', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support']
       .map(r => [r, [before(r), after(r)]]));
     expect(table).toEqual({
-      gm: [82, 38], om: [126, 59], area_supervisor: [116, 46], do: [129, 61], vp: [126, 46], sm_am_dm: [83, 18],
+      gm: [82, 38], om: [127, 60], area_supervisor: [116, 46], do: [129, 61], vp: [126, 46], sm_am_dm: [83, 18],
       manager: [83, 1], office_staff: [103, 12], maintenance: [103, 7], it_tech: [103, 6], people_training: [103, 12], store_support: [103, 6],
     });
   });
@@ -191,10 +194,10 @@ describe('DONE WHEN 2.3 / card 4 — panels on hold (globally_disabled_panels)',
 describe('DONE WHEN 2.4 — per-person overrides still work on top of roles (allow AND deny)', () => {
   const priya = 'u-priya';
   it('ALLOW shows Priya (OM) one extra panel outside her bundles; other OMs do not get it', () => {
-    expect(sees(OM, 'pay-rate-history')).toBe(false);
-    const allow = [{ scope_type: 'user', scope_id: priya, panel_id: 'pay-rate-history', mode: 'allow' }];
-    expect(sees(OM, 'pay-rate-history', { overrides: allow, userId: priya })).toBe(true);
-    expect(sees(OM, 'pay-rate-history', { overrides: allow, userId: 'someone-else' })).toBe(false);
+    expect(sees(OM, 'lfz-gap')).toBe(false);   // (was pay-rate-history until OM kept it, 2026-12-16)
+    const allow = [{ scope_type: 'user', scope_id: priya, panel_id: 'lfz-gap', mode: 'allow' }];
+    expect(sees(OM, 'lfz-gap', { overrides: allow, userId: priya })).toBe(true);
+    expect(sees(OM, 'lfz-gap', { overrides: allow, userId: 'someone-else' })).toBe(false);
   });
   it('DENY hides a bundle panel from one person; admin/owner stay un-restrictable', () => {
     const deny = [{ scope_type: 'user', scope_id: priya, panel_id: 'proj', mode: 'deny' }];
@@ -256,14 +259,16 @@ describe('card 5 — role setup', () => {
     expect(out.find(r => r.id === 'custom_1').enabledBundles).toBeUndefined(); // custom stays legacy
     expect(buildBundleMigration(out)).toEqual(out); // idempotent
   });
-  it('(3) OM has no payroll.view after the migration, and no Payroll panel in the sidebar set', () => {
+  it('(3) OM KEEPS payroll.view through the migration (owner decision 2026-12-16 reversed the card 5(3) drop); the migration never rewrites any role\'s permissions', () => {
     const live = DEFAULT_ROLES.map(r => r.id === 'om' ? { ...r, permissions: { ...r.permissions, 'payroll.view': true } } : r);
     const migrated = buildBundleMigration(live);
-    expect(migrated.find(r => r.id === 'om').permissions['payroll.view']).toBe(false);
-    expect(canSeePanel(PANEL_BY_ID['pay-rate-history'], { roleId: 'om', roles: migrated })).toBe(false);
-    // even BEFORE the data migration (legacy role carrying payroll.view:true is the live defect):
-    // the code default for OM is already false.
-    expect(DEFAULT_ROLES.find(r => r.id === 'om').permissions['payroll.view']).toBe(false);
+    expect(migrated.find(r => r.id === 'om').permissions['payroll.view']).toBe(true);
+    expect(hasPermission('om', 'payroll.view', migrated)).toBe(true);
+    for (const r of migrated) expect(r.permissions, r.id).toEqual(live.find(l => l.id === r.id)?.permissions ?? r.permissions);
+    // The Pay Rate History SIDEBAR panel is decided by B15 alone under bundles, so OM's bundle list carries B15 to keep it (owner:
+    // "they can keep the view"). Through the real canSeePanel/bundle path on the migration's own output:
+    expect(ROLE_DEFAULT_BUNDLES.om).toContain('B15');
+    expect(canSeePanel(PANEL_BY_ID['pay-rate-history'], { roleId: 'om', roles: migrated })).toBe(true);
   });
   it('(5) every role has a one-line description flagged as Claude\'s reading; saved ones are never overwritten', () => {
     for (const r of DEFAULT_ROLES) { expect(r.description, r.id).toBeTruthy(); expect(r.description.includes('\n')).toBe(false); }
