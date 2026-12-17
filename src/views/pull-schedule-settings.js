@@ -130,9 +130,9 @@ export function PullScheduleEditor() {
     div({ style: { marginTop: 18 } },
       div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', marginBottom: 6 } }, PULL_CATEGORIES.compliance),
       div({ style: { fontSize: 10, color: muted, marginBottom: 8, lineHeight: 1.5 } },
-        'Paused at the GitHub Actions level since 2026-11-16 for the QSRSoft Operator Security Notice (credential-login ' +
-        'scraping). Cannot be resumed from this panel -- that is an owner decision made outside this app, not a ' +
-        'cadence/pause setting.'),
+        'Retired 2026-12-17 after the QSRSoft Operator Security Notice (credential-login scraping): the workflows and ' +
+        'scripts were archived (archive/qsrsoft-login-pulls/) and no longer run. Cannot be resumed from this panel -- ' +
+        'that is an owner decision made outside this app, not a cadence/pause setting.'),
       div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
         ...COMPLIANCE_PAUSED_WORKFLOWS.map(f => span({ key: f, style: { fontSize: 9, color: muted, background: 'rgba(100,116,139,.08)', border: '.5px solid var(--bdr)', borderRadius: 99, padding: '2px 8px' } }, f)),
       ),

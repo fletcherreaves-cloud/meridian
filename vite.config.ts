@@ -88,6 +88,10 @@ export default defineConfig({
       '**/.{idea,git,cache,output,temp}/**',
       '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build}.config.*',
       '**/.claude/worktrees/**',
+      // archive/ holds retired code kept only for a possible restore (archive/qsrsoft-login-pulls/,
+      // retired 2026-12-17 -- see its README.md). Its tests describe scripts that are no longer
+      // wired to anything; restoring the folder means moving its tests back too.
+      '**/archive/**',
       // e2e/*.spec.js files use @playwright/test's own test()/expect(), not vitest's — they run
       // via `npm run test:e2e` (playwright.config.js), never through vitest. Without this,
       // vitest's default *.spec.js glob picks them up and fails trying to run them as unit tests.

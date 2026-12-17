@@ -54,8 +54,8 @@ const span = (p, ...c) => h('span', p, ...c);
 // — the row shows its paused reason (if any) instead of a button, rather than a button that
 // would 400 against an unknown workflow key.
 export const DISPATCH_WF = {
-  dar: 'dar', fob: 'fob', ebos: 'ebos', securityEvents: 'secevents',
-  onHand: 'onhand', variance: 'variance',
+  // dar/fob/ebos/securityEvents/onHand/variance were removed 2026-12-17: their QSRSoft login pulls
+  // are archived (archive/qsrsoft-login-pulls/) and the trigger-dar-sync entries are gone too.
   lifelenz: 'lifelenz', lifelenzDar: 'lifelenz_dar',
   glimpse: 'glimpse', cashSheet: 'cashSheet', salesLedger: 'salesLedger',
   lifelenzAttendance: 'lifelenzAttendance', scheduleVariance: 'scheduleVariance',
@@ -69,12 +69,9 @@ export const DISPATCH_WF = {
 // compliant replacement yet. Text matches analytics.js's DataManagerPanel / EOMDataRefreshButton.js
 // word-for-word on purpose, so the same stream never carries two different explanations in two
 // different panels.
-export const DISPATCH_DISABLED_REASON = {
-  dar: 'Paused for QSRSoft compliance — live views already fall back to LifeLenz DAR automatically; no manual sync available for this row right now.',
-  fob: 'Paused for QSRSoft compliance — upload the FOB Excel export manually instead.',
-  ebos: 'Paused for QSRSoft compliance — no replacement source yet; data stays at its last pull.',
-  securityEvents: 'Paused for QSRSoft compliance — no replacement source yet; data stays at its last pull.',
-};
+// Empty since 2026-12-17: the four streams that used to carry a disabled-button reason here
+// (dar/fob/ebos/securityEvents) are retired and have no button at all now (see DISPATCH_WF).
+export const DISPATCH_DISABLED_REASON = {};
 
 export function cadenceLabel(s) {
   if (s.cadenceHours != null) return s.cadenceHours === 1 ? 'Hourly' : `Every ${s.cadenceHours}h`;
@@ -159,7 +156,8 @@ function DbReachabilityBanner({ health }) {
   );
 }
 
-function severityLabel(sev) {
+function severityLabel(sev, retired) {
+  if (retired) return 'RETIRED';
   return sev === 'crit' ? 'STALE' : sev === 'warn' ? 'AGING' : sev === 'paused' ? 'PAUSED' : 'FRESH';
 }
 
@@ -180,7 +178,7 @@ function Row({ s, fresh, onRefresh, busy, note }) {
         background: sev ? severityColor(sev) : 'var(--bdr2)',
       } }),
       span({ style: { fontSize: '8px', fontWeight: 700, color: sev ? severityColor(sev) : 'var(--text3)', letterSpacing: '.3px' } },
-        sev ? severityLabel(sev) : '—'),
+        sev ? severityLabel(sev, s.retired) : '—'),
     ),
     div({ style: { flex: '1 1 260px', minWidth: 200 } },
       div({ style: { fontWeight: 700, fontSize: '11px', color: 'var(--text)' } }, s.label),
@@ -190,6 +188,9 @@ function Row({ s, fresh, onRefresh, busy, note }) {
       // has its own dot/label). Deliberately a SEPARATE, visibly-amber line, never silently
       // folded into `what`'s neutral description -- see stream-freshness.js's lifelenzDar entry
       // for why this exists and what was actually measured.
+      // Retired (2026-12-17): a deliberate end-of-life, not an outage -- say so on the row itself.
+      s.retired && div({ style: { fontSize: '9px', color: 'var(--text3)', marginTop: 2, lineHeight: 1.35, fontStyle: 'italic' } },
+        s.pausedReason + '. Data stays at its last pull; the app\'s existing fallbacks (emailed reports, manual upload, LifeLenz, the MCP pull) keep feeding every panel.'),
       s.caveat && div({ style: { fontSize: '9px', color: 'var(--warn,#f59e0b)', marginTop: 2, lineHeight: 1.35, fontWeight: 600 } }, '⚠ ' + s.caveat),
       div({ style: { fontSize: '8px', color: 'var(--text3)', marginTop: 2 } },
         `${s.vendor || 'Meridian'} · ${cadenceLabel(s)} · last data: ${ageLabel(fresh)}`),
@@ -209,7 +210,7 @@ function Row({ s, fresh, onRefresh, busy, note }) {
             },
           }, busy === s.key ? '…' : '↻ Refresh')
         : (s.paused
-          ? span({ style: { fontSize: '7.5px', fontWeight: 700, color: '#94a3b8', cursor: 'help' }, title: s.pausedReason }, '⏸ no refresh')
+          ? span({ style: { fontSize: '7.5px', fontWeight: 700, color: '#94a3b8', cursor: 'help' }, title: s.pausedReason }, s.retired ? 'Retired — no refresh' : '⏸ no refresh')
           : null),
       note && note.key === s.key &&
         div({ style: { fontSize: '8px', marginTop: 4, maxWidth: 220, color: note.err ? '#ef4444' : '#10b981', whiteSpace: 'normal' } }, note.msg),
@@ -242,7 +243,8 @@ export function StreamHealthPanel({ ds, onClose }) {
   const freshList = [...fresh.values()];
   const critCount = freshList.filter(f => f.severity === 'crit').length;
   const warnCount = freshList.filter(f => f.severity === 'warn').length;
-  const pausedCount = STREAMS.filter(s => s.paused && !DISPATCH_WF[s.key]).length;
+  const retiredCount = STREAMS.filter(s => s.retired).length;
+  const pausedCount = STREAMS.filter(s => s.paused && !s.retired && !DISPATCH_WF[s.key]).length;
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     // Database reachability — deliberately its own banner, visually separate from the
@@ -251,7 +253,7 @@ export function StreamHealthPanel({ ds, onClose }) {
     // spend-cap-outage-and-resilience-2026-12-11.md.
     h(DbReachabilityBanner, { health: ds?.supabaseHealth || null }),
     div({ style: { fontSize: '10px', color: 'var(--text3)' } },
-      `${STREAMS.length} data streams tracked · ${critCount} stale · ${warnCount} aging · ${pausedCount} schedule-paused (QSRSoft compliance, no refresh available).`),
+      `${STREAMS.length} data streams tracked · ${critCount} stale · ${warnCount} aging · ${retiredCount} retired (QSRSoft login pulls stopped per QSRSoft's security notice, 2026-12-17)${pausedCount ? ` · ${pausedCount} paused` : ''}.`),
     ...GROUPS.map(g => {
       const members = STREAMS.filter(s => s.group === g.key);
       if (!members.length) return null;

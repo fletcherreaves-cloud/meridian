@@ -60,9 +60,9 @@ describe('PullScheduleEditor', () => {
     expect(row.textContent).not.toContain('not yet enforced');
   });
 
-  it('lists the compliance-paused QSRSoft workflows as locked, with no controls', async () => {
+  it('lists the retired QSRSoft workflows as locked, with no controls', async () => {
     await mount();
-    expect(container.textContent).toContain('QSRSoft (Compliance-Paused)');
+    expect(container.textContent).toContain('QSRSoft (Retired 2026-12-17)');
     expect(container.textContent).toContain('qsrsoft-dar-pull.yml');
     expect(container.textContent).toContain('Cannot be resumed from this panel');
   });
