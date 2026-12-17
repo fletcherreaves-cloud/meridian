@@ -105,7 +105,9 @@ describe('FOB-leg metrics fall back to the manual FOB Excel (ds.fobRows) when qs
     const fobRows = [
       { loc: LOC, date: new Date(2026, 11, 4), compWaste: 0.018, rawWaste: 0.012, baseFoodPct: 0.227,
         condiment: 0.004, empMeal: 0.003, statVar: 0.002, unexplained: 0.001, discCoupon: 0.005,
-        fobPct: 0.040, pLFoodPct: 0.273, pLPaperPct: 0.031, opsSupplies: 1200 },
+        fobPct: 0.040, pLFoodPct: 0.273, pLPaperPct: 0.031 },
+      // Purchase Ledger rows are cumulative MTD $ stamped with the period END (2026-12-17 audit), so Dec 1-14 reads the 12-15 row.
+      { loc: LOC, date: new Date(2026, 11, 15), opsSupplies: 1200 },
     ];
     return { qsrFobRows, fobRows, storeIds: [LOC] };
   }

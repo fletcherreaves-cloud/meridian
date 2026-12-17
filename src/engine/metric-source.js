@@ -523,7 +523,12 @@ export const METRIC_SOURCES = {
   // reached yet), then manual Controls last. Closes the last remaining item from #165's audit
   // (promoAmt/promoPct measured 97-98% field match, same fix shape as #175's cashOS/posOver).
   promoAmt:       { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'promoAmt'], ['glimpseRows', 'promoAmt'], ['ctrlRows', 'promoAmt']] },
-  promoPct:       { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'promoPct'], ['glimpseRows', 'promoPct'], ['ctrlRows', 'promoPct']] },
+  // promoPct is promo $ / net sales exactly (measured 2026-12-17 against live opsCash/glimpse/ctrl rows: 1,183 of 1,183 store-days
+  // within the 4-decimal rounding of the stored %), so a window rate is the dollar-weighted Σpromo$/Σnet sales via metricSumRatio, never
+  // a mean of daily percentages. cashSalesBase (not netSalesAmt) as the denominator for the same reason cashOSPct uses it: it keeps
+  // reading after the paused opsCashRows stream stops. srcs still win per day; derive fills a day with the legs but no stored %.
+  promoPct:       { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'promoPct'], ['glimpseRows', 'promoPct'], ['ctrlRows', 'promoPct']],
+                    derive: { inputs: ['promoAmt', 'cashSalesBase'], fn: (a, s) => (s > 0 ? a / s : null), kind: 'ratio' } },
   // Promo COUNT — this comment used to say "deliberately NOT added: no auto/emailed stream
   // emits it, so a chain would be single-source theatre." That was WRONG, not stale-but-once-
   // true: promo_qty was in qsr_cash_sheet.metrics the whole time, sitting right beside
@@ -1552,7 +1557,7 @@ export function metricSumRatio(ds, locs, range, key) {
   if (spec?.derive?.kind !== 'ratio') return null;
   const [numKey, denKey] = spec.derive.inputs;
   const list = Array.isArray(locs) ? locs : [locs];
-  let numSum = 0, denSum = 0, n = 0;
+  let numSum = 0, denSum = 0, n = 0, weighted = 0;
   for (const loc of list) {
     const numSeries = metricSeries(ds, loc, range, numKey);
     const denSeries = metricSeries(ds, loc, range, denKey);
@@ -1572,9 +1577,10 @@ export function metricSumRatio(ds, locs, range, key) {
       numSum += num;
       denSum += denSeries[dk];
       n++;
+      if (denSeries[dk] > 0) weighted++; // post-pause DAR rows carry explicit 0/0 legs: counted in n, but they weigh nothing
     }
   }
-  return n && denSum > 0 ? { value: numSum / denSum, n, numSum, denSum } : null;
+  return n && denSum > 0 ? { value: numSum / denSum, n, weighted, numSum, denSum } : null;
 }
 
 // Every METRIC_SOURCES key whose derive declares a real [numerator, denominator] pair — the set
@@ -1606,10 +1612,27 @@ export function rollupCapableMetricKeys() {
 // ratio-marked metric) over a range that can include the current, still-open period — NOT
 // renamed `rateMetric` to avoid colliding with the unrelated, already-exported
 // `rateMetric(actual, target, metricCfg)` 1-4 scoring function in engine/review-engine.js.
+//
+// COVERAGE (2026-12-17, Targets vs Actual audit): a sum-ratio is only the right answer when its legs span every day the metric itself
+// resolves. When a leg stops early (the DAR legs end at the 2026-11-17 compliance pause while the per-day Operations Report fields
+// keep going), metricSumRatio silently answers for the covered days only -- November OEPE/KVS/Avg Check/T-Red described Nov 1-17 and
+// read as the whole month (the post-pause DAR rows are present but carry explicit 0 legs, so coverage is counted in days that
+// actually carry denominator weight, `weighted`, not in rows seen, `n`). So if the series metricAvg reads has more (loc x day) cells than the legs resolved, the window is only
+// partly covered by the ratio and the full-window mean-of-daily path answers instead. Complete coverage is byte-identical to before.
 export function metricRate(ds, locs, range, key) {
   const sumRatio = metricSumRatio(ds, locs, range, key);
-  return sumRatio ? sumRatio.value : metricAvg(ds, locs, range, key);
+  if (!sumRatio) return metricAvg(ds, locs, range, key);
+  const list = Array.isArray(locs) ? locs : [locs];
+  let seriesCells = 0;
+  for (const loc of list) seriesCells += Object.keys(metricSeries(ds, loc, range, key)).length;
+  // Only a REAL gap flips it. Measured live 2026-12-17 (all 27 stores + district, every ratio metric, Oct/Nov/Dec/last-7/last-30 windows):
+  // stray uncovered cells (one store-day without a base, a closed store) sit at 0.5%-6.5% of a window's cells, while the compliance-pause
+  // gap sits at 40%+ (13 of 30 Nov days). A single missing day, or an in-progress day (present with partial legs, so it IS weighted),
+  // must never turn the whole window into a mean of daily percentages. 20% is 3x the largest stray share and half the smallest real gap.
+  const uncovered = seriesCells - sumRatio.weighted;
+  return uncovered > RATE_GAP_SHARE * seriesCells ? metricAvg(ds, locs, range, key) : sumRatio.value;
 }
+const RATE_GAP_SHARE = 0.2;
 
 // Dispatch #77 -- the one place a consumer (e.g. Top/Bottom Performers) asks "which way is
 // good" for a metric. Returns 'lower' | 'higher' | null -- null means genuinely undecided

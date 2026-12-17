@@ -750,32 +750,22 @@ export function parsePurchaseLedger(wb, filename) {
   // "Total Purchases" is the report's own whole-period category-total row -- measured at row 4
   // (first data row after the header) in the one real sample on hand, but scanned over a small
   // window rather than hardcoded to hi+1, in case a future export ever adds a row above it.
-  // "Total Transfers" (the very next row in the real sample) is read too, for a one-shot
-  // sanity check only -- see the comment below on why it is NOT netted against Total Purchases.
-  let opsSupplies = null, transfersOpsSupplies = null, sawTransfers = false;
+  // "Total Transfers" (the next row) is netted in WITH ITS SIGN: Ops Supplies written = Total Purchases + Total Transfers.
+  // Owner ruling 2026-12-17 (D9): transfers count toward ops supply when they change the final balance. Measured live: a small
+  // positive (+$6.29) on one store and a small negative (-$45.10) on another, both Nov 2026. An absent or $0 transfers row nets nothing.
+  let opsSupplies = null, transfersOpsSupplies = 0;
   for (let i = hi + 1; i < Math.min(raw.length, hi + 10); i++) {
     const label = String((raw[i] && raw[i][0]) || '').trim().toLowerCase();
     if (label === 'total purchases' && opsSupplies == null) {
       opsSupplies = _moneyToNum(raw[i][C.opsSupplies]);
     } else if (label === 'total transfers') {
-      transfersOpsSupplies = _moneyToNum(raw[i][C.opsSupplies]);
-      sawTransfers = true;
+      const t = _moneyToNum(raw[i][C.opsSupplies]);
+      if (Number.isFinite(t)) transfersOpsSupplies = t;
     }
   }
   if (opsSupplies == null) return [];
-
-  // Total Transfers is a separate, smaller figure (vendor-to-vendor/store-to-store product
-  // movement) that this same report shape nets against the OTHER categories too -- but this
-  // parser deliberately does NOT net it into Ops Supplies. Measured on the one real sample
-  // available (03708, Nov 2026): Total Transfers' own Ops Supplies column is exactly $0.0000, so
-  // there is no real data point showing what a nonzero Transfers Ops Supplies figure should do
-  // to the total (add, subtract, or something report-specific) -- guessing a netting rule from
-  // a single zero-valued example would be exactly the "guessing a rule from one data point"
-  // this repo's standing rule warns against. If `transfersOpsSupplies` is ever nonzero in a
-  // future export, that is new evidence to act on, not something to assume now.
-  if (sawTransfers && transfersOpsSupplies) {
-    console.warn(`[parsePurchaseLedger] loc=${loc} ${asOf}: Total Transfers carries a nonzero Ops Supplies ($${transfersOpsSupplies}) -- NOT netted into the Ops Supplies figure written (no netting rule has been measured against a real export). Re-check this export by hand.`);
-  }
+  // Round to the ledger's own 4-decimal precision so float noise never reaches the table.
+  opsSupplies = Math.round((opsSupplies + transfersOpsSupplies) * 1e4) / 1e4;
 
   return [{ loc, date: asOf, opsSupplies, updatedAt: new Date().toISOString() }];
 }
