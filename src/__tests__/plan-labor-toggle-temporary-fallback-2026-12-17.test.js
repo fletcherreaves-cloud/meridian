@@ -123,6 +123,28 @@ describe('SmartTargetsPanel: labor toggle and temporary marker (real render)', (
     expect(rowOf().querySelector('[data-labor-yearly]')).toBeNull();
   });
 
+  it('in the yearly or both view, Apply says it writes the monthly crew target (owner: label, not disable)', async () => {
+    await feed();
+    await act(async () => {
+      root.render(React.createElement(SmartTargetsPanel, { ds: ds(), stores: [], settings: {}, onClose: () => {}, embedded: true, canEditTargets: true }));
+      await new Promise(r => setTimeout(r, 0));
+    });
+    await pick('laborpct');
+    const buttons = () => [...container.querySelectorAll('button')].map(b => b.textContent);
+    expect(buttons()).toContain('✓ Apply as Official');
+    expect(container.querySelector('[data-apply-monthly-crew]')).toBeNull();
+    await click(basis('yearly'));
+    expect(buttons()).toContain('✓ Apply to monthly crew target');
+    expect(buttons()).not.toContain('✓ Apply as Official');
+    const rowBtn = rowOf().querySelector('[data-apply-monthly-crew]');
+    expect(rowBtn.textContent).toBe('→ Monthly crew');
+    expect(rowBtn.getAttribute('title')).toMatch(/not the yearly Labor %/);
+    await click(basis('both'));
+    expect(buttons()).toContain('✓ Apply to monthly crew target');
+    await click(basis('monthly'));
+    expect(buttons()).toContain('✓ Apply as Official');
+  });
+
   it('the toggle only appears on the labor metric', async () => {
     await mount(ds());
     expect(container.querySelector('[data-labor-basis]')).toBeNull();

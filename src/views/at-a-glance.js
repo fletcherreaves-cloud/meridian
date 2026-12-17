@@ -28,6 +28,7 @@ import { fobDailyTrace } from '../engine/variance-trace.js';
 import { ledgerScopeDiff } from '../engine/eom-ledger-baseline.js';
 import { metricSeries, metricAvg, metricRate, metricDaily, metricSumCoverage } from '../engine/metric-source.js';
 import { matchedVsLY } from '../engine/vs-ly.js';
+import { layerServiceRows } from '../engine/service-effective.js';
 import { PageTitle } from '../components/PersonBadge.js';
 import { PatchHeatmap } from './patch-heatmap.js';
 import { BullseyeTile } from './bullseye-tile.js';
@@ -2220,34 +2221,9 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // low→high precedence: auto DAR (oepe/r2p/park/kvs derived) → emailed Glimpse (oepe/park/kvs) →
     // manual Ops (all). This lets R2P/OEPE/DT-Parked/KVS-Healthy all fill from the current DAR
     // even when the manual Ops report is stale (Ops stopped Jul 15).
-    const kk=r=>String(r.loc)+'|'+(r.date instanceof Date?r.date.toISOString().slice(0,10):String(r.date).slice(0,10));
-    const m=new Map();
-    const layer=(rows,map)=>{ for(const r of (rows||[])){ if(!r||!r.date)continue; const k=kk(r); const ex=m.get(k)||{loc:r.loc,date:r.date}; for(const dst in map){ const v=r[map[dst]]; if(v!=null&&!isNaN(v)&&v!==0) ex[dst]=v; } m.set(k,ex); } };
-    // DAR carries MFY serve time → KVS Time derives from it too. park/kvsHealthy (2026-08-04) —
-    // owner pointed out DT-Parked/KVS-Healthy's raw ingredients (dt_carsheld, healthy_count/
-    // unhealthy_count) were already in qsr_daily_activity, just not selected/wired through; both
-    // now computed in loadQsrActSummary and reconciled exact against the Operations Report
-    // (store 3708 8/3: DAR park 13.58% vs Ops Report 13.59%). DAR is also LIVE intraday, unlike
-    // qsr_service_stats which has no row until the day finalizes — see memory/
-    // finding-live-intraday-operations-report-data.md.
-    // LOWEST layer: the QSRSoft MCP service-time stats (qsr_mcp_service_time_stats -> ds.qsrMcpServiceTimeStatsRows,
-    // the sanctioned live pull that kept running through the 2026-11-17 DAR/Ops-Report schedule pause).
-    // Third-check fix (2026-12-15, Duet card 1): this tile read NONE of it, so for every post-pause day R2P and
-    // DT Parked had no source at all ("R2P blank", "DT Parked --") and OEPE rode on the emailed Glimpse alone.
-    // Measured exact against QSRSoft's own DAR-derived values on 2026-11-16 for three stores: r2p 95.0389 vs
-    // 95.04 / 141.3711 vs 141.4 / 75.6622 vs 75.7, and dtPctPullForward 0.1342 vs park 0.1342 / 0.0750 vs 0.0750 /
-    // 0.1364 vs 0.1364 -- same fields, same units, so it slots under every existing layer (which all still win a
-    // day they cover), in metric-source.js's own order (qsrMcpServiceTimeStatsRows ranks right after qsrActSummaryRows).
-    layer(ds?.qsrMcpServiceTimeStatsRows,{oepe:'oepeNoPark',r2p:'r2p',kvst:'kvsTimePerTran',park:'dtPctPullForward'});
-    layer(ds?.qsrActSummaryRows,{oepe:'oepe',r2p:'r2p',kvst:'kvst',park:'park',kvsu:'kvsHealthy'});
-    // Auto Operations Report service-stats summary — only has data for CLOSED/finalized days
-    // (confirmed 2026-08-04: zero rows for the in-progress day across repeated checks), so it
-    // mainly backstops/overrides DAR for days where BOTH exist; DAR remains the only live-intraday
-    // source for all of these fields. Yields to Glimpse/manual where those have data.
-    layer(ds?.opsServiceRows,{oepe:'oepe',park:'park',kvst:'kvst',kvsu:'kvsHealthy'});
-    layer(ds?.glimpseRows,{oepe:'oepe',park:'parkedPct',kvst:'kvst',kvsu:'kvsHealthy'});
-    layer(ds?.opsRows,{oepe:'oepe',park:'park',kvst:'kvst',kvsu:'kvsu',r2p:'r2p'});
-    const res=_recentWeek([...m.values()]);
+    // Layering extracted to engine/service-effective.js (card 6, role front doors) so My Store Today reads the identical
+    // sources and precedence (per-layer notes are on each layer there).
+    const res=_recentWeek(layerServiceRows(ds));
     return {...res,auto:(ds?.opsRows||[]).length===0};
   }),[ds?.opsRows?.length,ds?.glimpseRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsServiceRows?.length,ds?.qsrMcpServiceTimeStatsRows,effectiveDateRange]);
 
