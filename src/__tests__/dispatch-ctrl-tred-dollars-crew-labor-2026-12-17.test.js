@@ -8,6 +8,10 @@ import * as XLSX from 'xlsx';
 import { parseCtrlData, ensureParsersXLSXReady } from '../parsers/index.js';
 import { metricDaily, metricSeries } from '../engine/metric-source.js';
 
+// The test imports scripts/qsrsoft-email-parse.mjs, which builds a supabase-js client at load.
+// Node 20 (CI) has no native WebSocket, so the realtime client throws; stub the client.
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from: () => ({}), storage: { from: () => ({}) } }) }));
+
 vi.stubEnv('VITE_SUPABASE_URL', 'https://fake.supabase.test');
 vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'fake-service-key');
 const { mapCtrlRows } = await import('../../scripts/qsrsoft-email-parse.mjs');
