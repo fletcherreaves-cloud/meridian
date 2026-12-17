@@ -181,6 +181,11 @@ export function mapCtrlRows(r) {
     emp_meal_amt: num(r.empMealAmt), mgr_meal_amt: num(r.mgrMealAmt),
     act_hrs: num(r.actHrs), crew_hrs: num(r.crewHrs), salary_mgr_hrs: num(r.salaryMgrHrs),
     petty_amt: num(r.pettyAmt), deposit_amt: num(r.depositAmt),
+    // Added 2026-12-17: only when the sheet carried the column (num() of a missing value is null, and a null here would blank
+    // a stored value on re-parse of an older-format file).
+    ...(r.tRedAAmt != null ? { t_red_a_amt: num(r.tRedAAmt) } : {}),
+    ...(r.tRedBAmt != null ? { t_red_b_amt: num(r.tRedBAmt) } : {}),
+    ...(r.crewLaborDollar != null ? { crew_labor_dollars: num(r.crewLaborDollar) } : {}),
     updated_at: new Date().toISOString(),
   };
 }

@@ -1359,6 +1359,9 @@ create table if not exists public.ctrl_rows (
   salary_mgr_hrs   float,
   petty_amt        float,
   deposit_amt      float,
+  t_red_a_amt      numeric,   -- 2026-12-17: Controls sheet 'T-Red After Amt'
+  t_red_b_amt      numeric,   -- 'T-Red Before Amt'
+  crew_labor_dollars numeric, -- 'Punched Labor $'
   updated_at       timestamptz default now(),
   primary key (loc, date)
 );

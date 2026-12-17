@@ -112,8 +112,12 @@ export const METRIC_SOURCES = {
   // Projected (plan) guests / sales per day — QSRSoft's own forecast (DAR proj_total_transactions
   // / proj_sales_dollars). The "what the store should deliver" baseline. projSales drives the
   // One-Pager GC/sales-to-plan opportunity ($ shortfall vs plan — bounded + sane).
-  projGC:    { mode: 'pos', srcs: [['qsrActSummaryRows', 'projGC']] },
-  projSales: { mode: 'pos', srcs: [['qsrActSummaryRows', 'projSales']] },
+  // schedRows.fcstTCs / fcstSales added 2026-12-17 (owner decision, QSRSoft re-wire follow-up): QSRSoft's projection stops
+  // at 2026-11-17 with the retired DAR pull. LifeLenz's own schedule forecast (lifelenz_schedule.fcst_tcs / fcst_sales) is the
+  // same series for most stores -- within 0.1% on 87.1% of 435 store-days, Nov 1-16, service role -- and differs on seven
+  // stores (31357 on all 16 days, 10034, 37566, 38609, 43380, 44689, 6838 on some). QSRSoft's value wins any day it has one.
+  projGC:    { mode: 'pos', srcs: [['qsrActSummaryRows', 'projGC'], ['schedRows', 'fcstTCs']] },
+  projSales: { mode: 'pos', srcs: [['qsrActSummaryRows', 'projSales'], ['schedRows', 'fcstSales']] },
   // Speed of service — manual Ops Report, else emailed Daily Glimpse.
   // ── Dispatch #153 (2026-08-27) — OEPE/R2P raw numerator/denominator legs ────────────────
   // qsrActSummaryRows already carries the exact raw components _finalizeQsrAct/oepeSeconds()
@@ -252,7 +256,9 @@ export const METRIC_SOURCES = {
   // compare against, and actHrsGuard/crewHrsGuard both need a day-coverage anchor that doesn't
   // itself depend on the guard (see those entries' comments) — using the guarded `laborDollar`
   // for that would be circular (laborDollar → crewHrsGuard → laborDollar → …).
-  laborDollarRaw: { mode: 'pos', srcs: [['opsLaborRows', 'laborDollar']] },
+  // ctrlRows.crewLaborDollar added 2026-12-17: the Controls sheet's "Punched Labor $" column (= crew labor $), now parsed into
+  // ctrl_rows.crew_labor_dollars -- the exact numerator for days after qsr_labor_summary froze (2026-11-17).
+  laborDollarRaw: { mode: 'pos', srcs: [['opsLaborRows', 'laborDollar'], ['ctrlRows', 'crewLaborDollar']] },
   // actHrsGuard / crewHrsGuard — diagnostic-only legs feeding laborDollar's in-progress-day
   // staleness guard below. NEITHER can ever resolve to null: metricDaily's derive resolution
   // requires EVERY declared input non-null before it even calls `fn` (`vals.every(v => v !=
@@ -436,10 +442,10 @@ export const METRIC_SOURCES = {
   // raw column discAmt's own $ figure sits beside), just never aliased to camelCase. 'any' since
   // a real 0-discount day is legitimate, same as every other count chain here.
   discCnt:   { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'discCnt'], ['ctrlRows', 'discCnt']] },
-  // T-Red Before/After $ — opsCashRows only; ctrlRows carries the counts (tRedACnt/tRedBCnt) and
-  // the pct but not a dollar amount for this specific upload, so no manual fallback exists yet.
-  tRedAAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedAAmt']] },
-  tRedBAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedBAmt']] },
+  // T-Red Before/After $ — opsCashRows (frozen 2026-11-17), then ctrlRows. CORRECTED 2026-12-17: the Operations Report Controls
+  // sheet DOES carry "T-Red Before Amt" / "T-Red After Amt"; parseCtrlData did not read them. They land in ctrl_rows.t_red_*_amt now.
+  tRedAAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedAAmt'], ['ctrlRows', 'tRedAAmt']] },
+  tRedBAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedBAmt'], ['ctrlRows', 'tRedBAmt']] },
   // 2026-12-15 (Duet third-check card 2, memory/finding-cash-os-settled-vs-snapshot-2026-12-15.md):
   // ctrlRows (the Operations Report's Controls sheet -- the ops_report email-parse HANDLER's daily
   // feed, or the same file uploaded by hand) now LEADS this chain, and opsCashRows (the API pull,

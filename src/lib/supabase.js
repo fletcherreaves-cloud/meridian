@@ -3603,6 +3603,10 @@ export async function saveCtrlRows(rows) {
     salary_mgr_hrs:   r.salaryMgrHrs   ?? null,
     petty_amt:        r.pettyAmt       ?? null,
     deposit_amt:      r.depositAmt     ?? null,
+    // 2026-12-17: only when the sheet carried the column, so an older-format upload cannot null a stored value.
+    ...(r.tRedAAmt != null ? { t_red_a_amt: r.tRedAAmt } : {}),
+    ...(r.tRedBAmt != null ? { t_red_b_amt: r.tRedBAmt } : {}),
+    ...(r.crewLaborDollar != null ? { crew_labor_dollars: r.crewLaborDollar } : {}),
   }));
   const CHUNK = 500;
   let saved = 0; const errors = [];
@@ -3668,6 +3672,9 @@ export async function loadCtrlRows(daysBack = 400) {
     salaryMgrHrs:   r.salary_mgr_hrs,
     pettyAmt:       r.petty_amt,
     depositAmt:     r.deposit_amt,
+    tRedAAmt:       r.t_red_a_amt,
+    tRedBAmt:       r.t_red_b_amt,
+    crewLaborDollar: r.crew_labor_dollars,
   }));
 }
 

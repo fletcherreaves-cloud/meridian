@@ -134,3 +134,37 @@ Report side and the places the earlier pass did not reach.
 `scripts/` batch jobs that read the frozen tables (`compute-hourly-projection-accuracy.mjs`, `forecast-rolling-capture.mjs`,
 `security-rules-run.mjs`) were not swept, same scope line as 2026-12-14. No data-health "paused" labels were changed: the
 stream-freshness surfaces are supposed to show the freeze honestly.
+
+## Follow-up (same day, owner answered the three calls) -- PR stacked on #2568
+
+1. **Projections: LifeLenz forecast wired.** `projSales`/`projGC` chains now fall to `schedRows.fcstSales`/`fcstTCs` when QSRSoft has
+   no projection for the day (QSRSoft's wins any day it has one). The Projection Workspace baseline column reads the same chain
+   (QSRSoft's value per store-day where `qsr_daily_activity` has one, the chain otherwise) and is labelled "LifeLenz Forecast";
+   Pace-to-forecast on the above-store one-pager, the shift scoreboard pace rows and the two Signals registry labels say
+   "LifeLenz forecast". **The seven divergent stores** (LifeLenz vs QSRSoft sales projection, Nov 1-16, service role): 31357 Pauls
+   Valley differs on all 16 days (LifeLenz about 13% lower), 10034 on 9 days (+11%), 37566 on 8 (-14%), 38609 on 6 (+9%),
+   43380 on 3 (-18%), 44689 on 3 (-27%), 6838 on 1 (+10%). For those stores the baseline after Nov 17 is a different number than
+   QSRSoft's would have been. Not changed: hourly tracking-to-plan (`tracking-to-plan.js`) reads hourly `proj_sales_dollars`
+   from `darRows`; LifeLenz's forecast is daily only, so that hourly view still has no projection after Nov 17.
+2. **T-Red dollars: they were on the Operations Report all along.** The Controls sheet (two-row header) has `T-Red Before Amt`,
+   `T-Red After Amt` (and Avg columns); `parseCtrlData` never read them. Now parsed (`tRedAAmt`, `tRedBAmt`, null when the sheet has
+   no such column), mapped by the `ops_report` handler (`mapCtrlRows`) and the client save, stored in `ctrl_rows.t_red_a_amt` /
+   `t_red_b_amt`, loaded by `loadCtrlRows`, and the `tRedAAmt`/`tRedBAmt` chains read `ctrlRows` after `opsCashRows`.
+   Check against the frozen cash sheet, Nov 1-15, n=405 store-days: **100.0% within 0.1%** for both After and Before.
+3. **Exact crew labor dollars: the sheet has it.** Column `Punched Labor $` (the Controls sheet's own punched/crew labor dollars)
+   parsed as `crewLaborDollar` -> `ctrl_rows.crew_labor_dollars` -> `laborDollarRaw` chain (after `opsLaborRows`). Check against
+   `qsr_labor_summary.crew_labor_dollars`, Nov 1-15, n=401: 93.3% within 0.1%, 96.0% within 1% (the rest are days whose punches were
+   corrected after the frozen pull ran; the Operations Report values are the later, settled ones). The derivation stays as the
+   fallback for any day the column is null. No new column needed from Fletcher.
+4. **DDL run live** (Management API, project ref from `SUPABASE_PROJECT_REF`, token `SUPABASE_ACCESS_TOKEN`), file
+   `supabase/schema-ctrl-rows-tred-dollars-crew-labor-2026-12-17.sql`: three `alter table public.ctrl_rows add column if not exists`
+   (`t_red_a_amt`, `t_red_b_amt`, `crew_labor_dollars`, all `numeric`, nullable, no default). Verified with `information_schema.columns`
+   (3 rows, numeric, nullable, no default) and a service-role PostgREST select of the three columns (HTTP 206, `content-range: 0-0/42767`).
+5. **Backfill** (`scripts/backfill-ctrl-rows-tred-crew-dollars.mjs`, service-role key `SUPABASE_SERVICE_ROLE_KEY`): re-parsed the stored
+   Operations Report workbooks (bucket `reports`, 22 in `pending_reports`: 18 readable, 4 missing from storage, 17 daily with the
+   columns, 1 period-summary skipped), wrote only the three columns onto existing `ctrl_rows` rows: **1,242 rows updated, 28 stores,
+   2026-11-01 .. 2026-12-16** (1,267 store-days parsed; 25 had no existing `ctrl_rows` row and were not created). After: 1,242 of
+   1,257 `ctrl_rows` rows in Nov 1 - Dec 16 carry all three; Dec has 407 of 422. Rows before Nov 1 are not covered: the stored workbooks
+   start at the June monthly summaries (skipped) and the 4 older daily workbooks are missing from storage.
+6. Startup cost: no new load. `loadCtrlRows` already selects `*` (three numbers added per row); the Digital Sales mapping is cached per
+   source array (WeakMap), so At A Glance no longer re-maps `opsSalesRows` on every `ds` change.
