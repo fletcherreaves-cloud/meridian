@@ -24,3 +24,21 @@ Ratchet pattern and ceiling: `src/__tests__/ratchet-scoring-rulebook.test.js` (b
 2. The Settings-tab layout was never seen (synthetic tests only). The reader finds a header cell containing "Yellow up to" and takes the first text cell to its left as the label; the label patterns need a check against the real tab on first upload (unmapped labels are kept, so nothing is lost).
 3. Workbook values are read as points as written ("0.5" means 0.5 point). A percent-formatted cell stored as a fraction would read 100x too small.
 4. DONE WHEN 1 (same color in the app and on the workbook's patch sheets) cannot be proven until the Settings cutoffs are filled in and uploaded.
+
+## Correction, 2026-12-17 (v6.203): the Settings tab had never been read
+
+Owner said the Settings tab was uploaded, but `scoring_cutoffs` held 0 rows. Two causes, both measured:
+
+1. **Timing.** The January 2027 workbook landed in storage (`reports/manual/2026-12-17/…`) at 00:16 UTC. The
+   reader merged at 03:29 UTC (v6.199). The upload never passed through it.
+2. **Units bug in the reader.** Run against that stored file, the reader found the table, but the real tab
+   stores a cutoff typed as a percent as a percent-formatted cell (raw value = fraction). The reader took the
+   raw value as points, so every percent cutoff came out 100x too tight. The synthetic test had typed points
+   as plain numbers and could not catch it. Fixed in `parseScoringCutoffs` (`withPercentCells`): a numeric
+   cell whose formatted text ends in % is read as points; a plain number (TPPH) as written. The reader also
+   now stops at the first blank row after the table (the tab carries numbered instructions below it), and
+   `unex` (Unexplained %) is mapped and scored in points. P & L Food Cost % / P & L Paper Cost % have no
+   app metric and are kept as `label:` rows.
+
+After the fix the stored January 2027 file was re-read and its rows written to `scoring_cutoffs`
+(service role, source `upload`, 2027-01). Values are the owner's and are not recorded here (public repo).
