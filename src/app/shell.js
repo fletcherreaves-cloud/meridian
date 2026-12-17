@@ -689,7 +689,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
         : div({ style: { padding: '10px', fontSize: 11, color: 'var(--text3)' } }, 'No matches.')));
 
   const sideStyle=isMobile
-    ?{position:'fixed',top:0,left:mobileOpen?0:'-270px',height:'100%',width:w,zIndex:300,
+    ?{position:'fixed',top:0,left:mobileOpen?0:'-270px',height:'100%',width:w,zIndex:300,paddingTop:'env(safe-area-inset-top,0px)',paddingBottom:'env(safe-area-inset-bottom,0px)',
       background:'var(--surf)',borderRight:'.5px solid var(--bdr)',
       display:'flex',flexDirection:'column',transition:'left .25s ease',overflowX:'hidden'}
     :{width:w,minWidth:w,height:'100%',background:'var(--surf)',
@@ -1808,7 +1808,11 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
     // (hamburger, title, bell, settings, account -- always pinned, always fully visible); row 2 is
     // the working controls (SAGE, Log, scope pills, date range), which wrap further rather than
     // scroll. Desktop/tablet (>=768px) is byte-identical to before: one 44px row.
-    div({'data-app-topbar':true,style:{...(isMb?{minHeight:44,flexWrap:'wrap',rowGap:2,padding:'3px 8px'}:{height:44,padding:'0 8px'}),
+    div({'data-app-topbar':true,style:{...(isMb?{minHeight:'calc(44px + env(safe-area-inset-top,0px))',flexWrap:'wrap',rowGap:2,padding:'calc(3px + env(safe-area-inset-top,0px)) 8px 3px'}:{height:'calc(44px + env(safe-area-inset-top,0px))',padding:'env(safe-area-inset-top,0px) 8px 0'}),
+    // iOS 26+ Home Screen app: the system blurs the strip under the clock unless the first thing at top-centre is a
+    // full-width, opaque, fixed/sticky bar (WebKit's scroll-edge rules). So this bar is sticky, solid, and owns the
+    // safe-area inset itself (viewport-fit=cover + status-bar-style default in index.html). Owner report 2026-12-17.
+    position:'sticky',top:0,zIndex:60,
     background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
     display:'flex',alignItems:'center',gap:isMb?4:12,flexShrink:0}},
 
