@@ -43,3 +43,10 @@ create index concurrently if not exists qsr_security_events_tenant_event_dt_idx
 -- Verify after each build (expect indisvalid = true):
 -- select indexrelid::regclass, indisvalid from pg_index where indexrelid::regclass::text like '%tenant_updated_at_idx'
 --    or indexrelid::regclass::text = 'qsr_security_events_tenant_event_dt_idx';
+
+-- OPTIONAL, NOT MEASURED (hypothesis from the owner's note): store-scoped logins filter `ltrim(loc,'0') IN (my_locs())`,
+-- which no plain `loc` index can serve. After the policy rewrite, re-measure a GM login first: GM probes were already
+-- 29-72 ms with the wrap alone, so these may be unnecessary. If a GM list read is still slow, add one at a time:
+-- create index concurrently if not exists qsr_onhand_ltrim_loc_idx on public.qsr_onhand ((ltrim(loc, '0')));
+-- create index concurrently if not exists audit_rows_ltrim_loc_date_idx on public.audit_rows ((ltrim(loc, '0')), date desc);
+-- create index concurrently if not exists lifelenz_schedule_ltrim_loc_idx on public.lifelenz_schedule ((ltrim(loc, '0')));

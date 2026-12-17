@@ -71,3 +71,10 @@ Measured in rolled-back transactions with real identities (no profile role chang
 - GM (Maria Chen test login): insert `eom_manual_2099_2` -> 42501; still reads `org_roles`.
 - Fletcher (role admin): update `org_roles` -> 1 row.
 Not measured with an actual `owner` profile (none tested); the policy names it explicitly.
+
+## 2026-12-17 -- per-row function calls in RLS (Home load, card req-1797517740001; Osei)
+Full measurements: memory/finding-home-load-root-cause-2026-12-17.md. Summary, measured through real RLS (authenticated role, owner and GM test login, EXPLAIN ANALYZE):
+- Every policy that calls current_tenant_id() / get_my_role() / auth.uid() bare re-runs it per row. Owner: qsr_onhand freshness probe 875 ms (Seq Scan 49,828 rows), qsr_security_events 1.3-6.0 s, audit_rows offset-29000 page 1.47 s; GM 120 / 2,789 / 719 ms. Wrapped predicate (same table, no index): owner 21 ms, GM 29 ms.
+- Policy count measured today: current_tenant_id 617 uses on 148 tables (the 361 figure counts policies, not clauses; 445 USING clauses + WITH CHECKs change in a dry run).
+- Redundancy (item 2): on qsr_onhand-style tables, permissive tenant_select (A) OR <t>_tenant_loc_scope (A AND B) = A, and the restrictive <t>_loc_scope (B) still applies, so the effective rule is A AND B either way; the planner already folds it to one tenant test, so dropping a policy buys no speed beyond the wrap. NOT dropped (blast radius; tenant_select is SELECT-only, the loc_scope is ALL). Gap noticed: qsr_security_events has no my_locs() restrictive scope.
+- Files for the owner to apply: supabase/schema-rls-wrap-functions-2026-12-17.sql, supabase/schema-home-load-indexes-2026-12-17.sql; per-table row-count check: supabase/verify-rls-row-counts-2026-12-17.sql (run before and after per login). NOT applied by Osei; after-numbers for the DB side still to be recorded here by whoever applies them.
