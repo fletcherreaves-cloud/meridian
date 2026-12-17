@@ -3,6 +3,7 @@ import * as React from 'react';
 import * as XLSX from 'xlsx';
 import { escapeHtml as esc, fmtMoney } from '../utils/fmt.js';
 import { printHtml } from '../utils/print-html.js';
+import { inventorySummaryAsOf } from '../lib/inventory-summary-map.js';
 import { loadQsrVarianceStat, loadQsrOnHand, loadQsrFob, loadQsrInventorySummary, saveOnHandManual, saveVarianceManual } from '../lib/supabase.js';
 import { streamByKey, severityColor } from '../engine/stream-freshness.js';
 import { periodKey, daysInPeriod, pLFoodCostFromRow, pLPaperCostFromRow } from '../engine/eom-inventory.js';
@@ -1316,6 +1317,16 @@ export function FOBEOMPanel({stores, ds, settings, onClose, embedded}) {
       autoErr&&span({title:autoErr,
         style:{fontSize:'9px',fontWeight:700,padding:'3px 8px',borderRadius:5,background:'rgba(244,63,94,.14)',color:'var(--crit)',border:'.5px solid rgba(244,63,94,.45)',cursor:'help'}},
         '⚠ Partial auto load'),
+      !autoPending&&(()=>{
+        const a=inventorySummaryAsOf(autoRows.summary);
+        return a.period
+          ?span({title:'Inventory Summary & Usage rows for '+period+': newest window stored is '+a.period+(a.updated?', last written '+a.updated:'')+'. The automated QSRSoft pull is retired; this advances only when an Inventory Summary and Usage file is uploaded.',
+              style:{fontSize:'8px',fontWeight:700,padding:'2px 6px',borderRadius:4,color:'var(--text2)',border:'.5px solid var(--bdr)',cursor:'help'}},
+              'Inventory Summary as of '+a.period+(a.updated?' · saved '+a.updated:''))
+          :span({title:'No Inventory Summary & Usage rows stored for '+period+' yet; upload the Inventory Summary and Usage file for each store.',
+              style:{fontSize:'8px',fontWeight:700,padding:'2px 6px',borderRadius:4,color:'#f59e0b',border:'.5px solid rgba(245,158,11,.35)',cursor:'help'}},
+              'Inventory Summary: none for '+period);
+      })(),
       freshBadge(ds,'onHand','On-Hand'),
       freshBadge(ds,'variance','Variance'),
     ),
