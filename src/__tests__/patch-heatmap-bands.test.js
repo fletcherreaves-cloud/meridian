@@ -1,73 +1,47 @@
 // @ts-nocheck
-// #219 — Patch Heatmap band calibration. Guards the structural fact the original v4.985/986
-// constants missed: band = 100*(1-gap/badAt) with clean>=80 / watch>=50 means WATCH fires at
-// 0.2*badAt and CRITICAL fires at 0.5*badAt, NOT at badAt itself — so badAt has to be set to
-// 2x the intended "critical" anchor, not the anchor directly. Also guards the 4 owner-measured
-// badAt values (scripts/measure-patch-heatmap-bands.mjs, run against live production
-// 2026-08-11) against silent drift.
+// Patch Heatmap colors come from the scoring rulebook (card req-1797474900005, 2026-12-17). This replaces
+// the #219 badAt calibration test: the 0-100 gap scales (bandFromGap + 4 measured badAt constants) are
+// gone, each dimension now asks scoreColor() for green/yellow/red. `band` is that color as a number the
+// grid sorts by: 100 green, 65 yellow, 20 red.
 import { describe, it, expect } from 'vitest';
-import { bandFromGap, storeDimensions } from '../views/patch-heatmap.js';
+import { storeDimensions } from '../views/patch-heatmap.js';
 
-describe('bandFromGap — the structural badAt/threshold relationship', () => {
-  it('bands to exactly 100 at zero gap and negative (better-than-target) gaps', () => {
-    expect(bandFromGap(0, 27)).toBe(100);
-    expect(bandFromGap(-5, 27)).toBe(100); // negative = better than target, never > 100
+const dim = (dims, label) => dims.find(d => d.label === label);
+
+describe('storeDimensions -- rulebook starting bands (D5 values) at their boundaries', () => {
+  it('Sales: at LY or better green, within 3% behind LY yellow, beyond red', () => {
+    const b = pct => dim(storeDimensions({ pSales: 100000 * (1 + pct), pLY: 100000, t: {} }, null), 'Sales').band;
+    expect(b(0.02)).toBe(100);
+    expect(b(-0.03)).toBe(65);
+    expect(b(-0.031)).toBe(20);
   });
-
-  it('watch (band<80) fires once gap exceeds 0.2 x badAt, not badAt itself', () => {
-    const badAt = 20;
-    expect(bandFromGap(0.2 * badAt - 0.001, badAt)).toBeGreaterThan(80); // just under 0.2x -> still clean
-    expect(bandFromGap(0.2 * badAt + 0.001, badAt)).toBeLessThan(80);    // just over 0.2x -> watch
+  it('FOB: within 0.25 point over target yellow, beyond red', () => {
+    const b = over => dim(storeDimensions({ t: { tFOBTarget: 0.04 } }, { fobPct: 0.04 + over }), 'FOB').band;
+    expect(b(0)).toBe(100);
+    expect(b(0.0025)).toBe(65);
+    expect(b(0.0026)).toBe(20);
   });
-
-  it('critical (band<50) fires once gap exceeds 0.5 x badAt, not badAt itself', () => {
-    const badAt = 20;
-    expect(bandFromGap(0.5 * badAt, badAt)).toBe(50);                    // exactly at the boundary
-    expect(bandFromGap(0.5 * badAt + 0.001, badAt)).toBeLessThan(50);    // just over -> critical
+  it('Labor: within 0.5 point over target yellow, beyond red', () => {
+    const b = over => dim(storeDimensions({ t: { tCrewLabor: 0.22 }, p: { laborPct: 0.22 + over } }, null), 'Labor').band;
+    expect(b(-0.01)).toBe(100);
+    expect(b(0.005)).toBe(65);
+    expect(b(0.0051)).toBe(20);
   });
-
-  it('bands to 0 (not negative) once gap reaches or exceeds badAt itself', () => {
-    expect(bandFromGap(20, 20)).toBe(0);
-    expect(bandFromGap(999, 20)).toBe(0);
-  });
-
-  it('returns null for a missing gap or a non-positive badAt, never a fabricated band', () => {
-    expect(bandFromGap(null, 27)).toBeNull();
-    expect(bandFromGap(5, 0)).toBeNull();
-    expect(bandFromGap(5, null)).toBeNull();
+  it('Speed: within 10 seconds over target yellow, beyond red', () => {
+    const b = over => dim(storeDimensions({ t: { tOepe: 120 }, p: { oepe: 120 + over } }, null), 'Speed').band;
+    expect(b(0)).toBe(100);
+    expect(b(10)).toBe(65);
+    expect(b(10.5)).toBe(20);
   });
 });
 
-describe('storeDimensions — the 4 owner-measured badAt constants (2026-08-11 production run)', () => {
-  // Each case sits exactly at its dimension's CRITICAL boundary (gap = 0.5 x badAt) to lock
-  // in both the constant AND the corrected formula together — a regression in either one
-  // moves this boundary.
-  it('Sales critical boundary is 13.5% behind LY (badAt=27)', () => {
-    const store = { pSales: 86500, pLY: 100000, t: {} }; // -13.5% vs LY
-    const dims = storeDimensions(store, null);
-    const sales = dims.find(d => d.label === 'Sales');
-    expect(sales.band).toBeCloseTo(50, 1);
+describe('storeDimensions -- uploaded Settings-tab cutoffs replace the starting bands', () => {
+  it('a blank (null) cutoff means no yellow: just over target is red', () => {
+    const d = dim(storeDimensions({ t: { tCrewLabor: 0.22 }, p: { laborPct: 0.2225 } }, null, { labor: null }), 'Labor');
+    expect(d.band).toBe(20);
   });
-
-  it('FOB critical boundary is 0.95pp over target (badAt=1.9)', () => {
-    const store = { t: { tFOBTarget: 0.04 }, pSales: 0, pLY: 0 };
-    const fobRow = { fobPct: 0.04 + 0.0095 }; // +0.95pp
-    const dims = storeDimensions(store, fobRow);
-    const fob = dims.find(d => d.label === 'FOB');
-    expect(fob.band).toBeCloseTo(50, 1);
-  });
-
-  it('Labor critical boundary is 4.4pp over target (badAt=8.8)', () => {
-    const store = { t: { tCrewLabor: 0.22 }, p: { laborPct: 0.22 + 0.044 }, pSales: 0, pLY: 0 };
-    const dims = storeDimensions(store, null);
-    const labor = dims.find(d => d.label === 'Labor');
-    expect(labor.band).toBeCloseTo(50, 1);
-  });
-
-  it('Speed critical boundary is 36.5% over target OEPE (badAt=73)', () => {
-    const store = { t: { tOepe: 120 }, p: { oepe: 120 * 1.365 }, pSales: 0, pLY: 0 };
-    const dims = storeDimensions(store, null);
-    const speed = dims.find(d => d.label === 'Speed');
-    expect(speed.band).toBeCloseTo(50, 0.6);
+  it('a filled cutoff sets the yellow width (1.0 point here, synthetic)', () => {
+    const d = dim(storeDimensions({ t: { tCrewLabor: 0.22 }, p: { laborPct: 0.229 } }, null, { labor: 0.01 }), 'Labor');
+    expect(d.band).toBe(65);
   });
 });

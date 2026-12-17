@@ -1,0 +1,8 @@
+// @ts-nocheck
+export default {version:'6.199', date:'2026-12-17', headline:'One scoring rulebook now colors the Patch Heatmap and the At A Glance Labor, Service and FOB tiles, and reads the workbook Settings tab.', changes:[
+  'New src/engine/scoring-rulebook.js: scoreColor() is green at target or better, yellow when the miss is within the metric\'s cutoff, red beyond, and green or red only where the cutoff is blank. Direction per metric reuses tolerance-status.js (tolDirectionFor).',
+  'Cutoffs come from the monthly workbook\'s Settings tab ("Yellow up to"), read by parseScoringCutoffsRows (src/parsers/scoring-cutoffs.js, called from src/lib/scoring-cutoffs-db.js) on a monthly upload, kept blank as null, and stored in scoring_cutoffs (supabase/schema-scoring-cutoffs-2026-12-17.sql, written but NOT applied; writes sit behind can_edit_official_targets). Until a cutoff is uploaded the rulebook\'s own starting bands apply: OEPE 10 s, labor 0.5 pt, FOB 0.25 pt, sales 3%, OSAT 2 pt (frozen defaults, editor comes later).',
+  'Roll-ups share one weighting helper (rollupValue): speed and satisfaction by guest count, percents by sales, counts and sales summed, comp roll-ups from comp stores only.',
+  'Patch Heatmap: Sales, FOB, Labor and Speed ask the rulebook instead of the old gap scales (bandFromGap is gone). At A Glance: the Labor % cell, the Service rows and their daily drill-down, the FOB % cell and its component deltas, and the Labor line in the signal list ask the rulebook. Two unused helpers (Chip, KpiRow) were deleted.',
+  'New ratchet test (ratchet-scoring-rulebook.test.js) counts lines where a panel still picks its own target color; it went from 41 lines in 10 files to 25 in 8 and can only go down.',
+]};

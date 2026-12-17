@@ -878,6 +878,9 @@ function mergeDS(existing, wb, type, filename, opts) {
         // what is stored and only writes cells that changed (a value Smart Targets applied is kept unless
         // the preview says it will be replaced and it is approved); App.js's TargetsUploadPreview saves.
         stageTargetsUpload({kind:'monthly',year:mtYear,month:mtMonth,label:mtLabel,filename,targets:mtTargets});
+        // Settings tab 'Yellow up to' cutoffs (card req-1797474900005). Same official-targets gate as the rest of this
+        // branch. Lazy module: parse + save + in-session ds.scoringCutoffs; a workbook with no Settings tab does nothing.
+        import('../lib/scoring-cutoffs-db.js').then(m=>m.ingestScoringCutoffs(wb,ds,mtYear,mtMonth)).catch(e=>console.warn('[pipeline] scoring cutoffs read failed:',e));
       } else if(Object.keys(mtTargets).length>0){
         console.warn('[pipeline] monthly targets: could not detect year/month from filename or sheet title:',filename,'— targets saved locally only, NOT persisted to Supabase');
         // Read by App.js's handleFiles right after mergeDS returns, so the upload summary
