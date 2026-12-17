@@ -56,6 +56,15 @@ function detectReportType(filename: string): string {
   // above, which already returns first for any filename matching it, so a bare 'ledger' needle
   // here cannot shadow that existing detection (confirmed by reading this function's own
   // sequential-return order before adding this line).
+  // Month-end inventory detail manual exports (card req-1797520000001, 2026-12-17) -- the retired login pulls'
+  // transfers / waste / raw-item feeds. Filenames: "<loc>_Transfers_Transfer_Report_<s>_to_<e>",
+  // "<loc>_Waste_Raw_Waste__Promo_Detail_Report_...", "<loc>_Waste_Completed_Waste_Detail_Report_...",
+  // "<loc>_Raw_Item_<s>_to_<e>". `fn` has underscores turned into spaces above. Checked BEFORE the bare
+  // 'ledger' needle; none of these names contain 'ledger', 'variance stat', 'on hand' or 'contributors'.
+  if (fn.includes('transfer report')) return 'transfers-manual';
+  if (fn.includes('raw waste') && fn.includes('promo')) return 'waste-raw-manual';
+  if (fn.includes('completed waste')) return 'waste-completed-manual';
+  if (/\braw item\b/.test(fn)) return 'raw-item-manual';
   if (fn.includes('ledger')) return 'purchase-ledger';
   // SMG VOICE Customer Comment Report PDFs (filename: eu065119100XXXXXXX.pdf)
   if (/^eu\d{10,}\.pdf$/i.test(filename)) return 'smg-voice';

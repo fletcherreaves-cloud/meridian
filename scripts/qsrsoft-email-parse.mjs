@@ -23,6 +23,8 @@ import { opsSalesRowToDb } from '../src/lib/ops-sales-map.js';
 import { replaceDarStoreDays } from '../src/lib/dar-replace.js';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseOpsSalesData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { parseOnHandData, parseVarianceData, parseFobContributors, parsePurchaseLedger, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
+import { parseTransfers, parseWasteDetail, parseRawItemDetail, ensureManualInventoryXLSXReady } from '../src/parsers/manual-inventory-detail-parse.js';
+import { mapTransfersManual, mapWastePeriodManual, writeTransfersManual, writeWastePeriodManual, writeRawItemManual } from '../src/lib/manual-inventory-write.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 // 2026-12-15 (dispatch, production data check): reused, not reimplemented — same precedent as
 // weekly-cycle-digest-send.mjs/eom-notification-resend.mjs/spot-check-ruler-digest.mjs/
@@ -52,6 +54,9 @@ if (!SUPABASE_URL || !SERVICE_KEY) {
 const args  = process.argv.slice(2);
 const DEBUG = args.includes('--debug');
 const DAYS  = (() => { const a = args.find(x => x.startsWith('--days=')); return a ? parseInt(a.split('=')[1], 10) : 4; })();
+
+// --types=a,b limits a run to those report types (a targeted backfill / verification run; default = every handler).
+const ONLY_TYPES = (() => { const a = args.find(x => x.startsWith('--types=')); return a ? a.split('=')[1].split(',').filter(Boolean) : null; })();
 
 const sb = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
 const BUCKET = 'qsr-reports';
@@ -276,6 +281,15 @@ export const HANDLERS = {
   // ⚠️ fob_rows.loc is UNPADDED (measured live: '3708', not '0003708' -- the opposite of every
   // OTHER manual-upload table's convention in this file) -- mapPurchaseLedgerManual uses
   // normLoc(), not padStart(7,'0'), on purpose. Don't "fix" this to match the other mappers.
+  // Added 2026-12-17 (card req-1797520000001) -- the retired login pulls' month-end inventory detail, as the owner's
+  // own manual exports (one store per file). Each writes a PARALLEL *_manual table through its own `write` (replace
+  // -as-a-set + newest-report-wins, src/lib/manual-inventory-write.js); the frozen qsr_transfers / qsr_waste /
+  // qsr_raw_item_detail are never touched and the loaders in src/lib/supabase.js read both. See
+  // memory/finding-manual-inventory-detail-2026-12-17.md for the per-stream table design.
+  'transfers-manual':    { table: 'qsr_transfers_manual',       parse: (wb, fn) => parseTransfers(wb, fn),   map: r => r, write: (c, rows, p) => writeTransfersManual(c, rows.map(r => mapTransfersManual(r, p.filename))) },
+  'waste-raw-manual':       { table: 'qsr_waste_period_manual', parse: (wb, fn) => parseWasteDetail(wb, fn), map: r => r, write: (c, rows, p) => writeWastePeriodManual(c, rows.map(r => mapWastePeriodManual(r, p.filename))) },
+  'waste-completed-manual': { table: 'qsr_waste_period_manual', parse: (wb, fn) => parseWasteDetail(wb, fn), map: r => r, write: (c, rows, p) => writeWastePeriodManual(c, rows.map(r => mapWastePeriodManual(r, p.filename))) },
+  'raw-item-manual':     { table: 'qsr_raw_item_detail_manual', parse: (wb, fn) => parseRawItemDetail(wb, fn), map: r => r, write: (c, rows, p) => writeRawItemManual(c, rows, p.filename) },
   'purchase-ledger': { table: 'fob_rows', parse: (wb, fn) => parsePurchaseLedger(wb, fn), map: mapPurchaseLedgerManual, onConflict: 'loc,date', requireKeys: ['date'] },
 };
 
@@ -530,7 +544,7 @@ async function main() {
   const { data: pending, error } = await sb
     .from('pending_reports')
     .select('filename,storage_path,report_type,source,uploaded_at')
-    .in('report_type', Object.keys(HANDLERS))
+    .in('report_type', ONLY_TYPES ? ONLY_TYPES.filter(t => HANDLERS[t]) : Object.keys(HANDLERS))
     .gte('uploaded_at', cutoff)
     .order('uploaded_at', { ascending: true });
   if (error) { console.error('pending_reports query failed:', error.message); process.exit(1); }
@@ -548,6 +562,7 @@ async function main() {
   // 08-12 18:48 upserted 108/135/297 rows, the 08-13 18:48 run failed all 15 files.
   await ensureParsersXLSXReady();
   await ensureInventoryXLSXReady();
+  await ensureManualInventoryXLSXReady();
 
   const summary = {};
   let failed = 0;
@@ -600,11 +615,15 @@ async function main() {
       let rows = parsed.map(h.map);
       if (h.enrich) rows = await h.enrich(rows);
       let darWrite = null;
-      const n = p.report_type === 'dar-manual'
+      let customWrite = null;
+      const n = h.write
+        ? ((customWrite = await h.write(sb, rows, p)).saved)
+        : p.report_type === 'dar-manual'
         ? (darWrite = await writeDarManual(sb, rows)).manual
         : await upsertRows(h.table, rows, h.onConflict || 'loc,date', h.requireKeys || ['date']);
       // A half-written DAR day (one table replaced, the other not) is a failed file, not a quiet success.
       if (darWrite && darWrite.errors.length) { failed++; process.exitCode = 1; console.error(`  ✗ ${p.filename}: dar-manual write incomplete (${darWrite.errors.length} error(s))`); }
+      if (customWrite && customWrite.errors.length) { failed++; process.exitCode = 1; console.error(`  ✗ ${p.filename}: ${p.report_type} write incomplete (${customWrite.errors.length} error(s))`); }
       summary[h.table] = (summary[h.table] || 0) + n;
       if (DEBUG) console.log(`  ✓ ${p.filename} → ${h.table}: ${n} row(s)`);
       // labor-exceptions additionally writes the per-employee compliance detail (GEID,

@@ -205,6 +205,17 @@ function detectType(filename, wb){
   const ext=filename.split('.').pop().toLowerCase();
   const dm=filename.match(/(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})/i);
   const dr=dm?{from:dm[1],to:dm[2]}:null;
+  // Month-end inventory detail manual exports (card req-1797520000001): Transfer Report, Raw Waste & Promo Detail,
+  // Completed Waste Detail, Raw Item. Filename-only (the QSRSoft names are distinctive, and the server-side router is
+  // filename-only too); first, so no fuzzy needle below can claim them. The type names ARE the handler keys in
+  // scripts/qsrsoft-email-parse.mjs, so the generic cloud-sync upload routes them with no client parse.
+  if(ext==='xlsx'){
+    const f=fn.replace(/_/g,' ');
+    if(f.includes('transfer report'))return{type:'transfers-manual',label:'Transfer Report (manual export)',dr,confidence:'high'};
+    if(f.includes('raw waste')&&f.includes('promo'))return{type:'waste-raw-manual',label:'Raw Waste & Promo Detail (manual export)',dr,confidence:'high'};
+    if(f.includes('completed waste'))return{type:'waste-completed-manual',label:'Completed Waste Detail (manual export)',dr,confidence:'high'};
+    if(/\braw item\b/.test(f))return{type:'raw-item-manual',label:'Raw Item event history (manual export)',dr,confidence:'high'};
+  }
   // SMG VOICE Operator Performance Report — must come before the generic 'voice' check below
   if(ext==='pdf'&&/^mcdonalds_voice_operator_performance_\d+/i.test(fn))return{type:'voice-performance',label:'SMG VOICE Performance Report',dr,confidence:'high'};
   // SMG VOICE reports share the eu###### filename prefix — the Customer Comment
