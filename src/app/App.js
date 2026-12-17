@@ -499,7 +499,9 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 // already lazy themselves. See the _storeDash() lazyPanel group below for the real panels.
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { targetsDateNow, monthKeyForDate, mergeTargetsForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
-import { takeGateHandoff } from '../lib/gate-handoff.js';
+import { takeGateHandoff, waitForGateHandoff } from '../lib/gate-handoff.js';
+import { getProvisionalIdentity } from '../lib/provisional-identity.js';
+import { isProvisionalMode } from '../lib/provisional-guard.js';
 import { readHomeCacheStamp, writeHomeCacheStamp, claimHomeCache, formatAsOf } from '../engine/home-cache.js';
 import HomeOutline from '../components/HomeOutline.js';
 import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
@@ -1840,7 +1842,12 @@ function App() {
   // hold have, and RLS is a tenant-wide read anyway, so there's nothing stale to fall back
   // to between logins. Fed into seesPanel() below (effectiveRole's own permission composition),
   // not plain userRole -- so "view as role" previewing also previews that role's overrides.
-  const [panelAccessOverrides, setPanelAccessOverrides] = useState([]);
+  // Provisional identity (AuthGate began it from the device stamp + stored session): the role/scope/overrides this user's last CONFIRMED
+  // session had.  Seeds the identity states below so a second open paints the role's Home without waiting for the server round trips;
+  // AuthGate reconciles against its own profile + overrides read and reloads on any mismatch.  All writes are blocked until it agrees.
+  const _provRef = useRef(null);
+  if (_provRef.current === null) _provRef.current = getProvisionalIdentity() || false;
+  const [panelAccessOverrides, setPanelAccessOverrides] = useState(_provRef.current ? _provRef.current.overrides : []);
   const toggleGlobalDisabled = (id) => setGlobalDisabledPanels(prev => {
     const next = prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id];
     saveGloballyDisabledPanels(next);
@@ -2050,7 +2057,7 @@ function App() {
   const [showAdminPanel,      setShowAdminPanel]      = useState(false);
   // showDeliveryMix — dispatch #205: replaced by routePanel==='delivery-mix' (see routePanel above).
   const [showScheduling,      setShowScheduling]      = useState(false);
-  const [userRole,            setUserRole]            = useState('admin');
+  const [userRole,            setUserRole]            = useState(_provRef.current ? _provRef.current.role : 'admin');
   // isDeveloper (RBAC dispatch, 2026-12-09) -- profiles.is_developer, additive and independent of
   // `role`: whether this login holds genuine engineering/developer-only capability, never a
   // disguised role check. Defaults false (fail-closed, same posture as every other permission
@@ -2058,7 +2065,7 @@ function App() {
   // AuthGate-bypassed dev sessions -- this is NOT userRole's 'admin' convenience default; a local
   // dev session that needs the Dev tab/hold sets its profile row's is_developer like any
   // other account would.
-  const [isDeveloper,         setIsDeveloper]         = useState(false);
+  const [isDeveloper,         setIsDeveloper]         = useState(_provRef.current ? !!_provRef.current.isDeveloper : false);
   // identityResolved (owner-reported 2026-12-06, "flashed entire site before rendering" on a
   // Time-Off-only locked account) -- userRole defaults to 'admin' above so local dev (AuthGate
   // bypasses auth on localhost, no real session to read a role from) isn't stuck with a null
@@ -2073,7 +2080,7 @@ function App() {
   // profile+overrides fetch settling) and flips it. While false, render the lightweight gate
   // below instead of either real shell -- neither 'admin' nor the final resolved role's chrome
   // ever paints before the real answer is known.
-  const [identityResolved,    setIdentityResolved]    = useState(!supabase);
+  const [identityResolved,    setIdentityResolved]    = useState(!supabase || !!_provRef.current);
   const [userName,            setUserName]            = useState('');
   const [userEmail,           setUserEmail]           = useState('');   // same profile fetch as userName (no new read) -- for the Account Setup splash
   // The signed-in profile's own store-scope list (RLS `accessible_locs`, single source per
@@ -2081,14 +2088,14 @@ function App() {
   // to resolve "the current user's own store(s)" client-side (e.g. eom-dashboard.js's GM default
   // view, dispatch 2026-09-27). null = unrestricted (every profile that has ever existed in
   // production, per CLAUDE.md — this is the first client-side consumer of the field).
-  const [accessibleLocs,      setAccessibleLocs]      = useState(null);
+  const [accessibleLocs,      setAccessibleLocs]      = useState(_provRef.current ? _provRef.current.accessibleLocs : null);
   const [orgRoles,            setOrgRoles]            = useState(() => getOrgRoles());
   // Projection/Targets ownership (owner request 2026-11-07) — the signed-in profile's own id
   // (needed to check/attribute a named panel_owner_grants row, not derivable from role/name) and
   // the zone's active grant list, fetched once at startup alongside role/name below. See
   // src/engine/panel-ownership.js's canOwnPanel()/ownerNotificationTargets() for how these two
   // combine with the 'projections.own' role baseline.
-  const [userId,               setUserId]              = useState(null);
+  const [userId,               setUserId]              = useState(_provRef.current ? _provRef.current.userId : null);
   // Time Off forced-announcement splash (owner ask, live, 2026-12-12) -- every announcement
   // targeted at THIS signed-in user that they have not yet acknowledged. Fetched once userId is
   // known (a fresh effect below, not folded into the identity-resolution .then() chain above,
@@ -2332,7 +2339,8 @@ function App() {
     }
     return h(HomeOutline,{message:'Loading your data…',embedded:true});
   };
-  React.useEffect(()=>{ if(aagGates.done && !aagLoadStalled && userId && identityResolved) writeHomeCacheStamp(userId, { role: userRole, accessibleLocs }); },[aagGates.done,aagLoadStalled,userId,identityResolved,userRole,accessibleLocs]);
+  // timeOffOnlyRestricted is declared further down; read at effect time (after render), so it is initialised by then.
+  React.useEffect(()=>{ if(aagGates.done && !aagLoadStalled && userId && identityResolved && !isProvisionalMode()) writeHomeCacheStamp(userId, { role: userRole, accessibleLocs, isDeveloper, timeOffOnly: !!timeOffOnlyRestricted, overrides: panelAccessOverrides }); },[aagGates.done,aagLoadStalled,userId,identityResolved,userRole,accessibleLocs,isDeveloper,panelAccessOverrides]);
   // Home-settled gate (2026-12-17, card req-1797517740001 item 7): the five background ingest paths in the mount
   // effect (email-report auto-ingest, VOICE / Conversion / Oil PDFs, cross-device manual sync) fired their
   // pending_reports queries and Storage downloads inside the Home load -- 27 of the 188 requests in one measured
@@ -2650,6 +2658,15 @@ function App() {
     // forever in dev/offline — same reasoning as setCloudStreamsReady(true) on the same line.
     if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); setHomeCoreSettled(true); setHomeT2Settled(true); setT3Settled(true); setStandaloneSettled(true); dispatchRoster({type:'noSupabase'}); return; }
     setSupabaseClient(supabase);
+    if (_provRef.current) {
+      // Land on the remembered role's front door NOW (the real profile callback below skips its own landing when provisional).
+      try {
+        const _pr = _provRef.current;
+        const _pl = landingPanelFor({ routePanel, view, roleId: _pr.role,
+          canSee: id => canSeePanel(PANEL_BY_ID[id], { roleId: _pr.role, roles: getOrgRoles(), globalList: getGloballyDisabledPanels() }) });
+        if (_pl) goRoute(_pl);
+      } catch {}
+    }
     homeSettledGateRef.current.start(()=>{}, HOME_INGEST_MAX_WAIT_MS);
     holdImplicitLazyFill(true); // no implicit audit_rows demand during the Home load; released when it settles (effect below)
     // Merge labor rows from Supabase so DI calibration history persists across cache clears and devices
@@ -2814,7 +2831,7 @@ function App() {
     // real host, a signed-in user whose profile read errors or throws must not be left on it.
     const _isLocalhost = typeof window !== 'undefined' && window.location.hostname === 'localhost';
     let _roleResolved = false;
-    supabase.auth.getUser().then(({ data: { user } }) => {
+    supabase.auth.getUser().then(async ({ data: { user } }) => {
       // supabase-js getUser() does NOT throw for an AuthError (session missing, revoked/invalid JWT, a retryable network error): it
       // resolves { user: null, error }. Leaving userRole on its local-dev 'admin' default here painted the full admin shell + Home
       // for a signed-in session (an uninvited sign-up included) on a network blip. A real host fails closed to the sign-up role;
@@ -2825,6 +2842,7 @@ function App() {
       loadPanelOwnerGrants(OFFICIAL_TARGETS_PANEL).then(setTargetEditGrants).catch(()=>{});
       // AuthGate already read this profile + the overrides for its session-security check; reuse them (one-shot, same user,
       // <30 s old, same role-id set) instead of asking again.  Falls back to the reads below whenever there is no handoff.
+      if (_provRef.current) await waitForGateHandoff(); // AuthGate is still reading profile + overrides: use its handoff, do not ask twice
       const _gateH = takeGateHandoff(user.id, getOrgRoles().map(r => r.id));
       (_gateH?.profile ? Promise.resolve({ data: _gateH.profile, error: null }) : supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle())
         .then(({ data, error: profErr }) => {
@@ -2879,7 +2897,7 @@ function App() {
             // falls back to the old Curated Home landing when the front door is not visible to it.
             const _landing = landingPanelFor({ routePanel, view, roleId: data.role,
               canSee: id => canSeePanel(PANEL_BY_ID[id], { roleId: data.role, roles: getOrgRoles(), globalList: getGloballyDisabledPanels() }) });
-            if (_landing) goRoute(_landing);
+            if (_landing && !_provRef.current) goRoute(_landing); // provisional paint already landed on the same panel
             // Non-top-tier roles default to release mode (Test Kitchen hidden) unless the user
             // has already stored an explicit preference. ⚠️ CORRECTED (RBAC audit, 2026-09-16):
             // checked 'developer', which is not a real profiles.role value (dispatch #148's real

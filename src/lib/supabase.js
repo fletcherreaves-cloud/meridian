@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { createClient } from '@supabase/supabase-js';
 import { adoptNullTenant } from './profile-tenant.js';
+import { wrapProvisionalClient } from './provisional-guard.js';
 import { orgConfigRead } from './org-config-batch.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
@@ -38,7 +39,7 @@ if (!URL || !KEY) {
 }
 
 // supabase is null in local-only mode; all callers must guard with `if (supabase)`
-export const supabase = (URL && KEY) ? createClient(URL, KEY) : null;
+export const supabase = (URL && KEY) ? wrapProvisionalClient(createClient(URL, KEY)) : null;
 
 // ── Cached current-user resolver (dispatch, 2026-12-09) ──────────────────────────────────────
 // A live browser trace showed 463 Supabase requests / 28.5s at startup. Root cause: this file
