@@ -23,15 +23,15 @@ const props = (extra) => ({ stores: [{ loc: '3708' }], settings: { weekStartDay:
 
 describe('Scanner Pulse waits for Home to settle', () => {
   it('does not scan while streams are still arriving; scans (once) after allStreamsReady + the settle delay', async () => {
-    scan.mockClear();
+    scan.mockClear(); window.__MF_SCANNER_PULSE_DELAY_MS = 1500;
     const wait = ms => new Promise(r => setTimeout(r, ms));
     const c = document.createElement('div'); document.body.appendChild(c); const root = createRoot(c);
     await act(async () => { root.render(React.createElement(AtAGlance, props({ allStreamsReady: false }))); });
     await act(async () => { await wait(1500); });
     expect(scan).not.toHaveBeenCalled();
     await act(async () => { root.render(React.createElement(AtAGlance, props({ allStreamsReady: true }))); });
-    await act(async () => { await wait(800); });
-    expect(scan).not.toHaveBeenCalled();                      // the 3 s settle has not elapsed
+    await act(async () => { await wait(600); });
+    expect(scan).not.toHaveBeenCalled();                      // the settle delay has not elapsed
     for (let i = 0; i < 40 && !scan.mock.calls.length; i++) await act(async () => { await wait(250); });
     expect(scan).toHaveBeenCalledTimes(1);
     act(() => root.unmount()); c.remove();
