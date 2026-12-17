@@ -21,6 +21,7 @@
 // reimplement the comparison elsewhere — import this.
 
 import { DEFAULT_TARGETS, activeStoreLocs } from '../constants.js';
+import { officialTargetsForLoc } from './official-targets.js';
 import { businessDate } from '../utils/date.js';
 import { robustBaseline } from '../utils/stats.js';
 
@@ -206,7 +207,9 @@ export function tolValuesForLoc(ds, metricId, loc, sinceMs) {
 // silently missing the top two layers of the real merge chain -- the same #153/#167 defect-1
 // shape, just a partial (not total) omission.
 export function tolMergedTarget(ds, loc, settings) {
-  return {...(DEFAULT_TARGETS[loc]||{}), ...((ds&&ds.targets&&ds.targets[loc])||{}), ...((ds&&ds.monthlyTargets&&ds.monthlyTargets[loc])||{}), ...((settings&&settings.targets&&settings.targets[loc])||{})};
+  // Phase 2 of the one target resolver (card req-1797474900003): the date-keyed official merge, not this file's own
+  // copy of the chain. settings.targets (App.js's already-merged mergedTargets, when a caller passes it) still sits on top.
+  return {...officialTargetsForLoc(ds, loc), ...((settings&&settings.targets&&settings.targets[loc])||{})};
 }
 
 // ── The tol-based threshold comparison (dispatch #94 Phase 1, direction added 2026-12-16) ──────
