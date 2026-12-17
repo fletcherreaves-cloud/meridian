@@ -609,6 +609,11 @@ export const PANELS = [
   // PR's own body for why this ships as its own panel rather than replacing the Command/Home
   // view outright.
   { id:'curated-home', label:'Curated Home', icon:'🧭', perm:'analytics.brief', kind:'nav', section:'daily', route:true },
+  // Role front doors (card 6): the landing screen for store-altitude roles (GM, SM/AM/DM) and patch-altitude roles
+  // (Area Supervisor, OM, DO). Both ride in bundle B1 (Home) so any role that holds Home can open its own front door;
+  // VP/admin keep the full Home. See src/engine/role-front-door.js for who lands where.
+  { id:'my-store-today', label:'My Store Today', icon:'🏪', perm:'analytics.brief', kind:'nav', section:'daily', route:true },
+  { id:'patch-front-door', label:'My Patch', icon:'📍', perm:'analytics.brief', kind:'nav', section:'daily', route:true },
   // 'my-reports' (Reports Hub) moved up to declare FIRST among section:'reports' entries --
   // see that entry's own comment near 'above-store' above (Rowan's 2026-12-08 structure pitch,
   // Finding 4). Relabeled 'My Reports' -> 'Reports Hub' (Phase 3, 2026-10-16): this id now opens
