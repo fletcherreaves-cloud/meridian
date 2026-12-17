@@ -96,6 +96,7 @@ function _yearlyRollupLabel(blend) {
 }
 // Picks the right blend/rollup label for a metric row, whichever tab/path produced it.
 function _targetLabel(m) {
+  if (m.targetSource === 'yearly-total-day') return 'From yearly targets (total day)';
   return m.targetSource === 'monthly-rollup' ? _yearlyRollupLabel(m.blend) : _blendLabel(m.blend);
 }
 // Flat text form of the Target cell for CSV/Excel/PDF, mirroring _actualText's pattern.
@@ -316,7 +317,7 @@ export function TargetsVsActualReportPanel({ ds, stores, onClose }) {
     const wide = wideRef.current && wideRef.current.year === targetYear ? wideRef.current.slice : null;
     setResult({
       monthly: computeTargetsVsActual(dsNow, locs, { which: 'monthly', range, allMonthlyTargets, targetMonthYm }),
-      daily: computeTargetsVsActual(dsNow, locs, { which: 'daily', range }),
+      daily: computeTargetsVsActual(dsNow, locs, { which: 'daily', range, allYearlyTargets }),
       // Until the full-year slice lands this is the loaded-window figure, flagged by the loading banner on the Yearly tab.
       yearly: yearly(wide ? { ...dsNow, ...wide } : dsNow),
     });

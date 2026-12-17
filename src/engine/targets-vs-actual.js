@@ -11,6 +11,7 @@ import { metricAvg, metricRate, rollupCapableMetricKeys } from './metric-source.
 import { autoFirstTotal } from './vs-ly.js';
 import { resolveMetricForRange, FOB_REFERENCE_METRICS } from './fob-reference.js';
 import { resolveLaborTarget } from './labor-basis.js';
+import { resolveTarget, DAILY_YEARLY_TARGETS_FROM, DAILY_TAB_DAY_METRICS } from './target-resolver.js';
 
 const _normLoc = l => String(parseInt(String(l || '').replace(/\D/g, ''), 10) || '');
 
@@ -46,6 +47,12 @@ function _localMidnight(v) {
 // The target month ('YYYY-M', same shape as monthly-targets-v2's ymKey) and year a report range resolves to -- always its END date's
 // LOCAL calendar month. The panel used to derive these with `new Date(range.e)`, which reads a date-only 'YYYY-MM-01' as UTC midnight:
 // in any US timezone an end date of 2027-01-01 came back as 2026-12-31 and the whole report graded December 2026 / year 2026.
+// Local YYYY-MM-DD of a range end (Date or date-only string), without the UTC-midnight shift.
+function _ymdLocal(v) {
+  const d = _localMidnight(v);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
 export function targetPeriodForRange(range, now = new Date()) {
   const d = range?.e ? _localMidnight(range.e) : now;
   return { targetYear: d.getFullYear(), targetMonthYm: d.getFullYear() + '-' + (d.getMonth() + 1) };
@@ -603,6 +610,10 @@ function _yearToDateRange(range, targetYear) {
 export function computeTargetsVsActual(ds, locs, { which, range, allMonthlyTargets, targetMonthYm, allYearlyTargets, targetYear }) {
   const metricDefs = which === 'daily' ? DAILY_TARGET_METRICS : which === 'yearly' ? YEARLY_TARGET_METRICS : MONTHLY_TARGET_METRICS;
   const list = (Array.isArray(locs) ? locs : [locs]).map(_normLoc);
+  // D8 (2026-12-17): the Daily tab reads the yearly TOTAL-DAY targets from 2027-01-01 on, keyed by the range END date.
+  // Earlier dates, and any Daily metric without a yearly field, keep the DEFAULT_TARGETS value exactly as before.
+  const dailyYmd = which === 'daily' && range?.e ? _ymdLocal(range.e) : null;
+  const dailyYearly = !!(dailyYmd && dailyYmd >= DAILY_YEARLY_TARGETS_FROM && allYearlyTargets);
   // Every yearly metric's actual()/paceFn() is called with the widened YTD range below instead
   // of the raw picker window; monthly/daily are untouched.
   const actualRange = which === 'yearly' ? _yearToDateRange(range, targetYear) : range;
@@ -622,6 +633,12 @@ export function computeTargetsVsActual(ds, locs, { which, range, allMonthlyTarge
         ({ value: target, blend, source: targetSource } = _yearlyTarget(def, targets, actualRange, allMonthlyTargets, loc));
       } else {
         target = def.target ? def.target(targets) : (targets[def.targetField] ?? null);
+        const rid = DAILY_TAB_DAY_METRICS[def.key];
+        if (dailyYearly && rid) {
+          const r = resolveTarget(loc, dailyYmd, rid, 'day', { yearly: allYearlyTargets, overrides: ds && ds.targetOverrides });
+          // A store with no yearly row at all keeps today's value; a blank cell on a real row stays null (never 0).
+          if (r.basis.yearlyRow) { target = r.value; targetSource = 'yearly-total-day'; }
+        }
       }
       const actual = def.actual(ds, loc, actualRange);
       // Paced metrics grade STATUS against a pace projection, not the raw actual, when one
