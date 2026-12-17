@@ -31,6 +31,7 @@ const LABEL_RULES = [
   ['statV', /stat(utory)?\s*(var|loss)/i],
   ['disc', /disc/i],
   ['opsupply', /op(s|erating|erations)?\s*suppl/i],
+  ['unex', /unexplained/i],
   ['sales', /sales/i],
 ];
 
@@ -63,14 +64,16 @@ export function parseScoringCutoffsRows(aoa) {
   }
   if (hi < 0) return out;
   out.found = true; out.headerRow = hi;
-  let blankRun = 0;
-  for (let i = hi + 1; i < rows.length && blankRun < 3; i++) {
+  // The table ends at the first blank row after its first metric: the real Settings tab carries a block of
+  // numbered instructions further down, and those are not metrics.
+  let seen = false;
+  for (let i = hi + 1; i < rows.length; i++) {
     const r = rows[i] || [];
     // Metric label: first text cell in the row left of the cutoff column (numbers are never labels).
     let label = null;
     for (let c = 0; c < yc; c++) { const v = r[c]; if (typeof v === 'string' && v.trim()) { label = v.trim(); break; } }
-    if (!label) { blankRun++; continue; }
-    blankRun = 0;
+    if (!label) { if (seen) break; continue; }
+    seen = true;
     const id = metricIdForLabel(label);
     if (Object.prototype.hasOwnProperty.call(out.byMetric, id)) continue; // first row wins, never silently overwritten
     out.byMetric[id] = cellNumber(r[yc]);
