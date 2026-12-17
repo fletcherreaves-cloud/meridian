@@ -78,3 +78,24 @@ Full measurements: memory/finding-home-load-root-cause-2026-12-17.md. Summary, m
 - Policy count measured today: current_tenant_id 617 uses on 148 tables (the 361 figure counts policies, not clauses; 445 USING clauses + WITH CHECKs change in a dry run).
 - Redundancy (item 2): on qsr_onhand-style tables, permissive tenant_select (A) OR <t>_tenant_loc_scope (A AND B) = A, and the restrictive <t>_loc_scope (B) still applies, so the effective rule is A AND B either way; the planner already folds it to one tenant test, so dropping a policy buys no speed beyond the wrap. NOT dropped (blast radius; tenant_select is SELECT-only, the loc_scope is ALL). Gap noticed: qsr_security_events has no my_locs() restrictive scope.
 - Files for the owner to apply: supabase/schema-rls-wrap-functions-2026-12-17.sql, supabase/schema-home-load-indexes-2026-12-17.sql; per-table row-count check: supabase/verify-rls-row-counts-2026-12-17.sql (run before and after per login). NOT applied by Osei; after-numbers for the DB side still to be recorded here by whoever applies them.
+
+### Applied live 2026-12-17 15:26 UTC (Mise) -- after-numbers
+- Rollback copy first: all 735 public policies (`pg_policies` text) saved to `memory/backup-rls-policies-before-wrap-2026-12-17.json`.
+- Ran `supabase/schema-rls-wrap-functions-2026-12-17.sql` via the Management API. Verification query: 0 unwrapped calls left; policy count still 735.
+- Store scoping unchanged, measured through real RLS (authenticated role + each login's JWT claims, rolled-back transactions, `count(*)` on every RLS table, 217 tables x 3 logins, before and after):
+  - GM test login (Maria Chen): 0 of 217 tables differ.
+  - OM test login (Priya Nandy): 0 of 217 tables differ.
+  - Owner/admin (Fletcher): 2 differ, `app_access_log` 1088 -> 1089 and `app_panel_sessions` 353 -> 355, both rows written at 15:22 UTC during the counting window (live app use), not a policy effect.
+- Then the four `CREATE INDEX CONCURRENTLY` from `supabase/schema-home-load-indexes-2026-12-17.sql`, one at a time (0.3-1.1 s each), all `indisvalid = true`. The optional `ltrim(loc,'0')` indexes were NOT created; nothing measured needs them.
+- Freshness probes, EXPLAIN ANALYZE as each login (before = Osei's numbers this morning):
+
+| probe | admin before -> after | GM before -> after |
+|---|---|---|
+| qsr_onhand latest updated_at | 875 -> 2 ms | 120 -> 13 ms |
+| qsr_inventory_summary | 583 -> 2 ms | 86 -> 11 ms |
+| qsr_variance_stat | 803 -> 2 ms | 102 -> 6 ms |
+| qsr_security_events latest event_dt | 1,308-5,988 -> 1 ms | 2,789 -> 2 ms |
+| dar_rows 1,000 rows | 705 -> 3 ms | -> 22 ms |
+
+- Home load, GM login, real app on current main (Osei's harness, read-only, 90 s): avg request 425 / 299 ms over two runs (bar: 0.6 s), 0 5xx or aborts, ~180 requests. Admin Home load over HTTP not measured (would mean minting a session for the owner's real account); admin evidence is the EXPLAIN numbers above.
+- Still open: `qsr_security_events` has no `my_locs()` restrictive scope (a GM with the reveal flag reads every store's events). Not changed here.
