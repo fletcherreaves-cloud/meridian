@@ -25,7 +25,7 @@ import { CORR_TARGETS, CORR_PREDICTORS, TARGET_METRIC_KEY, PREDICTOR_METRIC_KEY 
 import { pearson, spearman, pValueFromR, benjaminiHochberg, SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA } from '../engine/correlation-stats.js';
 import { printHtml } from '../utils/print-html.js';
 import { ModalShell } from '../components/ModalShell.js';
-import { LocationSelector, DayStepper } from '../components/PanelControls.js';
+import { LocationSelector, DayStepper, shiftIsoDay } from '../components/PanelControls.js';
 import { canSeePipelineDetail } from '../engine/permissions.js';
 
 // Dispatch #143 -- ExportDropdown lives in store-dash.js, a 145 KB module signals.js would
@@ -1201,7 +1201,9 @@ function StoreRow({ store, expanded, onToggle, date, userRole, isDeveloper }) {
 }
 
 export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady, userRole, isDeveloper }) {
-  const todayStr = (()=>{ const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })();
+  // The 4am business day, not the calendar day: it is what App's shared refreshDar loads, so the two match
+  // between midnight and 4am too (2026-12-17).
+  const todayStr = businessDate();
   const [date, setDate] = uSt(todayStr);
   const [ownRows, setOwnRows] = uSt([]);
   const [loading, setLoading] = uSt(false);
@@ -1243,8 +1245,7 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady, 
     if (d === todayStr && sharedDarRows?.length) {
       // Today's data is already in shared state; just surface it
       if (!sharedDarRows.length) {
-        const yd = new Date(); yd.setDate(yd.getDate() - 1);
-        const yStr = yd.toISOString().slice(0, 10);
+        const yStr = shiftIsoDay(todayStr, -1);
         setDate(yStr);
       }
       return;
@@ -1252,8 +1253,7 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady, 
     setLoading(true); setError(null);
     const data = await loadDailyActivity({ date: d });
     if (!data.length && d === todayStr) {
-      const yd = new Date(); yd.setDate(yd.getDate() - 1);
-      const yStr = yd.toISOString().slice(0, 10);
+      const yStr = shiftIsoDay(todayStr, -1);
       const fallback = await loadDailyActivity({ date: yStr });
       if (fallback.length) { setFellBackFrom(d); skipNextFetchForRef.current = yStr; setDate(yStr); setOwnRows(fallback); }
       else { setFellBackFrom(null); setOwnRows([]); }
@@ -1282,7 +1282,7 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady, 
     }
     setSyncMsg({ type: 'ok', text: 'Sync started — watching for fresh data (usually lands within ~10 min)…' });
     // Re-query Supabase now so any recently-written rows appear immediately
-    if (refreshDar) refreshDar(todayStr);
+    if (refreshDar) refreshDar(todayStr, { force: true });
     let attempts = 0;
     pollTimerRef.current = setInterval(async () => {
       attempts++;
@@ -1295,7 +1295,7 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady, 
         const isNewer = !!fresh && (!baseline || new Date(fresh).getTime() > new Date(baseline).getTime());
         if (isNewer) {
           stopDarPoll();
-          if (refreshDar) refreshDar(todayStr);
+          if (refreshDar) refreshDar(todayStr, { force: true });
           setSyncMsg({ type: 'ok', text: '✓ Fresh DAR data loaded — no refresh needed.' });
           return;
         }

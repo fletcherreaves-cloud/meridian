@@ -11,7 +11,7 @@ import { describe, it, expect } from 'vitest';
 import {
   buildNotificationRow, buildStatusRow, kbLinksForClasses,
   foodCondimentCountCompletedAt, isFobFresh, fobToolLinks, toEngineRows,
-} from '../../scripts/qsrsoft-onhand-pull.mjs';
+} from '../../scripts/lib/eom-count-shared.mjs';
 import {
   computeCountProgress, diagnoseIncompleteCount, detectCountNotifications,
 } from '../engine/eom-inventory.js';

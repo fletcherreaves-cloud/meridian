@@ -34,7 +34,7 @@ import { loadWeeklyCountDayFallback } from './lib/weekly-count-day.mjs';
 import { loadDigestSubscriberEmails } from './lib/email-digest-subscriptions.mjs';
 import { centralWeekday } from './lib/count-window.mjs';
 import { STORE_NAMES, unpadLoc } from '../src/constants.js';
-import { STORE_NSNS, recentPeriodKeys } from './qsrsoft-onhand-pull.mjs';
+import { STORE_NSNS, recentPeriodKeys } from './lib/eom-count-shared.mjs';
 
 const DEBUG = process.env.WKDIGEST_DEBUG === '1';
 const FORCE = process.env.WKDIGEST_FORCE === '1';

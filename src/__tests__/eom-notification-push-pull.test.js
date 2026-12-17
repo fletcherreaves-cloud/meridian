@@ -49,7 +49,7 @@ vi.mock('@supabase/supabase-js', () => ({
 // import would be — a static import would still see undefined env vars at its own hoisted
 // evaluation point regardless of vi.stubEnv, since ES module imports are hoisted above every
 // other top-level statement in the SAME file.
-const { deliverNotifications, notifyRow, buildNotificationRow } = await import('../../scripts/qsrsoft-onhand-pull.mjs');
+const { deliverNotifications, notifyRow, buildNotificationRow } = await import('../../scripts/lib/eom-count-shared.mjs');
 import { computeCountProgress, diagnoseIncompleteCount, detectCountNotifications } from '../engine/eom-inventory.js';
 
 beforeEach(() => {

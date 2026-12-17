@@ -28,7 +28,7 @@ import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 // weekly-cycle-digest-send.mjs/eom-notification-resend.mjs/spot-check-ruler-digest.mjs/
 // eom-digest-send.mjs, which already cross-import from this module. See the 'onhand' handler's
 // post-upsert block below for why.
-import { deriveSessionRows, deriveItemHistoryRows } from './qsrsoft-onhand-pull.mjs';
+import { deriveSessionRows, deriveItemHistoryRows } from './lib/eom-count-shared.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const ROOT  = join(__dir, '..');

@@ -7,7 +7,7 @@
 // explicitly below, not silently assumed); buildFobTargetReport() is tested directly against a
 // synthetic target object either way, which is the piece this dispatch actually adds.
 import { describe, it, expect } from 'vitest';
-import { resolveFobTargets, buildFobTargetReport, buildNotificationRow } from '../../scripts/qsrsoft-onhand-pull.mjs';
+import { resolveFobTargets, buildFobTargetReport, buildNotificationRow } from '../../scripts/lib/eom-count-shared.mjs';
 import { buildEmailContent } from '../../scripts/lib/resend-notify.mjs';
 import { buildEomDigest } from '../engine/eom-digest.js';
 import { DEFAULT_TARGETS } from '../constants.js';
