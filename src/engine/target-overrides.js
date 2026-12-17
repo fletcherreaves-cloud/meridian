@@ -30,10 +30,11 @@
 // whenever it was last uploaded — the same reasoning that already makes monthly win over yearly
 // in mergedTargetsForLoc (review-engine.js).
 //
-// Kept intentionally NOT year-scoped in this first pass (unlike yearly_targets/monthly_targets):
-// an override applies to every period until changed or removed. The owner's ask was about
-// establishing missing targets, not versioning them per year; a `year` dimension is a natural
-// future extension of the same table/UI if that's ever needed (see the schema file's comment).
+// SCOPED (card req-1797474900011, 2026-12-17): every override is tied to ONE store/patch/state/company
+// AND one year + month. An override for January 2027 has no effect on February 2027 or January 2028.
+// A row with no valid year/month (a pre-migration row, or a bad write) is "not applicable" and is
+// IGNORED -- it is never read as "all periods". No override can change a bonus target (any field
+// whose name contains "bonus"); such rows are ignored on read and refused on write.
 
 import { INV_ORG_COORDS, supervisorOf } from '../constants.js';
 
@@ -55,150 +56,120 @@ export function scopeIdsForLoc(loc) {
 
 const overrideKey = (scopeType, scopeId) => `${scopeType}:${scopeType === 'company' ? COMPANY_SCOPE_ID : String(scopeId ?? '')}`;
 
-// rows: flat array as loaded from Supabase target_overrides — [{id, scope_type, scope_id,
-// field, value, updated_at, updated_by}, ...]. Indexes once per load so per-loc resolution
-// (called once per metric per month inside autoPopulateKPIs) doesn't re-scan the whole table.
-// Returns { [field]: { 'store:3708': value, 'patch:Robert Spencer': value, ... } }.
+// ── Scoping + bonus guard (card req-1797474900011) ────────────────────────────────────────────
+// Bonus targets (bonus labor, bonus FOB, bonus OEPE Open-to-11pm, and the monthly bonus FOB
+// threshold) are what managers earn money from; they come ONLY from the yearly file. Matching on the
+// name keeps this closed for any bonus field added later (fails closed).
+export const isBonusTargetField = (field) => /bonus/i.test(String(field == null ? '' : field));
+export const BONUS_OVERRIDE_REFUSAL = 'Bonus targets come only from the yearly targets file and cannot be overridden';
+
+// Only the fields the Targets editor registry lists (target-override-fields.js) can be overridden --
+// a row for any other field (a typo, a hand-written DB row) is ignored on read and refused on write, so
+// the screens that show the marker are exactly the screens that read those fields.
+export const OVERRIDABLE_FIELD_NAMES = ['tMcdWait', 'tDigAppGCRD', 'tMcdGCRD', 'tHeadcount', 'tShiftLeaders', 'tFOBTarget', 'tTotalProfitTarget', 'tComplaintsTarget', 'tEPB2BTarget', 'tFSAuditsTarget', 'tFSEcoSureTarget', 'tFSTabletTarget', 'tShiftVerifTarget', 'tRetentionTarget', 'tEAPTarget'];
+export const isOverridableField = (field) => !isBonusTargetField(field) && OVERRIDABLE_FIELD_NAMES.includes(field);
+
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const validYM = (y, m) => Number.isInteger(y) && y >= 2000 && y <= 2100 && Number.isInteger(m) && m >= 1 && m <= 12;
+export const overridePeriodKey = (year, month) => `${Number(year)}-${Number(month)}`; // month NOT padded (allMonthlyTargets convention)
+export const overridePeriodLabel = (year, month) => `${MONTH_ABBR[Number(month) - 1] || '?'} ${year}`;
+
+// Period of a lookup: {year, month} | 'YYYY-MM-DD' | 'YYYY-M' -> {year, month} | null.
+export function overridePeriod(p) {
+  if (p == null) return null;
+  if (typeof p === 'object') { const y = Number(p.year), m = Number(p.month); return validYM(y, m) ? { year: y, month: m } : null; }
+  const mt = /^(\d{4})-(\d{1,2})/.exec(String(p));
+  if (!mt) return null;
+  const y = Number(mt[1]), m = Number(mt[2]);
+  return validYM(y, m) ? { year: y, month: m } : null;
+}
+
+// Write-side check shared by the save function and the editor. `ok:false` carries a user-facing reason.
+export function validateOverrideInput({ scope_type, field, year, month }) {
+  if (!SCOPE_TYPES.includes(scope_type)) return { ok: false, error: `invalid scope_type: ${scope_type}` };
+  if (isBonusTargetField(field)) return { ok: false, error: BONUS_OVERRIDE_REFUSAL };
+  if (!isOverridableField(field)) return { ok: false, error: `${field} is not an overridable target` };
+  if (!validYM(Number(year), Number(month))) return { ok: false, error: 'An override needs one specific year and month' };
+  return { ok: true, error: null };
+}
+
+// rows: flat array as loaded from Supabase target_overrides -- [{id, scope_type, scope_id, field, value,
+// year, month, updated_at, updated_by}, ...]. Indexes once per load so per-loc resolution doesn't
+// re-scan the table. Returns { [field]: { 'YYYY-M': { 'store:3708': entry, ... } } } where entry =
+// { value, id, year, month, scope_type, scope_id, updated_at, updated_by }. Rows with no valid
+// year/month, a bonus field, or a non-numeric value are dropped (never "all periods").
 export function indexTargetOverrides(rows) {
   const idx = {};
   for (const r of (rows || [])) {
     if (!r || !r.field || r.value == null || !SCOPE_TYPES.includes(r.scope_type)) continue;
-    (idx[r.field] ||= {})[overrideKey(r.scope_type, r.scope_id)] = r.value;
+    if (!isOverridableField(r.field)) continue;
+    const year = Number(r.year), month = Number(r.month);
+    if (r.year == null || r.month == null || !validYM(year, month)) continue;
+    ((idx[r.field] ||= {})[overridePeriodKey(year, month)] ||= {})[overrideKey(r.scope_type, r.scope_id)] = {
+      value: r.value, id: r.id ?? null, year, month, scope_type: r.scope_type, scope_id: r.scope_id,
+      updated_at: r.updated_at ?? null, updated_by: r.updated_by ?? null,
+    };
   }
   return idx;
 }
 
-// Resolve ONE field's override for one loc, by precedence store > patch > state > company.
-// overridesIndex is indexTargetOverrides()'s output (or null/undefined — no overrides loaded).
-export function resolveOverride(overridesIndex, field, loc) {
-  const byKey = overridesIndex && overridesIndex[field];
-  if (!byKey) return null;
+// Resolve ONE field's override for one loc in ONE period, by precedence store > patch > state >
+// company. No period (or a bonus field) = no override. Returns { value, source, meta }.
+export function resolveOverrideWithSource(overridesIndex, field, loc, period) {
+  const none = { value: null, source: null, meta: null };
+  const per = overridePeriod(period);
+  if (!per || !isOverridableField(field)) return none;
+  const byKey = overridesIndex && overridesIndex[field] && overridesIndex[field][overridePeriodKey(per.year, per.month)];
+  if (!byKey) return none;
   const { state, patch } = scopeIdsForLoc(loc);
-  if (loc != null && byKey[overrideKey('store', loc)] != null) return byKey[overrideKey('store', loc)];
-  if (patch != null && byKey[overrideKey('patch', patch)] != null) return byKey[overrideKey('patch', patch)];
-  if (state != null && byKey[overrideKey('state', state)] != null) return byKey[overrideKey('state', state)];
-  if (byKey[overrideKey('company')] != null) return byKey[overrideKey('company')];
-  return null;
+  const tiers = [];
+  if (loc != null) tiers.push(['store', overrideKey('store', loc)]);
+  if (patch != null) tiers.push(['patch', overrideKey('patch', patch)]);
+  if (state != null) tiers.push(['state', overrideKey('state', state)]);
+  tiers.push(['company', overrideKey('company')]);
+  for (const [source, key] of tiers) {
+    const e = byKey[key];
+    if (e && e.value != null) return { value: e.value, source, meta: e };
+  }
+  return none;
 }
 
-// Same precedence as resolveOverride, but also names which tier won — for the Targets editor's
-// "here's what this store actually resolves to, and why" preview (dispatch #132 verification
-// bar: demonstrate the override cascade working end-to-end, not just describe it).
-export function resolveOverrideWithSource(overridesIndex, field, loc) {
-  const byKey = overridesIndex && overridesIndex[field];
-  if (!byKey) return { value: null, source: null };
-  const { state, patch } = scopeIdsForLoc(loc);
-  if (loc != null && byKey[overrideKey('store', loc)] != null) return { value: byKey[overrideKey('store', loc)], source: 'store' };
-  if (patch != null && byKey[overrideKey('patch', patch)] != null) return { value: byKey[overrideKey('patch', patch)], source: 'patch' };
-  if (state != null && byKey[overrideKey('state', state)] != null) return { value: byKey[overrideKey('state', state)], source: 'state' };
-  if (byKey[overrideKey('company')] != null) return { value: byKey[overrideKey('company')], source: 'company' };
-  return { value: null, source: null };
+export function resolveOverride(overridesIndex, field, loc, period) {
+  return resolveOverrideWithSource(overridesIndex, field, loc, period).value;
 }
 
-// Overlay every field the index carries onto an already-resolved targets object for one loc.
-// Never removes a field baseTargets already had unless an override for that SAME field resolves
-// (so a store with no override at any tier is completely unaffected — this is purely additive).
-export function applyTargetOverrides(baseTargets, overridesIndex, loc) {
-  if (!overridesIndex) return baseTargets;
+// Overlay every override in force for (loc, period) onto an already-resolved targets object. A store
+// or month with no override is completely unaffected. Names what it changed in `_overrides`
+// ({ [field]: { scope, year, month, scope_id, updated_at, updated_by, sheetValue } }) so every screen
+// that grades with the value can show the same marker.
+export function applyTargetOverrides(baseTargets, overridesIndex, loc, period) {
+  if (!overridesIndex || !overridePeriod(period)) return baseTargets;
   const fields = Object.keys(overridesIndex);
   if (!fields.length) return baseTargets;
   const out = { ...baseTargets };
+  let used = null;
   for (const field of fields) {
-    const v = resolveOverride(overridesIndex, field, loc);
-    if (v != null) out[field] = v;
+    const r = resolveOverrideWithSource(overridesIndex, field, loc, period);
+    if (r.value == null) continue;
+    (used ||= {})[field] = overrideInfo(r, baseTargets ? baseTargets[field] : null);
+    out[field] = r.value;
   }
+  if (used) out._overrides = used;
   return out;
 }
 
-// Registry of fields the Targets editor (src/views/targets-editor.js) exposes. Scoped to what
-// dispatch #132 was actually about, then extended by dispatch #135 to the REST of
-// DEFAULT_REVIEW_CONFIG's `src:'manual'` metrics the owner explicitly asked to add — extending
-// coverage further later is adding one row here, the UI and data model underneath are already
-// generic.
-//
-// `reviewKey` cross-references review-engine.js's DEFAULT_REVIEW_CONFIG metric key, and `field`
-// is the exact key REVIEW_METRIC_TARGET_FIELD maps that metric's target from — so this table and
-// review-engine.js's map describe the same wiring from two directions and must stay in sync
-// (src/__tests__/target-overrides.test.js checks that every reviewKey here really is in
-// REVIEW_METRIC_TARGET_FIELD, not just documented as if it were).
-export const TARGET_OVERRIDE_FIELDS = [
-  { field: 'tMcdWait', reviewKey: 'delivWait', label: 'Delivery Wait (sec)', unit: 'sec',
-    note: 'Workbook-sourced (yearly targets, "McDelivery Restaurant Wait Time"). Override to adjust without a re-upload.' },
-  { field: 'tDigAppGCRD', reviewKey: 'digitalGC', label: 'Digital App GC/Rest/Day', unit: 'num',
-    note: 'Workbook-sourced (yearly targets, "Digital App (GC/R/D)").' },
-  { field: 'tMcdGCRD', reviewKey: 'delivGC', label: 'Delivery GC/Rest/Day', unit: 'num',
-    note: 'Workbook-sourced (yearly targets, "McDelivery (GC/R/D)").' },
-  { field: 'tHeadcount', reviewKey: 'headcount', label: 'Total Headcount', unit: 'num',
-    note: 'Workbook-sourced (yearly targets, "Total Headcount Target").' },
-  { field: 'tShiftLeaders', reviewKey: 'shiftCert', label: 'Shift Leader / Shift-Cert Mgr Target', unit: 'num',
-    note: 'Workbook-sourced (yearly targets, "Shift Leader Target") — reused as the closest existing match for '
-      + '"# Shift Certified Managers" (see review-engine.js REVIEW_METRIC_TARGET_FIELD comment; not confirmed to '
-      + 'be the exact same concept). Override here if that mapping is wrong for a scope.' },
-  { field: 'tFOBTarget', reviewKey: 'foodOB', label: 'FOB % Target', unit: 'pct',
-    note: 'Workbook-sourced (yearly or monthly targets — monthly already wins when both exist). The review\'s '
-      + 'Food-Over-Base % metric is scored directly against this target (metric-definition fix, review-engine.js '
-      + '— no longer converted to a dollar figure via × the month\'s sales).' },
-  // ── Dispatch #135 item 2 — re-verified, not just re-asserted (owner explicitly disputed #132's
-  // "no workbook source" finding for these two). Re-checked parseYearlyTargets/parseMonthlyTargets
-  // (src/parsers/index.js) header-by-header, the live production yearly_targets/monthly_targets
-  // Supabase schema+data (service-role query, 2026-08-25), and supabase/schema-yearly-targets.sql's
-  // own "Full column capture" column list. Neither table has a Total-Profit column, confirming
-  // #132's finding stands for that one. Complaints is more nuanced — see its note below.
-  { field: 'tTotalProfitTarget', reviewKey: 'totalProfit', label: 'Total Profit vs Target ($)', unit: 'usd',
-    note: 'No column for this exists in yearly_targets or monthly_targets (parser + live production schema '
-      + 're-checked 2026-08-25 — zero "profit" hits in src/parsers/index.js, and the real Supabase table columns '
-      + 'confirm it). A DIFFERENT owner workbook, MFR_Performance_Review_ver_4.xlsm ("Metric Scoring" sheet, '
-      + 'audited memory/perf-review-excel-audit.md), does define real Total Profit RATING BANDS (±0.42%/1.30%) — '
-      + 'likely what "found in targets" refers to — but that is a scoring-threshold definition, not a per-store '
-      + 'target VALUE, and is out of this dispatch\'s scope (see that file\'s open "align to Excel bands" item). '
-      + 'Until an override is set here (at any scope), Total Profit scores on the interim rule: positive actual = '
-      + 'passing, non-positive = not passing.' },
-  { field: 'tComplaintsTarget', reviewKey: 'complaints', label: 'Complaint Contacts /100K', unit: 'num',
-    note: 'The yearly workbook DOES carry a real, live column here — "1-800 Contacts" (t1800Contacts / '
-      + 'contacts_1800 in Supabase; memory/qsrsoft-report-catalog.md records a real district value, LY 223.3 → '
-      + '2026 target 197.0) — so the owner is right that something under this name is "in Yearly Targets". But '
-      + 'it is a raw per-store COUNT target (plain parseFloat, no guest-count normalization anywhere near it), '
-      + 'not the /100K RATE this review metric scores, and no guest-count-normalized actual is captured anywhere '
-      + 'in the app either — re-checked 2026-08-25, unchanged from #132. Set an interim /100K target here rather '
-      + 'than reusing the raw count.' },
-  // ── Dispatch #135 item 1 — the REST of DEFAULT_REVIEW_CONFIG's src:'manual' metrics, now
-  // explicitly requested by the owner. Investigated the same way as totalProfit/complaints above,
-  // not assumed override-only: re-read parseYearlyTargets/parseMonthlyTargets in full (2026-08-25)
-  // for EPB2B/FS Audits/EcoSure/FS Tablet/Shift Verifications/Retention — zero header matches for
-  // any of the six. performance-reviews.js's own SRC() lines (Customize → Reviews help text)
-  // independently confirm each ACTUAL comes from a system other than the targets workbook (SMG
-  // FullScale, QSRSoft SimpleThink Forms, EcoSure visit-report emails, Squaddle/Jolt, Pace Portal,
-  // QSRSoft shift-verification records, manual observation) — none of those systems' values flow
-  // into yearly_targets/monthly_targets either. All six are genuinely override-only.
-  { field: 'tEPB2BTarget', reviewKey: 'epb2b', label: 'EPB2B (Pace Portal, %)', unit: 'pct',
-    note: 'No workbook target column (checked both parsers). Actual is sourced from SMG FullScale, "Experienced '
-      + 'a Problem (Yes) → 1-rating %" (see performance-reviews.js SRC notes). Override-only.' },
-  { field: 'tFSAuditsTarget', reviewKey: 'fsAudits', label: 'FS Audits Completed', unit: 'pct',
-    note: 'No workbook target column. Actual is sourced from QSRSoft SimpleThink → Forms → Completed Forms '
-      + '(filtered by manager/supervisor). Override-only.' },
-  { field: 'tFSEcoSureTarget', reviewKey: 'fsEcoSure', label: 'Food Safety EcoSure (%)', unit: 'pct',
-    note: 'No workbook target column. Actual is sourced from EcoSure visit reports (email) — see also '
-      + 'memory/finding-ecosure-propel-api-2026-08-22.md for the Propel API sample now available for the '
-      + 'separate Visit Readiness engine; that is real-visit ACTUAL data, not a workbook TARGET. Override-only.' },
-  { field: 'tFSTabletTarget', reviewKey: 'fsTablet', label: 'FS Completion T-60 (%)', unit: 'pct',
-    note: 'No workbook target column. Actual is sourced from the Squaddle or Jolt app. Override-only.' },
-  { field: 'tShiftVerifTarget', reviewKey: 'shiftVerif', label: '# Shift Verifications by GM', unit: 'num',
-    note: 'No workbook target column. Actual is sourced from QSRSoft shift-verification records — performance-'
-      + 'reviews.js\'s own SRC note flags this as "not currently used by this org." Override-only.' },
-  { field: 'tRetentionTarget', reviewKey: 'retention', label: 'Execution of Retention Prg.', unit: 'pct',
-    note: 'No workbook target column. Actual is a manual Y/N judgment call ("observed execution") — '
-      + 'memory/perf-review-excel-audit.md records this as a subjective/participation metric the owner flagged '
-      + 'as possibly optional, not tied to a hard number. Override-only.' },
-  // ── Dispatch #145 — EAP. Investigated the same way as the rows above: re-checked
-  // parseYearlyTargets in full, no column maps to "overall problem" (or any EAP-shaped concept)
-  // anywhere in the yearly workbook. Unlike the six rows above, EAP's ACTUAL is real and
-  // auto-sourced (SMG FullScale `overall_problem`, wired in review-engine.js's autoPopulateKPIs)
-  // — only the TARGET side is override-only. ead is NOT here: its target is real and
-  // workbook-sourced (REVIEW_METRIC_TARGET_FIELD.ead = 'tVoiceEAD'), so it needs no override
-  // entry, matching the same reviewKey/REVIEW_METRIC_TARGET_FIELD sync rule this file's own
-  // header comment describes (and target-overrides.test.js checks in the other direction).
-  { field: 'tEAPTarget', reviewKey: 'eap', label: 'EAP — Experienced A Problem (%)', unit: 'pct',
-    note: 'No workbook target column (checked parseYearlyTargets in full — nothing maps to "overall problem"). '
-      + 'Actual is real and auto-sourced from SMG FullScale, Overall section, "Experienced a Problem (Yes)" — '
-      + 'the OVERALL question, not the B2B-qualified one epb2b above uses. Override-only until the owner sets one.' },
-];
+// The marker payload for one applied override (the one shape every screen reads).
+export function overrideInfo(resolved, sheetValue = null) {
+  const m = resolved.meta || {};
+  return { scope: resolved.source, scope_id: m.scope_id ?? null, year: m.year ?? null, month: m.month ?? null,
+    updated_at: m.updated_at ?? null, updated_by: m.updated_by ?? null, value: resolved.value, sheetValue: sheetValue ?? null };
+}
+
+// One-line text for the marker: "Override: Store 3708, Jan 2027, set 12/17/2026".
+export function overrideLabel(info, storeLabel) {
+  if (!info) return '';
+  const who = info.scope === 'company' ? 'Company-wide' : `${SCOPE_LABELS[info.scope] || info.scope} ${storeLabel || info.scope_id || ''}`.trim();
+  const when = info.updated_at ? `, set ${String(info.updated_at).slice(0, 10)}` : '';
+  return `Override: ${who}, ${overridePeriodLabel(info.year, info.month)}${when}`;
+}
+

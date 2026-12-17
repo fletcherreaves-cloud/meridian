@@ -84,14 +84,16 @@ describe('lenses and null-not-0', () => {
     expect(r.value).toBeNull(); expect(r.value).not.toBe(0); expect(r.source).toBeNull();
     expect(resolveTarget('9001', '2027-01-05', 'mcdGcrd', 'yearly', data).value).toBe(60);
   });
-  it('overrides win, store over company, for the field the lens reads', () => {
+  it('overrides win, store over company, for the field the lens reads (this month only)', () => {
+    const per = { year: 2027, month: 1 };
     const overrides = [
-      { scope_type: 'company', scope_id: 'ALL', field: 'tBonusLabor', value: 0.3 },
-      { scope_type: 'store', scope_id: '9001', field: 'tBonusLabor', value: 0.19 },
+      { scope_type: 'company', scope_id: 'ALL', field: 'tMcdWait', value: 300, ...per },
+      { scope_type: 'store', scope_id: '9001', field: 'tMcdWait', value: 240, ...per },
     ];
-    const r = resolveTarget('9001', '2027-01-05', 'laborPct', 'bonus', { ...data, overrides });
-    expect(r.value).toBe(0.19); expect(r.source).toBe('override:store');
-    expect(resolveTarget('9002', '2027-01-05', 'laborPct', 'bonus', { ...data, overrides }).value).toBe(0.3);
+    const r = resolveTarget('9001', '2027-01-05', 'mcdWait', 'yearly', { ...data, overrides });
+    expect(r.value).toBe(240); expect(r.source).toBe('override:store');
+    expect(r.override).toMatchObject({ scope: 'store', year: 2027, month: 1 });
+    expect(resolveTarget('9002', '2027-01-05', 'mcdWait', 'yearly', { ...data, overrides }).value).toBe(300);
   });
   it('unknown lens or metric returns null with a flag', () => {
     expect(resolveTarget('9001', '2027-01-05', 'oepe', 'plan', data).flags[0].code).toBe('unknown-metric-or-lens');

@@ -1,10 +1,22 @@
 // @ts-nocheck
 // Dispatch #132 item 3 — company/state/patch/store target override cascade.
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
 import {
-  SCOPE_TYPES, COMPANY_SCOPE_ID, scopeIdsForLoc, indexTargetOverrides,
-  resolveOverride, resolveOverrideWithSource, applyTargetOverrides, TARGET_OVERRIDE_FIELDS,
+  SCOPE_TYPES, COMPANY_SCOPE_ID, scopeIdsForLoc, indexTargetOverrides as _indexReal,
+  resolveOverride as _resolveReal, resolveOverrideWithSource as _resolveSrcReal, applyTargetOverrides as _applyReal, OVERRIDABLE_FIELD_NAMES,
 } from '../engine/target-overrides.js';
+import { TARGET_OVERRIDE_FIELDS } from '../engine/target-override-fields.js';
+
+// Overrides are scoped to one store/group AND one year+month (card req-1797474900011). These older
+// cascade tests all live in one period (June 2026); the helpers below stamp it so the precedence
+// assertions stay readable. Scoping itself is covered in scoped-target-overrides-2026-12-17.test.js.
+const P = { year: 2026, month: 6 };
+const indexTargetOverrides = (rows) => _indexReal((rows || []).map(r => ({ year: 2026, month: 6, ...r })));
+const resolveOverride = (i, f, l, p = P) => _resolveReal(i, f, l, p);
+const resolveOverrideWithSource = (i, f, l, p = P) => { const r = _resolveSrcReal(i, f, l, p); return { value: r.value, source: r.source }; };
+const applyTargetOverrides = (b, i, l, p = P) => { const o = _applyReal(b, i, l, p); if (o && o._overrides) { const { _overrides, ...rest } = o; return rest; } return o; };
+beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-06-15T18:00:00Z')); });
+afterAll(() => { vi.useRealTimers(); });
 import {
   mergedTargetsForLoc, mergedTargetsForLocMonth, rateMetric, autoPopulateKPIs,
   REVIEW_METRIC_TARGET_FIELD, DEFAULT_REVIEW_CONFIG,
@@ -106,6 +118,9 @@ describe('applyTargetOverrides — overlays resolved override fields onto a base
 });
 
 describe('TARGET_OVERRIDE_FIELDS registry stays in sync with review-engine.js', () => {
+  it('the eager field-name list matches the registry exactly (so the read side never drifts from the editor)', () => {
+    expect([...OVERRIDABLE_FIELD_NAMES].sort()).toEqual(TARGET_OVERRIDE_FIELDS.map(f => f.field).sort());
+  });
   it('every reviewKey maps to the SAME field in REVIEW_METRIC_TARGET_FIELD', () => {
     // foodOB used to be the one deliberate exception here: its actual was DOLLARS but
     // tFOBTarget is a PERCENTAGE, so it was excluded from the generic same-scale map and
@@ -128,10 +143,10 @@ describe('TARGET_OVERRIDE_FIELDS registry stays in sync with review-engine.js', 
 describe('mergedTargetsForLoc / mergedTargetsForLocMonth — override wins over monthly (dispatch #132 item 3)', () => {
   it('an override beats a monthly target for the same field', () => {
     const ds = {
-      monthlyTargets: { '3708': { tLabor: 0.20 } },
-      targetOverrides: indexTargetOverrides([{ scope_type: 'store', scope_id: '3708', field: 'tLabor', value: 0.18 }]),
+      monthlyTargets: { '3708': { tFOBTarget: 0.03 } },
+      targetOverrides: indexTargetOverrides([{ scope_type: 'store', scope_id: '3708', field: 'tFOBTarget', value: 0.02 }]),
     };
-    expect(mergedTargetsForLoc(ds, '3708').tLabor).toBe(0.18);
+    expect(mergedTargetsForLoc(ds, '3708').tFOBTarget).toBe(0.02);
   });
   it('with no override, monthly still wins over yearly (unchanged precedence)', () => {
     const ds = { targets: { '3708': { tLabor: 0.23 } }, monthlyTargets: { '3708': { tLabor: 0.215 } } };
@@ -270,38 +285,40 @@ vi.mock('@supabase/supabase-js', () => ({
 
 const { loadTargetOverrides, saveTargetOverride, deleteTargetOverride } = await import('../lib/supabase.js');
 
+const GATE = { canEdit: true };
 beforeEach(() => { _mockRows = []; _lastUpsert = null; _lastDelete = null; });
 
 describe('saveTargetOverride / loadTargetOverrides / deleteTargetOverride', () => {
-  it('upserts on the (tenant,scope_type,scope_id,field) unique key', async () => {
-    const r = await saveTargetOverride({ scope_type: 'store', scope_id: '3708', field: 'tHeadcount', value: 60 });
+  it('upserts on the (tenant,scope_type,scope_id,field,year,month) unique key', async () => {
+    const r = await saveTargetOverride({ scope_type: 'store', scope_id: '3708', field: 'tHeadcount', value: 60, year: 2026, month: 6 }, GATE);
     expect(r.error).toBeNull();
     expect(_lastUpsert.table).toBe('target_overrides');
-    expect(_lastUpsert.opts).toEqual({ onConflict: 'tenant_id,scope_type,scope_id,field' });
+    expect(_lastUpsert.opts).toEqual({ onConflict: 'tenant_id,scope_type,scope_id,field,year,month' });
     expect(_lastUpsert.row.scope_id).toBe('3708');
     expect(_lastUpsert.row.value).toBe(60);
   });
   it('forces scope_id to the ALL sentinel for company scope, never null', async () => {
-    await saveTargetOverride({ scope_type: 'company', scope_id: null, field: 'tTotalProfitTarget', value: 500 });
+    await saveTargetOverride({ scope_type: 'company', scope_id: null, field: 'tTotalProfitTarget', value: 500, year: 2026, month: 6 }, GATE);
     expect(_lastUpsert.row.scope_id).toBe('ALL');
   });
   it('rejects a non-numeric value rather than upserting garbage', async () => {
-    const r = await saveTargetOverride({ scope_type: 'store', scope_id: '3708', field: 'tHeadcount', value: NaN });
+    const r = await saveTargetOverride({ scope_type: 'store', scope_id: '3708', field: 'tHeadcount', value: NaN, year: 2026, month: 6 }, GATE);
     expect(r.error).toBeTruthy();
     expect(_lastUpsert).toBeNull();
   });
   it('rejects an invalid scope_type', async () => {
-    const r = await saveTargetOverride({ scope_type: 'district', scope_id: 'x', field: 'tHeadcount', value: 1 });
+    const r = await saveTargetOverride({ scope_type: 'district', scope_id: 'x', field: 'tHeadcount', value: 1, year: 2026, month: 6 }, GATE);
     expect(r.error).toBeTruthy();
     expect(_lastUpsert).toBeNull();
   });
   it('loadTargetOverrides maps rows to the flat shape indexTargetOverrides expects', async () => {
     _mockRows = [{ id: 'abc', scope_type: 'store', scope_id: '3708', field: 'tHeadcount', value: 60, updated_at: '2026-08-25' }];
     const rows = await loadTargetOverrides();
-    expect(rows).toEqual([{ id: 'abc', scope_type: 'store', scope_id: '3708', field: 'tHeadcount', value: 60, updated_at: '2026-08-25' }]);
+    // Pre-migration rows carry no year/month: they load as null (and are then ignored by the index).
+    expect(rows).toEqual([{ id: 'abc', scope_type: 'store', scope_id: '3708', field: 'tHeadcount', value: 60, year: null, month: null, updated_at: '2026-08-25', updated_by: null }]);
   });
   it('deleteTargetOverride deletes by id', async () => {
-    const r = await deleteTargetOverride('abc');
+    const r = await deleteTargetOverride('abc', GATE);
     expect(r.error).toBeNull();
     expect(_lastDelete).toEqual({ table: 'target_overrides', col: 'id', val: 'abc' });
   });

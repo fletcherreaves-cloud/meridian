@@ -4548,18 +4548,19 @@ function App() {
   // not the newest saved month/year. _tgtYmd is read per render so the 4am rollover is picked up
   // on the next recompute; the memo key makes it cheap.
   const _tgtYmd = targetsDateNow();
+  // Card req-1797474900011: the browser-saved personal targets (mf_targets / mf_targets_v2, one device
+  // only, no store/year/month scope) NO LONGER grade anything. They used to be spread on top of the
+  // official + bonus targets here, so a number typed on one laptop could quietly beat the yearly file.
+  // The saved data is kept (Monthly Targets still shows it); it just is not an input to grading.
+  // The only override that can beat an official target is the scoped target_overrides row (never bonus).
   const mergedTargets = useMemo(()=>{
     const merged={};
     const locs = dsDeferred?dsDeferred.storeIds:Object.keys(DEFAULT_TARGETS);
-    const curYm=ymKey(new Date());
-    const v2=loadTargetsV2();
-    const v2cur=v2[curYm]||{};
     locs.forEach(loc=>{
-      // Priority: v2 monthly override > user flat override > monthly targets of the graded month > yearly targets of the graded year > DEFAULT_TARGETS
-      merged[loc]={...mergeTargetsForDate(dsDeferred,loc,_tgtYmd,DEFAULT_TARGETS[loc]||{}),...(userTargets[loc]||{}),...(v2cur[loc]||{})};
+      merged[loc]=mergeTargetsForDate(dsDeferred,loc,_tgtYmd,DEFAULT_TARGETS[loc]||{});
     });
     return merged;
-  },[dsDeferred,userTargets,_tgtYmd]);
+  },[dsDeferred,_tgtYmd]);
 
   // ── rawStores: the single most expensive computation in the app ──────────────
   // buildStore runs compute6wk + buildBrief for all 27 stores. MEASURED with ?clicktrace=1 on
@@ -6491,7 +6492,7 @@ function App() {
         canOwnProjections,canEditTargets,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
       routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores:scopedStores,ds,settings,userRole:effectiveRole,orgRoles,
         initialTab:perfReviewsEntry?.tab, initialCustomizeSection:perfReviewsEntry?.section,
-        dataReady:cloudStreamsReady, userId,
+        dataReady:cloudStreamsReady, userId, canEditTargets,
         onClose:()=>{setPerfReviewsEntry(null);goBack();}}),
       routePanel==='eom-dashboard'&&h(EOMDashboardPanel,{stores:scopedStores,ds,settings,initialMode:eomInitialMode,
         initialStore:eomInitialStore,userRole:effectiveRole,accessibleLocs,
