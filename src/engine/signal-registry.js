@@ -1197,6 +1197,21 @@ export function getProjectionInfluence(customSig, def, currentXValue) {
 // Returns { granularity, minN, minAbsR, alpha, metricsUsed, tested, fdrCount, results }
 // results: [{ xKey,yKey,xLabel,yLabel,xCat,yCat, r, rho, n, p, qValue, fdrSig,
 //             divergent, crossDomain }] sorted by |r| desc (surfaced pairs only).
+// Allocation-light Pearson for scanAllPairs (2026-12-17 white-screen incident): the sweep builds ~1,800 candidate pairs, each of which used to
+// allocate an array of {x,y} objects (hundreds of MB of garbage) just to be thrown away when |r| fell under the effect-size floor.  This does
+// the SAME arithmetic (sequential sums in the same order, same guards) over two reusable Float64Array scratch buffers; the {x,y} array is
+// materialised only for pairs that clear the floor (those still feed spearman).  Identical to correlation-stats.js's pearson() by test.
+function _pearsonXY(xs, ys, n) {
+  if (n < 5) return null;
+  let sx = 0, sy = 0;
+  for (let i = 0; i < n; i++) { sx += xs[i]; sy += ys[i]; }
+  const mx = sx / n, my = sy / n;
+  let num = 0, dx2 = 0, dy2 = 0;
+  for (let i = 0; i < n; i++) { const dx = xs[i] - mx, dy = ys[i] - my; num += dx * dy; dx2 += dx * dx; dy2 += dy * dy; }
+  if (!dx2 || !dy2) return null;
+  return Math.max(-1, Math.min(1, num / Math.sqrt(dx2 * dy2)));
+}
+
 export function scanAllPairs(ds, opts = {}) {
   const gran = opts.granularity || 'daily';
   const minN = opts.minN || (gran === 'daily' ? 30 : 6);
@@ -1247,6 +1262,9 @@ export function scanAllPairs(ds, opts = {}) {
 
   const keys = Object.keys(valMap);
   const all = [];
+  const sizeOf = {};
+  let bufX = new Float64Array(4096), bufY = new Float64Array(4096);
+  const _grow = b => { const n = new Float64Array(b.length * 2); n.set(b); return n; };
   for (let i = 0; i < keys.length; i++) {
     for (let j = i + 1; j < keys.length; j++) {
       const a = keys[i], b = keys[j];
@@ -1257,22 +1275,27 @@ export function scanAllPairs(ds, opts = {}) {
       // correlating them says nothing about the business.
       if (findMetric(a).category === 'calendar' && findMetric(b).category === 'calendar') continue;
       const ma = valMap[a], mb = valMap[b];
-      // Intersect on shared loc_period keys; iterate the smaller map.
-      const iter = Object.keys(ma).length <= Object.keys(mb).length ? ma : mb;
-      const pairs = [];
+      // Intersect on shared loc_period keys; iterate the smaller map.  (Sizes are computed once per metric, not once per pair: the old
+      // per-pair Object.keys(...) allocated two ~10k-string arrays for each of ~1,800 pairs.)
+      const iter = (sizeOf[a] || (sizeOf[a] = Object.keys(ma).length)) <= (sizeOf[b] || (sizeOf[b] = Object.keys(mb).length)) ? ma : mb;
+      let np = 0;
       for (const k in iter) {
         const av = ma[k], bv = mb[k];
-        if (av != null && bv != null && !isNaN(av) && !isNaN(bv)) pairs.push({ x: av, y: bv });
+        if (av != null && bv != null && !isNaN(av) && !isNaN(bv)) { if (np >= bufX.length) { bufX = _grow(bufX); bufY = _grow(bufY); } bufX[np] = av; bufY[np] = bv; np++; }
       }
-      if (pairs.length < minN) continue;
-      const r = pearson(pairs);
+      if (np < minN) continue;
+      const r = _pearsonXY(bufX, bufY, np);
       if (r == null) continue;
+      let pairs;
+      if (Math.abs(r) >= minAbsR) { pairs = new Array(np); for (let i = 0; i < np; i++) pairs[i] = { x: bufX[i], y: bufY[i] }; }
       const am = findMetric(a), bm = findMetric(b);
       all.push({
         xKey: a, yKey: b, xLabel: am.label, yLabel: bm.label,
         xCat: am.categoryLabel, yCat: bm.categoryLabel,
-        r, n: pairs.length, p: pValueFromR(r, pairs.length),
+        r, n: np, p: pValueFromR(r, np),
         crossDomain: am.category !== bm.category,
+        // Memory (2026-12-17): only a pair that clears the effect-size floor is ever read again (the spearman pass below); keeping
+        // every pair's {x,y} array for the whole sweep held hundreds of MB.  BH FDR needs only `p`.
         _pairs: pairs,
       });
     }
@@ -1323,7 +1346,7 @@ export function scanAllPairs(ds, opts = {}) {
             xCat: tm.categoryLabel, yCat: im.categoryLabel,
             r, n: pairs.length, p: pValueFromR(r, pairs.length),
             crossDomain: true,
-            _pairs: pairs,
+            _pairs: Math.abs(r) >= minAbsR ? pairs : undefined,
           });
         }
       }

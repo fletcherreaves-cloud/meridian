@@ -34,7 +34,7 @@ import { setSagePreviewScope } from '../lib/sage-client.js';
 import { setPreviewMode, setPreviewNotifier, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from '../lib/preview-guard.js';
 import { landingPanelFor } from '../engine/role-front-door.js';
 import { _masgnInvalidate, getModelAssignment, saveModelOverride, computeMAPEDrift, computeStoreSigma, getStoreOrg, getWeatherNote, isWeatherExtreme, calibrateWeather, forecastEWMA, forecastAdaptiveDI, forecastAdaptiveEnsemble, _wxCache, getForecastWeather, fetchRow, fetchWx, fetchLY, fetchLYDate, storeAgeDays, fetchRampSales, getDOWTrend, getDOWSpecificTrend, forecastDayparts, getWxAdj, modelHealthScore, compute6wk, calcOpsF, forecastDay, forecastRange, forecastRangeAsync, effectivePlusUp, forecastModels, modelAccuracy, getDIRecommendation, computeModelHealth, bLocIdx, locRows, gcCrossCheck, KnowledgeBasePanel, InfoIcon, setEventImpact, getEventImpact } from '../engine/forecast.js';
-import { idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta, idbClearAll, coverageFromLoadedRows, idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsClear } from '../db/index.js';
+import { idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta, idbClearAll, coverageFromLoadedRows, idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsSaveSoon, opfsClear } from '../db/index.js';
 import { crossStoreCheck, lookupMissEvent, diagnoseMiss, computeForecastComposition, classifyMissCauses, runWhyEngineScan, runWhyEngineDistrict } from '../engine/why.js';
 import { GMCoachingBrief } from '../engine/coaching.js';
 // LifeLenzBridgePanel — dispatch #106 Phase B: no longer imported statically here. It's still
@@ -3372,7 +3372,7 @@ function App() {
           // schedule rows to the OPFS snapshot so the NEXT login renders them immediately
           // instead of blanking until this same live fetch runs again. Fire-and-forget —
           // a failed write just means next login falls back to today's behavior.
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(LIFELENZ_SCHED_WATERMARK_KEY, newWatermark);
           return next;
         });
@@ -3397,7 +3397,7 @@ function App() {
           const next = {...prev, jobHours: merged};
           // Cache-first pilot #4 / Phase 1.5 (egress, 2026-11-22) — see db/index.js's
           // opfsSave() v7 comment / memory/plan-egress-reduction-2026-11-20.md Section 15/16.
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(LIFELENZ_JOB_HOURS_WATERMARK_KEY, newWatermark);
           return next;
         });
@@ -3428,7 +3428,7 @@ function App() {
           if(!prev) return prev;
           const lifelenzAttendanceRows = mergeLifelenzAttendanceDelta(prev.lifelenzAttendanceRows, attDeltaRows, {});
           const next = {...prev, lifelenzAttendanceRows};
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(LIFELENZ_ATTENDANCE_WATERMARK_KEY, attNewWatermark);
           return next;
         });
@@ -3460,7 +3460,7 @@ function App() {
           // unchanged day from the daily rollup.
           const svDailyRows = dailyScheduleVariance(merged);
           const next = {...prev, scheduleVarianceRows: merged, scheduleVarianceDailyRows: svDailyRows};
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(LIFELENZ_SCHEDULE_VARIANCE_WATERMARK_KEY, newWatermark);
           return next;
         });
@@ -3490,7 +3490,7 @@ function App() {
           // breakdowns. Recomputed from the MERGED rows, not just the delta.
           const caDailyRows = dailyComplianceAudit(merged);
           const next = {...prev, complianceAuditRows: merged, complianceAuditDailyRows: caDailyRows};
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(LIFELENZ_COMPLIANCE_AUDIT_WATERMARK_KEY, newWatermark);
           return next;
         });
@@ -3519,7 +3519,7 @@ function App() {
           if(!prev) return prev;
           const merged = mergeLifelenzEmployeePerformanceDelta(prev.employeePerformanceRows, epRows, {});
           const next = {...prev, employeePerformanceRows: merged};
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(LIFELENZ_EMPLOYEE_PERFORMANCE_WATERMARK_KEY, newWatermark);
           return next;
         });
@@ -3546,7 +3546,7 @@ function App() {
           if(!prev) return prev;
           const merged = mergeLifelenzPayrollReadinessDelta(prev.payrollReadinessRows, prRows, {});
           const next = {...prev, payrollReadinessRows: merged};
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(LIFELENZ_PAYROLL_READINESS_WATERMARK_KEY, newWatermark);
           return next;
         });
@@ -3584,7 +3584,7 @@ function App() {
           const merged = mergeLifelenzDarDelta(prev.lifelenzDarRows, ldRows, {});
           const ldDaily = aggregateLifelenzDarDaily(merged);
           const next={...prev, lifelenzDarRows: merged, lifelenzDarDailyRows: ldDaily};
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(LIFELENZ_DAR_WATERMARK_KEY, newWatermark);
           return next;
         });
@@ -3609,7 +3609,7 @@ function App() {
           if(!prev) return prev;
           const merged = mergeHmeDtDelta(prev.hmeDtRows, hmeRows, {});
           const next = {...prev, hmeDtRows: merged};
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(HME_DT_WATERMARK_KEY, hmeNewWatermark);
           return next;
         });
@@ -3632,7 +3632,7 @@ function App() {
             if(!prev) return prev;
             const merged = mergeQsrMcpDelta(prev.qsrMcpTimeSliceRows, tsRows, {});
             const next = {...prev, qsrMcpTimeSliceRows: merged};
-            opfsSave(next).catch(()=>{});
+            opfsSaveSoon(next);
             _commitWatermark(QSR_MCP_TIME_SLICE_WATERMARK_KEY, tsNewWatermark);
             return next;
           });
@@ -3651,7 +3651,7 @@ function App() {
             if(!prev) return prev;
             const merged = mergeQsrMcpDelta(prev.qsrMcpServiceTimeStatsRows, stsRows, {});
             const next = {...prev, qsrMcpServiceTimeStatsRows: merged};
-            opfsSave(next).catch(()=>{});
+            opfsSaveSoon(next);
             _commitWatermark(QSR_MCP_SERVICE_TIME_STATS_WATERMARK_KEY, stsNewWatermark);
             return next;
           });
@@ -3678,7 +3678,7 @@ function App() {
           if(!prev) return prev;
           const merged = mergeSquadleDelta(prev.squadleChecklistRows, sqRows, {});
           const next = {...prev, squadleChecklistRows: merged};
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(SQUADLE_WATERMARK_KEY, sqNewWatermark);
           return next;
         });
@@ -3946,7 +3946,7 @@ function App() {
           // rollup rows to the OPFS snapshot so the NEXT login renders them immediately
           // instead of waiting on this same T1 fetch again. Fire-and-forget, same as
           // _stLifelenz's write-back.
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(QSR_ACT_SUMMARY_WATERMARK_KEY, qsrActNewWatermark);
           return next;
         });
@@ -4105,7 +4105,7 @@ function App() {
           // to it — only the manual-upload path did, so a user who never manually uploads has
           // had an effectively permanently-empty cache for all three. Fire-and-forget, same
           // pattern as _stLifelenz/_stQsrsoftActSummary.
-          opfsSave(next).catch(()=>{});
+          opfsSaveSoon(next);
           _commitWatermark(GLIMPSE_WATERMARK_KEY, glimpseNew);
           _commitWatermark(CASH_WATERMARK_KEY, cashNew);
           _commitWatermark(SALES_LEDGER_WATERMARK_KEY, ledgerNew);

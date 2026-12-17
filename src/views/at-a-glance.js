@@ -1458,7 +1458,10 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   const [pulse,setPulse] = React.useState(null); // scannerPulseContent() result, or null
   const pulseRanRef = React.useRef(false);
   React.useEffect(()=>{
-    if(!ds?.loaded||pulseRanRef.current) return;
+    // Held until Home has settled (2026-12-17 white-screen incident): scanAllPairs allocates ~600 MB of short-lived arrays and used to run
+    // the moment ds.loaded flipped -- on partial data, on top of every stream still landing -- which is what pushed the JS heap past what
+    // an iPhone tab survives.  It reads every stream, so waiting for allStreamsReady also makes the baseline it diffs against complete.
+    if(!ds?.loaded||!allStreamsReady||pulseRanRef.current) return;
     pulseRanRef.current = true;
     let cancelled = false;
     (async () => {
@@ -1472,7 +1475,10 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       if(cancelled) return;
       const prevBlob = (remote && (remote.savedAt||0) > (local?.savedAt||0)) ? remote : local;
       const prev = prevBlob?.data || null;
-      await new Promise(r=>setTimeout(r,50)); // let the rest of the home screen paint first
+      // Let the home screen paint AND the load's garbage be collected first (2026-12-17: was 50 ms), then run in an idle slot -- the sweep is
+      // a pure "push" nicety, never worth competing with the load or the first interactions.
+      await new Promise(r=>setTimeout(r,(typeof window!=='undefined'&&window.__MF_SCANNER_PULSE_DELAY_MS!=null)?window.__MF_SCANNER_PULSE_DELAY_MS:12000));
+      if(typeof requestIdleCallback==='function') await new Promise(r=>requestIdleCallback(()=>r(),{timeout:10000}));
       if(cancelled) return;
       try {
         const [{ scanAllPairs }, { SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA }, { buildScannerPulseSnapshot, diffScannerPulse, scannerPulseContent }] =
@@ -1492,7 +1498,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       } catch(e) { /* non-fatal — a Scanner Pulse failure never blocks the home screen */ }
     })();
     return () => { cancelled = true; };
-  },[ds?.loaded]);
+  },[ds?.loaded,allStreamsReady]);
 
   // ── Section config ───────────────────────────────────────────
   const DEF_SECS=[
@@ -3166,7 +3172,8 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // unchanged and still runs on every day regardless of which path produced the forecast —
   // it exists specifically because actuals move faster than a once-daily cache should.
   const weekProjections=React.useMemo(()=>_mark('compute:weekProjections',()=>{
-    if(!ds||!ds.loaded||!stores||!stores.length)return null;
+    // Only rendered once homeReady (the tile is gated on it): computing before that ran 189 forecastDay calls for every partial flush.
+    if(!homeReady||!ds||!ds.loaded||!stores||!stores.length)return null;
     const _today=new Date();
     const wsd=settings.weekStartDay!=null?settings.weekStartDay:3;
     const ws=new Date(_today);while(ws.getDay()!==wsd)ws.setDate(ws.getDate()-1);
@@ -3249,7 +3256,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       return{loc,name:STORE_NAMES[String(loc)]||loc,wkTotal,lyTotal,actualTotal,vsLY,org:orgOf(loc),rowDays};
     }).sort((a,b)=>b.wkTotal-a.wkTotal);
     return{storeProjs,weekDays,wsKey};
-  }),[ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.forecastWeekCache?.length,stores,settings,userEvents]);
+  }),[homeReady,ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.forecastWeekCache?.length,stores,settings,userEvents]);
 
   // ── Print / Export (dispatch #143) ──────────────────────────────
   // Design call: see the module-level comment above leaderboardExportSpec/buildAtAGlancePrintHtml
