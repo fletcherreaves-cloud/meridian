@@ -183,7 +183,7 @@ describe('structural guard — every watermark key is only ever persisted from i
   const SRC = readFileSync(join(process.cwd(), 'src/app/App.js'), 'utf8');
 
   it('App.js defines the shared _commitWatermark helper', () => {
-    expect(SRC).toMatch(/export const _commitWatermark = \(key, value\) => \{/);
+    expect(SRC).toMatch(/export const _commitWatermark = \(key, value, saved\) => \{/);
   });
 
   it('no call site writes a *_WATERMARK_KEY to localStorage directly — only _commitWatermark does', () => {
