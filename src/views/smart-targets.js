@@ -449,7 +449,7 @@ export function runMonthlyBacktest(ds, metric, seriesByLoc, months, opts = {}) {
       }
       if (smart == null || actual == null) continue;
 
-      const histTargets = mergedTargetsForLocMonth(ds, loc, y, m);
+      const histTargets = mergedTargetsForLocMonth(ds, loc, y, m, { overrides: false }); // official sheet values; a scoped override is not 'official'
       const official = metric.officialVal ? metric.officialVal(loc, { targets: { [loc]: histTargets } }) : null;
 
       out.push({ loc, y, m, smart, actual, official: _isNum(official) ? official : null, n: learn.length });

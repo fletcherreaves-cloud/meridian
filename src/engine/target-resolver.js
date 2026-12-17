@@ -20,7 +20,9 @@
 //   * A blank target stays null (never 0, never DEFAULT_TARGETS). Stores 43380 / 43701 have no
 //     McDelivery targets on purpose.
 //   * Overrides (target_overrides, store > patch > state > company) win over the sheet value for the
-//     field the lens reads, exactly as applyTargetOverrides does today.
+//     field the lens reads, but ONLY the override set for the month of the date viewed (card
+//     req-1797474900011) and NEVER for the 'bonus' lens or any bonus field. `override` on the result
+//     names the one that applied (the shared marker reads it).
 //   * DEFAULT_TARGETS is not consulted unless the caller passes opts.defaults, and then only for the
 //     'plan' lens (the monthly-sheet gap-filler the old merge chain always was).
 //
@@ -29,7 +31,7 @@
 // on the 'peak' lens is the 3-peak combination.
 
 import { ymdParts } from './targets-by-date.js';
-import { indexTargetOverrides, resolveOverrideWithSource } from './target-overrides.js';
+import { indexTargetOverrides, resolveOverrideWithSource, overrideInfo, isBonusTargetField } from './target-overrides.js';
 
 export const TARGET_LENSES = ['plan', 'bonus', 'peak', 'day', 'yearly'];
 
@@ -116,7 +118,7 @@ export function resolveTarget(loc, date, metric, lens, data, opts = {}) {
   const L = normLoc(loc);
   const lensKey = String(lens || '').toLowerCase();
   const [metricId, peakKey] = String(metric || '').split('.');
-  const out = { loc: L, date, metric, lens: lensKey, value: null, field: null, source: null, flags: [], basis: { monthKey: null, year: null, monthlyRow: false, yearlyRow: false } };
+  const out = { loc: L, date, metric, lens: lensKey, value: null, field: null, source: null, flags: [], override: null, basis: { monthKey: null, year: null, monthlyRow: false, yearlyRow: false } };
   const p = ymdParts(date);
   const spec = METRICS[metricId] && METRICS[metricId][lensKey];
   if (!p || !L || !spec) { out.flags.push({ code: 'unknown-metric-or-lens' }); return out; }
@@ -149,9 +151,13 @@ export function resolveTarget(loc, date, metric, lens, data, opts = {}) {
   }
   out.field = field;
 
-  const ov = resolveOverrideWithSource(overridesIndex(d.overrides), field, L);
+  // Bonus targets are never overridable (lens or field name); the override must be for THIS month.
+  const ov = lensKey === 'bonus' || isBonusTargetField(field)
+    ? { value: null }
+    : resolveOverrideWithSource(overridesIndex(d.overrides), field, L, { year: p.year, month: p.month });
   if (ov.value != null && num(ov.value) != null) {
     out.flags.push({ code: 'override-applied', scope: ov.source, sheetValue: val });
+    out.override = overrideInfo(ov, val);
     val = num(ov.value); source = 'override:' + ov.source;
   }
   out.value = val;

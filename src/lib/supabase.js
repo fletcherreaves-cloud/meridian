@@ -9,7 +9,8 @@ import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
 import { buildAppNotification, isNotificationForUser, countVisibleUnread } from '../engine/app-notifications.js';
-import { ownerNotificationTargets } from '../engine/panel-ownership.js';
+import { ownerNotificationTargets, OFFICIAL_TARGETS_REFUSAL } from '../engine/panel-ownership.js';
+import { validateOverrideInput } from '../engine/target-overrides.js';
 import { ALL_DAYPART_HOUR_SLOTS } from '../engine/daypart-peaks.js';
 // Shared cross-loc roster-duplicate decision (dispatch, 2026-12-06, Bobbie Marshall finding) --
 // zero-import pure logic, also used by scripts/lifelenz-pull.mjs's own post-pull cleanup. See
@@ -1027,36 +1028,47 @@ export async function loadTargetOverrides() {
     }
     return [];
   }
-  return data.map(r => ({ id: r.id, scope_type: r.scope_type, scope_id: r.scope_id, field: r.field, value: r.value, updated_at: r.updated_at }));
+  // year/month are absent until supabase/schema-target-overrides-scope-2026-12-17.sql is applied;
+  // indexTargetOverrides ignores a row without them (never "all periods").
+  return data.map(r => ({ id: r.id, scope_type: r.scope_type, scope_id: r.scope_id, field: r.field, value: r.value,
+    year: r.year ?? null, month: r.month ?? null, updated_at: r.updated_at, updated_by: r.updated_by ?? null }));
 }
 
-// Upsert one override (scope_type/scope_id/field is the unique key — see the table's
-// unique(tenant_id, scope_type, scope_id, field)). scope_id must be 'ALL' for scope_type
-// 'company' — the caller (targets-editor.js) always passes that, not null, so the unique
-// index behaves predictably (Postgres treats NULLs as distinct, which would let duplicate
-// company-scope rows for the same field slip past a NULL-based unique constraint).
-export async function saveTargetOverride({ scope_type, scope_id, field, value }) {
+// Upsert one override. Key = (scope_type, scope_id, field, year, month): every override belongs to ONE
+// store/patch/state/company AND ONE year + month (card req-1797474900011). scope_id must be 'ALL' for
+// company. actor = { canEdit: true } is REQUIRED -- the caller decides it from the one shared gate
+// (panel-ownership.js canEditOfficialTargets), same contract as applyOfficialTargets; RLS in
+// schema-target-overrides-scope-2026-12-17.sql is the real boundary. A bonus field is refused here
+// and by a DB check; the read side ignores one regardless.
+export async function saveTargetOverride({ scope_type, scope_id, field, value, year, month }, actor = null) {
+  if (!actor || actor.canEdit !== true) return { error: OFFICIAL_TARGETS_REFUSAL };
+  const v = validateOverrideInput({ scope_type, field, year, month });
+  if (!v.ok) return { error: v.error };
   if (!supabase) return { error: 'Supabase not configured' };
-  if (!SCOPE_TYPES_LOCAL.includes(scope_type)) return { error: `invalid scope_type: ${scope_type}` };
   if (value == null || isNaN(value)) return { error: 'value is required and must be numeric' };
   const uid = await getCachedUserId();
   const row = {
     scope_type, scope_id: scope_type === 'company' ? 'ALL' : String(scope_id ?? ''),
-    field, value: Number(value), updated_at: new Date().toISOString(), updated_by: uid || null,
+    field, value: Number(value), year: Number(year), month: Number(month),
+    updated_at: new Date().toISOString(), updated_by: uid || null,
   };
-  const { error } = await supabase.from('target_overrides').upsert(row, { onConflict: 'tenant_id,scope_type,scope_id,field' });
-  if (error) { console.error('[target_overrides] save error:', error.message); return { error: error.message }; }
+  const { error } = await supabase.from('target_overrides').upsert(row, { onConflict: 'tenant_id,scope_type,scope_id,field,year,month' });
+  if (error) {
+    console.error('[target_overrides] save error:', error.message);
+    if (/year|month|no unique|ON CONFLICT/i.test(error.message)) return { error: 'Scoped overrides need the database update (supabase/schema-target-overrides-scope-2026-12-17.sql) before they can be saved.' };
+    return { error: error.message };
+  }
   return { error: null };
 }
 
-export async function deleteTargetOverride(id) {
+export async function deleteTargetOverride(id, actor = null) {
+  if (!actor || actor.canEdit !== true) return { error: OFFICIAL_TARGETS_REFUSAL };
   if (!supabase) return { error: 'Supabase not configured' };
   const { error } = await supabase.from('target_overrides').delete().eq('id', id);
   if (error) { console.error('[target_overrides] delete error:', error.message); return { error: error.message }; }
   return { error: null };
 }
 
-const SCOPE_TYPES_LOCAL = ['company', 'state', 'patch', 'store'];
 
 // ── Schedule Retention workshop-week marks (dispatch #141) ────────────────────
 // One row per store — see supabase/schema-dispatch-141-retention-marks.sql for the full
