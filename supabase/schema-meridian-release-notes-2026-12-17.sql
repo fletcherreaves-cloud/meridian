@@ -25,7 +25,7 @@
 
 -- CHECK constraints cannot hold a subquery, so the per-item length rule lives in an immutable helper.
 create or replace function public.meridian_release_items_ok(items text[])
-returns boolean language sql immutable as $$
+returns boolean language sql immutable set search_path = pg_catalog as $$
   select coalesce(array_length(items, 1) between 1 and 6, false)
      and not exists (select 1 from unnest(items) as i where i is null or char_length(i) > 160);
 $$;
