@@ -3516,7 +3516,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       viewAsAltitude!=='store'&&secs.find(s=>s.id==='todays-movers'&&s.on)&&(homeReady||loadStalled)&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
         style:{background:'var(--surf2)',borderLeft:'3px solid var(--amber)',
           borderBottom:'.5px solid var(--bdr)',padding:'7px 24px',
-          display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px'}},
+          display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px',minWidth:0,maxWidth:'100%',boxSizing:'border-box'}},
         span({style:{fontWeight:700,whiteSpace:'nowrap',color:'var(--amber)'}},'📊 Today’s Movers'),
         span({style:{fontSize:'8px',whiteSpace:'nowrap',color:'var(--text3)'},
             // End-user-facing gate (owner report, live, 2026-12-13): the "which backend system
@@ -3543,7 +3543,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
         // (store.p.oepe). Both are right -- the caption now names this one's window so they can't be read as the same thing.
         ...moversStrip.slowDT.map((r,i)=>span({key:'dt'+i,style:{color:'var(--text2)',whiteSpace:'nowrap'},title:'Drive-thru OEPE for that single business day only. The Bullseye and store pages show a trailing ~6-week average, which can differ a lot.'},
           '🚗 '+(STORE_NAMES[r.loc]||r.loc)+' '+Math.round(r.dt)+'s')),
-        moversStrip.total>0&&span({style:{color:'var(--text3)',whiteSpace:'nowrap',marginLeft:'auto'},title:'Stores with net sales below last year today. Only stores with a real last-year baseline (>= $1,000 that day) are compared; any store left out is named here.'},
+        moversStrip.total>0&&span({style:{color:'var(--text3)',whiteSpace:'normal',overflowWrap:'anywhere',minWidth:0,flex:'1 1 240px',textAlign:'right',marginLeft:'auto'},title:'Stores with net sales below last year today. Only stores with a real last-year baseline (>= $1,000 that day) are compared; any store left out is named here.'},
           moversBehindLabel(moversStrip))
       ),
 
