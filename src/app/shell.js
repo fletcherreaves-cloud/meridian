@@ -7,6 +7,7 @@ import { PANEL_BY_ID, SECTIONS, panelsForSection, testKitchenPanels, nestedSearc
 import { addD, mwStart, nwStart, sodOf, eodOf, thisWeek, fmtDI, fmtRng, nDays, rngMode, weekStartOf } from '../utils/date.js';
 import { SignOutBtn, ChangePasswordBtn, ChangeEmailBtn } from '../components/AuthGate.js';
 import { PanelHoldContext, HoldPill, isHeldForViewer } from '../components/PanelHold.js';
+import { DataHealthBadge } from '../components/DataHealthBadge.js';
 import { supabase, loadEomCountNotifications, countUnreadEomCountNotifications, markEomCountNotificationRead, dismissEomCountNotification, loadAppNotifications, countUnreadAppNotifications, markAppNotificationRead, dismissAppNotification, checkSupabaseConnectivity, loadTimeOffLastLogins } from '../lib/supabase.js';
 import { detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../lib/push-subscribe.js';
 import { SEVERITY_COLOR } from '../engine/app-notifications.js';
@@ -1830,7 +1831,9 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
       !isMb&&div({style:{fontSize:'10px',color:'var(--text3)',fontFamily:'var(--mono)',
         whiteSpace:'nowrap'}},
         'Week of '+wStart.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})
-      )
+      ),
+      // Data health badge (card req-1797373938001): is today's data checked? Every role sees it.
+      h(DataHealthBadge,{ds,role:userRole,onNav:id=>onOpenModal&&onOpenModal(id)})
       // "LIVE" pill + session-cache age indicator RELOCATED into the admin/owner-only
       // Developer Strip above (topbar/status-strip audit, 2026-12-08) -- see DeveloperStrip's
       // own header comment for the real access-change note this carries for non-admin users.

@@ -43,7 +43,8 @@
 import * as React from 'react';
 import { STREAMS, GROUPS, streamFreshness, severityColor } from '../engine/stream-freshness.js';
 import { healthColor, healthLabel } from '../engine/supabase-health.js';
-import { triggerSync } from '../lib/supabase.js';
+import { triggerSync, loadClaudeDataHealthRows } from '../lib/supabase.js';
+import { lastBusinessDays, morningCheckLine } from '../engine/data-health-badge.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -221,7 +222,25 @@ function Row({ s, fresh, onRefresh, busy, note }) {
   );
 }
 
-export function StreamHealthPanel({ ds, onClose }) {
+// Admin/owner-only: how often Claude's morning data check has actually run. This is also the
+// mechanism that resurfaces the parked Claude integration cards (owner: "parked somewhere that it
+// will resurface when the time is right") -- at 14 of 14 it names them.
+function MorningCheckLine() {
+  const [rows, setRows] = React.useState(null);
+  React.useEffect(() => {
+    let live = true;
+    const since = lastBusinessDays(new Date(), 14).slice(-1)[0];
+    Promise.resolve(loadClaudeDataHealthRows(since)).then(r => { if (live) setRows(Array.isArray(r) ? r : []); }).catch(() => { if (live) setRows([]); });
+    return () => { live = false; };
+  }, []);
+  if (!rows) return null;
+  const line = morningCheckLine(rows);
+  return div({ 'data-morning-check': line.n, style: { fontSize: '10px', color: 'var(--text2)', display: 'flex', flexDirection: 'column', gap: 2 } },
+    div(null, line.text),
+    line.parked && div({ 'data-parked-cards': true, style: { fontWeight: 700, color: 'var(--text)' } }, line.parked));
+}
+
+export function StreamHealthPanel({ ds, role, onClose }) {
   const { useState: uSt, useMemo: uMemo } = React;
   const fresh = uMemo(() => {
     const m = new Map();
@@ -255,6 +274,7 @@ export function StreamHealthPanel({ ds, onClose }) {
     // data stream fresh." See src/engine/supabase-health.js and memory/finding-supabase-
     // spend-cap-outage-and-resilience-2026-12-11.md.
     h(DbReachabilityBanner, { health: ds?.supabaseHealth || null }),
+    (role === 'admin' || role === 'owner') && h(MorningCheckLine),
     div({ style: { fontSize: '10px', color: 'var(--text3)' } },
       `${STREAMS.length} data streams tracked · ${critCount} stale · ${warnCount} aging · ${retiredCount} retired (QSRSoft login pulls stopped per QSRSoft's security notice, 2026-12-17)${pausedCount ? ` · ${pausedCount} paused` : ''}.`),
     ...GROUPS.map(g => {
