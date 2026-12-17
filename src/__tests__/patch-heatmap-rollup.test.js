@@ -3,7 +3,7 @@
 // coloured from AGGREGATED underlying data (dollar/sales-weighted), never by its worst store,
 // and never by averaging per-store percentages.
 import { describe, it, expect } from 'vitest';
-import { patchDimensions, storeDimensions, bandFromGap } from '../views/patch-heatmap.js';
+import { patchDimensions, storeDimensions } from '../views/patch-heatmap.js';
 
 describe('patchDimensions — Sales: sums raw dollars, not an average of per-store %', () => {
   it('a small store crashing does not equal-weight against a big store doing fine', () => {
@@ -92,10 +92,10 @@ describe('patchDimensions — missing inputs exclude a dimension, never fabricat
 });
 
 describe('patchDimensions vs storeDimensions — a struggling small store does not paint the whole patch red by itself', () => {
-  it('one crashing store diluted by a large healthy store bands clean at the patch level', () => {
+  it('one crashing store diluted by a large healthy store is not critical at the patch level', () => {
     // A store bad enough to be critical on its own...
-    const badStore = { pSales: 500, pLY: 1000, t: {}, p: {} }; // -50% vs LY, badAt=27 -> band 0 (critical)
-    const badBand = bandFromGap(50, 27);
+    const badStore = { pSales: 500, pLY: 1000, t: {}, p: {} }; // -50% vs LY: beyond the rulebook's 3% sales band -> red
+    const badBand = storeDimensions(badStore, null).find(d => d.label === 'Sales').band;
     expect(badBand).toBeLessThan(50); // confirm the store itself would be critical
 
     // ...but the patch, aggregated with a much bigger healthy store, is not.
@@ -106,6 +106,7 @@ describe('patchDimensions vs storeDimensions — a struggling small store does n
     const patchDims = patchDimensions(members);
     const patchSales = patchDims.find(d => d.label === 'Sales');
     // (500+20000-1000-20000)/(1000+20000) = -500/21000 = -2.38%
-    expect(patchSales.band).toBeGreaterThan(80); // clean at the patch level
+    // -2.38% is inside the rulebook's 3% sales band: yellow (watch), not red -- one bad store does not paint the patch red.
+    expect(patchSales.band).toBeGreaterThanOrEqual(50);
   });
 });

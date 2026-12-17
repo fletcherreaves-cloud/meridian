@@ -13,7 +13,7 @@
 // guards against reintroducing.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { storeDimensions, patchDimensions, bandFromGap } from '../views/patch-heatmap.js';
+import { storeDimensions, patchDimensions } from '../views/patch-heatmap.js';
 
 const PATCH_SRC = readFileSync('src/views/patch-heatmap.js', 'utf8');
 const AAG_SRC = readFileSync('src/views/at-a-glance.js', 'utf8');
@@ -58,15 +58,11 @@ describe('storeDimensions / patchDimensions are pure functions of store/fobRow, 
     expect(a).toEqual(b);
   });
 
-  it('storeDimensions has no 3rd parameter for a period/dateRange argument', () => {
-    expect(storeDimensions.length).toBe(2); // (store, fobRow) only
+  it('storeDimensions takes no period/dateRange argument (3rd parameter is the rulebook cutoffs)', () => {
+    expect(storeDimensions.length).toBe(3); // (store, fobRow, cutoffs) -- cutoffs are Settings-tab values, not a period
   });
 
-  it('patchDimensions has no 2nd parameter for a period/dateRange argument', () => {
-    expect(patchDimensions.length).toBe(1); // (members) only
-  });
-
-  it('bandFromGap has no period argument — it is a pure gap->band conversion', () => {
-    expect(bandFromGap.length).toBe(2); // (gap, badAt) only
+  it('patchDimensions takes no period/dateRange argument (2nd parameter is the rulebook cutoffs)', () => {
+    expect(patchDimensions.length).toBe(2); // (members, cutoffs)
   });
 });

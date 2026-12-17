@@ -32,6 +32,7 @@ import { PageTitle } from '../components/PersonBadge.js';
 import { PatchHeatmap } from './patch-heatmap.js';
 import { BullseyeTile } from './bullseye-tile.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
+import { scoreColor, rollupValue, SCORE_CSS, SCORE_FILL } from '../engine/scoring-rulebook.js';
 import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS, staleAgeText, staleSentence } from '../engine/stream-freshness.js';
 import { evaluateCashIntegrityDistrict, formatCashWindow } from '../engine/cash-integrity.js';
 import { reportRender as _traceRender, mark as _mark, count as _count } from '../utils/click-trace.js';
@@ -1382,7 +1383,7 @@ function MetricDrillModal({ drill, onClose }) {
         div({ style: { display: 'flex', fontSize: '9px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', padding: '4px 10px', position: 'sticky', top: 0, background: 'var(--surf)' } },
           span({ style: { flex: 1 } }, 'Date'), span({ style: { width: 60, textAlign: 'right' } }, 'Value'), span({ style: { width: 50, textAlign: 'right' } }, 'n stores')),
         ...series.slice().reverse().map((p, i) => {
-          const clr = drill.tgt == null ? 'var(--text)' : (drill.goodDir === 'low' ? p.value <= drill.tgt : p.value >= drill.tgt) ? '#10b981' : 'var(--crit)';
+          const clr = SCORE_CSS[scoreColor({ metric: drill.field, actual: p.value, target: drill.tgt, direction: drill.goodDir === 'low' ? 'lower' : 'higher' })] || 'var(--text)';
           return div({ key: i, style: { display: 'flex', padding: '3px 10px', fontSize: '10px', borderTop: '.5px solid var(--bdr)' } },
             span({ style: { flex: 1, color: 'var(--text2)' } }, p.date),
             span({ style: { width: 60, textAlign: 'right', fontFamily: 'var(--mono)', fontWeight: 600, color: clr } }, drill.fmt(p.value)),
@@ -2477,15 +2478,6 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   };
 
   // ── Helpers ────────────────────────────────────────────────────
-  const Chip=({label,val,vs,good,fmt})=>{
-    const clr=vs!=null?(good==='high'?val>=vs:'low'?val<=vs:val>=vs)?'#10b981':'var(--crit)':'var(--text3)';
-    return div({style:{display:'flex',flexDirection:'column',alignItems:'center',minWidth:60,gap:2}},
-      div({style:{fontSize:'16px',fontFamily:'var(--mono)',fontWeight:700,color:clr}},
-        fmt?fmt(val):(val!=null?val.toFixed(1):'—')),
-      div({style:{fontSize:'7px',color:'var(--text3)',letterSpacing:'.5px',textTransform:'uppercase'}},label)
-    );
-  };
-
   // Daybreak solid-fill follow-up (2026-12-10) -- one shared helper, ~15+ call sites across the
   // Sales/Labor/Service/Controls/FOB/Digital sections, all fixed here at once rather than at each
   // site (CLAUDE.md's "check whether a helper exists before writing one" -- it already is one).
@@ -2513,16 +2505,6 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     ),
     div({style:{padding:'10px 12px'}},children)
   );
-
-  const KpiRow=({label,val,okAvg,flAvg,tgt,fmtFn,goodDir})=>{
-    const tgtClr=tgt!=null&&val!=null?(goodDir==='low'?val<=tgt:val>=tgt)?'#10b981':'var(--crit)':'transparent';
-    return div({style:{display:'flex',alignItems:'center',gap:8,padding:'4px 0',borderBottom:'.5px solid var(--bdr)'}},
-      div({style:{fontSize:'9px',color:'var(--text3)',width:130,flexShrink:0}},label),
-      div({style:{fontSize:'11px',fontFamily:'var(--mono)',fontWeight:600,color:'var(--text)',width:70}},(fmtFn?fmtFn(val):(val!=null?val.toFixed(1):' — '))),
-      tgt!=null&&div({style:{width:8,height:8,borderRadius:'50%',background:tgtClr,flexShrink:0}}),
-      (okAvg!=null||flAvg!=null)&&MktBadge({ok:okAvg,fl:flAvg,fmt:fmtFn})
-    );
-  };
 
   // ── Projection section ─────────────────────────────────────────
   const projSec=React.useMemo(()=>_mark('compute:projSec',()=>{
@@ -2713,8 +2695,13 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       laborPct:metricAvg(ds,[loc],effectiveDateRange,'laborPct'),
       tpph:metricRate(ds,[loc],effectiveDateRange,'tpph'),
     })).filter(x=>x.laborPct!=null).sort((a,b)=>a.laborPct-b.laborPct);
-    return{laborPct,tpph,avn,otHrs,actHrs,crewHrs,avgRate,okLaborAvg,flLaborAvg,okTpphAvg,flTpphAvg,ranked};
-  }),[labInRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,ds,effectiveDateRange]);
+    // Labor target for the tile's color (scoring rulebook): each store's own resolved target, sales-weighted by
+    // the store's matched-period sales (equal weights if any store has no sales figure yet), never a plain mean.
+    const _lbRows=[...sumLocs].map(loc=>{const t=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};const st=(stores||[]).find(s=>String(unpadLoc(s.loc))===String(unpadLoc(loc)));return{value:resolveLaborTarget(t),sales:st&&st.pSales>0?st.pSales:0};}).filter(r=>r.value>0);
+    const _lbEq=_lbRows.some(r=>!(r.sales>0));
+    const laborTgt=rollupValue('labor',_lbRows.map(r=>({value:r.value,sales:_lbEq?1:r.sales})));
+    return{laborPct,laborTgt,tpph,avn,otHrs,actHrs,crewHrs,avgRate,okLaborAvg,flLaborAvg,okTpphAvg,flTpphAvg,ranked};
+  }),[labInRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,ds,effectiveDateRange,stores,settings&&settings.targets]);
 
   // ── Service section ───────────────────────────────────────────
   const serviceSec=React.useMemo(()=>_mark('compute:serviceSec',()=>{
@@ -2923,6 +2910,8 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       okDiscCoupon:wScope(sumOkLocs,'discCoupon'),flDiscCoupon:wScope(sumFlLocs,'discCoupon'),
     };
   }),[fobPeriods,fobRecent,sumLocs,sumOkLocs,sumFlLocs,ds]);
+  // FOB tile color: the rulebook's answer for the tile's own FOB% against its sales-weighted target.
+  const _fobScore=fobSec&&fobSec.tgts?scoreColor({metric:'fob',actual:fobSec.fobPct,target:fobSec.tgts.fobPct,cutoffs:ds&&ds.scoringCutoffs}):null;
 
   // ── Intelligence Summary (Morning Brief) ─────────────────────────
   const intelSec=React.useMemo(()=>_mark('compute:intelSec',()=>{
@@ -3860,6 +3849,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
           const gcVLY=SHOW_VSLY_COMP_340?sl?.gcVsLY:null;
           const avgChkVLY=SHOW_VSLY_COMP_340?sl?.avgCheckVsLY:null;
           const labor=lb?.laborPct;
+          const _laborScore=labor!=null?scoreColor({metric:'labor',actual:labor,target:(it?.laborTgt||0.22),cutoffs:ds&&ds.scoringCutoffs}):null;
           const fobFC=fb?.pLFoodPct;
           const mape=projSec?.avgMape;
           const oepe=sv?.oepe;
@@ -3909,8 +3899,8 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
             {icon:'👷',label:'Labor %',
              val:labor!=null?(labor*100).toFixed(2)+'%':'—',
              sub:it&&labor!=null?(it.tgtReal?.labor?'Target ':'Default target ')+((it.laborTgt||0)*100).toFixed(2)+'% · '+(labor-(it.laborTgt||0)>=0?'+':'')+((labor-(it.laborTgt||0))*100).toFixed(2)+'pts vs target'+(it.laborSt>0?' · ⚠ '+it.laborSt+' loc over':''):'No labor data',
-             col:labor==null?'var(--text3)':labor>(it?.laborTgt||0.22)+0.02?'#ef4444':labor>(it?.laborTgt||0.22)?'#f59e0b':'#10b981',
-             dot:labor==null?'—':labor>(it?.laborTgt||0.22)+0.02?'🔴':labor>(it?.laborTgt||0.22)?'🟡':'🟢',
+             col:SCORE_CSS[_laborScore]||'var(--text3)',
+             dot:_laborScore?{green:'🟢',yellow:'🟡',red:'🔴'}[_laborScore]:'—',
              tgt:_tgtLabel(it?.tgtReal?.labor,(((it?.laborTgt)||0.22)*100).toFixed(2)+'%'),
              nav:()=>onOpenModal&&onOpenModal('labor-analytics')},
             {icon:'🥗',label:'Total Food Cost %',
@@ -4246,7 +4236,8 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
             div({style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}},
               div({style:{textAlign:'center'}},
                 div({style:{fontSize:'18px',fontWeight:800,fontFamily:'var(--mono)',
-                  color:laborSec.laborPct!=null?(laborSec.laborPct<.28?'#10b981':laborSec.laborPct<.32?'var(--warn)':'var(--crit)'):'var(--text3)'}},
+                  color:SCORE_CSS[scoreColor({metric:'labor',actual:laborSec.laborPct,target:laborSec.laborTgt,cutoffs:ds&&ds.scoringCutoffs})]||'var(--text3)'},
+                  title:laborSec.laborTgt!=null?'vs '+(laborSec.laborTgt*100).toFixed(2)+'% sales-weighted labor target':undefined},
                   laborSec.laborPct!=null?((laborSec.laborPct||0)*100).toFixed(2)+'%':'—'),
                 div({style:{fontSize:'8px',color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.5px'}},'Labor %'),
                 MktBadge({ok:laborSec.okLaborAvg,fl:laborSec.flLaborAvg,fmt:v=>((v||0)*100).toFixed(2)+'%'})
@@ -4296,7 +4287,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
               {label:'KVS Healthy Usage',field:'kvsu',val:serviceSec.kvsu,ok:serviceSec.okKvsu,fl:serviceSec.flKvsu,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'high',tgt:.90},
               {label:'R2P',kb:'r2p',field:'r2p',val:serviceSec.r2p,ok:serviceSec.okR2p,fl:serviceSec.flR2p,fmt:v=>Math.round(v)+'s',goodDir:'low',tgt:90},
             ].map((row,i)=>{
-              const clr=row.tgt!=null&&row.val!=null?(row.goodDir==='low'?row.val<=row.tgt:row.val>=row.tgt)?'#10b981':'var(--crit)':'var(--text)';
+              const clr=SCORE_CSS[scoreColor({metric:row.field,actual:row.val,target:row.tgt,direction:row.goodDir==='low'?'lower':'higher',cutoffs:ds&&ds.scoringCutoffs})]||'var(--text)';
               // Click-to-expand (§1/§2 Q10) — only when there's a real daily series to show.
               const canDrill=row.val!=null&&(serviceSec.rows||[]).length>0;
               return div({key:i,title:canDrill?'Click to see the daily series':undefined,
@@ -4388,12 +4379,12 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
               // wash (good/warn/crit); now a neutral var(--surf2) cell with the tier carried by a
               // solid 3px left accent bar, same conversion as the Labor section cells above.
               div({style:{textAlign:'center',padding:'8px',borderRadius:5,background:'var(--surf2)',
-                borderLeft:'3px solid '+(fobSec.fobPct!=null?(fobSec.fobPct<.035?'var(--good-fill)':fobSec.fobPct<.055?'var(--warn-fill)':'var(--crit-fill)'):'var(--bdr)')}},
+                borderLeft:'3px solid '+(SCORE_FILL[_fobScore]||'var(--bdr)')}},
                 div({style:{fontSize:'16px',fontWeight:800,fontFamily:'var(--mono)',
-                  color:fobSec.fobPct!=null?(fobSec.fobPct<.035?'#10b981':fobSec.fobPct<.055?'var(--warn)':'var(--crit)'):'var(--text3)'}},
+                  color:SCORE_CSS[_fobScore]||'var(--text3)'}},
                   fobSec.fobPct!=null?((fobSec.fobPct||0)*100).toFixed(2)+'%':'—'),
                 div({style:{fontSize:'8px',color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.5px',display:'flex',alignItems:'center',justifyContent:'center'}},'FOB %'+(fobSec.primaryIsMTD?' · MTD':''),h(InfoIcon,{articleKey:'fob_pct'})),
-                (fobSec.tgts&&fobSec.tgts.fobPct!=null&&fobSec.fobPct!=null)&&(()=>{const dp=(fobSec.fobPct-fobSec.tgts.fobPct)*100;return div({style:{fontSize:'8px',fontWeight:700,fontFamily:'var(--mono)',marginTop:1,color:dp>0.001?'var(--crit)':'#10b981'},title:'vs sales-weighted FOB target'},`${dp>=0?'+':''}${dp.toFixed(2)} vs tgt ${(fobSec.tgts.fobPct*100).toFixed(2)}%`);})(),
+                (fobSec.tgts&&fobSec.tgts.fobPct!=null&&fobSec.fobPct!=null)&&(()=>{const dp=(fobSec.fobPct-fobSec.tgts.fobPct)*100;return div({style:{fontSize:'8px',fontWeight:700,fontFamily:'var(--mono)',marginTop:1,color:SCORE_CSS[_fobScore]||'var(--text3)'},title:'vs sales-weighted FOB target'},`${dp>=0?'+':''}${dp.toFixed(2)} vs tgt ${(fobSec.tgts.fobPct*100).toFixed(2)}%`);})(),
                 fobSec.priorFobPct!=null&&div({style:{fontSize:'8px',color:'var(--text3)',fontFamily:'var(--mono)',marginTop:1},title:'Last completed month (final)'},((fobSec.priorFobPct||0)*100).toFixed(2)+'% '+(fobSec.priorMonth||'')),
                 MktBadge({ok:fobSec.okFobPct,fl:fobSec.flFobPct,fmt:v=>((v||0)*100).toFixed(2)+'%'})
               ),
@@ -4418,15 +4409,15 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
                 'FOB COMPONENTS'+(fobSec.primaryIsMTD?' · '+(fobSec.curMonth||'MTD')+' MTD vs '+(fobSec.priorMonth||'prior'):'')),
               div({style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:3}},
                 [
-                  {l:'Unexplained',v:fobSec.unexplained,ok:fobSec.okUnexp,fl:fobSec.flUnexp,prior:fobSec.priorUnexplained,tgt:fobSec.tgts&&fobSec.tgts.unexplained,alert:(fobSec.unexplained||0)>.003},
-                  {l:'Comp Waste',v:fobSec.compWaste,ok:fobSec.okCompWaste,fl:fobSec.flCompWaste,prior:fobSec.priorCompWaste,tgt:fobSec.tgts&&fobSec.tgts.compWaste},
-                  {l:'Raw Waste',v:fobSec.rawWaste,ok:fobSec.okRawWaste,fl:fobSec.flRawWaste,prior:fobSec.priorRawWaste,tgt:fobSec.tgts&&fobSec.tgts.rawWaste},
+                  {l:'Unexplained',metric:'unex',v:fobSec.unexplained,ok:fobSec.okUnexp,fl:fobSec.flUnexp,prior:fobSec.priorUnexplained,tgt:fobSec.tgts&&fobSec.tgts.unexplained,alert:(fobSec.unexplained||0)>.003},
+                  {l:'Comp Waste',metric:'compW',v:fobSec.compWaste,ok:fobSec.okCompWaste,fl:fobSec.flCompWaste,prior:fobSec.priorCompWaste,tgt:fobSec.tgts&&fobSec.tgts.compWaste},
+                  {l:'Raw Waste',metric:'rawW',v:fobSec.rawWaste,ok:fobSec.okRawWaste,fl:fobSec.flRawWaste,prior:fobSec.priorRawWaste,tgt:fobSec.tgts&&fobSec.tgts.rawWaste},
                   // Task #75 -- the only one of these 6 siblings with a written KB article
                   // (condiment_pct); articleKey is per-item and data-driven, not a visual
                   // singling-out of this one tile, so the other 5 simply render with no icon.
-                  {l:'Condiment',v:fobSec.condiment,ok:fobSec.okCondiment,fl:fobSec.flCondiment,prior:fobSec.priorCondiment,tgt:fobSec.tgts&&fobSec.tgts.condiment,articleKey:'condiment_pct'},
-                  {l:'Emp Meal',v:fobSec.empMeal,ok:fobSec.okEmpMeal,fl:fobSec.flEmpMeal,prior:fobSec.priorEmpMeal,tgt:fobSec.tgts&&fobSec.tgts.empMeal},
-                  {l:'Stat Var',v:fobSec.statVar,ok:fobSec.okStatVar,fl:fobSec.flStatVar,prior:fobSec.priorStatVar,tgt:fobSec.tgts&&fobSec.tgts.statVar},
+                  {l:'Condiment',metric:'cond',v:fobSec.condiment,ok:fobSec.okCondiment,fl:fobSec.flCondiment,prior:fobSec.priorCondiment,tgt:fobSec.tgts&&fobSec.tgts.condiment,articleKey:'condiment_pct'},
+                  {l:'Emp Meal',metric:'empMl',v:fobSec.empMeal,ok:fobSec.okEmpMeal,fl:fobSec.flEmpMeal,prior:fobSec.priorEmpMeal,tgt:fobSec.tgts&&fobSec.tgts.empMeal},
+                  {l:'Stat Var',metric:'statV',v:fobSec.statVar,ok:fobSec.okStatVar,fl:fobSec.flStatVar,prior:fobSec.priorStatVar,tgt:fobSec.tgts&&fobSec.tgts.statVar},
                 ].map((item,i)=>
                   // Daybreak solid-fill follow-up (2026-12-10): was a boolean .08-alpha crit wash
                   // on the whole row; now a neutral row + a solid 3px left accent bar when alert.
@@ -4439,7 +4430,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
                         color:item.alert?'var(--crit)':'var(--text)'}},
                         item.v!=null?((item.v||0)*100).toFixed(2)+'%':'—')
                     ),
-                    (item.tgt!=null&&item.v!=null)&&(()=>{const dp=(item.v-item.tgt)*100;return div({style:{fontSize:'7px',fontFamily:'var(--mono)',fontWeight:700,textAlign:'right',color:dp>0.001?'var(--crit)':'#10b981'},title:'vs sales-weighted target'},`${dp>=0?'+':''}${dp.toFixed(2)} (tgt ${(item.tgt*100).toFixed(2)}%)`);})(),
+                    (item.tgt!=null&&item.v!=null)&&(()=>{const dp=(item.v-item.tgt)*100;return div({style:{fontSize:'7px',fontFamily:'var(--mono)',fontWeight:700,textAlign:'right',color:SCORE_CSS[scoreColor({metric:item.metric,actual:item.v,target:item.tgt,cutoffs:ds&&ds.scoringCutoffs})]||'var(--text3)'},title:'vs sales-weighted target'},`${dp>=0?'+':''}${dp.toFixed(2)} (tgt ${(item.tgt*100).toFixed(2)}%)`);})(),
                     fobSec.primaryIsMTD&&item.prior!=null&&div({style:{fontSize:'7px',color:'var(--text3)',fontFamily:'var(--mono)',textAlign:'right'},title:'Last completed month (final)'},
                       ((item.prior||0)*100).toFixed(2)+'% '+(fobSec.priorMonth||'')),
                     (item.ok!=null||item.fl!=null)&&div({style:{marginTop:1}},

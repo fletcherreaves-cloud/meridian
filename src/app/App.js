@@ -3149,6 +3149,18 @@ function App() {
           console.log(`[Meridian] ✓ Loaded ${rows.length} target override(s) from Supabase`);
         }
       }catch(e){console.warn('[Meridian] Target overrides load failed:',e);} };
+      // Scoring cutoffs (card req-1797474900005): the workbook Settings tab's 'Yellow up to' column, newest stored
+      // month, already converted to the rulebook's units. Absent table or no rows => ds.scoringCutoffs stays unset.
+      const _stScoringCutoffs = async () => {
+      try{
+        const { loadScoringCutoffs } = await import('../lib/scoring-cutoffs-db.js');
+        const rows = await loadScoringCutoffs();
+        if(rows.length > 0){
+          const { cutoffMapFromRows } = await import('../engine/scoring-rulebook.js'); // lazy: keeps the rulebook out of the eager bundle
+          const map = cutoffMapFromRows(rows);
+          setDs(prev => prev ? { ...prev, scoringCutoffs: map } : prev);
+        }
+      }catch(e){console.warn('[Meridian] Scoring cutoffs load failed:',e);} };
       const _stSmgFullscale = async () => {
       try{
         const fsRows = await loadSmgFullscale();
@@ -4217,6 +4229,7 @@ function App() {
       const _t2Entries = [
         ['T2 smgFullscale', _stSmgFullscale],
         ['T2 targetOverrides', _stTargetOverrides],
+        ['T2 scoringCutoffs', _stScoringCutoffs],
         ['T2 voicePerformance', _stVoicePerformance],
         ['T2 voiceDaypart', _stVoiceDaypart],
         ['T2 smgComments', _stSmgComments],

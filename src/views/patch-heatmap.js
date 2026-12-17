@@ -68,6 +68,7 @@ import { CoachingModal } from './coaching-modal.js';
 import { PayEventModal } from './pay-event-modal.js';
 import { withAlpha } from '../utils/fmt.js';
 import { statusFill } from '../components/PersonBadge.js';
+import { scoreColor, rollupValue } from '../engine/scoring-rulebook.js';
 
 // Daybreak heatmap pass (2026-12-13) — owner, live, naming this grid specifically: "heatmap is
 // another candidate" for the crisp/solid-fill convention, after flagging the Swing Alarm's
@@ -109,45 +110,31 @@ const UNKNOWN_COLOR = 'var(--text3)';
 // troubleshooting.js (already importing it from this path), don't need to change.
 export { withAlpha };
 
-// Converts a "gap past target" into a 0-100 health band: 100 at/better than target,
-// linearly down to 0 once the gap reaches badAt (in the SAME unit as gap — pp or %).
-// A negative gap (better than target) always bands to 100, never above.
-export function bandFromGap(gap, badAt) {
-  if (gap == null || !(badAt > 0)) return null;
-  return Math.max(0, Math.min(100, 100 * (1 - Math.max(0, gap) / badAt)));
-}
+// Card req-1797474900005 (2026-12-17): Sales/FOB/Labor/Speed no longer carry their own 0-100 gap scales
+// (bandFromGap + the #219 badAt constants). Each dimension asks the scoring rulebook for green/yellow/red
+// (engine/scoring-rulebook.js) and `band` is just that color as a number the rest of this file already sorts
+// and words by: 100 = green, 65 = yellow, 20 = red. Controls stays a 0-100 composite score (not a
+// target comparison), so it keeps its own number.
+const COLOR_BAND = { green: 100, yellow: 65, red: 20 };
+const _cb = c => (c ? COLOR_BAND[c] : null);
 
-// #219 — badAt calibration. band = 100*(1-gap/badAt) with clean>=80 / watch>=50 means WATCH
-// fires at 0.2*badAt and CRITICAL fires at 0.5*badAt, not at badAt itself — a structural fact
-// the original v4.985/986 constants (chosen, not derived) missed entirely, which is why the
-// first production look flagged 26 of 27 stores the same day the rest of the dashboard read
-// 25 of 27 as trusted-healthy. Measured 2026-08-11 (owner, scripts/measure-patch-heatmap-bands.mjs
-// against live production): badAt below = 2 x each dimension's over-target p90, so CRITICAL
-// anchors to "worse than 90% of over-target days" as intended, not p90 itself. Sales and Labor
-// were far too tight (Labor 3->8.8, ~2.9x; Speed 20->73, ~3.7x — Speed did most of the damage);
-// FOB was the opposite, genuinely loose at 2% critical (3->1.9, tighter). Expected result on the
-// measured distribution: ~6 critical / 14 watch / 7 clean, vs the original 18/8/1. Controls is a
-// composite score (computeOpsScore), not a raw gap-to-target — correctly left uncalibrated here.
-export function storeDimensions(store, fobRow) {
+export function storeDimensions(store, fobRow, cutoffs) {
   const dims = [];
   const t = store.t || {};
 
   if (store.pSales > 0 && store.pLY > 0) {
     const pct = (store.pSales - store.pLY) / store.pLY * 100; // negative = behind LY
-    dims.push({ label: 'Sales', band: bandFromGap(-pct, 27), detail: `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% vs LY` });
+    dims.push({ label: 'Sales', band: _cb(scoreColor({ metric: 'sales', actual: store.pSales, target: store.pLY, cutoffs })), detail: `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% vs LY` });
   }
   if (fobRow && fobRow.fobPct != null && t.tFOBTarget != null) {
-    const overPp = (fobRow.fobPct - t.tFOBTarget) * 100;
-    dims.push({ label: 'FOB', band: bandFromGap(overPp, 1.9), detail: `${(fobRow.fobPct * 100).toFixed(2)}% vs ${(t.tFOBTarget * 100).toFixed(2)}% target` });
+    dims.push({ label: 'FOB', band: _cb(scoreColor({ metric: 'fob', actual: fobRow.fobPct, target: t.tFOBTarget, cutoffs })), detail: `${(fobRow.fobPct * 100).toFixed(2)}% vs ${(t.tFOBTarget * 100).toFixed(2)}% target` });
   }
   const laborTarget = resolveLaborTarget(t);
   if (store.p && store.p.laborPct > 0 && laborTarget > 0) {
-    const overPp = (store.p.laborPct - laborTarget) * 100;
-    dims.push({ label: 'Labor', band: bandFromGap(overPp, 8.8), detail: `${(store.p.laborPct * 100).toFixed(2)}% vs ${(laborTarget * 100).toFixed(2)}% target` });
+    dims.push({ label: 'Labor', band: _cb(scoreColor({ metric: 'labor', actual: store.p.laborPct, target: laborTarget, cutoffs })), detail: `${(store.p.laborPct * 100).toFixed(2)}% vs ${(laborTarget * 100).toFixed(2)}% target` });
   }
   if (store.p && store.p.oepe > 0 && t.tOepe > 0) {
-    const overPct = (store.p.oepe - t.tOepe) / t.tOepe * 100;
-    dims.push({ label: 'Speed', band: bandFromGap(overPct, 73), detail: `${Math.round(store.p.oepe)}s vs ${Math.round(t.tOepe)}s target` });
+    dims.push({ label: 'Speed', band: _cb(scoreColor({ metric: 'oepe', actual: store.p.oepe, target: t.tOepe, cutoffs })), detail: `${Math.round(store.p.oepe)}s vs ${Math.round(t.tOepe)}s target` });
   }
   if (typeof store.ctrlScore === 'number') {
     dims.push({ label: 'Controls', band: Math.max(0, Math.min(100, store.ctrlScore)), detail: `${store.ctrlScore.toFixed(0)} score` });
@@ -175,8 +162,8 @@ function statusFromDims(dims) {
   return { key, glyph, color, label: key === 'clean' ? null : worst.label, dims: real, worst };
 }
 
-function cellStatus(store, fobRow) {
-  return statusFromDims(storeDimensions(store, fobRow));
+function cellStatus(store, fobRow, cutoffs) {
+  return statusFromDims(storeDimensions(store, fobRow, cutoffs));
 }
 
 // #220 — patch-level rollup. AGGREGATE the underlying raw numbers across the patch's member
@@ -200,47 +187,46 @@ function cellStatus(store, fobRow) {
 // comment). Sales and FOB DO have real dollar figures this far upstream (store.pSales/pLY,
 // fobRow.sales/fob), so those sum raw dollars directly — a true dollar-weighted aggregate,
 // not a proxy.
-export function patchDimensions(members) { // members: [{store, fobRow}]
+export function patchDimensions(members, cutoffs) { // members: [{store, fobRow}]
   const dims = [];
+  const n = k => `${k} store${k !== 1 ? 's' : ''}`;
 
+  // Weighting is the rulebook's (scoring-rulebook.js rollupValue): sales and counts are summed, percents are
+  // sales-weighted, speed is guest-weighted. This layer has no guest count per store, so speed uses each
+  // store's sales as the weight -- the same size proxy this file always used, now named in one place.
   const salesM = (members || []).filter(m => m.store.pSales > 0 && m.store.pLY > 0);
   if (salesM.length) {
-    const pSales = salesM.reduce((a, m) => a + m.store.pSales, 0);
-    const pLY = salesM.reduce((a, m) => a + m.store.pLY, 0);
+    const pSales = rollupValue('sales', salesM.map(m => ({ value: m.store.pSales })));
+    const pLY = rollupValue('sales', salesM.map(m => ({ value: m.store.pLY })));
     const pct = (pSales - pLY) / pLY * 100;
-    dims.push({ label: 'Sales', band: bandFromGap(-pct, 27),
-      detail: `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% vs LY (${salesM.length} store${salesM.length !== 1 ? 's' : ''})` });
+    dims.push({ label: 'Sales', band: _cb(scoreColor({ metric: 'sales', actual: pSales, target: pLY, cutoffs })),
+      detail: `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% vs LY (${n(salesM.length)})` });
   }
 
   const fobM = (members || []).filter(m => m.fobRow && m.fobRow.fobPct != null && m.fobRow.sales > 0 && m.store.t && m.store.t.tFOBTarget != null);
   if (fobM.length) {
     const fSales = fobM.reduce((a, m) => a + m.fobRow.sales, 0);
     const fDollars = fobM.reduce((a, m) => a + m.fobRow.fob, 0);
-    const fobPct = fDollars / fSales;
-    const wTgt = fobM.reduce((a, m) => a + m.store.t.tFOBTarget * m.fobRow.sales, 0) / fSales;
-    const overPp = (fobPct - wTgt) * 100;
-    dims.push({ label: 'FOB', band: bandFromGap(overPp, 1.9),
-      detail: `${(fobPct * 100).toFixed(2)}% vs ${(wTgt * 100).toFixed(2)}% target (${fobM.length} store${fobM.length !== 1 ? 's' : ''})` });
+    const fobPct = fDollars / fSales; // exact Σ$/Σsales -- the raw dollars exist at this layer
+    const wTgt = rollupValue('fob', fobM.map(m => ({ value: m.store.t.tFOBTarget, sales: m.fobRow.sales })));
+    dims.push({ label: 'FOB', band: _cb(scoreColor({ metric: 'fob', actual: fobPct, target: wTgt, cutoffs })),
+      detail: `${(fobPct * 100).toFixed(2)}% vs ${(wTgt * 100).toFixed(2)}% target (${n(fobM.length)})` });
   }
 
   const laborM = (members || []).filter(m => m.store.p && m.store.p.laborPct > 0 && m.store.pSales > 0 && resolveLaborTarget(m.store.t || {}) > 0);
   if (laborM.length) {
-    const wSales = laborM.reduce((a, m) => a + m.store.pSales, 0);
-    const laborPct = laborM.reduce((a, m) => a + m.store.p.laborPct * m.store.pSales, 0) / wSales;
-    const laborTgt = laborM.reduce((a, m) => a + resolveLaborTarget(m.store.t || {}) * m.store.pSales, 0) / wSales;
-    const overPp = (laborPct - laborTgt) * 100;
-    dims.push({ label: 'Labor', band: bandFromGap(overPp, 8.8),
-      detail: `${(laborPct * 100).toFixed(2)}% vs ${(laborTgt * 100).toFixed(2)}% target (${laborM.length} store${laborM.length !== 1 ? 's' : ''})` });
+    const laborPct = rollupValue('labor', laborM.map(m => ({ value: m.store.p.laborPct, sales: m.store.pSales })));
+    const laborTgt = rollupValue('labor', laborM.map(m => ({ value: resolveLaborTarget(m.store.t || {}), sales: m.store.pSales })));
+    dims.push({ label: 'Labor', band: _cb(scoreColor({ metric: 'labor', actual: laborPct, target: laborTgt, cutoffs })),
+      detail: `${(laborPct * 100).toFixed(2)}% vs ${(laborTgt * 100).toFixed(2)}% target (${n(laborM.length)})` });
   }
 
   const speedM = (members || []).filter(m => m.store.p && m.store.p.oepe > 0 && m.store.pSales > 0 && m.store.t && m.store.t.tOepe > 0);
   if (speedM.length) {
-    const wSales = speedM.reduce((a, m) => a + m.store.pSales, 0);
-    const oepe = speedM.reduce((a, m) => a + m.store.p.oepe * m.store.pSales, 0) / wSales;
-    const tOepe = speedM.reduce((a, m) => a + m.store.t.tOepe * m.store.pSales, 0) / wSales;
-    const overPct = (oepe - tOepe) / tOepe * 100;
-    dims.push({ label: 'Speed', band: bandFromGap(overPct, 73),
-      detail: `${Math.round(oepe)}s vs ${Math.round(tOepe)}s target (${speedM.length} store${speedM.length !== 1 ? 's' : ''})` });
+    const oepe = rollupValue('oepe', speedM.map(m => ({ value: m.store.p.oepe, guests: m.store.pSales })));
+    const tOepe = rollupValue('oepe', speedM.map(m => ({ value: m.store.t.tOepe, guests: m.store.pSales })));
+    dims.push({ label: 'Speed', band: _cb(scoreColor({ metric: 'oepe', actual: oepe, target: tOepe, cutoffs })),
+      detail: `${Math.round(oepe)}s vs ${Math.round(tOepe)}s target (${n(speedM.length)})` });
   }
 
   return dims;
@@ -282,6 +268,7 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
   const [payEventLoc, setPayEventLoc] = useState(null); // loc or null — Labor dim's "💰 Log Raise"
 
   const fobByLoc = useMemo(() => fobByStoreLatest(ds?.qsrFobRows || []), [ds]);
+  const cutoffs = ds?.scoringCutoffs || null; // workbook Settings-tab 'Yellow up to' (absent => rulebook starting bands)
 
   const cells = useMemo(() => {
     // `stores` is already the ACTIVE roster (App.js's aagStores -- PR #2451's single isStoreActive filter), so a
@@ -289,11 +276,11 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
     const all = (stores || []).filter(s => /^\d+$/.test(String(s.loc)));
     return all.map(store => {
       const loc = unpad(store.loc);
-      const status = cellStatus(store, fobByLoc[loc]);
+      const status = cellStatus(store, fobByLoc[loc], cutoffs);
       const state = (INV_ORG_COORDS[loc] || {}).state || 'OK';
       return { loc, store, state, status };
     }).sort((a, b) => a.state !== b.state ? a.state.localeCompare(b.state) : sNameC(a.loc).localeCompare(sNameC(b.loc)));
-  }, [stores, fobByLoc]);
+  }, [stores, fobByLoc, cutoffs]);
 
   // #220 — loc -> patch (supervisor), from the LIVE org (supervisorGroups(), kept in sync by
   // App.js on every settings load) rather than the frozen INV_ORG_COORDS.sup snapshot, so a
@@ -322,7 +309,7 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
     }
     return Object.keys(byPatch).sort().map(patch => {
       const members = byPatch[patch];
-      const status = statusFromDims(patchDimensions(members));
+      const status = statusFromDims(patchDimensions(members, cutoffs));
       // How this patch's own stores split -- the patch tile is a dollar-weighted AGGREGATE that
       // (by design, see patchDimensions) leaves Controls out, so it can read healthy while stores
       // inside it are individually flagged. Showing the split next to it is what keeps the two
@@ -330,7 +317,7 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
       const memberCells = cells.filter(c => patchByLoc[c.loc] === patch);
       return { patch, storeCount: members.length, status, counts: tallyStatuses(memberCells) };
     });
-  }, [cells, patchByLoc, fobByLoc]);
+  }, [cells, patchByLoc, fobByLoc, cutoffs]);
 
   if (!cells.length) return null;
 

@@ -1,0 +1,53 @@
+// @ts-nocheck
+// Scoring-cutoffs table access, kept OUT of lib/supabase.js on purpose: it is reached by dynamic import only
+// (App.js startup tier, pipeline.js on a monthly upload) so it stays out of the eager bundle.
+import { supabase } from './supabase.js';
+import { parseRaw } from '../parsers/index.js';
+import { parseScoringCutoffsRows } from '../parsers/scoring-cutoffs.js';
+import { normalizeCutoff } from '../engine/scoring-rulebook.js';
+
+// The monthly workbook's Settings-tab "Yellow up to" column, one row per (metric, year, month). A null
+// yellow_up_to is a BLANK cell and is stored as such (= no yellow). Table: supabase/schema-scoring-cutoffs-2026-12-17.sql
+// (not applied until the owner runs it); RLS there puts writes behind can_edit_official_targets().
+export async function loadScoringCutoffs() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('scoring_cutoffs').select('metric,year,month,yellow_up_to');
+  if (error || !data) {
+    if (error && !(error.message?.includes('relation') || error.code === '42P01')) console.warn('[scoring_cutoffs] load error:', error.message);
+    return [];
+  }
+  return data;
+}
+
+export async function saveScoringCutoffs(byMetric, labels, year, month) {
+  if (!supabase) return { saved: 0, errors: ['Supabase not configured'] };
+  const ids = Object.keys(byMetric || {});
+  if (!ids.length || !year || !month) return { saved: 0, errors: [] };
+  const at = new Date().toISOString();
+  const rows = ids.map(metric => ({ metric, year, month, yellow_up_to: byMetric[metric] ?? null, source_label: (labels && labels[metric]) || null, source: 'upload', updated_at: at }));
+  const { error } = await supabase.from('scoring_cutoffs').upsert(rows, { onConflict: 'tenant_id,metric,year,month' });
+  return error ? { saved: 0, errors: [error.message] } : { saved: rows.length, errors: [] };
+}
+
+
+// Settings tab of the monthly workbook -> { found, byMetric, labels, unmatched }. Never throws; { found:false } when the
+// workbook has no such tab.
+export function parseScoringCutoffs(wb) {
+  const none = { found: false, headerRow: -1, byMetric: {}, labels: {}, unmatched: [] };
+  try {
+    const sn = (wb.SheetNames || []).find(n => /^settings$/i.test(String(n).trim()));
+    return sn ? parseScoringCutoffsRows(parseRaw(wb, sn)) : none;
+  } catch (e) { return none; }
+}
+
+// Called by pipeline.js on a monthly upload (already behind the official-targets gate). Fills ds.scoringCutoffs for
+// this session and saves the rows. A workbook with no Settings tab does nothing; blank cells are kept as null.
+export async function ingestScoringCutoffs(wb, ds, year, month) {
+  const sc = parseScoringCutoffs(wb);
+  if (!sc.found || !Object.keys(sc.byMetric).length) return sc;
+  ds.scoringCutoffs = { ...(ds.scoringCutoffs || {}) };
+  for (const id of Object.keys(sc.byMetric)) ds.scoringCutoffs[id] = normalizeCutoff(id, sc.byMetric[id]);
+  const r = await saveScoringCutoffs(sc.byMetric, sc.labels, year, month);
+  if (r.errors && r.errors.length) console.warn('[pipeline] scoring cutoffs not saved:', r.errors[0]);
+  return sc;
+}
