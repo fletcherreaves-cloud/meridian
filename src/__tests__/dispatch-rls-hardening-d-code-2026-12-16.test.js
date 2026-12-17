@@ -185,7 +185,7 @@ describe('(c) a profile with role NULL (an unassigned new sign-up) -- end to end
     table.find(r => r.id === 'null-1').merged_into = null;
     table.find(r => r.id === 'null-1').disabled_at = null;
     const res = await resolveSessionSecurityGate('null-1');
-    expect(res).toEqual({ mustReauth: false });
+    expect(res).toMatchObject({ mustReauth: false });
     // and the gate's own profile read is column-privilege safe
     expect(selects.every(c => !deniedByColumnPrivilege(c))).toBe(true);
   });

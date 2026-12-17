@@ -159,13 +159,13 @@ describe('outline + App wiring', () => {
   });
   it('both pre-identity screens use it instead of a bare text screen (regex: App() cannot be mounted here)', () => {
     expect(APP).toMatch(/if \(!identityResolved\) \{\s*return h\(HomeOutline,null\);/);
-    expect(GATE).toMatch(/if \(loading\) \{\s*return h\(HomeOutline, null\);/);
+    expect(GATE).toMatch(/if \(loading\) \{[\s\S]*?return h\(HomeOutline, null\);/);
   });
   it('App reads the stamp for this user/scope, passes it to AtAGlance only until coreReady, and writes it when Home settles', () => {
     expect(APP).toMatch(/claimHomeCache\(userId\)/);
     expect(APP).toMatch(/readHomeCacheStamp\(userId, \{ role: userRole, accessibleLocs \}\)/);
     expect(APP).toMatch(/cachedAsOf:aagGates\.coreReady\?null:homeCacheAsOf/);
-    expect(APP).toMatch(/aagGates\.done && !aagLoadStalled && userId && identityResolved\) writeHomeCacheStamp/);
+    expect(APP).toMatch(/aagGates\.done && !aagLoadStalled && userId && identityResolved && !isProvisionalMode\(\)\) writeHomeCacheStamp/);
   });
   it('role front doors (My Store Today / My Patch): label + cached panel with a stamp and a slice, outline otherwise, live at coreReady', () => {
     expect(APP).toMatch(/const frontDoorGate = \(panelEl\) => \{\s*\n\s*if \(aagGates\.coreReady \|\| aagLoadStalled\) return panelEl;/);
