@@ -23,6 +23,7 @@ import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '
 import { loadDailySales, saveYearlyTargets, loadCustomMetricTargets, saveCustomMetricTarget } from '../lib/supabase.js';
 import { printHtml } from '../utils/print-html.js';
 import { applyCategoryConfig } from '../engine/target-field-config.js';
+import { secFmt, pct2Fmt, numFmt } from '../engine/target-format.js';
 import { TargetFieldConfigEditor } from '../components/TargetFieldConfigEditor.js';
 import { PERFORMER_METRICS } from '../engine/top-bottom-performers.js';
 import { fmtMoney } from '../utils/fmt.js';
@@ -179,9 +180,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 // target across stores in a subtotal row; agg:'avg' averages a rate/time target —
 // never averaged into a %-of-% (these are target VALUES, not measured performance, so
 // there is no sales-weighting basis the way there is for actuals elsewhere).
-const secFmt = v => v == null ? '—' : Math.round(v) + 's';
-const pct2Fmt = v => v == null ? '—' : (v * 100).toFixed(2) + '%';
-const numFmt = (d) => v => v == null ? '—' : v.toFixed(d);
+// secFmt / pct2Fmt / numFmt live in engine/target-format.js (shared with the targets upload preview).
 // kind drives the in-app editor's input<->stored-value conversion (owner request 2026-11-03,
 // task #61) -- 'pct' fields are stored as fractions (0.28) but a store-dash.js-style target
 // editor should let someone type "28" (percent), same convention monthly_targets fields already
