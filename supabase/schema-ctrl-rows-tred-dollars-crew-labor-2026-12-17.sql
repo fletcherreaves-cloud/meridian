@@ -5,3 +5,8 @@
 alter table public.ctrl_rows add column if not exists t_red_a_amt numeric;
 alter table public.ctrl_rows add column if not exists t_red_b_amt numeric;
 alter table public.ctrl_rows add column if not exists crew_labor_dollars numeric;
+
+-- 2026-12-17 (same follow-up): which report a row's values came from. The newest Operations Report must win, because later
+-- uploads carry punch corrections; the email handler and client save skip an incoming row whose report date is OLDER than the
+-- stored one (same date overwrites). NULL = written before this column existed, so any incoming report may replace it.
+alter table public.ctrl_rows add column if not exists report_asof_date date;

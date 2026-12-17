@@ -168,3 +168,10 @@ stream-freshness surfaces are supposed to show the freeze honestly.
    start at the June monthly summaries (skipped) and the 4 older daily workbooks are missing from storage.
 6. Startup cost: no new load. `loadCtrlRows` already selects `*` (three numbers added per row); the Digital Sales mapping is cached per
    source array (WeakMap), so At A Glance no longer re-maps `opsSalesRows` on every `ds` change.
+7. **Newest report wins (added after the follow-up).** Fletcher: later punch corrections arrive on later Operations Report uploads, so
+   the newest report must win. `ctrl_rows.report_asof_date` (date, nullable; DDL run live and verified in `information_schema`) records the
+   report date per row (handler: the report's `uploaded_at` date; client save: the upload date). The `ops_report` handler, `saveCtrlRows`
+   and the backfill skip an incoming row whose date is OLDER than the stored one (same date overwrites; a stored NULL never blocks) via
+   `src/engine/report-asof.js`. A null in a newer report omits the key (never writes NULL), and bulk upserts are split per key set so a
+   row without a column is not batched beside rows that carry it. Backfill re-run stamped 1,267 rows (Nov 1 - Dec 16); 15 older rows keep
+   a NULL stamp. Not covered: the other tables the handler writes (`ops_rows`, `ops_sales_daily`) still overwrite plainly.

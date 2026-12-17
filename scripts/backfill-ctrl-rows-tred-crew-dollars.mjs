@@ -14,6 +14,7 @@ import { createClient } from '@supabase/supabase-js';
 import * as XLSX from 'xlsx';
 import { parseCtrlData, opsReportIsDaily, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { mapCtrlRows } from './qsrsoft-email-parse.mjs';
+import { dropStaleRows, groupByKeySet } from '../src/engine/report-asof.js';
 
 const APPLY = process.argv.includes('--apply');
 const URL_ = process.env.VITE_SUPABASE_URL, KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -37,27 +38,34 @@ for (const p of pend || []) {
   daily++;
   console.log(`  ✓ ${p.filename}: ${withCols.length} rows with the new columns`);
   for (const r of withCols) {
-    const m = mapCtrlRows(r);
-    byKey.set(m.loc + '|' + m.date, { loc: m.loc, date: m.date, t_red_a_amt: m.t_red_a_amt ?? null, t_red_b_amt: m.t_red_b_amt ?? null, crew_labor_dollars: m.crew_labor_dollars ?? null });
+    const asof = String(p.uploaded_at).slice(0, 10);
+    const m = mapCtrlRows(r, asof);
+    // Only the columns this report actually has (a null must never blank a stored value), plus the report's own date.
+    const row = { loc: m.loc, date: m.date, report_asof_date: asof };
+    for (const k of ['t_red_a_amt', 't_red_b_amt', 'crew_labor_dollars']) if (m[k] != null) row[k] = m[k];
+    byKey.set(m.loc + '|' + m.date, row);
   }
 }
 // Only rows that already exist in ctrl_rows: never create a partial row.
-const existing = new Set();
+const existing = new Map();
 for (let from = 0; ; from += 1000) {
-  const { data, error: e } = await sb.from('ctrl_rows').select('loc,date').order('date').order('loc').range(from, from + 999);
+  const { data, error: e } = await sb.from('ctrl_rows').select('loc,date,report_asof_date').order('date').order('loc').range(from, from + 999);
   if (e) { console.error('ctrl_rows read failed:', e.message); process.exit(1); }
-  for (const r of data) existing.add(r.loc + '|' + r.date);
+  for (const r of data) existing.set(r.loc + '|' + r.date, r.report_asof_date);
   if (data.length < 1000) break;
 }
-const out = [...byKey.values()].filter(r => existing.has(r.loc + '|' + r.date));
+// Newest report wins: skip a row whose stored report_asof_date is NEWER than this workbook's (src/engine/report-asof.js).
+const present = [...byKey.values()].filter(r => existing.has(r.loc + '|' + r.date));
+const out = present.filter(r => !dropStaleRows([r], existing, r.report_asof_date).skipped.length);
+console.log(`skipped ${present.length - out.length} row(s): a newer report is already stored`);
 const dates = out.map(r => r.date).sort();
 console.log(`\n${APPLY ? 'APPLY' : 'DRY RUN'}: ${files} workbook(s) read (${daily} with new columns, ${noCols} without), ${missing} missing from storage`);
 console.log(`store-days parsed ${byKey.size}; matching an existing ctrl_rows row ${out.length} (${new Set(out.map(r => r.loc)).size} stores, ${dates[0] || '-'} .. ${dates[dates.length - 1] || '-'})`);
 if (!APPLY) { console.log('Dry run -- nothing written. Re-run with --apply.'); process.exit(0); }
 let saved = 0;
-for (let i = 0; i < out.length; i += 500) {
-  const { error: e } = await sb.from('ctrl_rows').upsert(out.slice(i, i + 500), { onConflict: 'loc,date' });
+for (const group of groupByKeySet(out)) for (let i = 0; i < group.length; i += 500) {
+  const { error: e } = await sb.from('ctrl_rows').upsert(group.slice(i, i + 500), { onConflict: 'loc,date' });
   if (e) { console.error('upsert failed:', e.message); process.exit(1); }
-  saved += Math.min(500, out.length - i);
+  saved += Math.min(500, group.length - i);
 }
 console.log(`updated ${saved} ctrl_rows row(s) (t_red_a_amt, t_red_b_amt, crew_labor_dollars only)`);

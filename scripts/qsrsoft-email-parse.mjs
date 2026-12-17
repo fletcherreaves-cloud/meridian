@@ -19,6 +19,7 @@ import * as XLSX from 'xlsx';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { dropStaleRows, loadStoredAsof, groupByKeySet } from '../src/engine/report-asof.js';
 import { opsSalesRowToDb } from '../src/lib/ops-sales-map.js';
 import { replaceDarStoreDays } from '../src/lib/dar-replace.js';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseOpsSalesData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
@@ -163,7 +164,7 @@ export function mapOpsRows(r) {
 }
 // ops_sales_daily (the Operations Report SALES sheet) -- one shared mapping (src/lib/ops-sales-map.js).
 export function mapOpsSalesRows(r) { return opsSalesRowToDb(r, 'ops_report_email'); }
-export function mapCtrlRows(r) {
+export function mapCtrlRows(r, asof) {
   return {
     loc: normLoc(r.loc), date: ymd(r.date),
     cash_os_pct: num(r.cashOSPct), cash_os_amt: num(r.cashOSAmt),
@@ -186,6 +187,7 @@ export function mapCtrlRows(r) {
     ...(r.tRedAAmt != null ? { t_red_a_amt: num(r.tRedAAmt) } : {}),
     ...(r.tRedBAmt != null ? { t_red_b_amt: num(r.tRedBAmt) } : {}),
     ...(r.crewLaborDollar != null ? { crew_labor_dollars: num(r.crewLaborDollar) } : {}),
+    ...(asof ? { report_asof_date: String(asof).slice(0, 10) } : {}),
     updated_at: new Date().toISOString(),
   };
 }
@@ -490,7 +492,7 @@ export function mapPurchaseLedgerManual(r) {
 // daily-aware: a period-summary workbook never reaches here (main() skips it via opsReportIsDaily first), and
 // parseOpsSalesData additionally returns [] for a sheet with no Date column.
 export const OPS_REPORT_SIDE_WRITES = [
-  { table: 'ctrl_rows',       parse: (wb, fn) => parseCtrlData(wb, undefined, fn), map: (r) => mapCtrlRows(r),     onConflict: 'loc,date' },
+  { table: 'ctrl_rows',       parse: (wb, fn) => parseCtrlData(wb, undefined, fn), map: (r, asof) => mapCtrlRows(r, asof), onConflict: 'loc,date', newestReportWins: true },
   { table: 'ops_sales_daily', parse: (wb)     => parseOpsSalesData(wb),            map: (r) => mapOpsSalesRows(r), onConflict: 'tenant_id,loc,date' },
 ];
 
@@ -499,11 +501,14 @@ async function upsertRows(table, rows, onConflict = 'loc,date', requireKeys = ['
   if (!clean.length) return 0;
   const BATCH = 500;
   let total = 0;
-  for (let i = 0; i < clean.length; i += BATCH) {
-    const slice = clean.slice(i, i + BATCH);
-    const { error } = await sb.from(table).upsert(slice, { onConflict });
-    if (error) { console.error(`  ✗ upsert ${table} batch ${i}: ${error.message}`); continue; }
-    total += slice.length;
+  // One bulk upsert per key set: a row that omits a column must not be batched beside rows that carry it (missing keys become NULL).
+  for (const group of groupByKeySet(clean)) {
+    for (let i = 0; i < group.length; i += BATCH) {
+      const slice = group.slice(i, i + BATCH);
+      const { error } = await sb.from(table).upsert(slice, { onConflict });
+      if (error) { console.error(`  ✗ upsert ${table} batch ${i}: ${error.message}`); continue; }
+      total += slice.length;
+    }
   }
   return total;
 }
@@ -626,7 +631,15 @@ async function main() {
       // labor-exceptions detail pattern above.
       if (p.report_type === 'ops_report') {
         for (const w of OPS_REPORT_SIDE_WRITES) {
-          const sideRows = (w.parse(wb, p.filename) || []).map(w.map);
+          // The report's own date: when it was uploaded/received. Later uploads of an overlapping period carry punch corrections,
+          // so ctrl_rows keeps the NEWEST report's values (src/engine/report-asof.js).
+          const asof = String(p.uploaded_at || '').slice(0, 10) || null;
+          let sideRows = (w.parse(wb, p.filename) || []).map(r => w.map(r, asof));
+          if (w.newestReportWins && sideRows.length) {
+            const { keep, skipped } = dropStaleRows(sideRows, await loadStoredAsof(sb, sideRows), asof);
+            if (skipped.length && DEBUG) console.log(`  · ${p.filename} → ${w.table}: ${skipped.length} row(s) skipped, a newer report is already stored`);
+            sideRows = keep;
+          }
           const sn = await upsertRows(w.table, sideRows, w.onConflict);
           summary[w.table] = (summary[w.table] || 0) + sn;
           if (DEBUG) console.log(`  ✓ ${p.filename} → ${w.table}: ${sn} row(s)`);
