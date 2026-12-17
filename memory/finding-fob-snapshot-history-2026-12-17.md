@@ -37,3 +37,10 @@ Changed: `fob-reference.js` (Targets vs Actual, FOB Reference table), `trend-rep
 - Snapshots only exist for days someone uploaded. Gaps are filled by "closest", labeled.
 - Same-day re-uploads overwrite; the first upload of that day is not kept.
 - `report_from/report_to` are null for anything saved before this change.
+
+## Applied live (2026-12-17, coordinator)
+`supabase/schema-fob-snapshot-history.sql` ran through the Management API. Verified after: 1,508 of 1,535 `fob_rows` carry an `as_of_date`;
+0 rows with FOB data are left NULL; the 27 left NULL are the 2026-12-15 Purchase-Ledger-only rows (by design). Recent stamps:
+2026-12-04 -> 12-03, 12-16 -> 12-15, 12-17 -> 12-16, 11-30 -> 11-30, 11-01 -> 11-16 (mid-month upload), 06-01 -> 06-30.
+2026-07-01 rows resolved to 07-12 (14 stores) and 07-17 (13): they were saved mid-July, so a full-July window now finds no
+month-close Operations Report row and falls through to the caller's own path (qsr_fob) instead of reading a mid-month snapshot as July's close.
