@@ -28,6 +28,8 @@ const change = async (el, value) => {
   await act(async () => { Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value); el.dispatchEvent(new Event('change', { bubbles: true })); });
 };
 const btn = (text) => [...container.querySelectorAll('button')].find(b => b.textContent.includes(text));
+// The admin panel is a lazy chunk: poll for it rather than sleeping a fixed time (a loaded machine is slower).
+const until = async (fn, ms = 5000) => { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return true; await act(async () => { await new Promise(r => setTimeout(r, 25)); }); } return fn(); };
 const saved = () => JSON.parse(localStorage.getItem(SUBS_KEY) || '[]');
 
 describe('My Reports: Email me weekly', () => {
@@ -77,7 +79,7 @@ describe('My Reports: Email me weekly', () => {
 
   it('shows the kill switch and dry-run log to admin/owner only, defaulting to OFF', async () => {
     await mount({ canManageReportEmail: true });
-    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    await until(() => container.querySelector('[data-email-switch-state]'));
     const panel = container.querySelector('[data-report-email-admin]');
     expect(panel).toBeTruthy();
     expect(panel.querySelector('[data-email-switch-state]').getAttribute('data-email-switch-state')).toBe('off');
@@ -85,7 +87,7 @@ describe('My Reports: Email me weekly', () => {
   });
   it('does not mount the admin panel for anyone else', async () => {
     await mount({ canManageReportEmail: false });
-    await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    await act(async () => { await new Promise(r => setTimeout(r, 100)); });
     expect(container.querySelector('[data-report-email-admin]')).toBeNull();
   });
 });
