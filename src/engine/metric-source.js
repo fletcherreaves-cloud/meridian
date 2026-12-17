@@ -1071,6 +1071,32 @@ function _triggerLazyFill(src) {
   });
 }
 
+// Home-load hold (2026-12-17, card req-1797517740001 item 5).  The metric resolvers above fire a lazy fill the
+// first time a chain that LISTS a lazy source is resolved -- and auditRows sits LAST in four chains
+// (empMealAmt/mgrMealAmt/manualRefAmt/mgrMealCnt) that At a Glance's Controls tile resolves on every Home load, so a
+// ~76k-row, ~30-page audit_rows fetch (deep offset pages: 24 x 500 at 13:22 UTC) ran inside every Home load even
+// though glimpse/ctrl answer first on a covered day.  While the hold is on, an IMPLICIT trigger for a held source is
+// only remembered; releasing the hold (App does it when Home has fully settled) replays it, so nothing is lost -- it
+// just no longer competes with the load.  An EXPLICIT `ensureLazyFill(src)` (a panel that really needs the rows,
+// e.g. Register Audit on open) is never held.
+const IMPLICIT_HOLD_SOURCES = Object.freeze(['auditRows']);
+let _implicitHold = false;
+const _implicitDeferred = new Set();
+function _triggerLazyFillImplicit(src) {
+  if (_implicitHold && IMPLICIT_HOLD_SOURCES.includes(src)) { _implicitDeferred.add(src); return; }
+  _triggerLazyFill(src);
+}
+let _implicitHoldReleased = false;
+export function holdImplicitLazyFill(on) {
+  // One-shot: the hold exists for the FIRST load of a page session. Once released it never re-engages (a re-run
+  // of App's mount effect must not re-hold lazy fills for the rest of the session).
+  if (on) { if (_implicitHoldReleased) return; _implicitHold = true; return; }
+  _implicitHold = false; _implicitHoldReleased = true;
+  const pending = [..._implicitDeferred]; _implicitDeferred.clear();
+  for (const src of pending) _triggerLazyFill(src);
+}
+export function isImplicitLazyFillHeld() { return _implicitHold; }
+
 // Curated Home residual-race fix (2026-12-05): fires `cb` once `src` has finished its one fetch
 // attempt (loaded OR error — "settled" the way a Promise settles, not "succeeded"). Fires
 // immediately, synchronously, if `src` already settled (or was never a LAZY_FILL_SOURCES
@@ -1275,7 +1301,7 @@ export function metricDaily(ds, loc, date, key, _depth = 0) {
   const spec = METRIC_SOURCES[key];
   if (!ds || !spec) return null;
   if (spec.srcs) {
-    for (const [src] of spec.srcs) if (LAZY_FILL_SOURCES.includes(src)) _triggerLazyFill(src);
+    for (const [src] of spec.srcs) if (LAZY_FILL_SOURCES.includes(src)) _triggerLazyFillImplicit(src);
     const dkey = String(loc) + '_' + _dk(date);
     for (const [src, field, rowFilter, aggMode] of spec.srcs) {
       const rows = _srcIdx(ds, src)[dkey];
@@ -1319,7 +1345,7 @@ function _avgCheckSeries(ds, loc, range, spec, _depth) {
   const out = {};
   const L = String(loc);
   const rs = _dk(range.s), re = _dk(range.e);
-  for (const [src] of spec.srcs) if (LAZY_FILL_SOURCES.includes(src)) _triggerLazyFill(src);
+  for (const [src] of spec.srcs) if (LAZY_FILL_SOURCES.includes(src)) _triggerLazyFillImplicit(src);
 
   const isManualSrc = s => MANUAL_FED_SOURCES.includes(s);
   const precomputed = spec.srcs.filter(([src]) => !isManualSrc(src));
@@ -1414,7 +1440,7 @@ export function metricSeriesWithSource(ds, loc, range, key, _depth = 0) {
     return into;
   };
   if (spec.derive && !spec.srcs) return _derive(out);  // derivation-only metric
-  for (const [src] of spec.srcs) if (LAZY_FILL_SOURCES.includes(src)) _triggerLazyFill(src);
+  for (const [src] of spec.srcs) if (LAZY_FILL_SOURCES.includes(src)) _triggerLazyFillImplicit(src);
   const L = String(loc);
   const rs = _dk(range.s), re = _dk(range.e);
   // Collect every date in range that any source has for this loc, then resolve auto-first.

@@ -414,7 +414,7 @@ const AccountSetupPanel = lazyPanel(() => import('../views/account-setup.js').th
 const RoleExplainerPanel = lazyPanel(() => import('../views/role-explainer.js').then(m => ({ default: m.RoleExplainerPanel })), 'role-explainer');
 const LegalPanel = lazyPanel(() => import('../views/legal.js').then(m => ({ default: m.LegalPanel })), 'legal');
 import { computeInsights } from '../engine/insights.js';
-import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/metric-source.js';
+import { configureLazyFill, ensureLazyFill, onLazyFillSettled, holdImplicitLazyFill } from '../engine/metric-source.js';
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
@@ -495,7 +495,7 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 // already lazy themselves. See the _storeDash() lazyPanel group below for the real panels.
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { targetsDateNow, monthKeyForDate, mergeTargetsForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
-import { AAG_LOAD_WATCHDOG_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
+import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 const h = React.createElement;
@@ -2277,6 +2277,17 @@ function App() {
   // touches cloudStreamsReady / t3Settled / curatedHomeReady, and the hook clears its timer on completion/unmount.
   const aagGates = computeAagGates({ rosterReady, homeCoreSettled, laborMergeSettled, standaloneSettled, t3Settled, homeT2Settled, cloudStreamsReady });
   const aagLoadStalled = useLoadWatchdog(aagGates.done, AAG_LOAD_WATCHDOG_MS);
+  // Home-settled gate (2026-12-17, card req-1797517740001 item 7): the five background ingest paths in the mount
+  // effect (email-report auto-ingest, VOICE / Conversion / Oil PDFs, cross-device manual sync) fired their
+  // pending_reports queries and Storage downloads inside the Home load -- 27 of the 188 requests in one measured
+  // GM load (22 of them single-file `file_data` fallbacks) and every one parses files on the main thread.  Home
+  // reads none of it, so they now start when Home has settled (or after HOME_INGEST_MAX_WAIT_MS, whichever is first).
+  const homeSettledGateRef = React.useRef(null);
+  if (!homeSettledGateRef.current) homeSettledGateRef.current = createSeedGate();
+  React.useEffect(()=>{ if(aagGates.done||aagLoadStalled||!supabase) homeSettledGateRef.current.resolve(); },[aagGates.done,aagLoadStalled]);
+  // Release the implicit-lazy-fill hold once Home has fully settled (or stalled out) -- see metric-source.js's
+  // holdImplicitLazyFill.  A panel's explicit ensureLazyFill was never held.
+  React.useEffect(()=>{ if(aagGates.allStreamsReady||aagGates.done||aagLoadStalled||!supabase) holdImplicitLazyFill(false); },[aagGates.allStreamsReady,aagGates.done,aagLoadStalled]);
   // Gates handed to AtAGlance (AND-structure + rationale: startup-tiers.js's computeAagGates). Sales/Labor/Digital
   // wait only for coreReady -- NOT T3 -- so the first Sales number is not pushed back behind ops_rows/ctrl_rows.
   // Commit-based seed gate + latest-ds mirror. Effects run in declaration order: the mirror first, so
@@ -2580,6 +2591,8 @@ function App() {
     // forever in dev/offline — same reasoning as setCloudStreamsReady(true) on the same line.
     if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); setHomeCoreSettled(true); setHomeT2Settled(true); setT3Settled(true); setStandaloneSettled(true); dispatchRoster({type:'noSupabase'}); return; }
     setSupabaseClient(supabase);
+    homeSettledGateRef.current.start(()=>{}, HOME_INGEST_MAX_WAIT_MS);
+    holdImplicitLazyFill(true); // no implicit audit_rows demand during the Home load; released when it settles (effect below)
     // Merge labor rows from Supabase so DI calibration history persists across cache clears and devices
     // Await the ds seed gate before merging (third-check fix, 2026-12-15): this effect's own
     // network fetch can beat performFullIDBRestore's IDB read, and the updater below bails on a
@@ -2822,6 +2835,7 @@ function App() {
         .catch(() => { if (!_roleResolved) setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); })
         .finally(() => setIdentityResolved(true));
     }).catch(() => { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); });
+    const _homeSettled=()=>homeSettledGateRef.current.promise;
     // ── Auto-ingest pending QSRSoft reports ───────────────────────────────────
     // Check for files uploaded by the Gmail poller (pending_reports table).
     // Per-device tracking via localStorage: the global 'processed' flag is only
@@ -2830,6 +2844,7 @@ function App() {
     // processes email reports it hasn't yet seen, regardless of the global flag.
     (async()=>{
       try{
+        await _homeSettled();
         let emailSynced;
         try{emailSynced=new Set(JSON.parse(localStorage.getItem('mf_email_report_ids')||'[]'));}
         catch{emailSynced=new Set();}
@@ -2882,6 +2897,7 @@ function App() {
     // saves extracted rows to smg_voice_performance Supabase table.
     (async()=>{
       try{
+        await _homeSettled();
         if(!supabase) return;
         const{data:vpPending,error:vpErr}=await supabase
           .from('pending_reports')
@@ -2924,6 +2940,7 @@ function App() {
     // PDF.js, saves extracted rows to the conversion_efficiency Supabase table.
     (async()=>{
       try{
+        await _homeSettled();
         if(!supabase) return;
         const{data:cePending,error:ceErr}=await supabase
           .from('pending_reports')
@@ -2962,6 +2979,7 @@ function App() {
     // Same shape as the Conversion Efficiency block above.
     (async()=>{
       try{
+        await _homeSettled();
         if(!supabase) return;
         const{data:oePending,error:oeErr}=await supabase
           .from('pending_reports')
@@ -3003,6 +3021,7 @@ function App() {
     // Skips files this device has already seen (per localStorage).
     (async()=>{
       try{
+        await _homeSettled();
         if(!supabase) return;
         let synced;
         try{synced=new Set(JSON.parse(localStorage.getItem('mf_synced_report_ids')||'[]'));}

@@ -22,6 +22,11 @@ export const DS_SEED_TIMEOUT_MS = 15000;
 // real settle flag.
 export const AAG_LOAD_WATCHDOG_MS = 150000;
 
+// Upper bound on how long the background ingest paths (email-report auto-ingest, VOICE / Conversion / Oil PDFs,
+// cross-device manual sync) wait for Home to settle before starting anyway -- they are not allowed to starve forever
+// on a Home that never finishes (the watchdog resolves the gate too, at 150 s; this is the shorter backstop).
+export const HOME_INGEST_MAX_WAIT_MS = 60000;
+
 // Heavy T2 stages that no At-A-Glance tile, Patch Heatmap cell or alert derivation reads -- so the page
 // does not wait on them (`homeReady`).  The value is the ds keys each stage writes (RAW and DERIVED), which
 // is what the test walks At-A-Glance's whole static import closure against: a stage may only be listed here
@@ -40,6 +45,16 @@ export const T2_BACKGROUND_STAGE_KEYS = {
   'T2 hmeDt': ['hmeDtRows'],
   'T2 daypartActivity': ['daypartActivityRows'],
   'T2 voiceDaypart': ['voiceDaypart'],
+  // The four freshness probes (single `select updated_at|event_dt order desc limit 1` each). Their ds fields are
+  // read ONLY by stream-freshness.js's STREAMS check (alert-only, already gated on allStreamsReady) and the Data
+  // Manager panel -- never by a Home tile -- yet they sat on homeReady's critical path and, on the 2026-12-17
+  // measurement, were the requests that 500'd after 8-10 s on every Home load (per-row RLS function calls over
+  // 34k-760k rows; fixed at the source in supabase/schema-rls-wrap-functions-2026-12-17.sql and
+  // schema-home-load-indexes-2026-12-17.sql).  Home no longer waits for them either way.
+  'T2 inventorySummaryFreshness': ['qsrInventorySummaryRows'],
+  'T2 onHandFreshness': ['qsrOnHandFreshnessRows'],
+  'T2 varianceFreshness': ['qsrVarianceFreshnessRows'],
+  'T2 securityEventsFreshness': ['qsrSecurityEventsFreshnessRows'],
 };
 export const T2_BACKGROUND_STAGES = new Set(Object.keys(T2_BACKGROUND_STAGE_KEYS));
 
