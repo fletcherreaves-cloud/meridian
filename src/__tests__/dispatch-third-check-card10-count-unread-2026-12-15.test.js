@@ -76,9 +76,9 @@ describe('countUnreadAppNotifications', () => {
     expect(await countUnreadAppNotifications(null, { isVisible: gmVisible })).toBe(2);
   });
 
-  it('reads only the four columns the filters need (the 60s poll stays light)', async () => {
+  it('reads only the columns the filters and the dedupe need (the 60s poll stays light)', async () => {
     fake.rows = rows();
     await countUnreadAppNotifications('me', { isVisible: gmVisible });
-    expect(fake.selectedCols).toBe('id,type,link,target_user_ids');
+    expect(fake.selectedCols).toBe('id,type,link,target_user_ids,loc,resolve_key,created_at');
   });
 });

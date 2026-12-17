@@ -28,6 +28,7 @@ import { fobDailyTrace } from '../engine/variance-trace.js';
 import { ledgerScopeDiff } from '../engine/eom-ledger-baseline.js';
 import { metricSeries, metricAvg, metricRate, metricDaily, metricSumCoverage } from '../engine/metric-source.js';
 import { matchedVsLY } from '../engine/vs-ly.js';
+import { layerServiceRows } from '../engine/service-effective.js';
 import { PageTitle } from '../components/PersonBadge.js';
 import { PatchHeatmap } from './patch-heatmap.js';
 import { BullseyeTile } from './bullseye-tile.js';
@@ -40,6 +41,7 @@ import { tolStatusesDistrict, TOL_STATUS_COLOR } from '../engine/tolerance-statu
 import { computeManualPullTriggers } from '../engine/manual-pull-triggers.js';
 import { printHtml } from '../utils/print-html.js';
 import { useAttentionFeed } from './attention-now.js';
+import { topAlertsFor, MAX_CARDS_PER_USER } from '../engine/alert-quality.js';
 import { acknowledge, pruneAcks, partitionAcked, ATTENTION_ACK_SETTING_KEY } from '../engine/swing-feed.js';
 import { computeVisitReadiness } from '../engine/visit-readiness.js';
 import { intradayPace, periodPace } from '../engine/tracking-to-plan.js';
@@ -597,7 +599,9 @@ const NEEDS_TODAY_NAV_TAB = { fob: 'foodcost', 'forecast-audit': 'forecast' };
 // either (unlike a request row with a real submitted/decided date). Row separator already the
 // same thin `borderBottom:'.5px solid var(--bdr)'` idiom as every other front-door tile.
 function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
-  const feed = useAttentionFeed({ ds, stores, dateRange, max: 20 });
+  // max:Infinity -- the 5-card cap is applied below by topAlertsFor (alert-quality.js), AFTER dedupe and the
+  // dollars ranking, and the count behind it feeds the "see all" link; capping here would hide that count.
+  const feed = useAttentionFeed({ ds, stores, dateRange, max: Infinity });
   const [acks, setAcks] = React.useState({});
   React.useEffect(() => {
     let live = true;
@@ -605,7 +609,11 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
     return () => { live = false; };
   }, []);
   const feedKeyFn = React.useCallback(item => (item && item.id) || '', []);
-  const { pending } = React.useMemo(() => partitionAcked(feed, acks, feedKeyFn), [feed, acks, feedKeyFn]);
+  const { pending: pendingAll } = React.useMemo(() => partitionAcked(feed, acks, feedKeyFn), [feed, acks, feedKeyFn]);
+  // Card req-1797365100007: at most MAX_CARDS_PER_USER cards, ranked by dollars at stake, one per store per
+  // cause; `hidden` is what the "See all" link opens (the full Needs Attention list).
+  const { cards: pending, total: alertTotal, hidden: alertHidden } = React.useMemo(
+    () => topAlertsFor({ items: pendingAll }, MAX_CARDS_PER_USER), [pendingAll]);
 
   const dismiss = (item) => {
     (async () => {
@@ -622,7 +630,7 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
   const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
   const head = cardHead({ icon: '🔴', title: 'Needs You Today', subtitle: 'Fused across food cost, sales, speed, visit readiness & more · same list as Needs Attention' });
 
-  if (!pending.length) return card(head, div({ style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'Nothing is flagged right now — every store is clear.'));
+  if (!pendingAll.length) return card(head, div({ style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'Nothing is flagged right now — every store is clear.'));
 
   const sevColor = s => s === 'crit' ? '#ef4444' : s === 'warn' ? '#f59e0b' : 'var(--text3)';
   // Per-item click -> real supporting context, not the generic "Needs Attention" hotlink
@@ -647,7 +655,9 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
       h('span', { style: { fontSize: 14, width: 18, textAlign: 'center', flexShrink: 0 } }, item.icon || '•'),
       div({ style: { flex: 1, minWidth: 0 } },
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text,#e8eaed)' } }, item.title),
-        div({ style: { fontSize: 10, color: 'var(--text3,#9aa0aa)', marginTop: 2, lineHeight: 1.4 } }, item.detail)),
+        div({ style: { fontSize: 10, color: 'var(--text3,#9aa0aa)', marginTop: 2, lineHeight: 1.4 } }, item.what || item.detail),
+        item.action && div({ 'data-testid': 'alert-action', style: { fontSize: 10, color: 'var(--text2,#cbd5e1)', marginTop: 3, lineHeight: 1.4, fontWeight: 600 } }, 'Do today: ' + item.action),
+        item.mergedCount > 0 && div({ style: { fontSize: 9, color: 'var(--text3,#6b7280)', marginTop: 2 } }, '+' + item.mergedCount + ' related flag' + (item.mergedCount === 1 ? '' : 's') + ' for this store folded in')),
       // Item 1, UI/UX review 2026-12-15: state what the $ figure covers (a single graded
       // day's $ at stake for a `dollarBasis:'day'` item — the findings-driven Controls/
       // Labor/Speed/Scheduling categories — never shown as a bare, period-ambiguous number)
@@ -667,7 +677,7 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
     ))),
     div({ style: { padding: '8px 14px', textAlign: 'center', cursor: 'pointer', color: 'var(--amber,#f5bc00)', fontSize: 11, fontWeight: 700 },
         onClick: () => onNav && onNav('attention') },
-      'Open Needs Attention →')
+      alertHidden > 0 ? 'See all ' + alertTotal + ' alerts →' : 'Open Needs Attention →')
   );
 }
 
@@ -2211,34 +2221,9 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // low→high precedence: auto DAR (oepe/r2p/park/kvs derived) → emailed Glimpse (oepe/park/kvs) →
     // manual Ops (all). This lets R2P/OEPE/DT-Parked/KVS-Healthy all fill from the current DAR
     // even when the manual Ops report is stale (Ops stopped Jul 15).
-    const kk=r=>String(r.loc)+'|'+(r.date instanceof Date?r.date.toISOString().slice(0,10):String(r.date).slice(0,10));
-    const m=new Map();
-    const layer=(rows,map)=>{ for(const r of (rows||[])){ if(!r||!r.date)continue; const k=kk(r); const ex=m.get(k)||{loc:r.loc,date:r.date}; for(const dst in map){ const v=r[map[dst]]; if(v!=null&&!isNaN(v)&&v!==0) ex[dst]=v; } m.set(k,ex); } };
-    // DAR carries MFY serve time → KVS Time derives from it too. park/kvsHealthy (2026-08-04) —
-    // owner pointed out DT-Parked/KVS-Healthy's raw ingredients (dt_carsheld, healthy_count/
-    // unhealthy_count) were already in qsr_daily_activity, just not selected/wired through; both
-    // now computed in loadQsrActSummary and reconciled exact against the Operations Report
-    // (store 3708 8/3: DAR park 13.58% vs Ops Report 13.59%). DAR is also LIVE intraday, unlike
-    // qsr_service_stats which has no row until the day finalizes — see memory/
-    // finding-live-intraday-operations-report-data.md.
-    // LOWEST layer: the QSRSoft MCP service-time stats (qsr_mcp_service_time_stats -> ds.qsrMcpServiceTimeStatsRows,
-    // the sanctioned live pull that kept running through the 2026-11-17 DAR/Ops-Report schedule pause).
-    // Third-check fix (2026-12-15, Duet card 1): this tile read NONE of it, so for every post-pause day R2P and
-    // DT Parked had no source at all ("R2P blank", "DT Parked --") and OEPE rode on the emailed Glimpse alone.
-    // Measured exact against QSRSoft's own DAR-derived values on 2026-11-16 for three stores: r2p 95.0389 vs
-    // 95.04 / 141.3711 vs 141.4 / 75.6622 vs 75.7, and dtPctPullForward 0.1342 vs park 0.1342 / 0.0750 vs 0.0750 /
-    // 0.1364 vs 0.1364 -- same fields, same units, so it slots under every existing layer (which all still win a
-    // day they cover), in metric-source.js's own order (qsrMcpServiceTimeStatsRows ranks right after qsrActSummaryRows).
-    layer(ds?.qsrMcpServiceTimeStatsRows,{oepe:'oepeNoPark',r2p:'r2p',kvst:'kvsTimePerTran',park:'dtPctPullForward'});
-    layer(ds?.qsrActSummaryRows,{oepe:'oepe',r2p:'r2p',kvst:'kvst',park:'park',kvsu:'kvsHealthy'});
-    // Auto Operations Report service-stats summary — only has data for CLOSED/finalized days
-    // (confirmed 2026-08-04: zero rows for the in-progress day across repeated checks), so it
-    // mainly backstops/overrides DAR for days where BOTH exist; DAR remains the only live-intraday
-    // source for all of these fields. Yields to Glimpse/manual where those have data.
-    layer(ds?.opsServiceRows,{oepe:'oepe',park:'park',kvst:'kvst',kvsu:'kvsHealthy'});
-    layer(ds?.glimpseRows,{oepe:'oepe',park:'parkedPct',kvst:'kvst',kvsu:'kvsHealthy'});
-    layer(ds?.opsRows,{oepe:'oepe',park:'park',kvst:'kvst',kvsu:'kvsu',r2p:'r2p'});
-    const res=_recentWeek([...m.values()]);
+    // Layering extracted to engine/service-effective.js (card 6, role front doors) so My Store Today reads the identical
+    // sources and precedence (per-layer notes are on each layer there).
+    const res=_recentWeek(layerServiceRows(ds));
     return {...res,auto:(ds?.opsRows||[]).length===0};
   }),[ds?.opsRows?.length,ds?.glimpseRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsServiceRows?.length,ds?.qsrMcpServiceTimeStatsRows,effectiveDateRange]);
 

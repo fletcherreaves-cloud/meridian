@@ -80,7 +80,7 @@ const DB_SCOPES = ['src/views'];
 // analytics.js's remaining reads are real.) Not enforced for order; enforced to exist, so the
 // list cannot rot into naming a file that was deleted or already paid off.
 export const BURN_DOWN = [
-  'src/views/at-a-glance.js',        // 101
+  'src/views/at-a-glance.js',        // 96
   'src/views/analytics.js',          // 35 (after the allowlisted Data Manager grid)
   'src/views/labor-tools.js',        // 30
   'src/features/morning-brief.js',   // 19
@@ -95,7 +95,7 @@ const ROW_SET_CEILINGS = {
   'src/features/projections.js': 4,
   'src/views/above-store-onepager.js': 3,
   'src/views/analytics.js': 35,
-  'src/views/at-a-glance.js': 101,
+  'src/views/at-a-glance.js': 96,
   'src/views/attention-now.js': 7,
   'src/views/delivery-mix.js': 1,
   'src/views/eom-dashboard.js': 1,
@@ -124,7 +124,7 @@ const ROW_SET_ALLOWLIST = [
   { file: 'src/views/signals.js', fn: 'DataReadiness', count: 10, reason: "Signals data-readiness chips: row counts per upload vs a minimum, not a metric value." },
   { file: 'src/views/signals.js', match: /const hasData =/, count: 3, reason: "Signals empty-state guard: row-count existence check, no metric value read." },
   { file: 'src/views/eom-supervisor.js', match: /const fobLoaded =/, count: 2, reason: "EOM header 'is any FOB loaded' banner flag (.length existence check), no metric value read." },
-  { file: 'src/views/targets-vs-actual-report.js', match: /\?\.length/, count: 4, reason: "Targets-vs-Actual late-data re-run fingerprint/deps: row COUNTS only, to notice a background fetch landing." },
+  { file: 'src/views/targets-vs-actual-report.js', match: /\?\.length/, count: 6, reason: "Targets-vs-Actual late-data re-run fingerprint/deps: row counts plus fobRows identity (v6.215, same-length cloud copy replacing the device cache), only to notice a background fetch landing." },
 ];
 
 const DB_CEILINGS = {

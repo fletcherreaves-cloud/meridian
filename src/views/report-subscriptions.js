@@ -6,7 +6,8 @@
 // (report_subscriptions, fails soft). Auto-delivery (email/cadence) is a future hook (tasks #65/#66);
 // today these drive in-app, pre-scoped launch only.
 import * as React from 'react';
-import { loadReportSubs, saveReportSubs } from '../lib/supabase.js';
+import { loadReportSubs, saveReportSubs, loadReportEmailSwitch } from '../lib/supabase.js';
+import { normalizeEmailSetting, REPORT_EMAIL_DAYS, REPORT_EMAIL_FORMATS, REPORT_EMAIL_FORMAT_LABELS, SENDING_OFF_LINE } from '../engine/report-email.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups, activeStoreLocs } from '../constants.js';
 import { ONEPAGER_PANELS } from './above-store-onepager.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
@@ -96,12 +97,38 @@ const scopeLabel = (scope, groups) => {
 // A short, stable id without Date.now()/Math.random() (unavailable in some contexts) — index+scope+report.
 const mkId = (list) => 'sub' + (list.reduce((m, s) => Math.max(m, +(String(s.id).replace(/\D/g, '')) || 0), 0) + 1);
 
+
+// ── "Email me weekly" (card req-1797366000009, v6.207) ───────────────────────────────────────────
+// Day, hour (CT) and format for one saved entry, stored on the entry itself (sub.email) in the same
+// report_subscriptions row -- no new table for the setting. The sender (scripts/report-email-send.mjs)
+// re-checks the recipient's role and stores at SEND time; this control only records the wish. Sending is
+// OFF until an admin/owner flips the kill switch, and the line under the control says so.
+const hourLabelCt = (hr) => (hr % 12 === 0 ? 12 : hr % 12) + (hr < 12 ? ' AM' : ' PM') + ' CT';
+const selStyle = { fontSize: '10.5px', background: 'var(--surf3)', color: 'var(--text)', border: '1px solid var(--bdr2)', borderRadius: 5, padding: '1px 4px' };
+function EmailWeeklyRow({ sub, sendingOn, onChange }) {
+  const e = normalizeEmailSetting(sub.email);
+  const set = (patch) => onChange(sub.id, { ...e, ...patch });
+  return div({ 'data-email-row': sub.id, style: { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 } },
+    h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: '10.5px', color: 'var(--text2)', cursor: 'pointer' } },
+      h('input', { type: 'checkbox', 'data-email-enable': sub.id, checked: e.enabled, onChange: ev => set({ enabled: ev.target.checked }) }),
+      'Email me weekly'),
+    e.enabled && div({ style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', fontSize: '10.5px', color: 'var(--text3)' } },
+      h('select', { 'aria-label': 'Day of week', 'data-email-dow': sub.id, value: e.dow, style: selStyle, onChange: ev => set({ dow: Number(ev.target.value) }) },
+        REPORT_EMAIL_DAYS.map((d, i) => h('option', { key: i, value: i }, d))),
+      span(null, 'at'),
+      h('select', { 'aria-label': 'Hour (Central time)', 'data-email-hour': sub.id, value: e.hourCt, style: selStyle, onChange: ev => set({ hourCt: Number(ev.target.value) }) },
+        Array.from({ length: 24 }, (_, i) => h('option', { key: i, value: i }, hourLabelCt(i)))),
+      h('select', { 'aria-label': 'Format', 'data-email-format': sub.id, value: e.format, style: selStyle, onChange: ev => set({ format: ev.target.value }) },
+        REPORT_EMAIL_FORMATS.map(f => h('option', { key: f, value: f }, REPORT_EMAIL_FORMAT_LABELS[f])))),
+    e.enabled && !sendingOn && div({ 'data-email-off-line': sub.id, style: { fontSize: '9.5px', color: 'var(--amber)' } }, SENDING_OFF_LINE));
+}
+
 // ReportSubscriptionsBody (Reports Hub Phase 3, 2026-10-16) -- the saved-list + build-a-report
 // form, extracted from ReportSubscriptions below with ZERO behavior change, so the Reports Hub
 // (src/views/reports-hub.js) can embed it as its own "My Reports" tab without a second, nested
 // RoutePanelShell. ReportSubscriptions keeps wrapping this in its own shell unchanged, so every
 // existing test that renders <ReportSubscriptions> still exercises the exact same tree.
-export function ReportSubscriptionsBody({ onLaunch }) {
+export function ReportSubscriptionsBody({ onLaunch, hubReports }) {
   const { useState, useEffect, useMemo } = React;
   const [subs, setSubs] = useState(null);        // loaded list (null = loading)
   const [busy, setBusy] = useState(false);
@@ -114,7 +141,13 @@ export function ReportSubscriptionsBody({ onLaunch }) {
   const [panels, setPanels] = useState(() => new Set(ONEPAGER_PANELS.map(p => p.key)));
 
   const groups = useMemo(() => { try { return supervisorGroups() || {}; } catch { return {}; } }, []);
-  const rptDef = REPORTS.find(r => r.key === report) || REPORTS[0];
+  // Every report in the hub (already gated by the reader's role) can be saved here too, so any of them can be
+  // set to email weekly. Legacy keys keep their own launcher; a hub-only entry is flagged `hub` and opens its screen.
+  const allReports = useMemo(() => [...REPORTS, ...(hubReports || []).filter(e => !REPORTS.some(r => r.key === e.id))
+    .map(e => ({ key: e.id, label: e.label, icon: e.icon, periods: false, panels: false, category: e.group, desc: e.desc, hub: true }))], [hubReports]);
+  const rptDef = allReports.find(r => r.key === report) || REPORTS[0];
+  const [sendingOn, setSendingOn] = useState(false); // kill switch; anything but a confirmed ON reads as OFF
+  useEffect(() => { let live = true; loadReportEmailSwitch().then(r => { if (live) setSendingOn(r?.enabled === true); }).catch(() => {}); return () => { live = false; }; }, []);
   // {loc} shape only — LocationSelector derives state/patch from INV_ORG_COORDS itself.
   const _stores = useMemo(() => activeStoreLocs().map(loc => ({ loc })), []);
 
@@ -133,7 +166,7 @@ export function ReportSubscriptionsBody({ onLaunch }) {
   const addSub = () => {
     const list = subs || [];
     const sub = {
-      id: mkId(list), report, scope, period,
+      id: mkId(list), report, scope, period, hub: rptDef.hub === true ? true : undefined,
       customRange: (rptDef.periods && period === 'custom') ? customRange : null,
       panels: rptDef.panels ? Array.from(panels) : null,
       label: rptDef.label + ' · ' + scopeLabel(scope, groups) + (rptDef.periods ? ' · ' + periodLabel() : ''),
@@ -141,6 +174,7 @@ export function ReportSubscriptionsBody({ onLaunch }) {
     persist([...list, sub]);
   };
   const removeSub = (id) => persist((subs || []).filter(s => s.id !== id));
+  const setEmail = (id, email) => persist((subs || []).map(s => (s.id === id ? { ...s, email } : s)));
 
   const togglePanel = (k) => setPanels(prev => { const n = new Set(prev); if (n.has(k)) { if (n.size > 1) n.delete(k); } else n.add(k); return n; });
 
@@ -168,12 +202,13 @@ export function ReportSubscriptionsBody({ onLaunch }) {
           subs == null ? div({ style: { fontSize: '11px', color: 'var(--text3)' } }, 'Loading…')
           : subs.length === 0 ? div({ style: { fontSize: '11px', color: 'var(--text3)', padding: '8px 0' } }, 'No saved reports yet. Build one below.')
           : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-            ...subs.map(s => { const r = REPORTS.find(x => x.key === s.report) || {};
+            ...subs.map(s => { const r = allReports.find(x => x.key === s.report) || {};
               return div({ key: s.id, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderRadius: 8 } },
                 span({ style: { fontSize: 15 } }, r.icon || '📄'),
                 div({ style: { flex: 1, minWidth: 0 } },
                   div({ style: { fontSize: '11.5px', fontWeight: 700, color: 'var(--text)' } }, s.label || r.label),
-                  s.panels && s.panels.length < ONEPAGER_PANELS.length ? div({ style: { fontSize: '9px', color: 'var(--text3)' } }, 'Panels: ' + s.panels.map(k => (ONEPAGER_PANELS.find(p => p.key === k) || {}).label).filter(Boolean).join(', ')) : null),
+                  s.panels && s.panels.length < ONEPAGER_PANELS.length ? div({ style: { fontSize: '9px', color: 'var(--text3)' } }, 'Panels: ' + s.panels.map(k => (ONEPAGER_PANELS.find(p => p.key === k) || {}).label).filter(Boolean).join(', ')) : null,
+                  h(EmailWeeklyRow, { sub: s, sendingOn, onChange: setEmail })),
                 btn({ className: 'btn btn-sm btn-a', style: { fontSize: '10px', fontWeight: 700 }, onClick: () => launch(s) }, '▶ Open'),
                 btn({ className: 'btn btn-sm', style: { fontSize: '10px', color: 'var(--text3)' }, onClick: () => removeSub(s.id), title: 'Remove' }, '🗑')); }))),
         // ── build a subscription ──
@@ -181,7 +216,7 @@ export function ReportSubscriptionsBody({ onLaunch }) {
           div({ style: { fontSize: '10px', fontWeight: 800, color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Build a report'),
           // report picker
           div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-            ...REPORTS.map(r => btn({ key: r.key, onClick: () => setReport(r.key),
+            ...allReports.map(r => btn({ key: r.key, onClick: () => setReport(r.key),
               style: { flex: '1 1 220px', textAlign: 'left', padding: '8px 10px', borderRadius: 8, cursor: 'pointer', border: '.5px solid ' + (report === r.key ? 'var(--amber)' : 'var(--bdr)'), background: report === r.key ? 'var(--adim)' : 'transparent' } },
               div({ style: { fontSize: '11.5px', fontWeight: 700, color: report === r.key ? 'var(--amber)' : 'var(--text)' } }, r.icon + ' ' + r.label),
               div({ style: { fontSize: '9px', color: 'var(--text3)', marginTop: 2 } }, r.desc)))),
@@ -208,10 +243,10 @@ export function ReportSubscriptionsBody({ onLaunch }) {
           // actions
           div({ style: { display: 'flex', gap: 8, marginTop: 4 } },
             btn({ className: 'btn btn-a', style: { fontSize: '11px', fontWeight: 700 }, disabled: busy, onClick: addSub }, '➕ Save to My Reports'),
-            btn({ className: 'btn', style: { fontSize: '11px' }, onClick: () => launch({ report, scope, period, customRange: (rptDef.periods && period === 'custom') ? customRange : null, panels: rptDef.panels ? Array.from(panels) : null }) }, '▶ Open now (without saving)'))),
+            btn({ className: 'btn', style: { fontSize: '11px' }, onClick: () => launch({ report, hub: rptDef.hub === true, scope, period, customRange: (rptDef.periods && period === 'custom') ? customRange : null, panels: rptDef.panels ? Array.from(panels) : null }) }, '▶ Open now (without saving)'))),
         // footnote
         div({ style: { fontSize: '9px', color: 'var(--text3)', borderTop: '1px solid var(--bdr)', paddingTop: 8 } },
-          'Auto-delivery (scheduled email to supervisors/owners) is coming — for now these open in-app, pre-scoped. Saved per user; synced across your devices when signed in.'));
+          'Tick "Email me weekly" on a saved report to pick a day, hour (Central time) and format. Emailed reports only ever contain what your own role and stores can open. Saved per user; synced across your devices when signed in.'));
 }
 
 // ReportSubscriptions — thin RoutePanelShell wrapper around ReportSubscriptionsBody above,

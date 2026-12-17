@@ -52,3 +52,50 @@ Measured through real RLS (anon key + signed-in JWTs from `sec/h.mjs`; the two t
 | admin assigns (self) | -- | 201, then update 200 rows=1; trigger stamped updated_by = that user |
 
 App side: PR #2511 (claude/targets-edit-gate) mirrors this -- gate = active grant only, assign tab admin-only. Until it merges, a non-designated user who clicks Apply or uploads sees the save fail (RLS), rather than the button being hidden.
+
+## 2026-12-17 — org_config write lockdown (owner: "yes" to locking app-wide settings to admin/owner)
+
+Found while applying the gap-target-rules policy: `org_config`'s "config: admin/supervisor write" let **area_supervisor write
+every key**, including `org_roles` (role permissions) and `globally_disabled_panels`, so an AS could grant themselves more
+access. "config: tenant write" allowed admin plus a legacy `supervisor` value no profile holds. Owner could write nothing.
+
+Applied live (`supabase/schema-org-config-write-lockdown-2026-12-17.sql`; old policies backed up to the session scratchpad first):
+- admin, owner -> any key in their tenant.
+- area_supervisor -> only `custom_location_groups` (saved location groups) and `eom_manual_<year>_<month>` (Inventory Control >
+  Supervisor Rollup). These are the only two keys an AS-reachable screen writes (grep of every org_config write path).
+- `gap_target_rules` keeps its own policy (admin/owner or official-targets editor). Reads unchanged.
+
+Measured in rolled-back transactions with real identities (no profile role changed; nothing left behind):
+- AS (a real area_supervisor profile): insert new key -> 42501; update `org_roles` -> 0 rows; delete
+  `globally_disabled_panels` -> 0 rows; insert `eom_manual_2099_1` -> 1 row.
+- GM (Maria Chen test login): insert `eom_manual_2099_2` -> 42501; still reads `org_roles`.
+- Fletcher (role admin): update `org_roles` -> 1 row.
+Not measured with an actual `owner` profile (none tested); the policy names it explicitly.
+
+## 2026-12-17 -- per-row function calls in RLS (Home load, card req-1797517740001; Osei)
+Full measurements: memory/finding-home-load-root-cause-2026-12-17.md. Summary, measured through real RLS (authenticated role, owner and GM test login, EXPLAIN ANALYZE):
+- Every policy that calls current_tenant_id() / get_my_role() / auth.uid() bare re-runs it per row. Owner: qsr_onhand freshness probe 875 ms (Seq Scan 49,828 rows), qsr_security_events 1.3-6.0 s, audit_rows offset-29000 page 1.47 s; GM 120 / 2,789 / 719 ms. Wrapped predicate (same table, no index): owner 21 ms, GM 29 ms.
+- Policy count measured today: current_tenant_id 617 uses on 148 tables (the 361 figure counts policies, not clauses; 445 USING clauses + WITH CHECKs change in a dry run).
+- Redundancy (item 2): on qsr_onhand-style tables, permissive tenant_select (A) OR <t>_tenant_loc_scope (A AND B) = A, and the restrictive <t>_loc_scope (B) still applies, so the effective rule is A AND B either way; the planner already folds it to one tenant test, so dropping a policy buys no speed beyond the wrap. NOT dropped (blast radius; tenant_select is SELECT-only, the loc_scope is ALL). Gap noticed: qsr_security_events has no my_locs() restrictive scope.
+- Files for the owner to apply: supabase/schema-rls-wrap-functions-2026-12-17.sql, supabase/schema-home-load-indexes-2026-12-17.sql; per-table row-count check: supabase/verify-rls-row-counts-2026-12-17.sql (run before and after per login). NOT applied by Osei; after-numbers for the DB side still to be recorded here by whoever applies them.
+
+### Applied live 2026-12-17 15:26 UTC (Mise) -- after-numbers
+- Rollback copy first: all 735 public policies (`pg_policies` text) saved to `memory/backup-rls-policies-before-wrap-2026-12-17.json`.
+- Ran `supabase/schema-rls-wrap-functions-2026-12-17.sql` via the Management API. Verification query: 0 unwrapped calls left; policy count still 735.
+- Store scoping unchanged, measured through real RLS (authenticated role + each login's JWT claims, rolled-back transactions, `count(*)` on every RLS table, 217 tables x 3 logins, before and after):
+  - GM test login (Maria Chen): 0 of 217 tables differ.
+  - OM test login (Priya Nandy): 0 of 217 tables differ.
+  - Owner/admin (Fletcher): 2 differ, `app_access_log` 1088 -> 1089 and `app_panel_sessions` 353 -> 355, both rows written at 15:22 UTC during the counting window (live app use), not a policy effect.
+- Then the four `CREATE INDEX CONCURRENTLY` from `supabase/schema-home-load-indexes-2026-12-17.sql`, one at a time (0.3-1.1 s each), all `indisvalid = true`. The optional `ltrim(loc,'0')` indexes were NOT created; nothing measured needs them.
+- Freshness probes, EXPLAIN ANALYZE as each login (before = Osei's numbers this morning):
+
+| probe | admin before -> after | GM before -> after |
+|---|---|---|
+| qsr_onhand latest updated_at | 875 -> 2 ms | 120 -> 13 ms |
+| qsr_inventory_summary | 583 -> 2 ms | 86 -> 11 ms |
+| qsr_variance_stat | 803 -> 2 ms | 102 -> 6 ms |
+| qsr_security_events latest event_dt | 1,308-5,988 -> 1 ms | 2,789 -> 2 ms |
+| dar_rows 1,000 rows | 705 -> 3 ms | -> 22 ms |
+
+- Home load, GM login, real app on current main (Osei's harness, read-only, 90 s): avg request 425 / 299 ms over two runs (bar: 0.6 s), 0 5xx or aborts, ~180 requests. Admin Home load over HTTP not measured (would mean minting a session for the owner's real account); admin evidence is the EXPLAIN numbers above.
+- Still open: `qsr_security_events` has no `my_locs()` restrictive scope (a GM with the reveal flag reads every store's events). Not changed here.

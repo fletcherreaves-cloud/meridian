@@ -15,6 +15,7 @@ import { OFFICIAL_TARGETS_REFUSAL } from '../engine/panel-ownership.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { mergedTargetsForLocMonth } from '../engine/review-engine.js';
 import { printHtml } from '../utils/print-html.js';
+import { GapTargetsSection } from './smart-targets-gap.js';
 import { SMART_OFFICIAL, plannedMonth, smartOfficial, smartOfficialComponent, fobMonthlyCurrent, darOepeDaily, fobApplyParts, smartBasisNote, normLaborBasis, LABOR_BASIS_NOTE } from '../engine/smart-target-inputs.js';
 
 // The three simple trailing projectors. A 2026-07 backtest across all 27 stores
@@ -467,9 +468,10 @@ const readLaborBasis = () => { try { return normLaborBasis(window.localStorage.g
 const writeLaborBasis = v => { try { window.localStorage.setItem(LABOR_BASIS_LS, v); } catch (e) { /* per-viewer convenience only */ } };
 
 export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
-  canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners }) {
+  canEditTargets, canEditGapRules, userId, userName, projOwnerGrants, onNotifyOwners }) {
   const { useState, useMemo, useEffect, useRef } = React;
   const [metricKey, setMetricKey] = useState('sales');
+  const [gapMode, setGapMode] = useState(false);       // the 2027 Daily-tab proposals for the seven metrics with no yearly column
   const [scope, setScope] = useState('all');
   const [windowDays, setWindowDays] = useState(90);
   const [hist, setHist] = useState([]);
@@ -999,6 +1001,10 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
     return `Best fit over ${r.btFolds} held-out 28-day period(s):\n` + parts.join('\n');
   };
   const showAltLabor = metric.key === 'laborpct' && laborBasis === 'both';
+  // Apply always writes the MONTHLY Crew Labor % target (monthly_targets). When the yearly labor % is on screen, the
+  // button says so, so nobody thinks they are setting the yearly figure (owner chose a label over disabling, 2026-12-17).
+  const applyToMonthlyCrew = metric.key === 'laborpct' && laborBasis !== 'monthly';
+  const APPLY_MONTHLY_NOTE = 'Applies to the monthly Crew Labor % target, not the yearly Labor % shown here.';
   const anyTemp = model.rows.some(r => r.officialTemp);
   const officialLabel = metric.key === 'laborpct' ? (laborBasis === 'yearly' ? 'Official (yearly labor %)' : laborBasis === 'both' ? 'Official (monthly crew)' : 'Official') : 'Official';
   const row = r => h('tr', { key: r.loc, title: (metric.ratio
@@ -1039,8 +1045,9 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
         ? span({ 'data-smart-source': '1', style: { fontSize: 8.5, fontWeight: 800, color: '#10b981', whiteSpace: 'nowrap' }, title: 'Applied to ' + targetLabel + ' official' + (provFor(r.loc) ? ' ' + provText(provFor(r.loc)) : '') },
             '✓ ' + (provFor(r.loc) ? provText(provFor(r.loc)) : 'Applied'))
         : btn({ onClick: () => applyOfficial([r]), disabled: r.smart == null || applyBusy,
-            title: 'Set this store’s Smart number as the official target for ' + targetLabel,
-            style: { padding: '1px 8px', borderRadius: 5, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--amber)', fontSize: 9, fontWeight: 700, cursor: r.smart != null && !applyBusy ? 'pointer' : 'default' } }, '→ Official')) : null);
+            title: applyToMonthlyCrew ? 'Set this store’s Smart number as the monthly Crew Labor % target for ' + targetLabel + '. ' + APPLY_MONTHLY_NOTE : 'Set this store’s Smart number as the official target for ' + targetLabel,
+            'data-apply-monthly-crew': applyToMonthlyCrew ? '1' : undefined,
+            style: { padding: '1px 8px', borderRadius: 5, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--amber)', fontSize: 9, fontWeight: 700, cursor: r.smart != null && !applyBusy ? 'pointer' : 'default' } }, applyToMonthlyCrew ? '→ Monthly crew' : '→ Official')) : null);
 
   const csvCell = c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"';
   // CSV numeric formatter — ratio metrics keep precision (labor % as decimal, OEPE
@@ -1079,6 +1086,11 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
 
   const OUTER = embedded ? { position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' } : { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.82)', zIndex: 460, display: 'flex', flexDirection: 'column', paddingTop: 20 };
   const CARD = embedded ? { flex: 1, minHeight: 0, background: 'var(--surf)', width: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' } : { flex: 1, background: 'var(--surf)', maxWidth: 1080, margin: '0 auto', width: 'calc(100% - 24px)', borderRadius: 'var(--rl) var(--rl) 0 0', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 -8px 40px rgba(0,0,0,.4)' };
+  if (gapMode) {
+    return div({ style: OUTER },
+      !embedded && div({ style: { flex: '0 0 20px', cursor: 'pointer' }, onClick: onClose }),
+      div({ style: CARD }, h(GapTargetsSection, { ds, canEditTargets, canEditGapRules, userId, userName, onBack: () => setGapMode(false) })));
+  }
   return div({ style: OUTER },
     !embedded && div({ style: { flex: '0 0 20px', cursor: 'pointer' }, onClick: onClose }),
     div({ style: CARD },
@@ -1114,9 +1126,10 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
           h('optgroup', { label: '— Patches —' }, ...Object.entries(supervisorGroups() || {}).map(([n, l]) => h('option', { key: n, value: '__patch__' + n }, n.split(' ')[0] + ' Patch (' + l.length + ')'))),
           h('optgroup', { label: '— Florida —' }, ...ALL_LOCS.filter(l => FL_LOCS.has(l)).sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])).map(l => h('option', { key: l, value: l }, STORE_NAMES[l]))),
           h('optgroup', { label: '— Oklahoma —' }, ...ALL_LOCS.filter(l => !FL_LOCS.has(l)).sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])).map(l => h('option', { key: l, value: l }, STORE_NAMES[l])))),
-        (!showBacktest && showApply) ? btn({ onClick: () => { if (window.confirm('Apply the Smart ' + metric.label.split(' ')[0] + ' target as the OFFICIAL target for ' + targetLabel + ' across ' + shown.length + ' shown store(s)? This writes monthly_targets and feeds Projections.')) applyOfficial(shown); }, disabled: !shown.length || applyBusy,
-            title: 'Write the Smart number to the official monthly_targets for ' + targetLabel + ' (all shown stores)',
-            style: { padding: '3px 10px', borderRadius: 6, border: '1px solid var(--amber)', background: applyBusy ? 'var(--surf)' : 'rgba(245,188,0,.14)', color: 'var(--amber)', fontSize: 11, fontWeight: 700, cursor: shown.length && !applyBusy ? 'pointer' : 'default' } }, '✓ Apply as Official') : null,
+        (!showBacktest && showApply) ? btn({ onClick: () => { if (window.confirm('Apply the Smart ' + metric.label.split(' ')[0] + ' target as the ' + (applyToMonthlyCrew ? 'monthly Crew Labor %' : 'OFFICIAL') + ' target for ' + targetLabel + ' across ' + shown.length + ' shown store(s)? This writes monthly_targets and feeds Projections.' + (applyToMonthlyCrew ? ' ' + APPLY_MONTHLY_NOTE : ''))) applyOfficial(shown); }, disabled: !shown.length || applyBusy,
+            title: 'Write the Smart number to the official monthly_targets for ' + targetLabel + ' (all shown stores)' + (applyToMonthlyCrew ? '. ' + APPLY_MONTHLY_NOTE : ''),
+            'data-apply-all-monthly-crew': applyToMonthlyCrew ? '1' : undefined,
+            style: { padding: '3px 10px', borderRadius: 6, border: '1px solid var(--amber)', background: applyBusy ? 'var(--surf)' : 'rgba(245,188,0,.14)', color: 'var(--amber)', fontSize: 11, fontWeight: 700, cursor: shown.length && !applyBusy ? 'pointer' : 'default' } }, applyToMonthlyCrew ? '✓ Apply to monthly crew target' : '✓ Apply as Official') : null,
         applyMsg ? span({ style: { fontSize: 10, fontWeight: 600, color: applyMsg.startsWith('⚠') ? '#ef4444' : '#10b981' } }, applyMsg) : null,
         btn({ onClick: showBacktest ? exportBacktestCSV : exportCSV, disabled: showBacktest ? !backtestShown.length : !shown.length, title: 'Download CSV', style: { padding: '3px 9px', borderRadius: 6, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text2)', fontSize: 11, fontWeight: 600, cursor: (showBacktest ? backtestShown.length : shown.length) ? 'pointer' : 'default' } }, '⬇ CSV'),
         !showBacktest && btn({ onClick: printReport, disabled: !shown.length, title: 'Print / PDF', style: { padding: '3px 9px', borderRadius: 6, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text2)', fontSize: 11, fontWeight: 600, cursor: shown.length ? 'pointer' : 'default' } }, '🖨 Print'),
@@ -1124,6 +1137,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
         // actuals AND vs the loaded (Official) targets. Off by default --
         // fetches a full year of history on first click, not on every open.
         btn({ onClick: () => setShowBacktest(v => !v), title: showBacktest ? 'Back to live targets' : 'See how Smart would have performed this year, per month, vs real actuals and vs the Official target that was loaded at the time', style: { padding: '3px 9px', borderRadius: 6, border: '1px solid ' + (showBacktest ? 'var(--amber)' : 'var(--bdr)'), background: showBacktest ? 'rgba(245,188,0,.14)' : 'var(--surf)', color: showBacktest ? 'var(--amber)' : 'var(--text2)', fontSize: 11, fontWeight: 700, cursor: 'pointer' } }, showBacktest ? '✕ Exit Backtest' : '📊 Backtest (YTD)'),
+        btn({ 'data-gap-open': '1', onClick: () => setGapMode(true), title: 'Proposed 2027 Daily targets for Avg Check, T-Red A/B, POS Overring, Cash O/S, Drawer Opens and Promo, with a peer comparison', style: { padding: '3px 9px', borderRadius: 6, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text2)', fontSize: 11, fontWeight: 600, cursor: 'pointer' } }, '2027 Daily targets'),
         !embedded && btn({ className: 'btn btn-sm', style: { color: 'var(--text3)' }, onClick: onClose }, '✕')),
 
       // Body

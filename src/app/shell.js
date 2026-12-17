@@ -11,6 +11,7 @@ import { DataHealthBadge } from '../components/DataHealthBadge.js';
 import { supabase, loadEomCountNotifications, countUnreadEomCountNotifications, markEomCountNotificationRead, dismissEomCountNotification, loadAppNotifications, countUnreadAppNotifications, markAppNotificationRead, dismissAppNotification, checkSupabaseConnectivity, loadTimeOffLastLogins } from '../lib/supabase.js';
 import { detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../lib/push-subscribe.js';
 import { SEVERITY_COLOR } from '../engine/app-notifications.js';
+import { dedupeNotifications } from '../engine/alert-quality.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { useUpdateAvailable } from '../lib/update-check.js';
 import { useActiveAnnouncements } from '../lib/announcements.js';
@@ -196,7 +197,7 @@ function _boundedLevenshtein(a, b, max) {
   return prev[b.length];
 }
 
-function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selStore, setSelStore, stores, ds, settings, onOpenModal, onLoadFiles, loadMsg, perm, betaMode, panelVis, panelEnabled, seesPanel, canSeeDevDetail=false, initialCollapsed=false}) {
+function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selStore, setSelStore, stores, ds, settings, onOpenModal, onLoadFiles, loadMsg, perm, betaMode, panelVis, panelEnabled, seesPanel, canSeeDevDetail=false, whatsNewDot=false, initialCollapsed=false}) {
   // Diagnostic (2026-08-09, ?clicktrace=1): tapping the mobile hamburger (mf:toggleNav) shows
   // up as a ~480ms "App tree" render on every single capture, but mobileOpen is AppSidebar's
   // OWN local state — a child's local update should not force the App() parent to re-render at
@@ -364,7 +365,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
   // otherwise they cannot tell a working panel from one nobody else can reach. null for everyone else (they never
   // get the row at all). `pill` is the 7th argument so every existing navItem call keeps its meaning.
   const holdCtx = React.useContext(PanelHoldContext);
-  const navItem = (label, icon, onClick, active, badge, disabled, pill) =>
+  const navItem = (label, icon, onClick, active, badge, disabled, pill, dot) =>
     div({style:{display:'flex',alignItems:'center',gap:navCollapsed?0:8,
       padding:navCollapsed?'8px 0':'6px 10px',borderRadius:'var(--r)',cursor:disabled?'not-allowed':'pointer',
       background:active?'var(--adim)':'transparent',
@@ -390,6 +391,11 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       span({style:{fontSize:15,flexShrink:0}},icon),
       !navCollapsed&&span({style:{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},label),
       !navCollapsed&&pill&&h(HoldPill,null),
+      // Unread dot (About: a release newer than the one the viewer last saw). Token colour only; collapsed rail
+      // pins it to the icon corner so it is still visible there.
+      dot&&span({'data-testid':'nav-dot',role:'img','aria-label':'New updates',
+        style:{width:7,height:7,borderRadius:'50%',background:'var(--amber)',flexShrink:0,
+          ...(navCollapsed?{position:'absolute',top:5,right:9}:{marginLeft:'auto'})}}),
       !navCollapsed&&badge>0&&span({style:{marginLeft:'auto',background:'rgba(239,68,68,.15)',
         color:'#ef4444',border:'.5px solid rgba(239,68,68,.25)',borderRadius:10,
         fontSize:9,padding:'1px 5px',fontWeight:700}},badge)
@@ -450,14 +456,14 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
   const navP = (id, extra) => {
     const p = PANEL_BY_ID[id];
     if (!p || !sees(p)) return null;
-    const { onClick, active, badge, disabled } = extra || {};
-    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id));
+    const { onClick, active, badge, disabled, dot } = extra || {};
+    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id), dot);
   };
   const navPBeta = (id, extra) => {
     const p = PANEL_BY_ID[id];
     if (!p || !sees(p) || betaMode) return null;
-    const { onClick, active, badge, disabled } = extra || {};
-    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id));
+    const { onClick, active, badge, disabled, dot } = extra || {};
+    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id), dot);
   };
 
   // ── Section-driven rendering (dispatch #54 Job B) ────────────────────────
@@ -478,6 +484,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
   const NAV_EXTRAS = {
     attention: { badge: needsCount },
     'smg-voice': { badge: ds && ds.smgRows && ds.smgRows.length ? ds.smgRows.length : null },
+    about: { dot: whatsNewDot },
   };
   const renderSection = (sectionId) => {
     // Passes `sees` (override-aware), not `can` -- panelsForSection's own filter now needs the
@@ -515,6 +522,9 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
           padding:'4px 14px 2px',marginTop:8,cursor:'pointer'}},
         span({style:{fontSize:'7px',fontWeight:700,textTransform:'uppercase',letterSpacing:'.7px',
           color:'var(--text3)'}}, meta.label),
+        // A collapsed section hides its items, so an item's unread dot also shows on the header.
+        isCollapsed&&panels.some(p=>NAV_EXTRAS[p.id]&&NAV_EXTRAS[p.id].dot)&&
+          span({'data-testid':'nav-section-dot',style:{width:6,height:6,borderRadius:'50%',background:'var(--amber)',marginLeft:'auto',marginRight:6}}),
         span({style:{fontSize:9,color:'var(--text3)',
           transform:'rotate('+(isCollapsed?0:180)+'deg)',transition:'transform .15s'}},'▾')
       ),
@@ -1170,7 +1180,7 @@ function NotificationBell({ onOpenModal, seesPanel }) {
         ? loadEomCountNotifications({ limit: NOTIF_LIST_LIMIT }).then(rows => { rawEomLen = rows.length; return rows.map(r => ({ ...r, _source: 'eom' })); })
         : Promise.resolve([]),
       loadAppNotifications({ limit: NOTIF_LIST_LIMIT, forUserId: myId })
-        .then(rows => { rawGenericLen = rows.length; return rows.filter(canSeeGeneric).map(r => ({ ...r, _source: 'generic' })); }),
+        .then(rows => { rawGenericLen = rows.length; return dedupeNotifications(rows.filter(canSeeGeneric)).map(r => ({ ...r, _source: 'generic' })); }),
     ]).then(([eom, generic]) => {
       if (!live) return;
       const merged = [...eom, ...generic].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -1189,7 +1199,7 @@ function NotificationBell({ onOpenModal, seesPanel }) {
   const onRowClick = (row) => {
     if (!row.read_at) {
       const markRead = row._source === 'eom' ? markEomCountNotificationRead : markAppNotificationRead;
-      markRead(row.id).catch(() => {});
+      [row.id, ...(row._dupeIds || [])].forEach(id => markRead(id).catch(() => {}));
       setItems(prev => prev.map(r => (r.id === row.id ? { ...r, read_at: new Date().toISOString() } : r)));
       setUnread(u => Math.max(0, u - 1));
     }
@@ -1212,7 +1222,7 @@ function NotificationBell({ onOpenModal, seesPanel }) {
   // dismissed_at, exclude from future loads), so this is a one-line dispatch, not two code paths.
   const onDismiss = (row) => {
     const dismiss = row._source === 'eom' ? dismissEomCountNotification : dismissAppNotification;
-    dismiss(row.id).catch(() => {});
+    [row.id, ...(row._dupeIds || [])].forEach(id => dismiss(id).catch(() => {}));
     setItems(prev => prev.filter(r => r.id !== row.id));
     if (!row.read_at) setUnread(u => Math.max(0, u - 1));
   };

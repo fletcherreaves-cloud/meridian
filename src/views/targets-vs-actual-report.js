@@ -97,6 +97,7 @@ function _yearlyRollupLabel(blend) {
 // Picks the right blend/rollup label for a metric row, whichever tab/path produced it.
 function _targetLabel(m) {
   if (m.targetSource === 'yearly-total-day') return 'From yearly targets (total day)';
+  if (m.targetSource === 'override') return 'From a saved target override (accepted Smart Target or Targets editor)';
   return m.targetSource === 'monthly-rollup' ? _yearlyRollupLabel(m.blend) : _blendLabel(m.blend);
 }
 // Flat text form of the Target cell for CSV/Excel/PDF, mirroring _actualText's pattern.
@@ -268,9 +269,14 @@ function buildPrintHTML({ title, subtitle, rows }) {
 // prompted a re-check once the data landed a few seconds later. This fingerprint lets the panel
 // notice that lull ending and recompute on its own, instead of leaving a stale, part-blank
 // result sitting there until the user happens to run the report again.
+// fobRows (2026-12-17): Op Supply $ now reads the Purchase Ledger month-to-date figure from fob_rows, which loads AFTER a cached copy
+// restored from this device. The cloud copy can have the same row count with new ledger values, so the array's identity (not its length)
+// is what marks "new data landed". Without it a report run on the cached copy kept Op Supply blank until the user re-ran it.
+const _refIds = new WeakMap(); let _refSeq = 0;
+const _refId = a => (a && typeof a === 'object') ? (_refIds.get(a) || (_refIds.set(a, ++_refSeq), _refSeq)) : 0;
 function _dsFingerprint(ds) {
   return [
-    ds?.opsLaborRows?.length || 0, ds?.qsrFobRows?.length || 0, ds?.ebosRows?.length || 0,
+    ds?.opsLaborRows?.length || 0, ds?.qsrFobRows?.length || 0, ds?.ebosRows?.length || 0, _refId(ds?.fobRows),
     ds?.allMonthlyTargets ? Object.keys(ds.allMonthlyTargets).length : 0,
     ds?.allYearlyTargets ? Object.keys(ds.allYearlyTargets).length : 0,
   ].join('|');
@@ -350,7 +356,7 @@ export function TargetsVsActualReportPanel({ ds, stores, onClose }) {
     lastRunRef.current = { ...last, fingerprint: fp };
     compute(ds, last.range, last.locs);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ds?.opsLaborRows?.length, ds?.qsrFobRows?.length, ds?.ebosRows?.length,
+  }, [ds?.opsLaborRows?.length, ds?.qsrFobRows?.length, ds?.ebosRows?.length, ds?.fobRows,
       ds?.allMonthlyTargets, ds?.allYearlyTargets]);
 
   const activeRows = result ? result[tab] : null;
