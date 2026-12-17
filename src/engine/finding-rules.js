@@ -158,6 +158,19 @@ export function splitFindingText(m) {
     : { title: head, detail: rest };
 }
 
+// Card req-1797365100007 (e): which coverage counter (p._cov, forecast.js compute6wk -- how many real
+// days resolved for that metric inside the window) backs each rule's number. A finding raised off fewer
+// than MIN_BASIS_DAYS real days, or off a stored value that fails its own verification, is a fallback
+// number, and alert-quality.js's isUsableAlert() refuses to put it on a card. cashOS/cashOSUnverified are
+// judged by cash-integrity.js itself (its own >=5 days + masked-zero gates), so only the masked-zero
+// 'unverified' tier is marked here.
+export const RULE_COVERAGE_KEY = {
+  oepe: 'oepe', oepeRecord: 'oepe', r2p: 'r2p', r2pDineIn: 'r2p', parking: 'park', tpph: 'tpph',
+  labor: 'laborPct', overtime: 'otHrs', tolCrewlbr: 'laborPct', tolKvst: 'kvst',
+  tRedAfter: 'tRedAPct', compound: 'tRedAPct', discounts: 'discPct', posOver: 'posOverCnt',
+};
+export const MIN_BASIS_DAYS = 5;
+
 /**
  * Attach structured fields to findings in place. `t` and `m` are never modified.
  * Findings without a known `rule` (e.g. the synthetic forecast-accuracy watch that
@@ -185,6 +198,15 @@ export function attachFindingMeta(findings, p = {}, t = {}, loc = null) {
     let suspect = false;
     if (meta && meta.suspect) { try { suspect = !!meta.suspect(p, t); } catch { suspect = false; } }
     f.suspect = suspect;
+    // (e) the evidence behind the number. Only set when it can be known: a hand-built `p` with no
+    // coverage map says nothing either way and stays trusted.
+    const covKey = RULE_COVERAGE_KEY[f.rule];
+    const cov = p && p._cov;
+    if (covKey && cov && cov[covKey] != null) {
+      f.basis = { metric: covKey, days: cov[covKey], thin: cov[covKey] < MIN_BASIS_DAYS };
+    } else if (f.rule === 'cashOSUnverified' && p && p._cashIntegrity && p._cashIntegrity.level === 'unverified') {
+      f.basis = { metric: 'cashOSPct', days: p._cashIntegrity.days, unverified: true };
+    }
   }
   return findings;
 }

@@ -75,7 +75,9 @@ export const PERMISSION_GROUPS = [
       // Topbar/status-strip audit (2026-12-08, owner-approved live) -- SAGE had
       // perm:null (panel-registry.js) from day one, i.e. zero role gate, plus a dedicated
       // always-visible topbar button with no permission guard of its own (App.js's modal
-      // router). Owner approved gating it to admin/owner only. Named 'sageBeta' (not plain
+      // router). Owner approved gating it to admin/owner only; widened 2026-12-17 (owner: "Sage let's go
+      // for supervisors and up") to area_supervisor, om, do and vp. GM, sm_am_dm, manager and the
+      // department roles stay off (GM is planned later). Named 'sageBeta' (not plain
       // 'analytics.sage') because this is an access-control trim on a shipped tool, not a new
       // capability grant -- the key name says what it actually does today (admin/owner-only
       // preview), not what it might become once a broader rollout decision is made.
@@ -171,7 +173,7 @@ const SUPERVISOR_PERMS = {
   'analytics.ai':           true,
   'analytics.integrity':    false,
   'analytics.signalsLab':   false,  // Patch -- §2: Scanner/Signal Lab are Store/Patch-excluded
-  'analytics.sageBeta':     false, // admin/owner only -- see that key's own comment
+  'analytics.sageBeta':     true,  // supervisors and up (owner 2026-12-17: "Sage let's go for supervisors and up") -- see that key's own comment
   'data.upload':            true,
   // Patch altitude -- recommended OUT of the sync-trigger surface (RBAC audit §4.4/§2); OM_PERMS
   // below overrides this back to true at District altitude, where the panels' content actually
@@ -285,7 +287,7 @@ const VP_PERMS = {
   'analytics.ai':           true,
   'analytics.integrity':    true,
   'analytics.signalsLab':   true,   // Executive -- inherited by DO_PERMS' spread
-  'analytics.sageBeta':     false, // admin/owner only -- see that key's own comment
+  'analytics.sageBeta':     true,  // supervisors and up (owner 2026-12-17: "Sage let's go for supervisors and up") -- see that key's own comment
   'data.upload':            true,
   // District/Executive altitude -- the tier Data Manager/Stream Health's content actually
   // matches (RBAC audit §4.4/§2). Inherited by DO_PERMS' spread below with no override needed.

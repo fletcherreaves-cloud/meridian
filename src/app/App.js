@@ -26,6 +26,7 @@ import { mark as _traceMark, reportRender as _traceRender } from '../utils/click
 import { isHoliday, getHolidayAdj, buildHolidays, HOLIDAY_MAP } from '../utils/holidays.js';
 import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveStoreLifecycle, setLiveStoreOpenDates, FALLBACK_STORE_LIFECYCLE, activeStoreLocs, activeStoreCount, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
 import { altitudeForRole, viewAsAllowedLocs, shouldDefaultToCuratedHome } from '../engine/curated-home.js';
+import { landingPanelFor } from '../engine/role-front-door.js';
 import { _masgnInvalidate, getModelAssignment, saveModelOverride, computeMAPEDrift, computeStoreSigma, getStoreOrg, getWeatherNote, isWeatherExtreme, calibrateWeather, forecastEWMA, forecastAdaptiveDI, forecastAdaptiveEnsemble, _wxCache, getForecastWeather, fetchRow, fetchWx, fetchLY, fetchLYDate, storeAgeDays, fetchRampSales, getDOWTrend, getDOWSpecificTrend, forecastDayparts, getWxAdj, modelHealthScore, compute6wk, calcOpsF, forecastDay, forecastRange, forecastRangeAsync, effectivePlusUp, forecastModels, modelAccuracy, getDIRecommendation, computeModelHealth, bLocIdx, locRows, gcCrossCheck, KnowledgeBasePanel, InfoIcon, setEventImpact, getEventImpact } from '../engine/forecast.js';
 import { idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta, idbClearAll, coverageFromLoadedRows, idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsClear } from '../db/index.js';
 import { crossStoreCheck, lookupMissEvent, diagnoseMiss, computeForecastComposition, classifyMissCauses, runWhyEngineScan, runWhyEngineDistrict } from '../engine/why.js';
@@ -419,6 +420,7 @@ import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
 import { freshDarRows, persistFreshDarFiles } from '../lib/dar-replace.js';
 import { checkDarUploadShape } from '../engine/dar-upload-check.js';
+import { onScoringCutoffs } from '../lib/scoring-cutoffs-events.js';
 import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveOpsSalesRows, loadOpsSalesDaily, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
@@ -464,6 +466,9 @@ const MorningBriefPanel = lazyPanel(() => import('../features/morning-brief.js')
 // Curated Home Phase 1 (memory/plan-overnight-notes-72-2026-11-06.md §2, task #92) -- same
 // underlying correlation engine as Daily Brief above, role-cascaded voice + user format choice.
 const CuratedHomePanel = lazyPanel(() => import('../views/curated-home.js').then(m => ({ default: m.CuratedHomePanel })), 'curated-home');
+// Role front doors (card 6) -- lazy like every other panel, so neither adds a byte to the entry chunk.
+const MyStoreTodayPanel = lazyPanel(() => import('../views/my-store-today.js').then(m => ({ default: m.MyStoreTodayPanel })), 'my-store-today');
+const PatchFrontDoorPanel = lazyPanel(() => import('../views/patch-front-door.js').then(m => ({ default: m.PatchFrontDoorPanel })), 'patch-front-door');
 import { loadRecurringRules, saveRecurringRules, expandRecurringRule, getRecurringInstancesNeedingConfirm, searchUpcomingEvents } from '../features/calendar.js';
 import { ErrorBoundary, mfExportSession, mfRestoreSession, mfIDBLoad, mfIDBSave, mfIDBClear, _mfOpenDB, _mfSerDS, _mfDeserDS, _mfSessionMeta, SessionBanner } from '../features/session.js';
 import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags, activeBuildLocs, buildDrillStore } from '../engine/pipeline.js';
@@ -1447,6 +1452,10 @@ function App() {
       return next ? annotateAutoFirstFlags(next) : next;
     });
   }, []);
+  // In-app edit of scoring cutoffs (Performance Review > Customize > Colors, card req-1797474900005): the editor
+  // announces the new cutoff map and it lands on ds.scoringCutoffs, the field the startup load fills, so tiles re-color
+  // without a reload.
+  React.useEffect(() => onScoringCutoffs(map => setDs(prev => prev ? { ...prev, scoringCutoffs: map } : prev)), [setDs]);
   // #191: wire metric-source.js's lazy-fill hook to the REAL setDs (not the tiered startup
   // loader's queueing shadow, further down — that shadow's queue only flushes at points tied to
   // the tiered loader's own lifetime, and a lazy-fill can resolve long after that effect has
@@ -2790,9 +2799,12 @@ function App() {
             // yet" check, and why district altitude is deliberately excluded).
             // hasBriefPerm now asks the real panel gate (bundle-aware), not the analytics.brief key: a role
             // without B1 (curated-home) must not be redirected there and bounced straight back by the route guard.
-            if (shouldDefaultToCuratedHome({ routePanel, view, roleId: data.role, hasBriefPerm: canSeePanel(PANEL_BY_ID['curated-home'], { roleId: data.role, roles: getOrgRoles(), globalList: getGloballyDisabledPanels() }) })) {
-              goRoute('curated-home');
-            }
+            // Role front doors (card 6): GM and SM/AM/DM land on 'my-store-today', Area Supervisor/OM/DO on 'patch-front-door',
+            // VP/admin keep Home. landingPanelFor (engine/role-front-door.js) only returns a panel this role can open, and
+            // falls back to the old Curated Home landing when the front door is not visible to it.
+            const _landing = landingPanelFor({ routePanel, view, roleId: data.role,
+              canSee: id => canSeePanel(PANEL_BY_ID[id], { roleId: data.role, roles: getOrgRoles(), globalList: getGloballyDisabledPanels() }) });
+            if (_landing) goRoute(_landing);
             // Non-top-tier roles default to release mode (Test Kitchen hidden) unless the user
             // has already stored an explicit preference. ⚠️ CORRECTED (RBAC audit, 2026-09-16):
             // checked 'developer', which is not a real profiles.role value (dispatch #148's real
@@ -5995,6 +6007,8 @@ function App() {
         if(modal==='scheduling')      perm('analytics.store')&&(setSchedTab('scheduling'),goRoute('sched-hub'));
         if(modal==='morning-brief')  perm('analytics.brief')&&goRoute('morning-brief');
         if(modal==='curated-home')   perm('analytics.brief')&&goRoute('curated-home');
+        if(modal==='my-store-today')   perm('analytics.brief')&&goRoute('my-store-today');
+        if(modal==='patch-front-door')   perm('analytics.brief')&&goRoute('patch-front-door');
         // eom-summary RETIRED (dispatch #202) — redirects into eom-dashboard's Supervisor
         // Rollup tab (eomInitialMode==='supervisor'). Deliberately STAYS 'analytics.district' as
         // of 2026-09-28, even though eom-dashboard's own registry perm widened to
@@ -6651,6 +6665,20 @@ function App() {
       }, h(MorningBriefPanel,{ds,settings,customSignalDefs,darRows,refreshDar,effectiveRole,stores:aagStores})),
       // Curated Home Phase 1 (memory/plan-overnight-notes-72-2026-11-06.md §2, task #92) -- same
       // engine as Daily Brief above, role-cascaded voice + a user-chosen format.
+      // Role front doors (card 6). onHome = the same "go home" the nav uses (clear the route, show Home).
+      routePanel==='my-store-today'&&h(RoutePanelShell,{
+        icon:'🏪',title:'My Store Today',subtitle:'One store, one screen · same numbers as Home',
+        onBack:()=>goBack(),
+      }, h(MyStoreTodayPanel,{ds,stores:scopedStores,settings,darRows,accessibleLocs,dateRange,
+        onOpenStore:(loc,tab)=>{goRoute(null);goStore(loc,tab);},
+        onHome:()=>{setView('command');goRoute(null);}})),
+      routePanel==='patch-front-door'&&h(RoutePanelShell,{
+        icon:'📍',title:'My Patch',subtitle:'Your stores and what needs you · same heatmap as Home',
+        onBack:()=>goBack(),
+      }, h(PatchFrontDoorPanel,{ds,stores:scopedStores,accessibleLocs,dateRange,
+        onOpenStore:(loc,tab)=>{goRoute(null);goStore(loc,tab);},
+        onCoachingSaved:refreshCoachingCycles,onPayEventSaved:refreshPayEvents,
+        onHome:()=>{setView('command');goRoute(null);}})),
       routePanel==='curated-home'&&h(RoutePanelShell,{
         icon:'🧭',
         title:'Curated Home',
