@@ -120,6 +120,11 @@ export const PANEL_BUNDLES = [
     // The ONLY thing the `manager` role (every new sign-up) holds: a page saying the account is being set up. No Time Off,
     // no Help, no data (owner 2026-12-15). admin/owner see it too via their bypass; nobody else is given it.
     panels: ['account-setup'] },                                                       // manager
+  { id: 'B25', label: 'SAGE advisor (supervisors and up)',
+    // Owner 2026-12-17: "Sage let's go for supervisors and up". SAGE itself sits in B14 (AI summaries), which those roles
+    // still hold only as a pending (gated) bundle, so SAGE gets its own one-panel bundle: signals / why-engine / gm-brief
+    // stay behind B14's gate. area_supervisor, om, do, vp. GM and below are NOT given it (GM is planned later).
+    panels: ['sage'] },
 ];
 
 // ── Splits that close the gains against the owner's LIVE saved roles (2026-12-15, follow-up to #2462) ────────────
@@ -173,14 +178,14 @@ export const ROLE_DEFAULT_BUNDLES = {
   // VP: B7a (not B7) -- the legacy VP never saw the two OEPE-without-parked reports; NO B15 (pay-rate-history is
   // payroll-sensitive and the owner's live VP does not see it -- the card-3 grant is withheld); B6c/B8c/B12c drop
   // revintel / proj / opportunity-dollars, which the live VP does not see either.
-  vp:              ['B1', 'B2', 'B3', 'B5', 'B6c', 'B7a', 'B8c', 'B11', 'B12c', 'B16', 'B20', 'B21', 'B22'],
-  do:              ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
+  vp:              ['B1', 'B2', 'B3', 'B5', 'B6c', 'B7a', 'B8c', 'B11', 'B12c', 'B16', 'B20', 'B21', 'B22', 'B25'],
+  do:              ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22', 'B25'],
   // OM: B5b (no lfz-gap -- the live OM does not see it). B15 (Pay) KEPT -- owner decision 2026-12-16 ("they can keep the view"): the live OM
   // holds payroll.view and sees pay-rate-history today, so the bundle model must not take the panel away.
-  om:              ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
+  om:              ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22', 'B25'],
   // AS: B12b (compare only: no district-lens / above-store / operator-summary / opportunity-dollars), B23 keeps
   // priority-brief, no B20 (owner: OM/DO/VP). B5b/B6b/B8b/B11b close the remaining gains against the live saved AS.
-  area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6b', 'B7', 'B8b', 'B10', 'B11b', 'B12b', 'B16', 'B21', 'B22', 'B23'],
+  area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6b', 'B7', 'B8b', 'B10', 'B11b', 'B12b', 'B16', 'B21', 'B22', 'B23', 'B25'],
   // GM: B5a/B6a/B8a -- keeps what the GM has today; gains no forecast/ranking/trend/LifeLenz-gap panels.
   gm:              ['B1', 'B2', 'B3', 'B4', 'B5a', 'B6a', 'B8a', 'B10', 'B11a', 'B16', 'B21', 'B22'],
   sm_am_dm:        ['B1', 'B2', 'B3', 'B4', 'B5a', 'B16', 'B21'],

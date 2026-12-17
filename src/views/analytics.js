@@ -1332,6 +1332,8 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
     secevents: 'Paused for QSRSoft compliance — no replacement source yet; data stays at its last pull.',
   };
   const syncBtn = (wf, disabledMsg) => {
+    // QSRSoft login pulls are off for good (owner go 2026-12-17, off-switch step a): always the disabled button, paused flag or not.
+    disabledMsg = disabledMsg || DISABLED_SYNC_MSG[wf];
     if (disabledMsg) {
       return h('button', {
         onClick: () => setSyncNote({ wf, err: false, msg: disabledMsg }), title: disabledMsg,

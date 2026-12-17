@@ -2334,6 +2334,10 @@ export function darRowsToDailyActivityShape(rows) {
     product_sales: r.sales, prod_sales_scrubbed: r.sales,
     trans_scrubbed: r.gc,
     _mdOepeSec: r.oepe, _mdR2pSec: r.r2p, _mdCtpSec: r.ctp,
+    // OEPE W/O Parked (the DAR's own column, parsed as oepePk). Always <= _mdOepeSec; measured
+    // 2026-12-17 on 359 store-hours, 114 strictly lower. The Daily Activity Feed reads this one,
+    // matching the W/O Parked basis its QSRSoft path already uses.
+    _mdOepeWoPkSec: r.oepePk > 0 ? r.oepePk : null,
   }));
 }
 
@@ -2599,6 +2603,7 @@ export function _collapseManualToHourly(rows) {
       _src: 'manual', loc: g[0].loc, dt: g[0].dt, hour_slot: slot,
       product_sales: sum('product_sales'), prod_sales_scrubbed: sum('prod_sales_scrubbed'), trans_scrubbed: sum('trans_scrubbed'),
       _mdOepeSec: wavg('_mdOepeSec'), _mdR2pSec: wavg('_mdR2pSec'), _mdCtpSec: wavg('_mdCtpSec'),
+      _mdOepeWoPkSec: wavg('_mdOepeWoPkSec'),
     });
   }
   return out;
@@ -8395,7 +8400,7 @@ export async function countUnreadAppNotifications(forUserId = null, { isVisible 
   // in the tenant (a blind head-count read "99+" over a nearly-empty list). Only the columns the
   // two filters read are selected, so this stays a light 60s poll.
   const { data, error } = await supabase.from('app_notifications')
-    .select('id,type,link,target_user_ids')
+    .select('id,type,link,target_user_ids,loc,resolve_key,created_at')
     .is('read_at', null).is('dismissed_at', null).is('cleared_at', null)
     .limit(1000);
   if (error) { console.warn('[app_notifications] unread-count error:', error.message); return 0; }

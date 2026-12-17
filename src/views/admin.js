@@ -1286,16 +1286,17 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
   // (measured 2026-12-06). This is the one explicit, owner-clicked path that brings a persisted list
   // onto the preset: same formula as the code defaults (src/engine/rbac-tier-preset.js), shown as a
   // per-role hide/unhide diff BEFORE anything is written, so every reversal of an earlier manual
-  // toggle is visible, not silent. Touches disabledPanels only -- never permissions/levels/labels.
+  // toggle is visible, not silent. Touches disabledPanels, plus granting SAGE (analytics.sageBeta) to Patch and above -- never levels/labels, never removes a permission.
   const applyPreset = () => {
     const diff = tierPresetDiff(orgRoles);
     const name = (id) => PANEL_BY_ID[id]?.label || id;
     if (!diff.length) { alert('Every tiered role already matches the 5-tier preset -- nothing to change.'); return; }
     const lines = diff.map(d => `${d.label || d.id} (${d.tier}):` +
       (d.hide.length ? `\n  hide: ${d.hide.map(name).join(', ')}` : '') +
-      (d.unhide.length ? `\n  un-hide: ${d.unhide.map(name).join(', ')}` : ''));
+      (d.unhide.length ? `\n  un-hide: ${d.unhide.map(name).join(', ')}` : '') +
+      (d.grant?.length ? `\n  grant: ${d.grant.join(', ')}` : ''));
     if (!confirm('Apply the 5-tier default-nav preset? Panel visibility changes per role:\n\n' + lines.join('\n\n') +
-      '\n\nHidden panels stay reachable via Reports Hub / direct links. Permissions are not changed.\n\n' +
+      '\n\nHidden panels stay reachable via Reports Hub / direct links. The only permission the preset sets is SAGE (analytics.sageBeta) for supervisors and up; nothing is ever taken away.\n\n' +
       'You can revert this one step afterward (Revert last preset apply).')) return;
     // One-level undo (owner request, 2026-12-09): snapshot the pre-apply state BEFORE writing,
     // so a single "Revert last preset apply" can restore it. Not a history stack -- applying the
