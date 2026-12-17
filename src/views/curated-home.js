@@ -70,6 +70,7 @@ import { OperatorLedgerFormat, stateLabel } from './operator-ledger-view.js';
 import { freshCountSessionPrompts } from '../engine/spot-check-ruler.js';
 import { SpotCheckRulerModal } from './spot-check-ruler-view.js';
 import { Eyebrow, PageTitle, CapsuleToggle } from '../components/PersonBadge.js';
+import { DataHealthBadge } from '../components/DataHealthBadge.js';
 
 const h = React.createElement;
 const div  = (p, ...c) => h('div', p, ...c);
@@ -613,7 +614,7 @@ function HuddleNarrative({ stores, altitude, scopeKey, dateKey }) {
 // `!!ds?.loaded && dataReady` (performance-reviews.js's KPITab literal gate) -- see `bodyReady`'s
 // own comment for why that extra half doesn't apply here and would break this panel's own
 // pre-existing test suite.
-export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName, viewAsScope, dataReady = true }) {
+function CuratedHomePanelBody({ ds, settings, role, darRows, onNav, userName, viewAsScope, dataReady = true }) {
   const [briefDate] = React.useState(() => getLatestBriefDate(ds));
   const darByLoc = useBriefDarByLoc(briefDate, darRows);
   const brief = React.useMemo(() => computeMorningBrief(ds, briefDate, darByLoc, undefined, undefined, role), [ds, briefDate, darByLoc, role]);
@@ -1114,4 +1115,13 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
       ),
     ) : h(LoadingBody),
   );
+}
+
+// Home header strip (card req-1797373938001): the data health badge sits above whichever Home
+// format renders, so every format (checklist, game plan, patch, bridge, ledger...) carries it.
+export function CuratedHomePanel(props) {
+  return React.createElement(React.Fragment, null,
+    React.createElement('div', { 'data-home-health': true, style: { display: 'flex', justifyContent: 'flex-end', padding: '10px 16px 0', maxWidth: 860, margin: '0 auto' } },
+      React.createElement(DataHealthBadge, { ds: props.ds, role: props.role, onNav: props.onNav })),
+    React.createElement(CuratedHomePanelBody, props));
 }
