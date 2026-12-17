@@ -15,7 +15,7 @@ import { OFFICIAL_TARGETS_REFUSAL } from '../engine/panel-ownership.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { mergedTargetsForLocMonth } from '../engine/review-engine.js';
 import { printHtml } from '../utils/print-html.js';
-import { SMART_OFFICIAL, plannedMonth, smartOfficial, smartOfficialComponent, fobMonthlyCurrent, darOepeDaily, fobApplyParts, smartBasisNote } from '../engine/smart-target-inputs.js';
+import { SMART_OFFICIAL, plannedMonth, smartOfficial, smartOfficialComponent, fobMonthlyCurrent, darOepeDaily, fobApplyParts, smartBasisNote, normLaborBasis, LABOR_BASIS_NOTE } from '../engine/smart-target-inputs.js';
 
 // The three simple trailing projectors. A 2026-07 backtest across all 27 stores
 // found these beat every engineered model (Composite/Momentum/Regression/Ensemble)
@@ -316,6 +316,7 @@ export function smartTargetsSortValue(r, key) {
   if (!r || !key) return null;
   if (key === 'store') return storeNm(r.loc);
   if (key === 'official') return r.official;
+  if (key === 'officialAlt') return r.officialAlt == null ? null : r.officialAlt;
   if (key === 'smart') return r.smart;
   if (key === 'current') return r.current;
   if (key === 'vsOfficial') return r.vsOff;
@@ -458,6 +459,13 @@ export function runMonthlyBacktest(ds, metric, seriesByLoc, months, opts = {}) {
   return out;
 }
 
+// Labor target toggle (monthly Crew Labor % / yearly Labor % / both). Remembered per viewer; storage can throw or be empty.
+const TEMP_NOTE = 'Temporary: shown until that month\'s monthly targets are loaded. This is the yearly value of the same target.';
+const TEMP_BADGE = { marginLeft: 4, padding: '0 5px', borderRadius: 99, fontSize: 8, fontWeight: 700, background: 'rgba(245,188,0,.18)', color: 'var(--amber)', verticalAlign: 'middle' };
+const LABOR_BASIS_LS = 'mf_smart_labor_basis';
+const readLaborBasis = () => { try { return normLaborBasis(window.localStorage.getItem(LABOR_BASIS_LS)); } catch (e) { return 'monthly'; } };
+const writeLaborBasis = v => { try { window.localStorage.setItem(LABOR_BASIS_LS, v); } catch (e) { /* per-viewer convenience only */ } };
+
 export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners }) {
   const { useState, useMemo, useEffect, useRef } = React;
@@ -476,6 +484,8 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   const [adjMsg, setAdjMsg] = useState('');
   const [appliedOff, setAppliedOff] = useState({});      // {loc: value} applied-as-Official this session (per metric)
   const [applyMsg, setApplyMsg] = useState('');
+  const [laborBasis, setLaborBasisState] = useState(readLaborBasis);
+  const setLaborBasis = v => { const n = normLaborBasis(v); setLaborBasisState(n); writeLaborBasis(n); };
   const [sortKey, setSortKey] = useState(null);           // owner request: click any header to sort
   const [sortDir, setSortDir] = useState('asc');
   const [applyBusy, setApplyBusy] = useState(false);
@@ -660,12 +670,22 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
     const a = document.createElement('a'); a.href = url; a.download = `smart-targets-backtest-${metricKey}-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(url);
   };
 
+  // { value, temporary, alt } -- temporary is the resolver's own flag (yearly fallback in use), alt the yearly labor value in 'both'.
+  const officialInfo = loc => {
+    const applied = appliedOff[locNum(loc)];
+    if (applied != null) return { value: applied, temporary: false, alt: null };   // just applied this session
+    if (SMART_OFFICIAL_KEYS.includes(metric.key)) {
+      const o = smartOfficial(ds, metric.key, loc, planned, { laborBasis });
+      return { value: _isNum(o.value) ? o.value : null, temporary: !!o.temporary, alt: o.alt ? (_isNum(o.alt.value) ? o.alt.value : null) : undefined };
+    }
+    return { value: officialFor(loc), temporary: false, alt: undefined };
+  };
   const officialFor = loc => {
     const applied = appliedOff[locNum(loc)];
     if (applied != null) return applied;                       // just applied this session
     // The uploaded target for the month being planned, through the shared resolver; null when none is uploaded
     // (never the built-in defaults, which is what this column used to show).
-    if (SMART_OFFICIAL_KEYS.includes(metric.key)) { const o = smartOfficial(ds, metric.key, loc, planned).value; return _isNum(o) ? o : null; }
+    if (SMART_OFFICIAL_KEYS.includes(metric.key)) { const o = smartOfficial(ds, metric.key, loc, planned, { laborBasis }).value; return _isNum(o) ? o : null; }
     if (metric.officialVal) return null;
     return ((ds && ds.monthlyTargets && ds.monthlyTargets[locNum(loc)]) || (ds && ds.monthlyTargets && ds.monthlyTargets[loc]) || {})[metric.official];
   };
@@ -777,7 +797,8 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
       const st = FL_LOCS.has(loc) ? 'fl' : 'ok';
       const peers = peersByState[st].filter(p => p.loc !== loc);
       const toMonthly = v => v == null ? null : (metric.monthly ? v * daysInMonth : v);
-      const official = officialFor(loc);
+      const offInfo = officialInfo(loc);
+      const official = offInfo.value;
       const adj = adjustments[loc] || {};
       const eventDelta = (metric.monthly && _isNum(adj.eventDelta)) ? adj.eventDelta : 0;
       const excludedManual = (adj.excludeDates || []).length;
@@ -851,7 +872,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
       const vsOff = (smart != null && official > 0) ? (smart / official - 1) * 100 : null;
       const vsGood = vsOff == null ? null : (metric.direction === 'lower' ? vsOff <= 0 : vsOff >= 0);
       const ownerMape = bt.perMethod.owner ? bt.perMethod.owner.mape : null;
-      return { loc, smart, stretch, current, official: official != null ? official : null, vsOff, vsGood,
+      return { loc, smart, stretch, current, official: official != null ? official : null, officialTemp: offInfo.temporary, officialAlt: offInfo.alt, vsOff, vsGood,
         confidence: conf, excludedDays, n, baseline, anchor, own, tierN, components,
         eventDelta, excludedManual, adjNote: adj.note || '',
         winner: bt.winner, btFolds: bt.folds, btPerMethod: bt.perMethod, ownerMape };
@@ -866,7 +887,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
     const seriesByLoc = {};
     for (const loc of Object.keys(btByLoc)) seriesByLoc[loc] = btByLoc[loc].slice().sort((a, b) => a.d.localeCompare(b.d)).map(x => ({ date: x.d, value: x.v }));
     return { rows, daysInMonth, tally, scored, doBacktest, seriesByLoc };
-  }, [hist, metricKey, windowDays, ds, adjustments, appliedOff]);
+  }, [hist, metricKey, windowDays, ds, adjustments, appliedOff, laborBasis]);
 
   // When the learning window/metric changes the series changes, so any computed
   // forecast-model backtest is stale — drop it and its cache.
@@ -977,13 +998,23 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
     const parts = methodsMeta.map(p => { const m = r.btPerMethod[p.key]; return m ? `${p.name}: ${m.mape}% MAPE (n=${m.n})` : `${p.name}: —`; });
     return `Best fit over ${r.btFolds} held-out 28-day period(s):\n` + parts.join('\n');
   };
+  const showAltLabor = metric.key === 'laborpct' && laborBasis === 'both';
+  // Apply always writes the MONTHLY Crew Labor % target (monthly_targets). When the yearly labor % is on screen, the
+  // button says so, so nobody thinks they are setting the yearly figure (owner chose a label over disabling, 2026-12-17).
+  const applyToMonthlyCrew = metric.key === 'laborpct' && laborBasis !== 'monthly';
+  const APPLY_MONTHLY_NOTE = 'Applies to the monthly Crew Labor % target, not the yearly Labor % shown here.';
+  const anyTemp = model.rows.some(r => r.officialTemp);
+  const officialLabel = metric.key === 'laborpct' ? (laborBasis === 'yearly' ? 'Official (yearly labor %)' : laborBasis === 'both' ? 'Official (monthly crew)' : 'Official') : 'Official';
   const row = r => h('tr', { key: r.loc, title: (metric.ratio
       ? `Smart = recency-weighted trailing level ${metric.fmt(r.own)} nudged toward peer best-quartile ${metric.fmt(r.anchor)} (${r.tierN} like-sized peers) · full-window weighted level ${metric.fmt(r.baseline)}`
       : `Smart = median of simple methods · peer-stretch target ${metric.fmt(r.stretch)} · baseline ${metric.fmt(r.baseline)} · own-trajectory ${metric.fmt(r.own)} · peer anchor ${metric.fmt(r.anchor)} (${r.tierN} like-sized peers)`)
       + ` · ${r.n} days, ${r.excludedDays} anomalies excluded`
       + (metric.components && r.components ? ('\nComponents (sum to Smart): ' + metric.components.map(c => `${c.label} ${metric.fmt(r.components[c.key] && r.components[c.key].smart)}`).join(' · ')) : '') },
     h('td', { style: { ...td, textAlign: 'left', fontWeight: 600, fontFamily: 'inherit' } }, storeNm(r.loc) + ' ', span({ style: { color: 'var(--text3)', fontWeight: 400, fontSize: 9 } }, '#' + locNum(r.loc))),
-    h('td', { style: td }, metric.fmt(r.official)),
+    h('td', { style: td }, metric.fmt(r.official),
+      // Read from the resolver's own temporary flag, never from label text.
+      r.officialTemp ? h('span', { 'data-temporary-target': '1', title: TEMP_NOTE, style: TEMP_BADGE }, 'temp') : null),
+    showAltLabor ? h('td', { 'data-labor-yearly': '1', style: { ...td, color: 'var(--text2)' } }, metric.fmt(r.officialAlt)) : null,
     h('td', { style: { ...td, fontWeight: 800, color: 'var(--amber)' } }, metric.fmt(r.smart)),
     // Owner request (2026-09-14): the 6 FOB components, in Smart-target order.
     // allocateShares (engine/smart-targets.js) guarantees these sum to r.smart
@@ -1012,8 +1043,9 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
         ? span({ 'data-smart-source': '1', style: { fontSize: 8.5, fontWeight: 800, color: '#10b981', whiteSpace: 'nowrap' }, title: 'Applied to ' + targetLabel + ' official' + (provFor(r.loc) ? ' ' + provText(provFor(r.loc)) : '') },
             '✓ ' + (provFor(r.loc) ? provText(provFor(r.loc)) : 'Applied'))
         : btn({ onClick: () => applyOfficial([r]), disabled: r.smart == null || applyBusy,
-            title: 'Set this store’s Smart number as the official target for ' + targetLabel,
-            style: { padding: '1px 8px', borderRadius: 5, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--amber)', fontSize: 9, fontWeight: 700, cursor: r.smart != null && !applyBusy ? 'pointer' : 'default' } }, '→ Official')) : null);
+            title: applyToMonthlyCrew ? 'Set this store’s Smart number as the monthly Crew Labor % target for ' + targetLabel + '. ' + APPLY_MONTHLY_NOTE : 'Set this store’s Smart number as the official target for ' + targetLabel,
+            'data-apply-monthly-crew': applyToMonthlyCrew ? '1' : undefined,
+            style: { padding: '1px 8px', borderRadius: 5, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--amber)', fontSize: 9, fontWeight: 700, cursor: r.smart != null && !applyBusy ? 'pointer' : 'default' } }, applyToMonthlyCrew ? '→ Monthly crew' : '→ Official')) : null);
 
   const csvCell = c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"';
   // CSV numeric formatter — ratio metrics keep precision (labor % as decimal, OEPE
@@ -1022,11 +1054,11 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   const exportCSV = () => {
     const lvlLabel = metric.monthly ? '(mo)' : '(level)';
     const compCols = metric.components ? metric.components.flatMap(c => [c.label + ' Official', c.label + ' Smart', c.label + ' Current']) : [];
-    const cols = ['Store', 'NSN', 'Official', 'Smart', ...compCols, 'Current', 'vs Official %', 'Best-fit method', 'Best-fit MAPE %', 'Confidence', 'Anomalies excluded', 'Baseline ' + lvlLabel, 'Peer anchor ' + lvlLabel, 'Event delta', 'Days excluded (manual)', 'Days', 'Lookback days', 'Target month'];
+    const cols = ['Store', 'NSN', officialLabel, ...(showAltLabor ? ['Official (yearly labor %)'] : []), 'Smart', ...compCols, 'Current', 'vs Official %', 'Best-fit method', 'Best-fit MAPE %', 'Confidence', 'Anomalies excluded', 'Baseline ' + lvlLabel, 'Peer anchor ' + lvlLabel, 'Event delta', 'Days excluded (manual)', 'Days', 'Lookback days', 'Target month'];
     const lines = [cols.map(csvCell).join(',')];
     for (const r of shown) {
       const compVals = metric.components ? metric.components.flatMap(c => { const cc = r.components && r.components[c.key]; return [csvNum(cc && cc.official), csvNum(cc && cc.smart), csvNum(cc && cc.current)]; }) : [];
-      lines.push([storeNm(r.loc), locNum(r.loc), csvNum(r.official), csvNum(r.smart), ...compVals, csvNum(r.current), r.vsOff == null ? '' : r.vsOff.toFixed(1), r.winner ? (METH_NAME[r.winner] || r.winner) : '', (r.winner && r.btPerMethod[r.winner]) ? r.btPerMethod[r.winner].mape : '', r.confidence, r.excludedDays, csvNum(r.baseline), csvNum(r.anchor), r.eventDelta || '', r.excludedManual || '', r.n, windowDays, targetLabel].map(csvCell).join(','));
+      lines.push([storeNm(r.loc), locNum(r.loc), csvNum(r.official), ...(showAltLabor ? [csvNum(r.officialAlt)] : []), csvNum(r.smart), ...compVals, csvNum(r.current), r.vsOff == null ? '' : r.vsOff.toFixed(1), r.winner ? (METH_NAME[r.winner] || r.winner) : '', (r.winner && r.btPerMethod[r.winner]) ? r.btPerMethod[r.winner].mape : '', r.confidence, r.excludedDays, csvNum(r.baseline), csvNum(r.anchor), r.eventDelta || '', r.excludedManual || '', r.n, windowDays, targetLabel].map(csvCell).join(','));
     }
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -1034,7 +1066,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   };
   const printReport = () => {
     const esc = s => String(s == null ? '' : s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-    const rowsHtml = shown.map(r => `<tr><td>${esc(storeNm(r.loc))} <span class="m">#${esc(locNum(r.loc))}</span></td><td class="n">${esc(metric.fmt(r.official))}</td><td class="n b">${esc(metric.fmt(r.smart))}</td><td class="n">${esc(metric.fmt(r.current))}</td><td class="n ${r.vsGood == null ? '' : r.vsGood ? 'up' : 'dn'}">${r.vsOff == null ? '—' : (r.vsOff >= 0 ? '+' : '') + r.vsOff.toFixed(2) + '%'}</td><td class="c">${esc(r.confidence)}</td><td class="n">${r.excludedDays || 0}</td></tr>`).join('');
+    const rowsHtml = shown.map(r => `<tr><td>${esc(storeNm(r.loc))} <span class="m">#${esc(locNum(r.loc))}</span></td><td class="n">${esc(metric.fmt(r.official))}${r.officialTemp ? ' (temporary)' : ''}</td>${showAltLabor ? `<td class="n">${esc(metric.fmt(r.officialAlt))}</td>` : ''}<td class="n b">${esc(metric.fmt(r.smart))}</td><td class="n">${esc(metric.fmt(r.current))}</td><td class="n ${r.vsGood == null ? '' : r.vsGood ? 'up' : 'dn'}">${r.vsOff == null ? '—' : (r.vsOff >= 0 ? '+' : '') + r.vsOff.toFixed(2) + '%'}</td><td class="c">${esc(r.confidence)}</td><td class="n">${r.excludedDays || 0}</td></tr>`).join('');
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Smart Targets — ${esc(targetLabel)}</title>
       <style>body{font-family:-apple-system,Segoe UI,Arial,sans-serif;color:#111;margin:26px;font-size:12px}
       h1{font-size:17px;margin:0 0 2px}.sub{color:#666;font-size:11px;margin-bottom:14px}
@@ -1043,7 +1075,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
       @media print{body{margin:0}}</style></head><body>
       <h1>Smart Targets — ${esc(metric.label)}</h1>
       <div class="sub">Recommended target for <b>${esc(targetLabel)}</b> · learned from a ${windowDays}-day lookback · ${shown.length} stores · generated ${esc(new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }))}</div>
-      <table><thead><tr><th>Store</th><th>Official</th><th>Smart</th><th>Current</th><th>vs Official</th><th style="text-align:center">Conf</th><th>Anomalies</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+      <table><thead><tr><th>Store</th><th>${esc(officialLabel)}</th>${showAltLabor ? '<th>Official (yearly labor %)</th>' : ''}<th>Smart</th><th>Current</th><th>vs Official</th><th style="text-align:center">Conf</th><th>Anomalies</th></tr></thead><tbody>${rowsHtml}</tbody></table>
       </body></html>`;
     // Sous Chef rollout, 2026-12-10 — opt-in Share button (printHtml's own opts.share) so this
     // scoped (store/patch/state) Smart Targets report can be shared directly, not just printed.
@@ -1065,7 +1097,13 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
           div({ style: { fontSize: 9, color: 'var(--text3)' } }, metric.ratio
             ? 'Recommended ' + metric.label.split(' ')[0].toLowerCase() + ' target = recency-weighted, ' + (metric.key === 'oepe' ? 'car' : 'sales') + '-weighted trailing level (Σ value·weight / Σ weight — never an average of daily ratios), nudged toward the best quartile of like-sized same-state peers. Lower is better. Hover a row for the build-up.'
             : 'Recommended monthly ' + (metric.label.split(' ')[0].toLowerCase()) + ' target for ' + targetLabel + ' = median of three simple trailing methods (T3M/T6W/T3W · recent 3-wk · 3-mo avg) — the family a 27-store backtest proved beats every engineered model. Hover a row for the peer-stretch build-up.')),
-        div({ 'data-smart-basis': '1', style: { flexBasis: '100%', fontSize: 9, color: 'var(--text3)', order: 9 } }, smartBasisNote(metricKey, planned, salesSrc)),
+        div({ 'data-smart-basis': '1', style: { flexBasis: '100%', fontSize: 9, color: 'var(--text3)', order: 9 } }, smartBasisNote(metricKey, planned, salesSrc, { laborBasis })),
+        metricKey === 'laborpct' ? div({ 'data-labor-basis': '1', style: { flexBasis: '100%', order: 9, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 10, color: 'var(--text3)' } },
+          span({ style: { fontWeight: 700, color: 'var(--text2)' } }, 'Labor target:'),
+          ...[['monthly', 'Monthly crew'], ['yearly', 'Yearly labor %'], ['both', 'Both']].map(([k, lbl]) => h('button', { key: k, type: 'button', 'data-labor-basis-opt': k, 'aria-pressed': laborBasis === k, onClick: () => setLaborBasis(k),
+            style: { padding: '2px 9px', borderRadius: 99, border: '1px solid ' + (laborBasis === k ? 'var(--amber)' : 'var(--bdr)'), background: laborBasis === k ? 'rgba(245,188,0,.16)' : 'var(--surf)', color: laborBasis === k ? 'var(--amber)' : 'var(--text2)', fontSize: 10, fontWeight: 700, cursor: 'pointer' } }, lbl)),
+          span({ 'data-labor-basis-note': '1' }, LABOR_BASIS_NOTE)) : null,
+        anyTemp ? div({ 'data-temporary-note': '1', style: { flexBasis: '100%', order: 9, fontSize: 10, color: 'var(--amber)' } }, 'Rows marked temp show the yearly value of the same target because that month\'s monthly targets are not loaded yet. The marker goes away once they are.') : null,
         h('select', { value: metricKey, onChange: e => setMetricKey(e.target.value), style: selStyle },
           ...METRICS.map(m => h('option', { key: m.key, value: m.key }, m.label))),
         h('select', { value: [60, 90, 180].includes(windowDays) ? windowDays : 'custom', onChange: e => setWindowDays(e.target.value === 'custom' ? 120 : +e.target.value), title: 'Lookback: how far back to learn from', style: selStyle },
@@ -1081,9 +1119,10 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
           h('optgroup', { label: '— Patches —' }, ...Object.entries(supervisorGroups() || {}).map(([n, l]) => h('option', { key: n, value: '__patch__' + n }, n.split(' ')[0] + ' Patch (' + l.length + ')'))),
           h('optgroup', { label: '— Florida —' }, ...ALL_LOCS.filter(l => FL_LOCS.has(l)).sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])).map(l => h('option', { key: l, value: l }, STORE_NAMES[l]))),
           h('optgroup', { label: '— Oklahoma —' }, ...ALL_LOCS.filter(l => !FL_LOCS.has(l)).sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])).map(l => h('option', { key: l, value: l }, STORE_NAMES[l])))),
-        (!showBacktest && showApply) ? btn({ onClick: () => { if (window.confirm('Apply the Smart ' + metric.label.split(' ')[0] + ' target as the OFFICIAL target for ' + targetLabel + ' across ' + shown.length + ' shown store(s)? This writes monthly_targets and feeds Projections.')) applyOfficial(shown); }, disabled: !shown.length || applyBusy,
-            title: 'Write the Smart number to the official monthly_targets for ' + targetLabel + ' (all shown stores)',
-            style: { padding: '3px 10px', borderRadius: 6, border: '1px solid var(--amber)', background: applyBusy ? 'var(--surf)' : 'rgba(245,188,0,.14)', color: 'var(--amber)', fontSize: 11, fontWeight: 700, cursor: shown.length && !applyBusy ? 'pointer' : 'default' } }, '✓ Apply as Official') : null,
+        (!showBacktest && showApply) ? btn({ onClick: () => { if (window.confirm('Apply the Smart ' + metric.label.split(' ')[0] + ' target as the ' + (applyToMonthlyCrew ? 'monthly Crew Labor %' : 'OFFICIAL') + ' target for ' + targetLabel + ' across ' + shown.length + ' shown store(s)? This writes monthly_targets and feeds Projections.' + (applyToMonthlyCrew ? ' ' + APPLY_MONTHLY_NOTE : ''))) applyOfficial(shown); }, disabled: !shown.length || applyBusy,
+            title: 'Write the Smart number to the official monthly_targets for ' + targetLabel + ' (all shown stores)' + (applyToMonthlyCrew ? '. ' + APPLY_MONTHLY_NOTE : ''),
+            'data-apply-all-monthly-crew': applyToMonthlyCrew ? '1' : undefined,
+            style: { padding: '3px 10px', borderRadius: 6, border: '1px solid var(--amber)', background: applyBusy ? 'var(--surf)' : 'rgba(245,188,0,.14)', color: 'var(--amber)', fontSize: 11, fontWeight: 700, cursor: shown.length && !applyBusy ? 'pointer' : 'default' } }, applyToMonthlyCrew ? '✓ Apply to monthly crew target' : '✓ Apply as Official') : null,
         applyMsg ? span({ style: { fontSize: 10, fontWeight: 600, color: applyMsg.startsWith('⚠') ? '#ef4444' : '#10b981' } }, applyMsg) : null,
         btn({ onClick: showBacktest ? exportBacktestCSV : exportCSV, disabled: showBacktest ? !backtestShown.length : !shown.length, title: 'Download CSV', style: { padding: '3px 9px', borderRadius: 6, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text2)', fontSize: 11, fontWeight: 600, cursor: (showBacktest ? backtestShown.length : shown.length) ? 'pointer' : 'default' } }, '⬇ CSV'),
         !showBacktest && btn({ onClick: printReport, disabled: !shown.length, title: 'Print / PDF', style: { padding: '3px 9px', borderRadius: 6, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text2)', fontSize: 11, fontWeight: 600, cursor: shown.length ? 'pointer' : 'default' } }, '🖨 Print'),
@@ -1147,7 +1186,8 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
               h('table', { style: { width: '100%', borderCollapse: 'collapse' } },
                 h('thead', null, h('tr', null,
                   Th('store', 'Store', { textAlign: 'left' }),
-                  Th('official', 'Official'),
+                  Th('official', officialLabel),
+                  showAltLabor ? Th('officialAlt', 'Official (yearly labor %)', {}, 'The yearly sheet\'s Labor % column. A separate target from the monthly Crew Labor %.') : null,
                   Th('smart', 'Smart'),
                   ...(metric.components ? metric.components.map(c => Th('comp:' + c.key, c.label, {}, c.label + ' — Smart target for this component; hover a cell for its Official/Current values. Sums with its siblings to the Smart total.')) : []),
                   Th('current', 'Current'),
