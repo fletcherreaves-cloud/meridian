@@ -58,3 +58,13 @@ The current session needs a reload to see accepted values on the Daily tab (ds.t
   helper's own 20% rule decides; the screen does not surface which path ran).
 - No browser run of the screen; covered by happy-dom render tests only.
 - Real CI (Node 20) not run; local Node differs.
+
+## Follow-up (owner approved the judgment calls, 2026-12-17)
+- Rules are adjustable: org_config key `gap_target_rules` = { cashFloor, cashCap, flagPct }. Defaults 0.10%, cap = cash-integrity.js's
+  `CASH_OS_CRIT_THRESHOLD` (0.50%), 30%. Bounds in `GAP_RULE_BOUNDS`; bad/missing falls back per field; floor must be below cap.
+- Who edits: official-targets grant holder OR level-1 role (admin/owner) (`canEditGapRules` in App.js). Accepting targets is unchanged
+  (grant holder only). Changing a rule recomputes proposals only; accepted overrides are never rewritten.
+- RLS (measured read-only on the live project): org_config write is admin / area_supervisor / legacy supervisor only, so owner and grant
+  holders are refused today. `supabase/schema-org-config-gap-target-rules-2026-12-17.sql` adds one policy for that single key. NOT
+  APPLIED: Mise applies it. Until then the screen shows the database's refusal; reads and defaults work.
+- Every flagged row shows its reason (number, peer median, peer count, percent off, the line); too few peers says so, no flag.

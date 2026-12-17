@@ -6021,6 +6021,19 @@ export async function loadOrgConfig(key) {
   return data?.data ?? null;
 }
 
+// Gap-target rules (Smart Targets 2027 screen): one small org_config blob. Unlike saveOrgConfig this returns the error, because
+// org_config's write policy admits only some roles (see supabase/schema-org-config-gap-target-rules-2026-12-17.sql) and the screen
+// must say so rather than look saved. The editor gate is decided by the caller; RLS is the real boundary.
+export async function saveGapTargetRules(rules, actor = null) {
+  if (!actor || actor.canEdit !== true) return { error: 'Only the person in charge of targets, or an admin or owner, can change these rules' };
+  if (!supabase) return { error: 'Supabase not configured' };
+  const user = await getCachedUser();
+  const { error } = await supabase.from('org_config').upsert(
+    { key: 'gap_target_rules', data: rules, updated_by: user?.id || null, updated_at: new Date().toISOString() },
+    { onConflict: 'key,tenant_id' });
+  return { error: error ? error.message : null };
+}
+
 // ── Panel ownership grants (owner request 2026-11-07) ────────────────────────────────────────────
 // Named delegation on top of the 'projections.own' role baseline (DO/VP and above by default --
 // src/engine/permissions.js) -- lets an owner grant a specific other person the same standing

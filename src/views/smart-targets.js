@@ -468,7 +468,7 @@ const readLaborBasis = () => { try { return normLaborBasis(window.localStorage.g
 const writeLaborBasis = v => { try { window.localStorage.setItem(LABOR_BASIS_LS, v); } catch (e) { /* per-viewer convenience only */ } };
 
 export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
-  canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners }) {
+  canEditTargets, canEditGapRules, userId, userName, projOwnerGrants, onNotifyOwners }) {
   const { useState, useMemo, useEffect, useRef } = React;
   const [metricKey, setMetricKey] = useState('sales');
   const [gapMode, setGapMode] = useState(false);       // the 2027 Daily-tab proposals for the seven metrics with no yearly column
@@ -1089,7 +1089,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   if (gapMode) {
     return div({ style: OUTER },
       !embedded && div({ style: { flex: '0 0 20px', cursor: 'pointer' }, onClick: onClose }),
-      div({ style: CARD }, h(GapTargetsSection, { ds, canEditTargets, userId, userName, onBack: () => setGapMode(false) })));
+      div({ style: CARD }, h(GapTargetsSection, { ds, canEditTargets, canEditGapRules, userId, userName, onBack: () => setGapMode(false) })));
   }
   return div({ style: OUTER },
     !embedded && div({ style: { flex: '0 0 20px', cursor: 'pointer' }, onClick: onClose }),

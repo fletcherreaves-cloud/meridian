@@ -10,7 +10,9 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 const batchSpy = vi.fn(async (rows) => ({ error: null, saved: rows.length }));
-vi.mock('../lib/supabase.js', async (orig) => ({ ...(await orig()), saveTargetOverridesBatch: (...a) => batchSpy(...a) }));
+const rulesSpy = vi.fn(async () => ({ error: null }));
+let storedRules = null;
+vi.mock('../lib/supabase.js', async (orig) => ({ ...(await orig()), saveTargetOverridesBatch: (...a) => batchSpy(...a), saveGapTargetRules: (...a) => rulesSpy(...a), loadOrgConfig: async () => storedRules }));
 
 const {
   GAP_METRICS, GAP_TARGETS_YEAR, computeGapProposals, proposeForStore, buildGapOverrideRows, acceptedValue, windowLevel, gapMetric, median,
@@ -22,6 +24,9 @@ const { DEFAULT_TARGETS } = await import('../constants.js');
 const { lastClosedBusinessDay, addD } = await import('../utils/date.js');
 const { saveTargetOverridesBatch: realBatch } = await vi.importActual('../lib/supabase.js');
 const { GapTargetsSection } = await import('../views/smart-targets-gap.js');
+const { normalizeGapRules, validateGapRules, DEFAULT_GAP_RULES } = await import('../engine/gap-targets.js');
+const { CASH_OS_CRIT_THRESHOLD } = await import('../engine/cash-integrity.js');
+const { saveGapTargetRules: realSaveRules } = await vi.importActual('../lib/supabase.js');
 
 const END = lastClosedBusinessDay();
 const mk = i => new Date(addD(END, -i).toISOString().slice(0, 10) + 'T00:00:00');
@@ -261,3 +266,110 @@ describe('Smart Targets review screen', () => {
 });
 
 it('median helper', () => { expect(median([3, 1, 2])).toBe(2); expect(median([1, 2, 3, 4])).toBe(2.5); expect(median([])).toBeNull(); });
+
+
+describe('adjustable rules (floor, cap, peer-flag %)', () => {
+  it('defaults: floor 0.10%, cap = the cash-integrity critical line (not a second copy), peer flag 30%', () => {
+    expect(DEFAULT_GAP_RULES).toEqual({ cashFloor: 0.001, cashCap: CASH_OS_CRIT_THRESHOLD, flagPct: 0.30 });
+    expect(normalizeGapRules(null)).toEqual(DEFAULT_GAP_RULES);
+  });
+  it('bad or missing values fall back per field; a floor at or above the cap falls both back', () => {
+    expect(normalizeGapRules({ cashFloor: 'abc', cashCap: 0.01, flagPct: 0.5 })).toEqual({ cashFloor: 0.001, cashCap: 0.01, flagPct: 0.5 });
+    expect(normalizeGapRules({ cashFloor: 0.01, cashCap: 0.004, flagPct: 0.5 })).toMatchObject({ cashFloor: 0.001, cashCap: CASH_OS_CRIT_THRESHOLD, flagPct: 0.5 });
+    expect(normalizeGapRules({ flagPct: 9 }).flagPct).toBe(0.30);
+    expect(validateGapRules({ cashFloor: 0.006, cashCap: 0.005, flagPct: 0.3 }).ok).toBe(false);
+    expect(validateGapRules({ cashFloor: 0.001, cashCap: 0.005, flagPct: 0.3 }).ok).toBe(true);
+  });
+  it('the cap and floor change the proposal; the peer-flag percent changes who is flagged', () => {
+    const d = buildDs([['3708', 10000, () => ({ cashOSAmt: -10000 * 0.02 })]]);
+    const m = gapMetric('cashOSPct');
+    expect(proposeForStore(d, '3708', m, END, { cashFloor: 0.001, cashCap: 0.03, flagPct: 0.3 })).toMatchObject({ capped: false });
+    expect(proposeForStore(d, '3708', m, END, { cashFloor: 0.001, cashCap: 0.03, flagPct: 0.3 }).value).toBeCloseTo(-0.02, 6);
+    const d2 = buildDs([['3708', 10000, () => ({ cashOSAmt: -1 })]]);
+    expect(proposeForStore(d2, '3708', m, END, { cashFloor: 0.003, cashCap: 0.005, flagPct: 0.3 }).value).toBeCloseTo(-0.003, 6);
+    const ds2 = buildDs(baseSpecs({ '11657': () => ({ promoPct: 0.05 }) }));   // 67% above its peers' 3%
+    expect(computeGapProposals(ds2, OK12, { end: END, rules: { flagPct: 0.3 } }).counts.flagged.promoPct).toBe(1);
+    expect(computeGapProposals(ds2, OK12, { end: END, rules: { flagPct: 0.9 } }).counts.flagged.promoPct).toBe(0);
+  });
+  it('every flagged row carries a plain reason: its number, the peer median, how many peers, the percent and the line', () => {
+    const ds2 = buildDs(baseSpecs({ '11657': () => ({ promoPct: 0.09 }) }));
+    const r = computeGapProposals(ds2, OK12, { end: END }).byMetric.promoPct.find(x => x.loc === '11657');
+    expect(r.reason).toMatch(/Flagged because its proposal 9\.00% is 200% above the median 3\.00% of 3 similar stores/);
+    expect(r.reason).toMatch(/more than 30% from the median and outside the peers' range/);
+    expect(r.peerLocs.length).toBe(3);
+  });
+  it('a cash flag says the store\'s own level and the line', () => {
+    const ds2 = buildDs(baseSpecs({ '3708': () => ({ cashOSAmt: -8000 * 0.02 }) }));
+    const r = computeGapProposals(ds2, OK12, { end: END }).byMetric.cashOSPct.find(x => x.loc === '3708');
+    expect(r.flag).toBe('worse');
+    expect(r.reason).toMatch(/own cash level is 2\.00% of sales, past the 0\.50% line/);
+  });
+  it('too few peers: says so and does not flag', () => {
+    const ds2 = buildDs(OK12.slice(0, 3).map((l, i) => [l, 9000 + i * 500, i === 2 ? () => ({ promoPct: 0.2 }) : undefined]));
+    const r = computeGapProposals(ds2, OK12.slice(0, 3), { end: END }).byMetric.promoPct.find(x => x.loc === OK12[2]);
+    expect(r.flag).toBeNull();
+    expect(r.reason).toMatch(/Not compared: only \d similar store/);
+  });
+  it('saveGapTargetRules refuses without the gate', async () => {
+    expect((await realSaveRules({ cashFloor: 0.001, cashCap: 0.005, flagPct: 0.3 }, { canEdit: false })).error).toMatch(/Only the person in charge/);
+  });
+});
+
+describe('rules block and reasons on the real screen', () => {
+  const ds = buildDs(baseSpecs({ '11657': () => ({ promoPct: 0.09 }) }));
+  const mount = async (props) => {
+    const el = document.createElement('div'); document.body.appendChild(el);
+    const root = createRoot(el);
+    await act(async () => { root.render(React.createElement(GapTargetsSection, { ds, userId: 'u1', userName: 'T', ...props })); });
+    await act(async () => { await Promise.resolve(); });
+    return { el, root };
+  };
+  const clickMetric = async (el, k) => { await act(async () => { el.querySelector('[data-gap-metric="' + k + '"]').click(); }); };
+  it('read-only for everyone without the rules gate, with the defaults shown', async () => {
+    const { el } = await mount({ canEditTargets: false, canEditGapRules: false });
+    const v = el.querySelector('[data-gap-rules-values]').textContent;
+    expect(v).toMatch(/floor 0\.10%/); expect(v).toMatch(/cap 0\.50%/); expect(v).toMatch(/Peer flag 30%/);
+    expect(el.querySelector('[data-gap-rules-edit]')).toBeNull();
+    expect(v).toMatch(/Read only/);
+  });
+  it('the reason shows with no click; the peer list is the tap', async () => {
+    const { el } = await mount({ canEditTargets: false, canEditGapRules: false });
+    await clickMetric(el, 'promoPct');
+    const reason = el.querySelector('[data-gap-reason="11657"]').textContent;
+    expect(reason).toMatch(/Flagged because its proposal 9\.00% is 200% above the median 3\.00% of 3 similar stores/);
+    expect(el.querySelector('[data-gap-peers="11657"]')).toBeNull();
+    await act(async () => { el.querySelector('[data-gap-peers-toggle="11657"]').click(); });
+    expect(el.querySelector('[data-gap-peers="11657"]').textContent.length).toBeGreaterThan(5);
+  });
+  it('an editor changes the peer-flag %: proposals recompute, it is saved, and no accepted override is rewritten', async () => {
+    rulesSpy.mockClear(); batchSpy.mockClear();
+    const { el } = await mount({ ds: buildDs(baseSpecs({ '11657': () => ({ promoPct: 0.05 }) })), canEditTargets: true, canEditGapRules: true });
+    await clickMetric(el, 'promoPct');
+    expect(el.querySelector('[data-gap-summary]').textContent).toMatch(/1 sit far/);
+    await act(async () => { el.querySelector('[data-gap-rules-edit]').click(); });
+    const inp = el.querySelector('[data-gap-rule-input="flagPct"]');
+    await act(async () => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(inp, '90'); inp.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { el.querySelector('[data-gap-rules-save]').click(); await new Promise(r => setTimeout(r, 20)); });
+    expect(rulesSpy).toHaveBeenCalledTimes(1);
+    expect(rulesSpy.mock.calls[0][0]).toMatchObject({ flagPct: 0.9 });
+    expect(rulesSpy.mock.calls[0][1].canEdit).toBe(true);
+    expect(el.querySelector('[data-gap-summary]').textContent).toMatch(/0 sit far/);
+    expect(batchSpy).not.toHaveBeenCalled();
+  });
+  it('a floor at or above the cap is refused with a message and nothing is saved', async () => {
+    rulesSpy.mockClear();
+    const { el } = await mount({ canEditTargets: false, canEditGapRules: true });
+    await act(async () => { el.querySelector('[data-gap-rules-edit]').click(); });
+    const inp = el.querySelector('[data-gap-rule-input="cashFloor"]');
+    await act(async () => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(inp, '0.9'); inp.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { el.querySelector('[data-gap-rules-save]').click(); await Promise.resolve(); });
+    expect(el.querySelector('[data-gap-rules-msg]').textContent).toMatch(/cash floor must be below the cash cap/);
+    expect(rulesSpy).not.toHaveBeenCalled();
+  });
+  it('stored rules from org_config are applied on load', async () => {
+    storedRules = { cashFloor: 0.002, cashCap: 0.01, flagPct: 0.5 };
+    const { el } = await mount({ canEditTargets: false, canEditGapRules: false });
+    storedRules = null;
+    expect(el.querySelector('[data-gap-rules-values]').textContent).toMatch(/floor 0\.20%.*cap 1\.00%.*Peer flag 50%/);
+  });
+});

@@ -41,6 +41,33 @@ export const FLAG_REL_GAP = 0.30;        // own proposal more than 30% from the 
 //                                          ... AND outside the peers' own min-max range => "far from peers"
 export const CASH_FLOOR = 0.001;         // Cash O/S target never tighter than 0.10% of sales (the old "<0.10%" green band)
 
+// ── Adjustable rules (owner 2026-12-17: "make sure this is adjustable somewhere, as far as the thresholds") ──────────────
+// Stored in org_config key GAP_RULES_KEY. The cap defaults from cash-integrity.js's own critical line, not a second copy.
+export const GAP_RULES_KEY = 'gap_target_rules';
+export const DEFAULT_GAP_RULES = Object.freeze({ cashFloor: CASH_FLOOR, cashCap: CASH_OS_CRIT_THRESHOLD, flagPct: FLAG_REL_GAP });
+// Sane bounds so a typo cannot silence the screen or make every store a miss. Anything outside falls back to the default.
+export const GAP_RULE_BOUNDS = Object.freeze({ cashFloor: [0.0001, 0.02], cashCap: [0.0005, 0.05], flagPct: [0.05, 1] });
+// Missing or bad values fall back to the defaults, per field; the floor must stay below the cap or both fall back.
+export function normalizeGapRules(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const pick = k => { const v = typeof r[k] === 'string' && r[k].trim() !== '' ? Number(r[k]) : r[k]; const [lo, hi] = GAP_RULE_BOUNDS[k]; return typeof v === 'number' && isFinite(v) && v >= lo && v <= hi ? v : DEFAULT_GAP_RULES[k]; };
+  const out = { cashFloor: pick('cashFloor'), cashCap: pick('cashCap'), flagPct: pick('flagPct') };
+  if (!(out.cashFloor < out.cashCap)) { out.cashFloor = DEFAULT_GAP_RULES.cashFloor; out.cashCap = DEFAULT_GAP_RULES.cashCap; }
+  return out;
+}
+// Validation for the editor: returns { ok, rules, error } so the screen can say what is wrong instead of silently defaulting.
+export function validateGapRules(raw) {
+  const names = { cashFloor: 'Cash floor', cashCap: 'Cash cap', flagPct: 'Peer flag' };
+  for (const k of Object.keys(GAP_RULE_BOUNDS)) {
+    const v = typeof raw?.[k] === 'string' ? Number(raw[k]) : raw?.[k];
+    const [lo, hi] = GAP_RULE_BOUNDS[k];
+    if (typeof v !== 'number' || !isFinite(v) || v < lo || v > hi) return { ok: false, rules: null, error: names[k] + ' must be between ' + (lo * 100).toFixed(2) + '% and ' + (hi * 100).toFixed(2) + '%' };
+  }
+  const rules = { cashFloor: Number(raw.cashFloor), cashCap: Number(raw.cashCap), flagPct: Number(raw.flagPct) };
+  if (!(rules.cashFloor < rules.cashCap)) return { ok: false, rules: null, error: 'The cash floor must be below the cash cap' };
+  return { ok: true, rules, error: null };
+}
+
 // better: 'lower' | 'higher' (as the Daily tab grades). unit: 'pct' (a fraction), 'usd', 'count'.
 // floorAbs: smallest denominator used for a relative gap, so a near-zero peer median cannot blow the ratio up.
 // dec: decimals the accepted value is rounded to (a fraction of 6 places is 4 decimal places of a percent).
@@ -79,7 +106,7 @@ export function windowLevel(ds, loc, metric, range) {
 }
 
 // The three trailing levels and the proposed value (their median) for one store and one metric.
-export function proposeForStore(ds, loc, metric, end) {
+export function proposeForStore(ds, loc, metric, end, rules = DEFAULT_GAP_RULES) {
   const windows = {}; let longDays = 0, cashCrit = false;
   for (const w of GAP_WINDOWS) {
     const r = windowLevel(ds, loc, metric, cashIntegrityRange(w.days, end));
@@ -93,12 +120,13 @@ export function proposeForStore(ds, loc, metric, end) {
   out.raw = v;
   if (metric.kind === 'cash') {
     // Daily tab grades the SIZE of the miss (over and short are both misses), so the target is a magnitude. Floor at the old
-    // 0.10% band (a target tighter than that makes nearly every day a "miss") and never above the 0.50% critical line: a store
+    // 0.10% band (a target tighter than that makes nearly every day a "miss") and never above the cap (default the 0.50% critical line, adjustable): a store
     // already past the line must not be handed a goal that treats it as normal. It is stored negative, like the built-in values.
     let mag = Math.abs(v);
-    if (mag > CASH_OS_CRIT_THRESHOLD) { mag = CASH_OS_CRIT_THRESHOLD; out.capped = true; }
-    if (cashCrit) out.capped = true;
-    mag = Math.max(mag, CASH_FLOOR);
+    out.rawMag = mag;
+    if (mag > rules.cashCap) { mag = rules.cashCap; out.capped = true; }
+    if (cashCrit && rules.cashCap <= CASH_OS_CRIT_THRESHOLD) out.capped = true; // the evaluator's CRITICAL is only meaningful against its own line
+    mag = Math.max(mag, rules.cashFloor);
     out.mag = mag;
     out.value = -roundTo(mag, metric.dec);
     return out;
@@ -149,9 +177,9 @@ export function relGap(own, med, floorAbs) {
 
 // ── The operator sentence: the number AND the decision ────────────────────────────────────────────────────────────
 function pctWord(g) { return Math.round(Math.abs(g) * 100) + '%'; }
-export function decisionLine(metric, p) {
+export function decisionLine(metric, p, rules = DEFAULT_GAP_RULES) {
   if (p.value == null) return 'Not enough recent days to propose a number. Leave the built-in target for now.';
-  if (p.capped) return `Runs past the ${(CASH_OS_CRIT_THRESHOLD * 100).toFixed(2)}% critical line on its own history, so the proposal is held at the line. Fix the cash handling first; accept only to have a goal on the board.`;
+  if (p.capped) return `Runs past the ${(rules.cashCap * 100).toFixed(2)}% line on its own history, so the proposal is held at the line. Fix the cash handling first; accept only to have a goal on the board.`;
   if (p.peerN < PEER_MIN) return 'No close peers to compare against. Judge it on the store\'s own trend, then accept or skip.';
   if (!p.flag) return 'In line with similar stores. Safe to accept.';
   const o = Math.abs(p.gap);
@@ -165,11 +193,29 @@ export function decisionLine(metric, p) {
     : `Runs ${pctWord(o)} below similar stores. Fine to accept; if it looks too good, check the reports are arriving complete.`;
 }
 
+// ── Why a row is flagged, in plain words (shown on screen with no click; the peer list is the tap) ───────────────────────
+export function reasonLine(metric, p, rules = DEFAULT_GAP_RULES) {
+  if (p.value == null) return '';
+  const parts = [];
+  if (p.capped) {
+    const lvl = p.rawMag != null ? (p.rawMag * 100).toFixed(2) + '% of sales' : 'a level';
+    parts.push(`Flagged because its own cash level is ${lvl}, past the ${(rules.cashCap * 100).toFixed(2)}% line, so the proposal is held at ${(rules.cashCap * 100).toFixed(2)}%.`);
+  }
+  if (p.peerN < PEER_MIN) {
+    if (!p.capped) parts.push(`Not compared: only ${p.peerN} similar store${p.peerN === 1 ? '' : 's'} with a proposal (needs ${PEER_MIN}), so it is not flagged.`);
+  } else if (p.flag && p.gap != null) {
+    const dir = p.gap > 0 ? 'above' : 'below';
+    parts.push(`Flagged because its proposal ${fmtGap(metric, metric.kind === 'cash' ? -Math.abs(p.mag) : p.value)} is ${Math.abs(Math.round(p.gap * 100))}% ${dir} the median ${fmtGap(metric, p.peerMedian)} of ${p.peerN} similar stores (${p.peerBasis}). The line is more than ${Math.round(rules.flagPct * 100)}% from the median and outside the peers' range.`);
+  }
+  return parts.join(' ');
+}
+
 // ── Everything for the screen, and for the accept step ────────────────────────────────────────────────────────────
 // opts: { now, end (a closed business day, Date), locs (active stores) }. Pure over ds.
 // Returns { end, windows, profiles, byMetric: { [metricKey]: [ proposal... ] }, counts }.
 // proposal = { loc, metric, field, windows:{t3m,t6w,t3w}, days, value, capped, peerMedian, peerN, widened, peerBasis, gap, flag, line }
 export function computeGapProposals(ds, locs, opts = {}) {
+  const rules = normalizeGapRules(opts.rules);
   const end = opts.end || lastClosedBusinessDay(opts.now || new Date());
   const list = (locs || []).map(normLoc).filter(Boolean);
   const profiles = buildStoreProfiles(ds, list, end);
@@ -177,25 +223,26 @@ export function computeGapProposals(ds, locs, opts = {}) {
   const byMetric = {}, counts = { stores: open.length, proposals: {}, flagged: {}, flaggedStores: 0, storesWithProposal: 0 };
   const flaggedLocs = new Set(), proposedLocs = new Set();
   for (const metric of GAP_METRICS) {
-    const base = open.map(l => proposeForStore(ds, l, metric, end));
+    const base = open.map(l => proposeForStore(ds, l, metric, end, rules));
     const magByLoc = Object.fromEntries(base.filter(p => p.value != null).map(p => [p.loc, p.mag]));
     const rows = base.map(p => {
       const { peers, widened, basis } = peersOf(profiles, p.loc);
       const peerVals = peers.map(l => magByLoc[l]).filter(isNum);
-      const row = { ...p, peerN: peerVals.length, widened, peerBasis: basis, peerMedian: null, gap: null, flag: null };
+      const row = { ...p, peerN: peerVals.length, widened, peerBasis: basis, peerMedian: null, gap: null, flag: null, peerLocs: peers.filter(l => isNum(magByLoc[l])) };
       if (p.value != null && peerVals.length >= PEER_MIN) {
         const med = median(peerVals);
         const g = relGap(p.mag, med, metric.floorAbs);
         const outside = p.mag > Math.max(...peerVals) || p.mag < Math.min(...peerVals);
         row.peerMedian = metric.kind === 'cash' ? -roundTo(med, metric.dec) : roundTo(med, metric.dec);
         row.gap = g;
-        if (Math.abs(g) > FLAG_REL_GAP && outside) {
+        if (Math.abs(g) > rules.flagPct && outside) {
           const higher = g > 0;
           row.flag = (metric.better === 'lower') === higher ? 'worse' : 'better';
         }
       }
       if (p.capped) row.flag = 'worse';
-      row.line = decisionLine(metric, row);
+      row.line = decisionLine(metric, row, rules);
+      row.reason = reasonLine(metric, row, rules);
       return row;
     });
     byMetric[metric.key] = rows;
@@ -205,7 +252,7 @@ export function computeGapProposals(ds, locs, opts = {}) {
   }
   counts.storesWithProposal = proposedLocs.size;
   counts.flaggedStores = flaggedLocs.size;
-  return { end, windows: GAP_WINDOWS, profiles, byMetric, counts };
+  return { end, windows: GAP_WINDOWS, profiles, byMetric, counts, rules };
 }
 
 // ── Accept: proposals -> store-scope target_overrides rows for every month of the year ────────────────────────────
