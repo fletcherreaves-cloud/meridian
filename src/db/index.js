@@ -286,8 +286,33 @@ function _ensureOpfsWorker() {
   return _opfsWorker;
 }
 
+// Memory (2026-12-17 white-screen incident): every startup stage called opfsSave(next) -- a full strip() + JSON.stringify of ~every row in ds
+// (hundreds of MB of short-lived strings per call, ~15 calls per load).  opfsSaveSoon coalesces them: the LATEST ds wins after a short
+// quiet period, and a pending save is flushed immediately when the page is hidden/closed (iOS may never run a timer after that).  Each
+// stage's `next` is a superset of the previous one (they are built from the accumulated ds), so saving only the last one persists the
+// same final state.  An immediate opfsSave() supersedes any pending soon-save (it is newer, so the end state matches the old ordering).
+const OPFS_SOON_MS = 2500;
+let _soonDs = null, _soonTimer = null, _soonWaiters = [];
+function _flushSoon() {
+  if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; }
+  const ds = _soonDs, waiters = _soonWaiters; _soonDs = null; _soonWaiters = [];
+  if (!ds) { waiters.forEach(r => r()); return; }
+  opfsSave(ds).finally(() => waiters.forEach(r => r()));
+}
+function opfsSaveSoon(ds) {
+  if (!ds) return Promise.resolve();
+  _soonDs = ds;
+  if (!_soonTimer) _soonTimer = setTimeout(_flushSoon, OPFS_SOON_MS);
+  return new Promise(r => _soonWaiters.push(r));
+}
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.addEventListener('pagehide', () => { if (_soonDs) _flushSoon(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && _soonDs) _flushSoon(); });
+}
+
 async function opfsSave(ds) {
   if (!ds) return;
+  if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; const w = _soonWaiters; _soonWaiters = []; _soonDs = null; w.forEach(r => r()); } // superseded by this newer save
   try {
     const strip = r => {
       const { date, ...rest } = r;
@@ -596,5 +621,5 @@ async function opfsClear() {
 export {
   idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta,
   idbClearAll, idbGetCoverage, coverageFromLoadedRows,
-  idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsClear,
+  idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsSaveSoon, opfsClear,
 };

@@ -1475,7 +1475,10 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       if(cancelled) return;
       const prevBlob = (remote && (remote.savedAt||0) > (local?.savedAt||0)) ? remote : local;
       const prev = prevBlob?.data || null;
-      await new Promise(r=>setTimeout(r,3000)); // let the home screen paint AND the load's garbage be collected first (2026-12-17: was 50 ms)
+      // Let the home screen paint AND the load's garbage be collected first (2026-12-17: was 50 ms), then run in an idle slot -- the sweep is
+      // a pure "push" nicety, never worth competing with the load or the first interactions.
+      await new Promise(r=>setTimeout(r,(typeof window!=='undefined'&&window.__MF_SCANNER_PULSE_DELAY_MS!=null)?window.__MF_SCANNER_PULSE_DELAY_MS:12000));
+      if(typeof requestIdleCallback==='function') await new Promise(r=>requestIdleCallback(()=>r(),{timeout:10000}));
       if(cancelled) return;
       try {
         const [{ scanAllPairs }, { SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA }, { buildScannerPulseSnapshot, diffScannerPulse, scannerPulseContent }] =
