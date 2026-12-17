@@ -34,6 +34,7 @@ import { InfoIcon } from '../engine/forecast.js';
 // Targets Editor, moved into Customize as a sub-tab by dispatch #135 item 3 (was its own
 // standalone panel-registry nav entry under dispatch #132 — see targets-editor.js's own header).
 import { TargetsEditorSection } from './targets-editor.js';
+import { ScoringCutoffsSection } from './scoring-cutoffs-editor.js';
 // Performance Calculator, moved into Customize as a sub-tab by dispatch #199 (was its own
 // standalone panel-registry optional-panel entry — see performance-calculator.js's own header
 // for the scoring-divergence and RBAC notes).
@@ -540,6 +541,8 @@ function CustomizePanel({cfg, onSave, onReset, ds, initialSection, canEditTarget
     // Targets Editor (dispatch #132 item 3), moved in here by dispatch #135 item 3 — "this
     // does not need it's own panel, should be inside Customize on Perf Review dashboard".
     {key:'targets', label:'Targets'},
+    // Colors editor (card req-1797474900005 item 6): the yellow cutoffs, next to the targets they apply to.
+    {key:'colors', label:'Colors'},
     {key:'competencies', label:'Competencies'},
     {key:'logos', label:'Logos'},
     // Performance Calculator (formerly store-dash.js's standalone `PerformanceCalculator`,
@@ -586,6 +589,7 @@ function CustomizePanel({cfg, onSave, onReset, ds, initialSection, canEditTarget
       section==='weights'   && h(WeightsSection, {local, set}),
       section==='thresholds'&& h(ThresholdsSection, {local, set}),
       section==='targets' && h(TargetsEditorSection, {ds, canEditTargets}),
+      section==='colors' && h(ScoringCutoffsSection, {canEditTargets}),
       section==='competencies' && h(CompetenciesSection, {local, set, custRole, setCustRole, custCat, setCustCat}),
       section==='logos' && h(LogosSection, {}),
       section==='calculator' && h(PerformanceCalculatorSection, {ds}),
