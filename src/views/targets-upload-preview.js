@@ -10,11 +10,11 @@ import { ModalShell, Z } from '../components/ModalShell.js';
 import { saveYearlyTargets, loadYearlyTargets, loadMonthlyTargetRowsRaw, saveMonthlyTargetsPlanned } from '../lib/supabase.js';
 import { diffMonthly, planMonthlyWrites, diffYearly, planYearlyWrites } from '../engine/targets-upload-preview.js';
 import { STORE_NAMES } from '../constants.js';
+import { fmtYearlyValue, fmtMonthlyValue } from '../engine/target-format.js';
 
 const h = React.createElement;
 const { useState, useEffect } = React;
 const nm = (loc) => loc + (STORE_NAMES[loc] ? ' ' + STORE_NAMES[loc] : '');
-const fmtV = (v) => (v == null ? '' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 10000) / 10000));
 const btn = (extra) => ({ padding: '7px 16px', borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: 'pointer', border: '1px solid var(--bdr)', ...extra });
 const th = { padding: '4px 8px', fontSize: 10, textAlign: 'right', whiteSpace: 'nowrap', background: 'var(--surf2)', borderBottom: '1px solid var(--bdr)', position: 'sticky', top: 0 };
 const td = { padding: '3px 8px', fontSize: 11, textAlign: 'right', fontFamily: 'var(--mono)', whiteSpace: 'nowrap' };
@@ -45,7 +45,7 @@ function YearlyBody({ staged, onCancel, onDone }) {
     else onDone('Saved ' + r.saved + ' changed stores of ' + staged.year + ' yearly targets.');
   };
   const cells = (list, withTo) => h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 11, maxHeight: '18vh', overflow: 'auto' } },
-    ...list.map((c, i) => h('li', { key: i }, nm(c.loc) + ' — ' + c.label + ': ' + (c.from == null ? 'blank' : fmtV(c.from)) + (withTo ? ' → ' + fmtV(c.to) : ' → cleared'))));
+    ...list.map((c, i) => h('li', { key: i }, nm(c.loc) + ' — ' + c.label + ': ' + (c.from == null ? 'blank' : fmtYearlyValue(c.field, c.from)) + (withTo ? ' → ' + fmtYearlyValue(c.field, c.to) : ' → cleared'))));
   return h(React.Fragment, null,
     h('div', { style: { fontSize: 12, marginBottom: 8 } },
       staged.rows.length + ' stores · ' + staged.columns.length + ' metrics · target year ' + staged.year + ' · ' + staged.skipped.length + ' blank or unreadable cell' + (staged.skipped.length === 1 ? '' : 's') + '. Nothing is saved until you approve.',
@@ -56,7 +56,7 @@ function YearlyBody({ staged, onCancel, onDone }) {
         h('thead', null, h('tr', null, h('th', { style: { ...th, textAlign: 'left', left: 0, zIndex: 2 } }, 'Store'), ...staged.columns.map((c) => h('th', { key: c.field, style: th, title: c.field }, c.label)))),
         h('tbody', null, ...staged.rows.map((r, i) => h('tr', { key: r.loc, style: { background: i % 2 ? 'var(--surf2)' : 'transparent' } },
           h('td', { style: { ...td, textAlign: 'left', fontFamily: 'inherit', position: 'sticky', left: 0, background: 'var(--surf)' } }, nm(r.loc)),
-          ...staged.columns.map((c) => h('td', { key: c.field, style: td }, r.values[c.field] == null ? '—' : fmtV(r.values[c.field])))))))),
+          ...staged.columns.map((c) => h('td', { key: c.field, style: td }, r.values[c.field] == null ? '—' : fmtYearlyValue(c.field, r.values[c.field])))))))),
     staged.skipped.length ? h('div', { 'data-testid': 'targets-preview-skipped', style: { marginBottom: 10 } },
       h('div', { style: { fontWeight: 700, fontSize: 12, marginBottom: 4 } }, 'Blank or unreadable cells (never saved as a value)'),
       h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 11, maxHeight: '14vh', overflow: 'auto' } },
@@ -96,7 +96,7 @@ function MonthlyBody({ staged, onCancel, onDone }) {
     else onDone('Saved ' + r.saved + ' changed stores for ' + staged.year + '-' + staged.month + '.');
   };
   const list = (cells) => h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 11, maxHeight: '22vh', overflow: 'auto' } },
-    ...cells.map((c, i) => h('li', { key: i }, nm(c.loc) + ' — ' + c.label + ': ' + (c.from == null ? 'blank' : fmtV(c.from)) + ' → ' + fmtV(c.to))));
+    ...cells.map((c, i) => h('li', { key: i }, nm(c.loc) + ' — ' + c.label + ': ' + (c.from == null ? 'blank' : fmtMonthlyValue(c.col, c.from)) + ' → ' + fmtMonthlyValue(c.col, c.to))));
   return h(React.Fragment, null,
     h('div', { style: { fontSize: 12, marginBottom: 8 } },
       Object.keys(staged.targets).length + ' stores in the file · ' + diff.changes.length + ' cell' + (diff.changes.length === 1 ? '' : 's') + ' will change · ' + diff.unchanged + ' already match.' + (diff.newStores.length ? ' New stores for this month: ' + diff.newStores.length + '.' : '') + ' Nothing is saved until you approve.'),

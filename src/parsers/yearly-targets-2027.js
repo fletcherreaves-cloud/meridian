@@ -38,7 +38,7 @@ export const YEARLY_FIELD_LABELS = {
 };
 
 // Fields whose cell is a percentage.
-const PCT_FIELDS = new Set([
+export const PCT_FIELDS = new Set([
   'tPark', 'tKvsu', 'tParkDay', 'tKvsuDay', 'tOsat', 'tVoiceEAD', 'tOsatB2B', 'tDigAppPct',
   'tToShiftLeader', 'tToCrew090', 'tToCrewYTD', 'tLabor', 'tBonusLabor', 'tFOBTarget', 'tBonusFOB',
   'tKvsuPk1', 'tKvsuPk2', 'tKvsuPk3', 'tParkPk1', 'tParkPk2', 'tParkPk3',
