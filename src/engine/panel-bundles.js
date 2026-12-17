@@ -26,7 +26,7 @@
 // `external` lists members card 3 names that are NOT registry panels (nothing here to gate).
 export const PANEL_BUNDLES = [
   { id: 'B1',  label: 'Home',
-    panels: ['curated-home'],
+    panels: ['curated-home', 'my-store-today', 'patch-front-door'],
     external: ['Home (the landing view — always shown, scoped to the user\'s stores by accessible_locs)'] },
   { id: 'B2',  label: 'Store page',
     panels: ['location-dossier'],

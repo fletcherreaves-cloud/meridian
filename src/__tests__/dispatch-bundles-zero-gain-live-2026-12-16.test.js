@@ -49,8 +49,10 @@ describe('ZERO gained panels against the live saved roles (the migration script\
       // (so it is never a "gain"); under bundles only admin/owner (bypass) and manager (bundle B24) see it.
       // +1 again 2026-12-17: Bonus Scoreboard (Test Kitchen, perm analytics.store) is visible in the legacy model to every role with that
       // permission; under bundles only admin/owner (bypass) see it, since it is in OPEN_UNASSIGNED until the owner picks a bundle.
-      admin: [137, 137], owner: [137, 137], area_supervisor: [89, 47], manager: [90, 1], vp: [116, 47], do: [132, 62], om: [125, 61],
-      gm: [86, 38], sm_am_dm: [90, 18], office_staff: [104, 12], maintenance: [104, 7], it_tech: [104, 6], people_training: [104, 12], store_support: [104, 6],
+      // +2 in both columns 2026-12-17 (card 6, role front doors: 'my-store-today' + 'patch-front-door', bundle B1, perm analytics.brief).
+      // +1 for om/area_supervisor/do/vp 2026-12-17: SAGE (perm analytics.sageBeta + bundle B25), owner "supervisors and up".
+      admin: [139, 139], owner: [139, 139], area_supervisor: [91, 49], manager: [92, 1], vp: [118, 49], do: [134, 64], om: [127, 63],
+      gm: [88, 40], sm_am_dm: [92, 20], office_staff: [106, 12], maintenance: [106, 7], it_tech: [106, 6], people_training: [106, 12], store_support: [106, 6],
     });
   });
   it('payroll: VP never sees pay-rate-history (live VP does not today); OM KEEPS it (B15 in its bundles, owner decision 2026-12-16 "they can keep the view"); DO keeps it', () => {

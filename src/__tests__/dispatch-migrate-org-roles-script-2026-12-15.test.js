@@ -203,8 +203,8 @@ describe('migrate-org-roles-bundles.mjs', () => {
     await runForTest([]);
     expect(logged()).toContain('No role gains a panel it cannot see today');
     expect(logged()).not.toMatch(/PANELS GAINED/);
-    expect(logged()).toMatch(/area_supervisor\s+89 ->\s+47\s+gained: 0/);
-    expect(logged()).toMatch(/vp\s+116 ->\s+47\s+gained: 0/);
+    expect(logged()).toMatch(/area_supervisor\s+91 ->\s+49\s+gained: 0/);
+    expect(logged()).toMatch(/vp\s+118 ->\s+49\s+gained: 0/);
     await runForTest(['--apply']);                       // no --allow-gains needed
     expect(db.org_config.find(r => r.key === 'org_roles').data.length).toBe(14);
   });

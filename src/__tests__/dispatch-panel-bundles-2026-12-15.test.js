@@ -154,9 +154,10 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
       .map(r => [r, [before(r), after(r)]]));
     expect(table).toEqual({
       // +1 in the legacy column 2026-12-17 (Bonus Scoreboard, perm analytics.store); the bundle column is unchanged (OPEN_UNASSIGNED).
+      // +2 in both columns 2026-12-17 (card 6, role front doors: 'my-store-today' + 'patch-front-door', bundle B1, perm analytics.brief).
       // +1 in BOTH columns 2026-12-17 for om/area_supervisor/do/vp: SAGE (perm analytics.sageBeta + bundle B25), owner "supervisors and up".
-      gm: [83, 38], om: [129, 61], area_supervisor: [118, 47], do: [131, 62], vp: [128, 47], sm_am_dm: [84, 18],
-      manager: [84, 1], office_staff: [104, 12], maintenance: [104, 7], it_tech: [104, 6], people_training: [104, 12], store_support: [104, 6],
+      gm: [85, 40], om: [131, 63], area_supervisor: [120, 49], do: [133, 64], vp: [130, 49], sm_am_dm: [86, 20],
+      manager: [86, 1], office_staff: [106, 12], maintenance: [106, 7], it_tech: [106, 6], people_training: [106, 12], store_support: [106, 6],
     });
   });
 });

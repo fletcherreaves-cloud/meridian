@@ -11,4 +11,4 @@
 // `node scripts/gen-changelog-latest.mjs --write` after adding a new src/app/changelog/<version>.js
 // file; src/__tests__/changelog-latest-sync.test.js fails the suite if this drifts from the real
 // max version, so a forgotten regen is caught before it ships, not after (R6, dispatch16).
-export const LATEST_CHANGELOG_ENTRY = {version:'6.210', date:'2026-12-17', headline:'SAGE is now open to area supervisors, operations managers, directors and VPs, still limited to their own stores.'};
+export const LATEST_CHANGELOG_ENTRY = {version:'6.213', date:'2026-12-17', headline:'In the yearly labor view, Smart Targets\' Apply button now says it sets the monthly crew labor target.'};
