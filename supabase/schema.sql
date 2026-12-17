@@ -91,6 +91,9 @@ create table if not exists public.profiles (
   -- client UI).
   merged_into      uuid references public.profiles(id),
   disabled_at      timestamptz,
+  -- is_test: usage-logging Phase 0 (2026-12-17) -- marks demo/test logins so usage reports exclude them
+  -- by default. The live ALTER is in schema-usage-logging-phase0.sql (declared here for the drift test).
+  is_test          boolean not null default false,
   created_at       timestamptz default now()
 );
 

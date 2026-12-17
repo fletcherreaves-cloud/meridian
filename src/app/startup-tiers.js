@@ -128,6 +128,29 @@ export function qsrActCacheBehind(cachedRows, deltaRows, now = Date.now(), maxLa
   return now - newest > maxLagMs;
 }
 
+// Snapshot-vs-watermark desync detector (2026-12-17 LifeLenz "26 days old" incident).  A watermark delta-sync only
+// works if the cached rows the delta is merged INTO really contain everything up to the watermark.  When the device's
+// OPFS snapshot is older than its localStorage watermark (the page died after the watermark committed but before the
+// snapshot write landed, or the stream was never in the snapshot at all), `updated_at > watermark` returns nothing and
+// the gap is never refilled.  True when `since` is set and the cache's newest stamp (`updatedAt`, `pulledAt` or a Date
+// like `refreshedAt`) trails it by more than `maxLagMs`, or the cache is an EMPTY array under a watermark.  A cache that
+// is not an array at all (ds not committed yet) is UNKNOWN -> false, never a forced reload.  In a healthy cache the
+// newest stamp EQUALS the watermark (the watermark is the max of what was merged), so 1 day of slack only absorbs
+// window-pruned rows.  Cost of a false positive: one full-window fetch of that stream.
+export const WATERMARK_SNAPSHOT_MAX_LAG_MS = 86400000;
+export function snapshotBehindWatermark(rows, since, stampKey = 'updatedAt', maxLagMs = WATERMARK_SNAPSHOT_MAX_LAG_MS) {
+  if (!since || !Array.isArray(rows)) return false;
+  const sinceMs = new Date(since).getTime();
+  if (isNaN(sinceMs)) return false;
+  let newest = -Infinity;
+  for (const r of rows) {
+    const v = r && r[stampKey];
+    const t = v instanceof Date ? v.getTime() : (v ? new Date(v).getTime() : NaN);
+    if (!isNaN(t) && t > newest) newest = t;
+  }
+  return newest < sinceMs - maxLagMs;
+}
+
 // The four gates App.js hands to AtAGlance, from the loader's own settle flags. Pure so tests can assert the
 // exact AND-structure (which tile waits on what) rather than regex App.js's JSX.
 //   coreReady      roster known + T1 committed + labor/settings merges -> Sales, Labor, Digital (NOT T3: they never read it)

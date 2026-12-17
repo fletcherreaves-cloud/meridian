@@ -38,7 +38,7 @@ import { scoreColor, rollupValue, SCORE_CSS, SCORE_FILL } from '../engine/scorin
 import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS, staleAgeText, staleSentence } from '../engine/stream-freshness.js';
 import { evaluateCashIntegrityDistrict, formatCashWindow } from '../engine/cash-integrity.js';
 import { reportRender as _traceRender, mark as _mark, count as _count } from '../utils/click-trace.js';
-import { tolStatusesDistrict, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
+import { tolStatusesDistrict, tolMergedTarget, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
 import { computeManualPullTriggers } from '../engine/manual-pull-triggers.js';
 import { printHtml } from '../utils/print-html.js';
 import { useAttentionFeed } from './attention-now.js';
@@ -1459,7 +1459,10 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   const [pulse,setPulse] = React.useState(null); // scannerPulseContent() result, or null
   const pulseRanRef = React.useRef(false);
   React.useEffect(()=>{
-    if(!ds?.loaded||pulseRanRef.current) return;
+    // Held until Home has settled (2026-12-17 white-screen incident): scanAllPairs allocates ~600 MB of short-lived arrays and used to run
+    // the moment ds.loaded flipped -- on partial data, on top of every stream still landing -- which is what pushed the JS heap past what
+    // an iPhone tab survives.  It reads every stream, so waiting for allStreamsReady also makes the baseline it diffs against complete.
+    if(!ds?.loaded||!allStreamsReady||pulseRanRef.current) return;
     pulseRanRef.current = true;
     let cancelled = false;
     (async () => {
@@ -1473,7 +1476,10 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       if(cancelled) return;
       const prevBlob = (remote && (remote.savedAt||0) > (local?.savedAt||0)) ? remote : local;
       const prev = prevBlob?.data || null;
-      await new Promise(r=>setTimeout(r,50)); // let the rest of the home screen paint first
+      // Let the home screen paint AND the load's garbage be collected first (2026-12-17: was 50 ms), then run in an idle slot -- the sweep is
+      // a pure "push" nicety, never worth competing with the load or the first interactions.
+      await new Promise(r=>setTimeout(r,(typeof window!=='undefined'&&window.__MF_SCANNER_PULSE_DELAY_MS!=null)?window.__MF_SCANNER_PULSE_DELAY_MS:12000));
+      if(typeof requestIdleCallback==='function') await new Promise(r=>requestIdleCallback(()=>r(),{timeout:10000}));
       if(cancelled) return;
       try {
         const [{ scanAllPairs }, { SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA }, { buildScannerPulseSnapshot, diffScannerPulse, scannerPulseContent }] =
@@ -1493,7 +1499,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       } catch(e) { /* non-fatal — a Scanner Pulse failure never blocks the home screen */ }
     })();
     return () => { cancelled = true; };
-  },[ds?.loaded]);
+  },[ds?.loaded,allStreamsReady]);
 
   // ── Section config ───────────────────────────────────────────
   const DEF_SECS=[
@@ -2696,11 +2702,11 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     })).filter(x=>x.laborPct!=null).sort((a,b)=>a.laborPct-b.laborPct);
     // Labor target for the tile's color (scoring rulebook): each store's own resolved target, sales-weighted by
     // the store's matched-period sales (equal weights if any store has no sales figure yet), never a plain mean.
-    const _lbRows=[...sumLocs].map(loc=>{const t=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};const st=(stores||[]).find(s=>String(unpadLoc(s.loc))===String(unpadLoc(loc)));return{value:resolveLaborTarget(t),sales:st&&st.pSales>0?st.pSales:0};}).filter(r=>r.value>0);
+    const _lbRows=[...sumLocs].map(loc=>{const t=tolMergedTarget(ds,loc,settings);const st=(stores||[]).find(s=>String(unpadLoc(s.loc))===String(unpadLoc(loc)));return{value:resolveLaborTarget(t),sales:st&&st.pSales>0?st.pSales:0};}).filter(r=>r.value>0);
     const _lbEq=_lbRows.some(r=>!(r.sales>0));
     const laborTgt=rollupValue('labor',_lbRows.map(r=>({value:r.value,sales:_lbEq?1:r.sales})));
     return{laborPct,laborTgt,tpph,avn,otHrs,actHrs,crewHrs,avgRate,okLaborAvg,flLaborAvg,okTpphAvg,flTpphAvg,ranked};
-  }),[labInRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,ds,effectiveDateRange,stores,settings&&settings.targets]);
+  }),[labInRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,ds,effectiveDateRange,stores,settings]);
 
   // ── Service section ───────────────────────────────────────────
   const serviceSec=React.useMemo(()=>_mark('compute:serviceSec',()=>{
@@ -2917,12 +2923,12 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     if(!stores.length) return null;
     // Weighted district targets (sales-weighted where possible, else simple avg)
     const getTgt=(tKey,dflt)=>{
-      const vals=allLocs.map(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};return t[tKey]??dflt;});
+      const vals=allLocs.map(l=>{const t=tolMergedTarget(ds,l,settings);return t[tKey]??dflt;});
       return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:dflt;
     };
     // #164: laborTgt routes through resolveLaborTarget (tCrewLabor), not the generic
     // getTgt('tLabor', ...) — same field the score/findings/other panels now all cite.
-    const laborTgt=(()=>{const vals=allLocs.map(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};return resolveLaborTarget(t)??0.22;});return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0.22;})();
+    const laborTgt=(()=>{const vals=allLocs.map(l=>{const t=tolMergedTarget(ds,l,settings);return resolveLaborTarget(t)??0.22;});return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0.22;})();
     const fobTgt=getTgt('tFOBTotal',0.279);
     const oepeTgt=getTgt('tOepe',140);
     const tpphTgt=getTgt('tTpph',5.5);
@@ -2937,7 +2943,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // Per-store alert analysis
     const diMap=settings.dialedIn||{};
     const storeAlerts=allLocs.map(loc=>{
-      const t=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};
+      const t=tolMergedTarget(ds,loc,settings);
       const locLabor=laborSec?.ranked?.find(r=>r.loc===String(loc))?.laborPct;
       const locMape=diMap[loc]?.mape6w??diMap[loc]?.mape4w??diMap[loc]?.mape;
       const s=stores.find(st=>st.loc===String(loc));
@@ -2954,13 +2960,13 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // Which of the three Intelligence-Summary targets are REAL (>=1 store has one set) vs the hardcoded
     // 22% / 27.9% / 140s fallback getTgt/laborTgt fall to when NO store does. The status badges name the
     // target they graded against, so a fallback must say "default", never pose as a store's own target.
-    const _real=(fn)=>allLocs.some(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};const v=fn(t);return v!=null&&v>0;});
+    const _real=(fn)=>allLocs.some(l=>{const t=tolMergedTarget(ds,l,settings);const v=fn(t);return v!=null&&v>0;});
     // NOTE: `real` = at least ONE in-scope store has an owner-set target for the field (the shown number is then the
     // district average of the real ones, with the hardcoded default only filling stores that lack one). `false` =
     // NO store has one, so the number shown is purely the hardcoded fallback.
     const tgtReal={labor:_real(t=>resolveLaborTarget(t)),fob:_real(t=>t.tFOBTotal),oepe:_real(t=>t.tOepe),tred:_real(t=>t.tRedAPct),fobBase:_real(t=>t.tFOBBase)};
     return{laborTgt,fobTgt,oepeTgt,tpphTgt,parkTgt,tRedTgt,fobBaseTgt,tgtReal,storeAlerts,declineSt,laborSt,mapeSt};
-  }),[allLocs,stores,settings,laborSec]);
+  }),[allLocs,stores,settings,laborSec,ds]);
 
   // ── Existing district projection (reuse existing data) ────────
   const [deepStore,setDeepStore]=React.useState(null);
@@ -3179,7 +3185,8 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // unchanged and still runs on every day regardless of which path produced the forecast —
   // it exists specifically because actuals move faster than a once-daily cache should.
   const weekProjections=React.useMemo(()=>_mark('compute:weekProjections',()=>{
-    if(!ds||!ds.loaded||!stores||!stores.length)return null;
+    // Only rendered once homeReady (the tile is gated on it): computing before that ran 189 forecastDay calls for every partial flush.
+    if(!homeReady||!ds||!ds.loaded||!stores||!stores.length)return null;
     const _today=new Date();
     const wsd=settings.weekStartDay!=null?settings.weekStartDay:3;
     const ws=new Date(_today);while(ws.getDay()!==wsd)ws.setDate(ws.getDate()-1);
@@ -3262,7 +3269,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       return{loc,name:STORE_NAMES[String(loc)]||loc,wkTotal,lyTotal,actualTotal,vsLY,org:orgOf(loc),rowDays};
     }).sort((a,b)=>b.wkTotal-a.wkTotal);
     return{storeProjs,weekDays,wsKey};
-  }),[ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.forecastWeekCache?.length,stores,settings,userEvents]);
+  }),[homeReady,ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.forecastWeekCache?.length,stores,settings,userEvents]);
 
   // ── Print / Export (dispatch #143) ──────────────────────────────
   // Design call: see the module-level comment above leaderboardExportSpec/buildAtAGlancePrintHtml
@@ -3530,7 +3537,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       viewAsAltitude!=='store'&&secs.find(s=>s.id==='todays-movers'&&s.on)&&(homeReady||loadStalled)&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
         style:{background:'var(--surf2)',borderLeft:'3px solid var(--amber)',
           borderBottom:'.5px solid var(--bdr)',padding:'7px 24px',
-          display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px'}},
+          display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px',minWidth:0,maxWidth:'100%',boxSizing:'border-box'}},
         span({style:{fontWeight:700,whiteSpace:'nowrap',color:'var(--amber)'}},'📊 Today’s Movers'),
         span({style:{fontSize:'8px',whiteSpace:'nowrap',color:'var(--text3)'},
             // End-user-facing gate (owner report, live, 2026-12-13): the "which backend system
@@ -3557,7 +3564,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
         // (store.p.oepe). Both are right -- the caption now names this one's window so they can't be read as the same thing.
         ...moversStrip.slowDT.map((r,i)=>span({key:'dt'+i,style:{color:'var(--text2)',whiteSpace:'nowrap'},title:'Drive-thru OEPE for that single business day only. The Bullseye and store pages show a trailing ~6-week average, which can differ a lot.'},
           '🚗 '+(STORE_NAMES[r.loc]||r.loc)+' '+Math.round(r.dt)+'s')),
-        moversStrip.total>0&&span({style:{color:'var(--text3)',whiteSpace:'nowrap',marginLeft:'auto'},title:'Stores with net sales below last year today. Only stores with a real last-year baseline (>= $1,000 that day) are compared; any store left out is named here.'},
+        moversStrip.total>0&&span({style:{color:'var(--text3)',whiteSpace:'normal',overflowWrap:'anywhere',minWidth:0,flex:'1 1 240px',textAlign:'right',marginLeft:'auto'},title:'Stores with net sales below last year today. Only stores with a real last-year baseline (>= $1,000 that day) are compared; any store left out is named here.'},
           moversBehindLabel(moversStrip))
       ),
 
