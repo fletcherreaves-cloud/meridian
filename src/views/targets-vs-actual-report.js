@@ -42,6 +42,7 @@ function _fmtVal(v, unit) {
   if (unit === 'dollar') return f$(v);
   if (unit === 'pct') return fP(v, 2);
   if (unit === 'sec') return fN(v, 0) + 's';
+  if (unit === 'whole') return Math.round(v).toLocaleString('en-US');
   return fN(v, unit === 'count' ? 1 : 2);
 }
 function _fmtDiff(diff, unit) {
@@ -50,6 +51,7 @@ function _fmtDiff(diff, unit) {
   if (unit === 'dollar') return sign + f$(diff);
   if (unit === 'pct') return sign + fP(diff, 2);
   if (unit === 'sec') return sign + fN(diff, 0) + 's';
+  if (unit === 'whole') return sign + Math.round(diff).toLocaleString('en-US');
   return sign + fN(diff, unit === 'count' ? 1 : 2);
 }
 // Flat text form of the Actual cell for CSV/Excel/PDF/print, where a paced metric's real MTD
@@ -98,6 +100,8 @@ function _yearlyRollupLabel(blend) {
 // Picks the right blend/rollup label for a metric row, whichever tab/path produced it.
 function _targetLabel(m) {
   if (m.targetSource === 'yearly-total-day') return 'From yearly targets (total day)';
+  if (m.targetSource === 'yearly-fallback') return 'Temporary: from the yearly targets until the monthly targets are loaded';
+  if (m.targetSource === 'yearly-goal') return 'From the yearly targets file (year goal)';
   if (m.targetSource === 'override') return 'From a saved target override (accepted Smart Target or Targets editor)';
   return m.targetSource === 'monthly-rollup' ? _yearlyRollupLabel(m.blend) : _blendLabel(m.blend);
 }
@@ -323,7 +327,7 @@ export function TargetsVsActualReportPanel({ ds, stores, onClose }) {
     const yearly = d => computeTargetsVsActual(d, locs, { which: 'yearly', range, allMonthlyTargets, allYearlyTargets, targetYear });
     const wide = wideRef.current && wideRef.current.year === targetYear ? wideRef.current.slice : null;
     setResult({
-      monthly: computeTargetsVsActual(dsNow, locs, { which: 'monthly', range, allMonthlyTargets, targetMonthYm }),
+      monthly: computeTargetsVsActual(dsNow, locs, { which: 'monthly', range, allMonthlyTargets, targetMonthYm, allYearlyTargets }),
       daily: computeTargetsVsActual(dsNow, locs, { which: 'daily', range, allYearlyTargets }),
       // Until the full-year slice lands this is the loaded-window figure, flagged by the loading banner on the Yearly tab.
       yearly: yearly(wide ? { ...dsNow, ...wide } : dsNow),

@@ -22,6 +22,7 @@
 // own field, and `tLabor` is no longer the only place the two labor meanings live.
 
 import { businessDate } from '../utils/date.js';
+import { indexTargetOverrides, resolveOverrideWithSource } from './target-overrides.js';
 
 // 'YYYY-MM-DD' -> {year, month} (month NOT padded -- matches monthly_targets keys '2026-12').
 export function ymdParts(ymd) {
@@ -153,15 +154,38 @@ function namespaced(yearly, monthly) {
 // readable as `tOepe3Peaks`. Per-peak fields (tOepePk1..3) are untouched. Earlier dates are byte-identical.
 export const OEPE_WINDOW_TARGETS_FROM = '2027-01-01';
 
+// flat field -> its yearly total-day column.
+export const TOTAL_DAY_FLAT = [['tOepe', 'tOepeDay'], ['tKvst', 'tKvstDay'], ['tPark', 'tParkDay'], ['tR2p', 'tR2pDay'], ['tKvsu', 'tKvsuDay']];
+
+// The seven Daily-tab targets the 2027 yearly file has no column for. An ACCEPTED Smart Targets proposal (or a hand-set
+// Targets editor value) is a scoped target_overrides row for the month viewed; from 2027 the flat merged object serves it, so
+// every screen that grades these (store dashboard, cockpit, At a Glance, Daily Review) reads the same number the Daily tab
+// of Targets vs Actual does. No accepted row for that month = the built-in value, exactly as before.
+export const GAP_TARGET_FIELDS = ['tAvgCheck', 'tRedAPct', 'tRedBPct', 'tPosOverPct', 'tCashOSPct', 'tDrawer', 'tPromoPct'];
+
 export function mergeTargetsForDate(ds, loc, ymd, defaults = {}) {
   const p = ymdParts(ymd);
   if (!p) return { ...defaults };
   const yearly = yearlyForLoc(ds, loc, p.year);
   const monthly = monthlyForLoc(ds, loc, p.year, p.month);
   const flat = { ...defaults, ...(yearly || {}), ...(monthly || {}) };
-  if (yearly && String(ymd) >= OEPE_WINDOW_TARGETS_FROM && 'tOepeDay' in yearly) {
-    flat.tOepe3Peaks = yearly.tOepe == null ? null : yearly.tOepe;
-    flat.tOepe = yearly.tOepeDay == null ? null : yearly.tOepeDay; // blank stays blank (never a default, never 0)
+  // The same rule for the other four speed targets the 2027 sheet carries a total-day column for (owner ask 2026-12-17,
+  // "2027 targets reflected in the app"): the flat tKvst / tPark / tR2p / tKvsu are graded by every legacy screen against a
+  // whole-day actual, so from 2027 they read the total-day column and keep the 3-peak value as t<Name>3Peaks. A row counts
+  // as a 2027-layout row when it carries any total-day key (a loaded blank cell is stripped to absent, so one filled
+  // total-day cell is the marker); then a blank total-day cell is null, never the 3-peak value and never a default.
+  if (yearly && String(ymd) >= OEPE_WINDOW_TARGETS_FROM && TOTAL_DAY_FLAT.some(([, day]) => day in yearly)) {
+    for (const [field, day] of TOTAL_DAY_FLAT) {
+      flat[field + '3Peaks'] = yearly[field] == null ? null : yearly[field];
+      flat[field] = yearly[day] == null ? null : yearly[day];
+    }
+  }
+  if (String(ymd) >= OEPE_WINDOW_TARGETS_FROM && ds && ds.targetOverrides) {
+    const idx = Array.isArray(ds.targetOverrides) ? indexTargetOverrides(ds.targetOverrides) : ds.targetOverrides;
+    for (const f of GAP_TARGET_FIELDS) {
+      const r = resolveOverrideWithSource(idx, f, String(parseInt(String(loc), 10) || loc), { year: p.year, month: p.month });
+      if (r.value != null && Number.isFinite(Number(r.value))) flat[f] = Number(r.value);
+    }
   }
   return {
     ...flat,

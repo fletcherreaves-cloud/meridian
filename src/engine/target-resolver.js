@@ -191,7 +191,7 @@ export function resolveTarget(loc, date, metric, lens, data, opts = {}) {
 export const DAILY_YEARLY_TARGETS_FROM = '2027-01-01';
 // Daily-tab metric key -> resolver metric id (lens 'day'). The Daily metrics absent here (avgCheck, T-Red A/B,
 // POS overring, Cash O/S, drawer opens, promo) have no yearly field; see DAILY_TAB_GAP_METRICS below.
-export const DAILY_TAB_DAY_METRICS = { oepe: 'oepe', kvst: 'kvst', park: 'park' };
+export const DAILY_TAB_DAY_METRICS = { oepe: 'oepe', kvst: 'kvst', park: 'park', r2p: 'r2p', kvsHealthy: 'kvsu' };
 // The Daily metrics that have NO yearly column (follow-up A). From DAILY_YEARLY_TARGETS_FROM they serve the store's accepted
 // Smart Targets override for the month viewed; with none accepted they keep today's built-in value. Daily key -> resolver id.
 export const DAILY_TAB_GAP_METRICS = { avgCheck: 'avgCheck', tRedAPct: 'tRedAPct', tRedBPct: 'tRedBPct', posOverPct: 'posOverPct', cashOSPct: 'cashOSPct', drawerOpens: 'drawerOpens', promoPct: 'promoPct' };
