@@ -346,6 +346,9 @@ export async function checkStream(key, deps) {
   const { fetchLatest, now = new Date(), token, owner, repo, fetchImpl = fetch, dryRun = false, notifyImpl = postResend, collect } = deps;
   const streamMeta = STREAMS.find(s => s.key === key);
   const reg = PULL_REGISTRY[key];
+  // A RETIRED stream (archive/qsrsoft-login-pulls/, 2026-12-17) has no registry entry and no
+  // workflow -- it is never a stale incident and never retriggered.
+  if (streamMeta?.retired) return { key, label: streamMeta.label, action: 'paused', pausedReason: streamMeta.pausedReason };
   if (!streamMeta || !reg) return { key, action: 'unknown-stream' };
   if (streamMeta.paused || reg.paused) {
     return { key, label: streamMeta.label, action: 'paused', pausedReason: streamMeta.pausedReason || reg.pausedReason };

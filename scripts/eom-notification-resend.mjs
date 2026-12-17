@@ -39,7 +39,7 @@ import {
   toEngineRows, buildNotificationRow, notifyRow,
   foodCondimentCountCompletedAt, isFobFresh,
   fetchFobSnapshotForStore, resolveFobTargets, buildFobTargetReport,
-} from './qsrsoft-onhand-pull.mjs';
+} from './lib/eom-count-shared.mjs';
 
 const DEBUG = process.env.QSRSOFT_DEBUG === '1';
 

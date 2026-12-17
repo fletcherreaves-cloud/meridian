@@ -18,7 +18,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
 
 function realDarColumns() {
-  const src = fs.readFileSync(path.join(repoRoot, 'scripts/qsrsoft-dar-pull.mjs'), 'utf8');
+  const src = fs.readFileSync(path.join(repoRoot, 'archive/qsrsoft-login-pulls/scripts/qsrsoft-dar-pull.mjs'), 'utf8');
   const start = src.indexOf('function mapRow');
   const end = src.indexOf('\n}', start);
   const body = src.slice(start, end);
