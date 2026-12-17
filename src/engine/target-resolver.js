@@ -47,6 +47,17 @@ const METRICS = {
   sales:    { plan: { monthly: 'tProdSales' }, yearly: { yearly: 'tYearSales' } },
   guests:   { yearly: { yearly: 'tYearGuests' } },
   oepe:     { bonus: { yearly: 'tBonusOepe' } },
+  // Monthly-sheet food-cost lines (Smart Targets' planned-month Official column). Plan lens only, no yearly fallback:
+  // a month with no uploaded value is null, never a built-in default.
+  baseFoodPct:  { plan: { monthly: 'tFOBBase' } },
+  paperCostPct: { plan: { monthly: 'tPaperCost' } },
+  discCoupPct:  { plan: { monthly: 'tDiscCoupPct' } },
+  compWaste:    { plan: { monthly: 'tCompWaste' } },
+  rawWaste:     { plan: { monthly: 'tRawWaste' } },
+  condiment:    { plan: { monthly: 'tCondiment' } },
+  empFood:      { plan: { monthly: 'tEmpFood' } },
+  statLoss:     { plan: { monthly: 'tStatLoss' } },
+  unexDiff:     { plan: { monthly: 'tUnex' } },
   // Annual-cadence yearly fields (no monthly or peak meaning).
   osat:         { yearly: { yearly: 'tOsat' } },
   osatB2b:      { yearly: { yearly: 'tOsatB2B' } },

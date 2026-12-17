@@ -11,4 +11,4 @@
 // `node scripts/gen-changelog-latest.mjs --write` after adding a new src/app/changelog/<version>.js
 // file; src/__tests__/changelog-latest-sync.test.js fails the suite if this drifts from the real
 // max version, so a forgotten regen is caught before it ships, not after (R6, dispatch16).
-export const LATEST_CHANGELOG_ENTRY = {version:'6.197', date:'2026-12-17', headline:'Every target override now belongs to one store and one month, can never change a bonus target, and shows a marker where it changes a grade.'};
+export const LATEST_CHANGELOG_ENTRY = {version:'6.198', date:'2026-12-17', headline:'Smart Targets now proposes against the month being planned, with current food cost and drive-thru speed data and closed stores left out.'};

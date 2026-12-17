@@ -375,7 +375,7 @@ const SignalsPanel = lazyPanel(() => import('../views/signals.js').then(m => ({ 
 // like every other routed panel; live-ops.js itself re-imports LiveOpsTab from signals.js, so
 // this stays a separate chunk from Signals' own.
 const LiveOpsPanel = lazyPanel(() => import('../views/live-ops.js').then(m => ({ default: m.LiveOpsPanel })), 'live-ops');
-import { SmartTargetsPanel } from '../views/smart-targets.js';
+const SmartTargetsPanel = lazyPanel(() => import('../views/smart-targets.js').then(m => ({ default: m.SmartTargetsPanel })), 'smart-targets-panel');
 import { LaborAnalysisPanel } from '../views/labor-analysis.js';
 // #232: PaceToTargetPanel's only real weight is CurrentMonthPaceSection (analytics.js) — a
 // static import here was the second path pinning analytics.js in the entry chunk.

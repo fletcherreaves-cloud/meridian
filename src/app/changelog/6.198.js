@@ -1,0 +1,9 @@
+// @ts-nocheck
+export default {version:'6.198', date:'2026-12-17', headline:'Smart Targets now proposes against the month being planned, with current food cost and drive-thru speed data and closed stores left out.', changes:[
+  'Smart Targets (src/views/smart-targets.js) now sets the planned month by the 4am business day through plannedMonth in src/engine/smart-target-inputs.js, not the calendar date. Its Official column reads the uploaded monthly target for that month through the shared target resolver (the plan lens). A month with nothing uploaded shows blank, never a built-in default.',
+  'Food cost (FOB) proposals now read the latest FOB workbook and Purchase Ledger snapshot per month (fob_rows) and use the frozen qsr_fob pull only where it covers more of the month. A qsr_fob row with no product sales no longer hides a month. November and December 2026 now feed the proposal for every active store.',
+  'Drive-thru speed (OEPE) now comes from the Daily Activity Report upload (dar_rows, OEPE w/o Parked, whole day, weighted by guest count) instead of Glimpse total-day times. An hourly and a quarter-hour upload of the same day are not double counted.',
+  'Closed stores are left out of the list and out of every peer group. The screen names its basis in one line: what Smart is built from, what Official is, and that closed stores are excluded.',
+  'Apply as Official on FOB now writes the six FOB parts together with the total (applyOfficialTargets takes an extra map limited to the six FOB part columns, and only beside fob_target_pct). The parts add back to the total exactly. A store whose parts cannot be built is skipped, not written with stale parts.',
+  'The forecasting math is unchanged: the median of the three simple trailing methods stays the verdict. No schema change.',
+]};
