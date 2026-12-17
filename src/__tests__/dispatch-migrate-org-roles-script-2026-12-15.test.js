@@ -196,13 +196,15 @@ describe('migrate-org-roles-bundles.mjs', () => {
   });
 
   it('against the frozen live role shapes: the dry run prints ZERO gains for every role, and --apply is NOT refused (14 roles written)', async () => {
-    const live = JSON.parse(fs.readFileSync('src/__tests__/fixtures/live-role-shapes-2026-12-15.json', 'utf8'));
+    // The frozen shapes predate the owner's 2026-12-17 SAGE grant; the baseline carries it for the four roles so every OTHER panel stays zero-gain.
+    const live = JSON.parse(fs.readFileSync('src/__tests__/fixtures/live-role-shapes-2026-12-15.json', 'utf8'))
+      .map(r => ['area_supervisor', 'om', 'do', 'vp'].includes(r.id) ? { ...r, permissions: { ...r.permissions, 'analytics.sageBeta': true } } : r);
     const db = fakeDb({ roles: live }); vi.stubGlobal('fetch', db.fetch);
     await runForTest([]);
     expect(logged()).toContain('No role gains a panel it cannot see today');
     expect(logged()).not.toMatch(/PANELS GAINED/);
-    expect(logged()).toMatch(/area_supervisor\s+91 ->\s+48\s+gained: 0/);
-    expect(logged()).toMatch(/vp\s+117 ->\s+48\s+gained: 0/);
+    expect(logged()).toMatch(/area_supervisor\s+91 ->\s+49\s+gained: 0/);
+    expect(logged()).toMatch(/vp\s+118 ->\s+49\s+gained: 0/);
     await runForTest(['--apply']);                       // no --allow-gains needed
     expect(db.org_config.find(r => r.key === 'org_roles').data.length).toBe(14);
   });
