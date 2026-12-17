@@ -88,6 +88,8 @@ export function shouldDefaultToCuratedHome({ routePanel, view, roleId, hasBriefP
 // exist -- no further code change needed per person.
 export function viewAsAllowedLocs(altitude, viewAsScope, assignmentRows) {
   if (!viewAsScope) return null;
+  // An explicit loc list (a previewed person's own stores, or a scope already trimmed to the previewer's stores).
+  if (Array.isArray(viewAsScope)) return new Set(viewAsScope.map(unpadLoc));
   if (altitude === 'store') return new Set([unpadLoc(viewAsScope)]);
   if (altitude === 'patch') {
     let graphScope = [];

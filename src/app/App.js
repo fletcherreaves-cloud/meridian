@@ -28,6 +28,10 @@ import { mark as _traceMark, reportRender as _traceRender } from '../utils/click
 import { isHoliday, getHolidayAdj, buildHolidays, HOLIDAY_MAP } from '../utils/holidays.js';
 import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveStoreLifecycle, setLiveStoreOpenDates, FALLBACK_STORE_LIFECYCLE, activeStoreLocs, activeStoreCount, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
 import { altitudeForRole, viewAsAllowedLocs, shouldDefaultToCuratedHome } from '../engine/curated-home.js';
+import { ADMIN_USER_PROFILE_COLUMNS } from '../lib/profile-columns.js';
+import { canOpenViewAs, resolveViewAs, scopeOptionsFor, previewablePeople, previewableRoles, scopeDsToLocs, overrideContextFor } from '../engine/view-as.js';
+import { setSagePreviewScope } from '../lib/sage-client.js';
+import { setPreviewMode, setPreviewNotifier, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from '../lib/preview-guard.js';
 import { landingPanelFor } from '../engine/role-front-door.js';
 import { _masgnInvalidate, getModelAssignment, saveModelOverride, computeMAPEDrift, computeStoreSigma, getStoreOrg, getWeatherNote, isWeatherExtreme, calibrateWeather, forecastEWMA, forecastAdaptiveDI, forecastAdaptiveEnsemble, _wxCache, getForecastWeather, fetchRow, fetchWx, fetchLY, fetchLYDate, storeAgeDays, fetchRampSales, getDOWTrend, getDOWSpecificTrend, forecastDayparts, getWxAdj, modelHealthScore, compute6wk, calcOpsF, forecastDay, forecastRange, forecastRangeAsync, effectivePlusUp, forecastModels, modelAccuracy, getDIRecommendation, computeModelHealth, bLocIdx, locRows, gcCrossCheck, KnowledgeBasePanel, InfoIcon, setEventImpact, getEventImpact } from '../engine/forecast.js';
 import { idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta, idbClearAll, coverageFromLoadedRows, idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsClear } from '../db/index.js';
@@ -440,7 +444,7 @@ import { OnboardingTour } from '../components/OnboardingTour.js';
 // fixes a pre-existing entry-chunk quirk this file's own header comment used to flag: record-
 // day.js was previously one of the few views/ modules statically imported here instead of behind
 // lazyPanel() (see record-day.js's own updated header comment for the before/after).
-import { DatePicker, AppSidebar, AppTopbar } from '../app/shell.js';
+import { DatePicker, AppSidebar, AppTopbar, ViewAsBanner } from '../app/shell.js';
 import { canSeeDevDetail as canSeeDevDetailFor } from '../lib/dev-detail.js';
 import { shouldShowUploadSummary } from '../lib/upload-summary-gate.js'; // card 3 (2026-12-15): background syncs never raise the Upload summary modal
 import { MinimalTimeOffShell } from '../app/shell-minimal.js';
@@ -2131,9 +2135,28 @@ function App() {
   // display/gating simulation only, not a real RLS re-scope — the signed-in user's own JWT and
   // accessibleLocs never change, so it cannot show data a real holder of that role couldn't
   // already see from this account's own unrestricted access.
-  const [viewAsRole, setViewAsRoleState] = useState(null);
-  const canViewAsRole = userRole === 'admin' || userRole === 'owner';
-  const effectiveRole = (canViewAsRole && viewAsRole) ? viewAsRole : userRole;
+  //
+  // Card req-1797516000001 (2026-12-17): the preview is now a WHOLE-APP, READ-ONLY switch, open to area_supervisor and
+  // up, limited to roles strictly below the viewer's own and to the viewer's own stores. The three `...Req` states below
+  // are only what was ASKED for (a picker value, or a crafted one); engine/view-as.js's resolveViewAs() re-validates them
+  // on every render and is the only thing the rest of this file reads (viewAsRole/viewAsScope/aagAllowedLocs/effectiveRole
+  // are all derived from its result), so a state the picker would never produce cannot escalate.
+  const [viewAsRoleReq, setViewAsRoleState] = useState(null);
+  const [viewAsScopeReq, setViewAsScope] = useState(null);
+  const [viewAsPersonReq, setViewAsPersonReq] = useState(null);
+  const [viewAsProfiles, setViewAsProfiles] = useState([]);
+  const [viewAsPersonOverrides, setViewAsPersonOverrides] = useState([]);
+  const canViewAsRole = canOpenViewAs(userRole, orgRoles);
+  const viewAsState = React.useMemo(() => resolveViewAs({
+    realRole: userRole, roles: orgRoles, accessibleLocs, assignmentRows: ds?.assignmentRows,
+    state: { roleId: viewAsRoleReq, scope: viewAsScopeReq, person: viewAsPersonReq },
+  }), [userRole, orgRoles, accessibleLocs, ds?.assignmentRows, viewAsRoleReq, viewAsScopeReq, viewAsPersonReq]);
+  const viewAsActive = viewAsState.active;
+  const viewAsRole = viewAsActive ? viewAsState.roleId : null;
+  const viewAsScope = viewAsActive ? viewAsState.scope : null;
+  const effectiveRole = viewAsActive ? viewAsState.roleId : userRole;
+  // Read-only while previewing (lib/preview-guard.js): the one switch every write path checks.
+  setPreviewMode(viewAsActive);
   // Full About (stats row, technical changelog, architecture lines): admin, owner and profiles.is_developer
   // only, judged on the EFFECTIVE role so View-As previews what that role gets. Same gate as the changelog
   // itself (src/lib/app-changelog.js) -- not a second rule. The server (RLS on app_changelog) still decides
@@ -2171,10 +2194,32 @@ function App() {
   // the simulated role changes or is exited, same "resets on reload, never persisted" posture as
   // viewAsRole itself (see its own comment above). Operator scope needs no equivalent here --
   // CuratedHomePanel's own self-service "Operator:" picker already covers it for every account.
-  const [viewAsScope, setViewAsScope] = useState(null);
+  // Patch names a patch-altitude preview can pick from (union of every source that holds a patch assignment, see below).
+  const viewAsPatchNames = [...new Set([
+    ...Object.keys(supervisorGroups()),
+    ...Object.keys((settings && settings.doGroups) || {}),
+    ...Object.keys((settings && settings.omGroups) || {}),
+    ...(ds?.assignmentRows || []).map(r => r.person).filter(Boolean),
+  ])].sort((a, b) => a.localeCompare(b));
+  const viewAsOptionsFor = (altitude) => scopeOptionsFor({
+    altitude, realRole: userRole, accessibleLocs, roles: orgRoles, assignmentRows: ds?.assignmentRows,
+    allLocs: activeStoreLocs(null,null,settings?.storeLifecycle,settings?.storeOpenDates).map(unpadLoc),
+    patchNames: viewAsPatchNames, labelOf: (loc) => sName(loc),
+  });
+  // Same landing the real login gets for this role (role front doors, engine/role-front-door.js), so a preview opens on what that
+  // role opens on. Only fires when nothing has claimed the landing slot, same guard as the real-login redirect.
+  const previewLanding = (roleId) => {
+    const landing = landingPanelFor({ routePanel, view, roleId,
+      canSee: id => !!PANEL_BY_ID[id] && canSeePanel(PANEL_BY_ID[id], { roleId, roles: orgRoles, globalList: globalDisabledPanels }) });
+    if (landing) goRoute(landing);
+  };
   const setViewAsRole = (role) => {
-    setViewAsRoleState(role);
-    setViewAsScope(null);
+    setViewAsRoleState(role || null);
+    setViewAsPersonReq(null);
+    // Scope is REQUIRED for a store/patch role: a preview never falls back to "every store". Pre-select the first store/patch
+    // the viewer is allowed to see; the picker has no empty choice.
+    const first = role ? viewAsOptionsFor(altitudeForRole(role))[0] : null;
+    setViewAsScope(first ? first.id : null);
     // Mirror the real-login altitude-aware default-landing redirect (App.js's profile-load
     // effect below, memory/finding-fresh-eyes-role-audit-2026-11-11.md §4) for the View As Role
     // sandbox too. Without this, an admin/owner previewing "View as GM" from AtAGlance never
@@ -2185,32 +2230,23 @@ function App() {
     // admin away from a panel they deliberately navigated to before simulating. Checks
     // hasPermission(role,...) directly, not the perm() closure -- perm() still reflects the
     // PRE-change effectiveRole inside this same synchronous handler.
-    if (role && shouldDefaultToCuratedHome({ routePanel, view, roleId: role, hasBriefPerm: hasPermission(role, 'analytics.brief', orgRoles) })) {
-      goRoute('curated-home');
-    }
+    if (role) previewLanding(role);
   };
-  const viewAsAltitude = viewAsRole ? altitudeForRole(viewAsRole) : null;
+  const viewAsAltitude = viewAsActive ? viewAsState.altitude : null;
   const viewAsScopeLabel = viewAsAltitude === 'store' ? 'Store' : viewAsAltitude === 'patch' ? 'Patch' : null;
-  const viewAsScopeOptions = viewAsAltitude === 'store'
-    ? activeStoreLocs(null,null,settings?.storeLifecycle,settings?.storeOpenDates).map(loc => ({ id: loc, label: sName(loc) }))
-    : viewAsAltitude === 'patch'
-    // Dual-role fix (2026-11-13): this used to be ONLY supervisorGroups() keys, so a pure DO who
-    // never also holds an AS patch (e.g. Hugh Bonner -- DO over the whole OK district, no
-    // separate AS row of his own) couldn't even be SELECTED when simulating "View as DO" --
-    // narrower than the real bug report (Ashley/Brad), but the same root shape: one flat,
-    // role-blind name list standing in for three different roles. Now the union of every name
-    // that holds ANY patch-level assignment, from whichever source actually has it (the flat
-    // seed maps today; staff_assignments rows once the new Roles & Assignments editor is used) --
-    // viewAsAllowedLocs() resolves whichever scope that name actually holds, correctly, via
-    // resolveScope()/the flat-map fallback, regardless of which one of the three roles is being
-    // simulated.
-    ? [...new Set([
-        ...Object.keys(supervisorGroups()),
-        ...Object.keys((settings && settings.doGroups) || {}),
-        ...Object.keys((settings && settings.omGroups) || {}),
-        ...(ds?.assignmentRows || []).map(r => r.person).filter(Boolean),
-      ])].sort((a, b) => a.localeCompare(b)).map(name => ({ id: name, label: name }))
-    : [];
+  // Picker options come from the REQUESTED role (so a refused request still shows its picker), limited to the viewer's own
+  // stores (view-as.js scopeOptionsFor). Dual-role note (2026-11-13) lives on viewAsPatchNames above: the patch list is the
+  // union of every source that holds a patch-level assignment, not only supervisorGroups().
+  const viewAsScopeOptions = viewAsPersonReq ? [] : viewAsOptionsFor(viewAsRoleReq ? altitudeForRole(viewAsRoleReq) : null);
+  // Roles the picker offers: strictly below the viewer (view-as.js), so an equal or higher role is never listed.
+  const viewAsRoleChoices = canViewAsRole ? previewableRoles(userRole, orgRoles) : [];
+  const viewAsPeople = canViewAsRole ? previewablePeople({ realRole: userRole, accessibleLocs, roles: orgRoles, profiles: viewAsProfiles, selfId: userId }) : [];
+  const setViewAsPerson = (person) => {
+    setViewAsPersonReq(person || null);
+    setViewAsRoleState(person ? person.role : null);
+    setViewAsScope(null);
+    if (person) previewLanding(person.role);
+  };
   // Owner bug report 2026-11-11 (screenshot: At A Glance + the global SwingAlarm banner showed
   // cross-store data -- Holdenville -- while simulating a GM at Madill-Hwy 70). The Curated Home
   // scoping built for View As Role (2026-11-08) only ever covered CuratedHomePanel; this is the
@@ -2218,7 +2254,7 @@ function App() {
   // and the SwingAlarm feed read unfiltered. null (district altitude, or no simulation active)
   // means no restriction -- a real, non-simulated GM/DO's own RLS-scoped `ds` already covers only
   // its own stores, so this never changes behavior for a real login.
-  const aagAllowedLocs = viewAsAllowedLocs(viewAsAltitude, viewAsScope, ds?.assignmentRows);
+  const aagAllowedLocs = viewAsActive ? viewAsState.locs : null;
   // showOperatorSummary — dispatch #205: replaced by routePanel==='operator-summary' (see
   // routePanel above).
   const [showMonthlyProj,       setShowMonthlyProj]       = useState(false);
@@ -2259,6 +2295,36 @@ function App() {
   const [showFormsReviews, setShowFormsReviews] = useState(false);
   const [userTargets, setUserTargets]  = useState(()=>{try{return JSON.parse(localStorage.getItem('mf_targets')||'{}');}catch{return {};}});
   const [loadMsg, setLoadMsg]          = useState(null);
+  // "View as" preview plumbing (card req-1797516000001).
+  // 1) A blocked write (lib/preview-guard.js) surfaces through the same global toast uploads already use.
+  React.useEffect(() => {
+    setPreviewNotifier((msg) => { setLoadMsg('🔒 ' + msg); setTimeout(() => setLoadMsg(m => (m && m.indexOf(PREVIEW_BLOCKED_MESSAGE) >= 0 ? null : m)), 5000); });
+    return () => { setPreviewNotifier(null); setPreviewMode(false); };
+  }, []);
+  // SAGE answers only inside the previewed stores (and read-only) while previewing; the edge function intersects with the real scope.
+  const viewAsSageLocsKey = viewAsActive && viewAsState.locsArray ? viewAsState.locsArray.join(',') : (viewAsActive ? '*' : '');
+  React.useEffect(() => {
+    setSagePreviewScope(viewAsActive && viewAsState.locsArray ? viewAsState.locsArray : null);
+    return () => setSagePreviewScope(null);
+  }, [viewAsSageLocsKey]);
+  // 2) People the viewer may preview: an explicit-column profiles read (RLS decides what a non-admin can see; a failed read
+  //    just leaves the person picker empty and the role+store picker still works).
+  React.useEffect(() => {
+    if (!canViewAsRole || !identityResolved || !supabase) return;
+    let alive = true;
+    supabase.from('profiles').select(ADMIN_USER_PROFILE_COLUMNS).then(({ data, error }) => { if (alive && !error && Array.isArray(data)) setViewAsProfiles(data); }).catch(() => {});
+    return () => { alive = false; };
+  }, [canViewAsRole, identityResolved]);
+  // 3) The previewed person's OWN panel_access_overrides (their user-scoped rows), applied on top of the role bundle so
+  //    "View as" an OM limited to Time Off shows Time Off only. Role-scoped rows are already in panelAccessOverrides.
+  const viewAsPersonId = viewAsActive && viewAsState.person ? viewAsState.person.id : null;
+  React.useEffect(() => {
+    setViewAsPersonOverrides([]);
+    if (!viewAsPersonId || !supabase) return;
+    let alive = true;
+    loadPanelAccessOverrides(supabase, { userId: viewAsPersonId, roleIds: [] }).then(rows => { if (alive) setViewAsPersonOverrides(rows || []); }).catch(() => {});
+    return () => { alive = false; };
+  }, [viewAsPersonId]);
   const [uploadReport, setUploadReport]= useState(null); // per-batch content summary
   const [targetsPreview, setTargetsPreview]= useState([]); // queue of staged targets uploads awaiting approval (nothing saved yet)
   const [isDragging, setIsDragging]    = useState(false);
@@ -4742,6 +4808,16 @@ function App() {
     () => (aagAllowedLocs ? stores.filter(s => aagAllowedLocs.has(unpadLoc(s.loc))) : stores),
     [stores, aagAllowedLocs]
   );
+  // Store drill-down (StoreDash): while previewing, only a store inside the previewed scope may be drilled into -- a selStore left over
+  // from before the preview, or a crafted one, resolves to the first previewed store (or nothing), never to another store.
+  const drillStoreView = aagAllowedLocs
+    ? (scopedStores.find(s => s.loc === selStore)
+        || (selStore && aagAllowedLocs.has(unpadLoc(selStore)) ? closedStoreForDrill : null)
+        || scopedStores[0] || null)
+    : (stores.find(s => s.loc === selStore) || closedStoreForDrill || stores[0]);
+  // The data every screen renders from. A preview from an unrestricted login would otherwise hand screens the full ds: narrow a COPY
+  // to the previewed stores (view-as.js scopeDsToLocs). Never used by upload/save paths -- those keep reading the raw `ds`.
+  const dsView = useMemo(() => (aagAllowedLocs ? scopeDsToLocs(ds, aagAllowedLocs) : ds), [ds, aagAllowedLocs]);
 
   // AtAGlance's own `stores` prop, further narrowed by the FL/OK locScope pill on top of
   // scopedStores above (issue #369) -- was an unmemoized inline IIFE at the AtAGlance call site
@@ -5016,6 +5092,9 @@ function App() {
   const handleFiles = useCallback(async(files, opts)=>{
     if(!files||!files.length) return;
     const isBackground = !!opts && opts.background === true;
+    // "View as" preview is read-only (lib/preview-guard.js): a manual upload would be saved under the REAL login.
+    // Background loads (the app re-reading its own stored files) are not uploads and stay allowed.
+    if(!isBackground && blockedByPreview('upload')){ setLoadMsg('🔒 '+PREVIEW_BLOCKED_MESSAGE); setTimeout(()=>setLoadMsg(null),5000); return; }
     const fileArr=Array.from(files);
     setLoadMsg('⏳ Reading '+fileArr.length+' file'+(fileArr.length>1?'s…':'…'));
     clearStagedTargetsUploads(); // nothing left over from an earlier parse may surface in this batch
@@ -5770,9 +5849,12 @@ function App() {
   // testKitchenPanels, which now take this same shape of predicate) for why threading this
   // through the PRE-FILTER, not just a trailing panelOk-style check, is what actually closes the
   // gap for a panel reached via the sidebar/search index.
+  // While previewing, the PREVIEWED person's user-scoped overrides apply (never the previewer's own): a role-only preview
+  // resolves with no user id at all, a person preview with that person's id and their override rows.
+  const { userId: overrideUserId, overrides: overrideRows } = overrideContextFor(viewAsState, userId, panelAccessOverrides, viewAsPersonOverrides);
   const seesPanel = (panel) => canSeePanel(panel, {
-    roleId: effectiveRole, userId, roles: orgRoles,
-    overrides: panelAccessOverrides, globalList: globalDisabledPanels,
+    roleId: effectiveRole, userId: overrideUserId, roles: orgRoles,
+    overrides: overrideRows, globalList: globalDisabledPanels,
   });
   // Click-path gate for the onOpenModal chains below (card 2, 2026-12-15). Every `perm('<key>')&&goRoute(..)`
   // line in those chains is the CLICK-path twin of the sidebar's seesPanel(): for a role on the bundle
@@ -5999,9 +6081,13 @@ function App() {
     // fallback (a small sign-out-only dropdown) covers this gap until it lands. Once that PR
     // merges, wire a real callback here (e.g. a goRoute/openModal call into that screen) — that
     // one prop is the entire remaining integration step on this side.
-    return h(MinimalTimeOffShell, { perm, seesPanel, onOpenModal: () => {} },
+    const _minimalShell = h(MinimalTimeOffShell, { perm, seesPanel, onOpenModal: () => {} },
       h(TimeOffPanel, { onClose: () => {}, initialApprovalRequestId: timeOffReqId, viewAsRole, viewAsScope }),
     );
+    // A previewer on the Time-Off-only shell still needs the Viewing as bar and its Exit (the real shell is not mounted here).
+    return viewAsActive
+      ? h(React.Fragment, null, h(ViewAsBanner, { viewAsRole, viewAsRoleOptions: viewAsRoleChoices, viewAsScope, viewAsScopeOptions, viewAsPerson: viewAsState.person, viewAsScopeNames: Array.isArray(viewAsScope) ? viewAsScope.map(l => sName(unpadLoc(l))) : null, onExit: () => setViewAsRole(null) }), _minimalShell)
+      : _minimalShell;
   }
 
   // Account Setup splash (owner 2026-12-15) -- the landing for an account with no real role yet. Rendered INSTEAD of the
@@ -6084,7 +6170,7 @@ function App() {
       // this itself, once, right before each of those two, to keep the same contract.
       pushDestination,
       selStore, setSelStore,
-      stores, ds, settings,
+      stores:scopedStores, ds:dsView, settings,
       loadMsg,
       perm,
       betaMode,
@@ -6355,7 +6441,7 @@ function App() {
 
       // Slim topbar
       h(AppTopbar,{
-        view, routePanel, setView, selStore, stores, ds, settings,
+        view, routePanel, setView, selStore, stores:scopedStores, ds:dsView, settings,
         dateRange, onDateChange: setDateRange,
         locScope, onScopeChange: setLocScope,
         loadMsg,
@@ -6385,11 +6471,17 @@ function App() {
         canViewAsRole,
         viewAsRole,
         onChangeViewAsRole: canViewAsRole ? setViewAsRole : null,
-        viewAsRoleOptions: orgRoles,
+        viewAsRoleOptions: viewAsRoleChoices,
         viewAsScope,
         onChangeViewAsScope: canViewAsRole ? setViewAsScope : null,
         viewAsScopeOptions,
         viewAsScopeLabel,
+        // Person preview (default) + the read-only banner text.
+        viewAsPeople,
+        viewAsPerson: viewAsActive ? viewAsState.person : null,
+        onChangeViewAsPerson: canViewAsRole ? setViewAsPerson : null,
+        viewAsNeedsScope: viewAsActive && viewAsState.needsScope,
+        viewAsScopeNames: viewAsActive && Array.isArray(viewAsScope) ? viewAsScope.map(l => sName(unpadLoc(l))) : null,
         // Owner request 2026-11-02: 'users.manage.lower' holders (e.g. a DO) can now also open
         // this -- AdminPanel itself scopes what they see to roles strictly below their own
         // (canManageRole), never a blanket admin view.
@@ -6467,7 +6559,7 @@ function App() {
           await performFullIDBRestore();
         }
       }),
-      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,closedLocs:aagClosedLocs,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,coreReady:aagGates.coreReady,controlsReady:aagGates.controlsReady,homeReady:aagGates.homeReady,allStreamsReady:aagGates.allStreamsReady,loadStalled:aagLoadStalled,cachedAsOf:aagGates.coreReady?null:homeCacheAsOf,
+      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,closedLocs:aagClosedLocs,viewAsAltitude,ds:dsView,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,coreReady:aagGates.coreReady,controlsReady:aagGates.controlsReady,homeReady:aagGates.homeReady,allStreamsReady:aagGates.allStreamsReady,loadStalled:aagLoadStalled,cachedAsOf:aagGates.coreReady?null:homeCacheAsOf,
         onOpenStore:(s,tab)=>{goStore(s,tab);},
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,
@@ -6519,16 +6611,16 @@ function App() {
           // happened, no error either. Added here to match the shell handler's exact gate.
           else if(modal==='priority-brief')perm('analytics.district')&&goRoute('priority-brief');
         }}),
-      view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds,settings,userEvents,onSelectStore:goStore}),
+      view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds:dsView,settings,userEvents,onSelectStore:goStore}),
       // onBack was hardcoded to `()=>{setView('district');setSelStore(null);}` -- always District,
       // regardless of whether the user actually arrived here from District/Org/Patch view or from
       // inside some other panel's drill-down (goStore is called from a dozen+ places). Now goBack()
       // (owner ask 2026-12-10, back-navigation stack above), which pops to wherever goStore's own
       // pushDestination() captured right before this StoreDash opened -- District is still exactly
       // what it falls back to when that really was the prior destination, or on an empty stack.
-      view==='store'&&selStore&&!anyModalOpen&&!routePanel&&h(StoreDash,{store:stores.find(s=>s.loc===selStore)||closedStoreForDrill||stores[0],ds,settings,allStores:stores,onBack:()=>goBack(),onNav:goStore,dateRange,userEvents,onUpdateSettings:saveSettings,initialTab:storeDashInitialTab,onCoachingSaved:refreshCoachingCycles}),
-      view==='patch'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds,settings,onSelectStore:goStore,groupBy:'patch'}),
-      view==='org'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds,settings,onSelectStore:goStore,groupBy:'operator'}),
+      view==='store'&&selStore&&!anyModalOpen&&!routePanel&&drillStoreView&&h(StoreDash,{store:drillStoreView,ds:dsView,settings,allStores:scopedStores,onBack:()=>goBack(),onNav:goStore,dateRange,userEvents,onUpdateSettings:saveSettings,initialTab:storeDashInitialTab,onCoachingSaved:refreshCoachingCycles}),
+      view==='patch'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds:dsView,settings,onSelectStore:goStore,groupBy:'patch'}),
+      view==='org'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds:dsView,settings,onSelectStore:goStore,groupBy:'operator'}),
       // Dispatch27 Workstream E — the four panels the plan flags as misclassified destinations
       // ("would I ever want to send someone a link to this?" — yes). routePanel is URL-synced
       // (src/app/routing.js) and REPLACES whichever view/store was selected, exactly like the
@@ -6538,7 +6630,7 @@ function App() {
         title:'⚡ Dialed-In vs Default Comparison',
         subtitle:'Compare forecast accuracy with Dialed-In calibration vs without — see the exact dollar difference and MAPE improvement',
         onBack:()=>goBack(),
-      }, h(DialedInComparisonReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goBack()})),
+      }, h(DialedInComparisonReport,{stores:scopedStores,ds:dsView,settings,userEvents,onClose:()=>goBack()})),
       // fcst-accuracy / lifelenz-bridge merged into forecast-reports (dispatch #106 Phase B,
       // both now kind:'hub-tab' in panel-registry.js) — ForecastReportsPanel renders whichever
       // of its two internal tabs is active (forecastReportsTab), each reusing
@@ -6548,13 +6640,13 @@ function App() {
         title:'🎯 Forecast Reports',
         subtitle:'Forecast Accuracy backtest + MBI vs LifeLenz Accuracy — parent name is a proposal, not yet owner-confirmed (memory/dispatch-106.md)',
         onBack:()=>goBack(),
-      }, h(ForecastReportsPanel,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goBack(),initialTab:forecastReportsTab})),
+      }, h(ForecastReportsPanel,{stores:scopedStores,ds:dsView,settings,userEvents,onClose:()=>goBack(),initialTab:forecastReportsTab})),
       routePanel==='proj'&&h(RoutePanelShell,{
         title:'📋 Projection Workspace',
         subtitle:h('span',null,'Double-click any cell to override · 🔒 Lock rows · ✅ Approve · Drill down with ▶',h(InfoIcon,{articleKey:'proj'})),
         onBack:()=>goBack(),
         bodyStyle:{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'},
-      }, h(ProjectionWorkflow,{stores:scopedStores,ds,settings,userEvents,lockedProjections,onSaveLocked:saveLockedProjections,
+      }, h(ProjectionWorkflow,{stores:scopedStores,ds:dsView,settings,userEvents,lockedProjections,onSaveLocked:saveLockedProjections,
         canOwnProjections,userName,userId,projOwnerGrants,onNotifyOwners:notifyPanelOwners,
         // FY Year rail card (owner-directed 2026-11-09) — same destination/permission as the
         // existing modal==='yearly-proj' nav handler above, just reachable from inside
@@ -6570,7 +6662,7 @@ function App() {
         title:'📊 Daily Performance Scorecard',
         subtitle:h('span',null,'Sales vs. projection, guest counts, TPPH, labor %, and avg check -- with our custom scoring -- for any date range across selected locations.',h(InfoIcon,{articleKey:'date_range_report_guide'})),
         onBack:()=>goBack(),
-      }, h(DateRangeReport,{stores:scopedStores,closedStores:closedStoresBuilt,ds,settings,userEvents,onClose:()=>goBack(),
+      }, h(DateRangeReport,{stores:scopedStores,closedStores:closedStoresBuilt,ds:dsView,settings,userEvents,onClose:()=>goBack(),
         // Deep-link into the store's own Store Dashboard -- same goRoute(null)+goStore
         // convention LeaderboardPanel/AttentionPanel already use (close this route panel first,
         // then navigate, so the Store Dashboard doesn't render on top of it).
@@ -6586,25 +6678,25 @@ function App() {
         title:'📊 Projection vs Actuals Report',
         subtitle:h('span',null,'AI forecast accuracy vs actual results — click any cell to expand daily detail',h(InfoIcon,{articleKey:'pvsa'})),
         onBack:()=>goBack(), bodyStyle:{padding:0},
-      }, h(ProjectionVsActualsReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goBack()})),
+      }, h(ProjectionVsActualsReport,{stores:scopedStores,ds:dsView,settings,userEvents,onClose:()=>goBack()})),
       routePanel==='dialedin'&&h(RoutePanelShell,{
         title:'🎯 Dialed-In — Per-Store Calibration Engine',
         subtitle:h('span',null,'Grid-searches parameter combos per store. Finds the model configuration that minimizes forecast error (MAPE) for each location individually.',h(InfoIcon,{articleKey:'di_calibration_panel'}),h(InfoIcon,{articleKey:'dialed_in_calibration'})),
         onBack:()=>goBack(), bodyStyle:{padding:0},
-      }, h(DialedInPanel,{stores:scopedStores,ds,settings,userEvents,onUpdateSettings:saveSettings,onClose:()=>goBack()})),
+      }, h(DialedInPanel,{stores:scopedStores,ds:dsView,settings,userEvents,onUpdateSettings:saveSettings,onClose:()=>goBack()})),
       // pricing-engine — promoted out of Test Kitchen 2026-09-01, same "shell inside the
       // component" pattern (RoutePanelShell now lives inside PricingEnginePanel itself).
-      routePanel==='pricing-engine'&&h(PricingEnginePanel,{stores:scopedStores,ds,onClose:()=>goBack()}),
+      routePanel==='pricing-engine'&&h(PricingEnginePanel,{stores:scopedStores,ds:dsView,onClose:()=>goBack()}),
       // revintel/opportunity-dollars/priority-brief — Panel Readiness triage Batch 1
       // (2026-12-13), same "shell inside the component" pattern as pricing-engine just above
       // (RoutePanelShell now lives inside each of these three components itself).
-      routePanel==='revintel'&&h(RevenueIntelligence,{stores:scopedStores,ds,settings,userEvents,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
+      routePanel==='revintel'&&h(RevenueIntelligence,{stores:scopedStores,ds:dsView,settings,userEvents,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       // compare — Store Compare rebuild (owner: "go with making it cross domain", 2026-12-13),
       // same "shell inside the component" pattern as revintel/pricing-engine just above
       // (RoutePanelShell now lives inside MultiStoreComparison itself).
-      routePanel==='compare'&&h(MultiStoreComparison,{stores:scopedStores,ds,settings,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
-      routePanel==='opportunity-dollars'&&h(OpportunityDollars,{stores:scopedStores,ds,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
-      routePanel==='priority-brief'&&h(DistrictPriorityBrief,{stores:scopedStores,ds,settings,userEvents,effectiveRole,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
+      routePanel==='compare'&&h(MultiStoreComparison,{stores:scopedStores,ds:dsView,settings,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
+      routePanel==='opportunity-dollars'&&h(OpportunityDollars,{stores:scopedStores,ds:dsView,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
+      routePanel==='priority-brief'&&h(DistrictPriorityBrief,{stores:scopedStores,ds:dsView,settings,userEvents,effectiveRole,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       // Dispatch #55 Part B (Job C Batch 1) — six overlay-to-page conversions. sched-hub,
       // perf-reviews and eom-dashboard carry RoutePanelShell inside their own component (they
       // already rendered their own header chrome). fob-analysis ORIGINALLY had no internal
@@ -6614,16 +6706,16 @@ function App() {
       // renders unwrapped below now, same shape as sched-hub. count-cycle (its own seventh entry
       // in this batch) was retired by dispatch #189, folded into eom-dashboard as a tab — see
       // eomInitialMode below.
-      routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds,stores:scopedStores,settings,perm,initialTab:schedTab,onClose:()=>goBack(),onPayEventSaved:refreshPayEvents,userRole:effectiveRole,isDeveloper}),
+      routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds:dsView,stores:scopedStores,settings,perm,initialTab:schedTab,onClose:()=>goBack(),onPayEventSaved:refreshPayEvents,userRole:effectiveRole,isDeveloper}),
       // planning — Dispatch #207: moved to the routePanel gate in the main content area
       // (RoutePanelShell now lives inside PlanningHubPanel itself; see routePanel==='planning').
-      routePanel==='planning'&&h(PlanningHubPanel,{canEditGapRules,ds,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
+      routePanel==='planning'&&h(PlanningHubPanel,{canEditGapRules,ds:dsView,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
         canOwnProjections,canEditTargets,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
-      routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores:scopedStores,ds,settings,userRole:effectiveRole,orgRoles,
+      routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores:scopedStores,ds:dsView,settings,userRole:effectiveRole,orgRoles,
         initialTab:perfReviewsEntry?.tab, initialCustomizeSection:perfReviewsEntry?.section,
         dataReady:cloudStreamsReady, userId, canEditTargets,
         onClose:()=>{setPerfReviewsEntry(null);goBack();}}),
-      routePanel==='eom-dashboard'&&h(EOMDashboardPanel,{stores:scopedStores,ds,settings,initialMode:eomInitialMode,
+      routePanel==='eom-dashboard'&&h(EOMDashboardPanel,{stores:scopedStores,ds:dsView,settings,initialMode:eomInitialMode,
         initialStore:eomInitialStore,userRole:effectiveRole,accessibleLocs,
         // Count Cycle's own "🗓 Weekly Count Status report" link (count-cycle-panel.js) —
         // a small, dedicated callback rather than reusing AppSidebar's own onOpenModal (which
@@ -6642,28 +6734,28 @@ function App() {
       // aboveStoreInit.view opens straight into it (see the aboveStoreInit useState initializer
       // + routing.js's LEGACY_PANEL_REDIRECTS for how a stale ?panel=leader-one-pager link still
       // lands here in that scope).
-      routePanel==='above-store'&&h(AboveStoreOnePager,{ds,settings,userEvents,eventImpact:getEventImpact(),
+      routePanel==='above-store'&&h(AboveStoreOnePager,{ds:dsView,settings,userEvents,eventImpact:getEventImpact(),
         initialScope:aboveStoreInit?.scope,initialPeriod:aboveStoreInit?.period,initialPanels:aboveStoreInit?.panels,
         initialView:aboveStoreInit?.view,initialCustomRange:aboveStoreInit?.customRange,
         onClose:()=>{setAboveStoreInit(null);goBack();}}),
       // 'time-punches' no longer has its own routePanel branch — dispatch #197 folded it into
       // CrewSchedulePanel's Punches tab (crewTab, initialTab above).
       routePanel==='crew-schedule'&&h(CrewSchedulePanel,{stores:scopedStores,initialTab:crewTab,onClose:()=>goBack()}),
-      routePanel==='pay-rate-history'&&h(PayRateHistoryPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='loss-prevention'&&h(LossPreventionReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='custom-reports'&&h(CustomReportBuilderPanel,{ds,stores:scopedStores,can:perm,onClose:()=>goBack()}),
-      routePanel==='controls-food-cost-link'&&h(ControlsFoodCostLinkPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='weather-impact'&&h(WeatherImpactPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='price-change-impact'&&h(PriceChangeImpactPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='location-dossier'&&h(LocationDossierPanel,{ds,stores:scopedStores,userRole:effectiveRole,orgRoles,onClose:()=>goBack()}),
-      routePanel==='item-velocity'&&h(ItemVelocityPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='channel-mix'&&h(ChannelMixPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='labor-opportunity-cost'&&h(LaborOpportunityCostPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='cash-variance-pattern'&&h(CashVariancePatternPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='fob-reference-table'&&h(FobReferenceTablePanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='targets-vs-actual'&&h(TargetsVsActualReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='dt-oepe-report'&&h(DtOepeReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='daypart-oepe-report'&&h(DaypartOepeReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='pay-rate-history'&&h(PayRateHistoryPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='loss-prevention'&&h(LossPreventionReportPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='custom-reports'&&h(CustomReportBuilderPanel,{ds:dsView,stores:scopedStores,can:perm,onClose:()=>goBack()}),
+      routePanel==='controls-food-cost-link'&&h(ControlsFoodCostLinkPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='weather-impact'&&h(WeatherImpactPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='price-change-impact'&&h(PriceChangeImpactPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='location-dossier'&&h(LocationDossierPanel,{ds:dsView,stores:scopedStores,userRole:effectiveRole,orgRoles,onClose:()=>goBack()}),
+      routePanel==='item-velocity'&&h(ItemVelocityPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='channel-mix'&&h(ChannelMixPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='labor-opportunity-cost'&&h(LaborOpportunityCostPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='cash-variance-pattern'&&h(CashVariancePatternPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='fob-reference-table'&&h(FobReferenceTablePanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='targets-vs-actual'&&h(TargetsVsActualReportPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='dt-oepe-report'&&h(DtOepeReportPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='daypart-oepe-report'&&h(DaypartOepeReportPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='spot-check-ruler-report'&&h(SpotCheckRulerReportPanel,{stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='conversion-efficiency'&&h(ConversionEfficiencyPanel,{stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='oil-efficiency'&&h(OilEfficiencyPanel,{stores:scopedStores,onClose:()=>goBack()}),
@@ -6673,14 +6765,14 @@ function App() {
       // showX branches; both redirect here via eventsView (initialView), same shape as crewTab
       // just above. calInitScope keeps flowing through to CalendarManagerPanel exactly as it did
       // under the old EventsAndTagsPanel.
-      routePanel==='events'&&h(EventsPanel,{stores:scopedStores,ds,settings,userEvents,onUpdate:saveUserEvents,
+      routePanel==='events'&&h(EventsPanel,{stores:scopedStores,ds:dsView,settings,userEvents,onUpdate:saveUserEvents,
         initialView:eventsView,initialCalendarScope:calInitScope,
         onClose:()=>{setEventsView('upcoming');setCalInitScope(null);goBack();}}),
       // routePanel==='fob-eom' never renders here on purpose — the useEffect above (near
       // fobAnalysisInitialMode's declaration) redirects it into fob-analysis before this
       // switch is reached, so by the time this render runs routePanel is already
       // 'fob-analysis' again with fobAnalysisInitialMode==='eom'.
-      routePanel==='fob-analysis'&&h(FOBAnalysisPanel,{stores:scopedStores,ds,settings,
+      routePanel==='fob-analysis'&&h(FOBAnalysisPanel,{stores:scopedStores,ds:dsView,settings,
         initialMode:fobAnalysisInitialMode,
         onClose:()=>{setFobAnalysisInitialMode(null);goBack();},
         // onNav (2026-10-12) -- the Emp/Mgr Meals cross-reference into Register Audit (owner-
@@ -6712,8 +6804,8 @@ function App() {
       // promo-roi's hand-rolled backdrop/header was refactored into RoutePanelShell internally
       // (same treatment as count-cycle-panel.js got in dispatch #55 Part B), so it's called
       // directly too.
-      routePanel==='attention'&&h(AttentionPanel,{stores:scopedStores,ds,dateRange,swingAcks,swingItems,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack(),onCoachingSaved:refreshCoachingCycles,onPayEventSaved:refreshPayEvents}),
-      routePanel==='ranking'&&h(LeaderboardPanel,{stores:scopedStores,ds,settings,defaultMetric:rankingDefault,mode:leaderboardMode,onModeChange:setLeaderboardMode,perm,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
+      routePanel==='attention'&&h(AttentionPanel,{stores:scopedStores,ds:dsView,dateRange,swingAcks,swingItems,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack(),onCoachingSaved:refreshCoachingCycles,onPayEventSaved:refreshPayEvents}),
+      routePanel==='ranking'&&h(LeaderboardPanel,{stores:scopedStores,ds:dsView,settings,defaultMetric:rankingDefault,mode:leaderboardMode,onModeChange:setLeaderboardMode,perm,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       routePanel==='security'&&h(RoutePanelShell,{
         title:'🔒 Security',
         subtitle:h(InfoIcon,{articleKey:'security_panel_guide'}),
@@ -6742,11 +6834,11 @@ function App() {
         subtitle:'Every data stream Meridian pulls or accepts — source, frequency, measured freshness, on-demand refresh',
         onBack:()=>goBack(),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(StreamHealthPanel,{ds,role:effectiveRole,onClose:()=>goBack()})),
+      }, h(StreamHealthPanel,{ds:dsView,role:effectiveRole,onClose:()=>goBack()})),
       routePanel==='signals'&&h(RoutePanelShell,{
         title:'📡 Signals',
         onBack:()=>goBack(),
-      }, h(SignalsPanel,{ds,stores:scopedStores,signals,customSignalDefs,onCustomDefsChange:setCustomSignalDefs,darRows,refreshDar,initialTab:signalsTab,canSeeAnalystTabs:perm('analytics.signalsLab')})),
+      }, h(SignalsPanel,{ds:dsView,stores:scopedStores,signals,customSignalDefs,onCustomDefsChange:setCustomSignalDefs,darRows,refreshDar,initialTab:signalsTab,canSeeAnalystTabs:perm('analytics.signalsLab')})),
       // Live Ops -- relocated out of Signals (2026-12-11, owner decision) into its own routed
       // panel. darRows/refreshDar are the SAME variables App.js already keeps in scope for the
       // Signals case just above (and for MorningBriefPanel/CuratedHomePanel below) -- no new
@@ -6755,7 +6847,7 @@ function App() {
         title:'⚡ Daily Activity Feed',
         onBack:()=>goBack(),
       }, h(LiveOpsPanel,{darRows,refreshDar,userRole:effectiveRole,isDeveloper})),
-      routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='promo-roi'&&h(PromoRoiPanel,{ds:dsView,userEvents,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='morning-brief'&&h(RoutePanelShell,{
         icon:'☀️',
         title:'Morning Intelligence Brief',
@@ -6764,20 +6856,20 @@ function App() {
         // (2026-12-14) wired aagStores in below. Now reflects the real scope this brief runs over.
         subtitle:h('span',null,'Correlation engine · 12 rules · '+aagStores.length+' stores · Sorted by priority',h(InfoIcon,{articleKey:'morning_brief_guide'})),
         onBack:()=>goBack(),
-      }, h(MorningBriefPanel,{ds,settings,customSignalDefs,darRows,refreshDar,effectiveRole,stores:aagStores})),
+      }, h(MorningBriefPanel,{ds:dsView,settings,customSignalDefs,darRows,refreshDar,effectiveRole,stores:aagStores})),
       // Curated Home Phase 1 (memory/plan-overnight-notes-72-2026-11-06.md §2, task #92) -- same
       // engine as Daily Brief above, role-cascaded voice + a user-chosen format.
       // Role front doors (card 6). onHome = the same "go home" the nav uses (clear the route, show Home).
       routePanel==='my-store-today'&&h(RoutePanelShell,{
         icon:'🏪',title:'My Store Today',subtitle:'One store, one screen · same numbers as Home',
         onBack:()=>goBack(),
-      }, frontDoorGate(h(MyStoreTodayPanel,{ds,stores:scopedStores,settings,darRows,accessibleLocs,dateRange,
+      }, frontDoorGate(h(MyStoreTodayPanel,{ds:dsView,stores:scopedStores,settings,darRows,accessibleLocs,dateRange,
         onOpenStore:(loc,tab)=>{goRoute(null);goStore(loc,tab);},
         onHome:()=>{setView('command');goRoute(null);}}))),
       routePanel==='patch-front-door'&&h(RoutePanelShell,{
         icon:'📍',title:'My Patch',subtitle:'Your stores and what needs you · same heatmap as Home',
         onBack:()=>goBack(),
-      }, frontDoorGate(h(PatchFrontDoorPanel,{ds,stores:scopedStores,accessibleLocs,dateRange,
+      }, frontDoorGate(h(PatchFrontDoorPanel,{ds:dsView,stores:scopedStores,accessibleLocs,dateRange,
         onOpenStore:(loc,tab)=>{goRoute(null);goStore(loc,tab);},
         onCoachingSaved:refreshCoachingCycles,onPayEventSaved:refreshPayEvents,
         onHome:()=>{setView('command');goRoute(null);}}))),
@@ -6801,7 +6893,7 @@ function App() {
       // loadLaborRows() merge, T3, and the peaksSvcRows lazy-fill all race it independently);
       // `curatedHomeReady` ANDs in all three without changing what `cloudStreamsReady` itself
       // means for PerformanceReviewsPanel above, which keeps its original timing untouched.
-      }, h(CuratedHomePanel,{ds,settings,role:effectiveRole,viewAsScope,darRows,
+      }, h(CuratedHomePanel,{ds:dsView,settings,role:effectiveRole,viewAsScope,darRows,
         // onNav (dispatch 2026-12-13) -- optional 2nd `params` arg, threaded all the way down
         // through BridgeFormat/GamePlanFormat/PatchPlanFormat/OperatorLedgerFormat's DrillLink/
         // ActionsCard/TodaysPatternCard buttons AND their per-store StoreChip clicks (game-plan.js's
@@ -6828,7 +6920,7 @@ function App() {
       // "shell inside the component" pattern as above-store/ranking/perf-reviews/fob-analysis
       // above); 'brief' (LocationBrief) has no internal chrome of its own and is wrapped in
       // RoutePanelShell directly here, same treatment as security/signals/morning-brief above.
-      routePanel==='one-pager'&&h(StoreOnePager,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
+      routePanel==='one-pager'&&h(StoreOnePager,{stores:scopedStores,ds:dsView,settings,onClose:()=>goBack()}),
       routePanel==='brief'&&h(RoutePanelShell,{
         // Renamed 2026-12-13 (dec-panel-readiness-renames item 7) -- matches the sidebar nav
         // label in panel-registry.js's 'brief' entry ("Forecast Brief" used to open a panel
@@ -6837,41 +6929,41 @@ function App() {
         subtitle:h('span',null,'Assembled from real sales trends and ops correlations, with AI writing the narrative — AI can make mistakes, so verify before acting',h(InfoIcon,{articleKey:'brief_guide'})),
         onBack:()=>goBack(),bodyStyle:{padding:0},
       }, h(LocationBrief,{
-        stores:briefScope.locs?stores.filter(s=>briefScope.locs.includes(s.loc)):stores,
-        ds,settings,
+        stores:briefScope.locs?scopedStores.filter(s=>briefScope.locs.includes(s.loc)):scopedStores,
+        ds:dsView,settings,
         scope:briefScope.scope,
         scopeLabel:briefScope.label,
         effectiveRole,
         onClose:()=>goBack()
       })),
-      routePanel==='visit-readiness'&&h(VisitReadinessPanel,{ds,initialScope:visitReadyInit,onClose:()=>{setVisitReadyInit(null);goBack();}}),
+      routePanel==='visit-readiness'&&h(VisitReadinessPanel,{ds:dsView,initialScope:visitReadyInit,onClose:()=>{setVisitReadyInit(null);goBack();}}),
       // CompositeIndicesPanel carries RoutePanelShell internally, same pattern as VisitReadinessPanel above.
-      routePanel==='composite-indices'&&h(CompositeIndicesPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='composite-indices'&&h(CompositeIndicesPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
       // ForecastExceptionsPanel carries RoutePanelShell internally, same pattern as above.
       // onOpenMonthly: same deep-link shape as ProjectionWorkflow's onOpenYearly above —
       // jumps into the Planning hub's Monthly tab, where the real override UI (task #80's
       // suggestion badge + click-to-edit cell) already lives. This panel never writes a target.
-      routePanel==='forecast-exceptions'&&h(ForecastExceptionsPanel,{ds,onClose:()=>goBack(),
+      routePanel==='forecast-exceptions'&&h(ForecastExceptionsPanel,{ds:dsView,onClose:()=>goBack(),
         onOpenMonthly:perm('analytics.store')?(()=>{setPlanningTab('monthly');goRoute('planning');}):undefined,
         // onOpenStore: click-through from an exception row into that store's own Forecast Table
         // tab (StoreDash's 'forecast' tab) -- same goRoute(null)+goStore combo SwingAlarm/
         // NeedsYouTodayTile already use to leave a route panel and land on view==='store'.
         onOpenStore:perm('analytics.store')?((loc)=>{goRoute(null);const st=(stores||[]).find(x=>String(x.loc)===String(loc));if(st)goStore(st,'forecast');}):undefined}),
-      routePanel==='daily-review'&&h(DailyReviewPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='daily-review'&&h(DailyReviewPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='bonus-scoreboard'&&h(BonusScoreboardPanel,{userRole:effectiveRole,onClose:()=>goBack()}),
-      routePanel==='weekly-count-status'&&h(WeeklyCountStatusPanel,{stores:scopedStores,ds,settings,initialScope:weeklyCountStatusInit,onClose:()=>{setWeeklyCountStatusInit(null);goBack();}}),
-      routePanel==='graded-visits'&&h(GradedVisitsPanel,{ds,onClose:()=>goBack()}),
-      routePanel==='squadle-checklist'&&h(SquadleChecklistPanel,{ds,onClose:()=>goBack()}),
-      routePanel==='customer-complaints'&&h(CustomerComplaintsPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='weekly-count-status'&&h(WeeklyCountStatusPanel,{stores:scopedStores,ds:dsView,settings,initialScope:weeklyCountStatusInit,onClose:()=>{setWeeklyCountStatusInit(null);goBack();}}),
+      routePanel==='graded-visits'&&h(GradedVisitsPanel,{ds:dsView,onClose:()=>goBack()}),
+      routePanel==='squadle-checklist'&&h(SquadleChecklistPanel,{ds:dsView,onClose:()=>goBack()}),
+      routePanel==='customer-complaints'&&h(CustomerComplaintsPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='forms-completion'&&h(RoutePanelShell,{
         title:'✅ Form Completions',
         onBack:()=>goBack(),
         bodyStyle:{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'},
       }, h(FormsCompletionPanel,{stores:scopedStores,userRole:effectiveRole,onClose:()=>goBack()})),
       routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores:scopedStores,onClose:()=>goBack(),userRole:effectiveRole,isDeveloper}),
-      routePanel==='trends'&&h(TrendExplorerPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,closedLocs:scopedClosedLocs,onClose:()=>goBack()}),
-      routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='trends'&&h(TrendExplorerPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='trend-report'&&h(TrendReportPanel,{ds:dsView,stores:scopedStores,closedLocs:scopedClosedLocs,onClose:()=>goBack()}),
+      routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds:dsView,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goBack()}),
       // seesPanel passed through (Panel Readiness triage, 2026-12-13) so "What You Can Do"
       // reflects real panel_access_overrides rows, not just the role template -- see
@@ -6879,8 +6971,8 @@ function App() {
       routePanel==='account-setup'&&h(AccountSetupPanel,{name:userName,email:userEmail,roleLabel:getRoleById(effectiveRole,orgRoles)?.label,roleColor:getRoleById(effectiveRole,orgRoles)?.color,onClose:()=>goBack()}),
       routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,seesPanel,heldIds:globalDisabledPanels,onClose:()=>goBack()}),
       routePanel==='legal'&&h(LegalPanel,{onClose:()=>goBack()}),
-      routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
-      routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds,stores:scopedStores,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
+      routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds:dsView,settings,onClose:()=>goBack()}),
+      routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds:dsView,stores:scopedStores,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       // Dispatch #206 (URL migration batch 3) — dt-sos/news/inventory/loc-intel/my-reports/
       // smg-voice/task-queue all carry RoutePanelShell inside their own component (same "shell
       // inside the component" pattern as one-pager/graded-visits/operator-summary/delivery-mix
@@ -6888,11 +6980,11 @@ function App() {
       // routes elsewhere for the calendar/visit-readiness/above-store branches — a second
       // goRoute call in the same handler simply supersedes the first, same as every other
       // saved-report launch.
-      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores:scopedStores,ds,onClose:()=>{setDtSosInitialStation(null);goBack();},userRole:effectiveRole,isDeveloper,initialStation:dtSosInitialStation}),
+      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores:scopedStores,ds:dsView,onClose:()=>{setDtSosInitialStation(null);goBack();},userRole:effectiveRole,isDeveloper,initialStation:dtSosInitialStation}),
       routePanel==='news'&&h(NewsPanel,{stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='inventory'&&h(InventoryIntelligence,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
+      routePanel==='inventory'&&h(InventoryIntelligence,{stores:scopedStores,ds:dsView,settings,onClose:()=>goBack()}),
       routePanel==='launch-planner'&&h(NewStoreLaunchPlanner,{onClose:()=>goBack()}),
-      routePanel==='loc-intel'&&h(LocationIntelligence,{allStores:scopedStores,ds,settings,scope:'district',onClose:()=>goBack()}),
+      routePanel==='loc-intel'&&h(LocationIntelligence,{allStores:scopedStores,ds:dsView,settings,scope:'district',onClose:()=>goBack()}),
       // Reports Hub (Phase 3, 2026-10-16) — 'my-reports' now opens the categorized Reports Hub
       // instead of the old standalone My Reports picker; ReportsHub embeds that same picker as
       // its own "My Reports" tab (see reports-hub.js). onOpenPanel just routes straight to a
@@ -6920,7 +7012,7 @@ function App() {
           else if(sub.report==='weekly-count-status'){ if(!perm('analytics.store')) return; goRoute(null); setWeeklyCountStatusInit(sub.scope||'all'); goRoute('weekly-count-status'); }
           else { if(!perm('analytics.district')) return; goRoute(null); setAboveStoreInit({scope:sub.scope,period:sub.period,panels:sub.panels,customRange:sub.customRange}); goRoute('above-store'); }
         }}),
-      routePanel==='smg-voice'&&h(SMGVoicePanel,{ds,stores:scopedStores,voicePerf:ds?.smgVoicePerf||[],voiceDaypart:ds?.voiceDaypart||[],onBackfillComments:backfillSmgComments,initialScope:smgVoiceInit,onClose:()=>{setSmgVoiceInit(null);goBack();}}),
+      routePanel==='smg-voice'&&h(SMGVoicePanel,{ds:dsView,stores:scopedStores,voicePerf:ds?.smgVoicePerf||[],voiceDaypart:ds?.voiceDaypart||[],onBackfillComments:backfillSmgComments,initialScope:smgVoiceInit,onClose:()=>{setSmgVoiceInit(null);goBack();}}),
       routePanel==='task-queue'&&h(TaskQueuePanel,{settings,userRole:effectiveRole,isDeveloper,initialType:tqInitialType,onClose:()=>goBack()})
     )  // close main content scroll area
     )  // close right panel flex-col
@@ -6933,7 +7025,7 @@ function App() {
     // showRanking — Dispatch #192: moved to the routePanel gate in the main content area
     // (RoutePanelShell now lives inside LeaderboardPanel itself; see routePanel==='ranking').
     // Dispatch #203 then merged Record Days/Top-Bottom Performers into that same panel as modes.
-    showTargets  &&h(MonthlyTargetManager,{userTargets,mergedTargets,onUpdate:saveUserTargets,onClose:()=>setShowTargets(false),ds}),
+    showTargets  &&h(MonthlyTargetManager,{userTargets,mergedTargets,onUpdate:saveUserTargets,onClose:()=>setShowTargets(false),ds:dsView}),
     // showPlanningHub — Dispatch #207: moved to the routePanel gate in the main content area
     // (RoutePanelShell now lives inside PlanningHubPanel itself; see routePanel==='planning').
     // sched-hub — Dispatch #55 Part B: moved to the routePanel gate in the main content area
@@ -6944,13 +7036,13 @@ function App() {
     // perfReviewsEntry above and the perf-calc modal handler.
     // MetricCorrelationExplorer render line — RETIRED (dispatch #195, 2026-08-28): see
     // signalsTab above and the corr-explorer modal handler.
-    showDistrictLens&&h(DistrictLensPanel,{stores:scopedStores,ds,settings,onClose:()=>setShowDistrictLens(false)}),
-    showModelAssign&&h(ModelAssignmentPanel,{stores:scopedStores,ds,settings,userEvents,onClose:()=>setShowModelAssign(false)}),
+    showDistrictLens&&h(DistrictLensPanel,{stores:scopedStores,ds:dsView,settings,onClose:()=>setShowDistrictLens(false)}),
+    showModelAssign&&h(ModelAssignmentPanel,{stores:scopedStores,ds:dsView,settings,userEvents,onClose:()=>setShowModelAssign(false)}),
     // showOnePager — Dispatch #205: moved to the routePanel gate in the main content area
     // (StoreOnePager carries RoutePanelShell internally; see routePanel==='one-pager').
-    showGMBrief&&h(GMCoachingBrief,{stores:scopedStores,ds,settings,userEvents,onClose:()=>setShowGMBrief(false)}),
-    showDARDaypart&&h(DARDaypartPanel,{stores:scopedStores,ds,settings,onClose:()=>setShowDARDaypart(false)}),
-    showDataManager&&h(DataManagerPanel,{ds,idbCoverage,onClose:()=>setShowDataManager(false),
+    showGMBrief&&h(GMCoachingBrief,{stores:scopedStores,ds:dsView,settings,userEvents,onClose:()=>setShowGMBrief(false)}),
+    showDARDaypart&&h(DARDaypartPanel,{stores:scopedStores,ds:dsView,settings,onClose:()=>setShowDARDaypart(false)}),
+    showDataManager&&h(DataManagerPanel,{ds:dsView,idbCoverage,onClose:()=>setShowDataManager(false),
       onStreamSynced,
       onOpenStoreConfig:()=>{setShowDataManager(false);setShowStoreVlhConfig(true);}}),
     showStoreVlhConfig&&h(StoreVlhConfigPanel,{onClose:()=>setShowStoreVlhConfig(false)}),
@@ -6959,7 +7051,7 @@ function App() {
     // showVisitReady — Dispatch #205: moved to the routePanel gate in the main content area
     // (VisitReadinessPanel carries RoutePanelShell internally; see routePanel==='visit-readiness').
     // visitReadyInit stays local App state, same shape as every other routed panel's initialX prop.
-    showPMix&&h(ProductMixPanel,{stores,ds,settings,onClose:()=>setShowPMix(false)}),
+    showPMix&&h(ProductMixPanel,{stores:scopedStores,ds:dsView,settings,onClose:()=>setShowPMix(false)}),
     // showEvents/showEventImpact — Events Phase 3 (a): moved to the routePanel gate in the main
     // content area (RoutePanelShell now lives inside EventsPanel itself; see routePanel==='events').
     // showAboveStore — Dispatch #160: moved to the routePanel gate in the main content area
@@ -6967,7 +7059,7 @@ function App() {
     // showReportSubs — Dispatch #206: moved to the routePanel gate in the main content area
     // (ReportsHub carries RoutePanelShell internally; see routePanel==='my-reports'. Phase 3,
     // 2026-10-16: renders ReportsHub now, not ReportSubscriptions directly — see that file).
-    showWhyEngine&&h(WhyEnginePanel,{stores,ds,settings,userEvents,onUpdate:saveUserEvents,onClose:()=>setShowWhyEngine(false)}),
+    showWhyEngine&&h(WhyEnginePanel,{stores:scopedStores,ds:dsView,settings,userEvents,onUpdate:saveUserEvents,onClose:()=>setShowWhyEngine(false)}),
     // perf-reviews — Dispatch #55 Part B: moved to the routePanel gate in the main content area
     // (RoutePanelShell now lives inside PerformanceReviewsPanel itself; see routePanel==='perf-reviews').
     // showRecordDay/showTopBottom — RETIRED (dispatch #203): merged into LeaderboardPanel, see
@@ -7010,7 +7102,7 @@ function App() {
       title:'⭐ Review Forms',
       onClose:()=>setShowFormsReviews(false),maxWidth:1400,zIndex:Z.nested,bodyStyle:{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'}
     },
-      h(FormsReviewsPanel,{stores,onClose:()=>setShowFormsReviews(false)})
+      h(FormsReviewsPanel,{stores:scopedStores,onClose:()=>setShowFormsReviews(false)})
     ),
     // Quick-Capture Phase 1 (memory/plan-overnight-notes-72-2026-11-06.md §1, task #101) — the
     // always-reachable "+ Log Something" entry point (AppTopbar button -> onOpenModal('quick-capture')).
@@ -7019,7 +7111,7 @@ function App() {
       subtitle:h(InfoIcon,{articleKey:'quick_capture_guide'}),
       onClose:()=>setShowQuickCapture(false),maxWidth:560,zIndex:Z.nested,
     },
-      h(QuickCapturePanel,{stores,selStore,settings,onClose:()=>setShowQuickCapture(false)})
+      h(QuickCapturePanel,{stores:scopedStores,selStore,settings,onClose:()=>setShowQuickCapture(false)})
     ),
     // SAGE stays MOUNTED while minimized (DrawerShell toggles display, never unmounts) so the
     // session keeps running in the background and you can look at other Meridian data at the
@@ -7042,7 +7134,7 @@ function App() {
         sageBusy&&span({style:{fontSize:'10px',color:'#ef4444',fontWeight:700}},'working…'),
       ),
     },
-      h(SagePanel,{ds,signals,customSignalDefs,onBusy:setSageBusy,userRole:effectiveRole,userName,activeContext:sageActiveContext}),
+      h(SagePanel,{ds:dsView,signals,customSignalDefs,onBusy:setSageBusy,userRole:effectiveRole,userName,activeContext:sageActiveContext}),
     ),
     // Minimized-panel dock — rendered once, generic. Today only SAGE ever appears in `items`;
     // About/Knowledge Base/Metric Lineage/Task Queue add their own entries in Phases 2-3.
@@ -7066,7 +7158,7 @@ function App() {
     // picker previously enumerated every company store (Object.keys(STORE_NAMES)) regardless of
     // caller; scopedStores is the same real-RLS + View-As-Role-narrowed list every sibling fix
     // (DARDaypartPanel etc.) already uses at this altitude.
-    showStoreKB&&h(StoreKBEditor,{onClose:()=>setShowStoreKB(false),ds,stores:scopedStores}),
+    showStoreKB&&h(StoreKBEditor,{onClose:()=>setShowStoreKB(false),ds:dsView,stores:scopedStores}),
     // showFcstRef ModalShell — Dispatch #121: converted to routePanel==='fcst-ref' (see the
     // routePanel gates above, near fob-analysis) using RoutePanelShell instead.
     // showDtSoS — Dispatch #206: moved to the routePanel gate in the main content area
@@ -7094,7 +7186,7 @@ function App() {
       subtitle:h(InfoIcon,{articleKey:'anomaly_scan_guide'}),
       onClose:()=>setShowAIScan(false),maxWidth:940,zIndex:Z.modal,bodyStyle:{padding:'16px'}
     },
-      h(AIBacktestScanner,{stores:scopedStores,ds,settings,userEvents,onTagEvent:(loc,dk,note,evType,opts)=>{
+      h(AIBacktestScanner,{stores:scopedStores,ds:dsView,settings,userEvents,onTagEvent:(loc,dk,note,evType,opts)=>{
           // Handle _refresh_ signal from EventEntryModal — receives complete new state
           // already written to localStorage; just sync React state with it.
           if(loc==='_refresh_'&&opts&&opts._refreshState){
@@ -7204,8 +7296,8 @@ function App() {
       onClose:()=>setShowAudit(false),maxWidth:980,zIndex:Z.modal,bodyStyle:{padding:0,display:'flex',overflow:'hidden'}
     },
       h(ForecastAudit,{
-        store:stores.find(s=>s.loc===(selStore&&selStore.loc?selStore.loc:selStore))||null,
-        ds,settings,userEvents,dateRange,
+        store:scopedStores.find(s=>s.loc===(selStore&&selStore.loc?selStore.loc:selStore))||null,
+        ds:dsView,settings,userEvents,dateRange,
         onClose:()=>setShowAudit(false)
       })
     ),

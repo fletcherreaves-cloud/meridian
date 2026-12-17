@@ -13,6 +13,7 @@ import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC, activeStoreLocs, lazyRoster
 import { computeTargetsVsActual, targetPeriodForRange, YEARLY_TARGET_METRICS, FOB_COMPONENT_KEYS, FOB_SUMMARY_KEYS } from '../engine/targets-vs-actual.js';
 import { fP, f$, fN } from '../utils/fmt.js';
 import { loadQsrActSummary, loadGlimpse, loadOpsLaborSummary, loadOpsServiceStats } from '../lib/supabase.js';
+import { fobWindowSummary, fobWindowNoteText } from '../engine/fob-snapshots.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -374,6 +375,9 @@ export function TargetsVsActualReportPanel({ ds, stores, onClose }) {
   });
 
   const getPrintHTML = () => buildPrintHTML({ title: _title, subtitle: _subtitle, rows: activeRows || [] });
+  // Say so on screen when a store's FOB legs come from a report taken before its inventory count posted (Monthly tab only: the one tab whose
+  // FOB legs read the Operations Report snapshots). fob-snapshots.js owns the rule and the wording.
+  const fobNote = tab === 'monthly' && activeRows && runInfo?.range ? fobWindowNoteText(fobWindowSummary(ds, activeRows.map(r => r.loc), runInfo.range)) : null;
 
   return h(ReportShell, {
     title: 'Targets vs Actual', icon: '🎯', onBack: onClose,
@@ -398,6 +402,9 @@ export function TargetsVsActualReportPanel({ ds, stores, onClose }) {
           yearlyLoad === 'error'
             ? 'The full-year data could not be loaded, so these Yearly figures cover only the recent window the app already holds and understate the year.'
             : 'Loading the full year of data. Yearly figures below cover only the recent window until this finishes.')
+      : null,
+    fobNote
+      ? div({ 'data-testid': 'fob-count-note', style: { fontSize: '10.5px', color: 'var(--text3)', margin: '0 0 10px', padding: '6px 10px', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', background: 'var(--surf2)' } }, fobNote)
       : null,
     activeRows == null
       ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'Choose a date range and location, then Run Report.')

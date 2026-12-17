@@ -3,12 +3,14 @@ import { createClient } from '@supabase/supabase-js';
 import { adoptNullTenant } from './profile-tenant.js';
 import { wrapProvisionalClient } from './provisional-guard.js';
 import { orgConfigRead } from './org-config-batch.js';
+import { wrapSupabaseClient, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from './preview-guard.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
 import { defaultVisibilityFor } from '../constants.js';
 import { replaceDarStoreDays, darRowsToManualPayload, isRealStoreLoc } from './dar-replace.js';
 import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
+import { isBlankFobRow, fobAsOf, fobIso } from '../engine/fob-snapshots.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
 import { buildAppNotification, isNotificationForUser, countVisibleUnread } from '../engine/app-notifications.js';
 import { ownerNotificationTargets, OFFICIAL_TARGETS_REFUSAL } from '../engine/panel-ownership.js';
@@ -39,7 +41,10 @@ if (!URL || !KEY) {
 }
 
 // supabase is null in local-only mode; all callers must guard with `if (supabase)`
-export const supabase = (URL && KEY) ? wrapProvisionalClient(createClient(URL, KEY)) : null;
+// Wrapped so every write (insert/update/upsert/delete, storage write, mutating rpc) is refused while a "View as" preview
+// is active (lib/preview-guard.js) -- one choke point instead of ~200 call sites. Reads, auth and realtime pass through.
+// Provisional-identity guard (lib/provisional-guard.js, a twin of the preview guard with its own flag) sits UNDER it: either switch refuses writes.
+export const supabase = (URL && KEY) ? wrapSupabaseClient(wrapProvisionalClient(createClient(URL, KEY))) : null;
 
 // ── Cached current-user resolver (dispatch, 2026-12-09) ──────────────────────────────────────
 // A live browser trace showed 463 Supabase requests / 28.5s at startup. Root cause: this file
@@ -2960,6 +2965,9 @@ export function mergeFreshRowsByLocDate(existingRows, freshRows) {
 // ── FOB / Food Over Base rows ────────────────────────────────────────────────
 export async function saveFobRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  // An all-blank row (no sales, base food, FOB or P&L food figure) is not a snapshot -- never written (2026-12-17).
+  rows = rows.filter(r => !isBlankFobRow(r));
+  if (!rows.length) return { saved: 0, errors: [] };
   const toDate = r => r.date instanceof Date ? r.date.toISOString().slice(0,10) : String(r.date).slice(0,10);
   const upsert = rows.map(r => ({
     loc:                  String(r.loc),
@@ -2990,11 +2998,25 @@ export async function saveFobRows(rows) {
     fob_wo_unexp_dollar:  r.fobWOUnexpDollar    ?? null,
     pl_food_cost_dollar:  r.pLFoodCostDollar    ?? null,
     pl_paper_cost_dollar: r.pLPaperCostDollar   ?? null,
+    // Snapshot history (schema-fob-snapshot-history.sql): as-of (through) date, the report's own picked range, upload time, source.
+    as_of_date:           fobIso(fobAsOf(r)),
+    report_from:          r.reportFrom ? fobIso(r.reportFrom) : null,
+    report_to:            r.reportTo   ? fobIso(r.reportTo)   : null,
+    source:               r.source || 'manual',
+    uploaded_at:          new Date().toISOString(),
   }));
+  const _historyCols = ['as_of_date', 'report_from', 'report_to', 'source', 'uploaded_at'];
   const CHUNK = 500;
   let saved = 0; const errors = [];
   for (let i = 0; i < upsert.length; i += CHUNK) {
-    const { error } = await supabase.from('fob_rows').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,date' });
+    let chunk = upsert.slice(i, i + CHUNK);
+    let { error } = await supabase.from('fob_rows').upsert(chunk, { onConflict: 'loc,date' });
+    // Until schema-fob-snapshot-history.sql is applied the five history columns do not exist: retry without them so a save never fails
+    // for lack of DDL (PostgREST PGRST204 / Postgres 42703 = unknown column).
+    if (error && (error.code === 'PGRST204' || error.code === '42703' || /column/i.test(error.message || '')) && /as_of_date|report_from|report_to|source|uploaded_at/.test(error.message || '')) {
+      chunk = chunk.map(o => { const c = { ...o }; for (const k of _historyCols) delete c[k]; return c; });
+      ({ error } = await supabase.from('fob_rows').upsert(chunk, { onConflict: 'loc,date' }));
+    }
     if (error) { console.warn('[fob_rows] save error:', error); errors.push(error.message); }
     else saved += Math.min(CHUNK, upsert.length - i);
   }
@@ -3036,6 +3058,13 @@ export async function loadFobRows() {
     fobWOUnexpDollar:   r.fob_wo_unexp_dollar,
     pLFoodCostDollar:   r.pl_food_cost_dollar,
     pLPaperCostDollar:  r.pl_paper_cost_dollar,
+    // Snapshot history (null on a row saved before schema-fob-snapshot-history.sql ran).
+    asOfDate:           r.as_of_date || null,
+    reportFrom:         r.report_from || null,
+    reportTo:           r.report_to || null,
+    source:             r.source || null,
+    uploadedAt:         r.uploaded_at || null,
+    updatedAt:          r.updated_at || null,
   }));
 }
 
@@ -4177,6 +4206,7 @@ export async function getAuthToken() {
 // trigger-dar-sync Edge Function, which owns the workflow allowlist + defaults.
 export async function triggerSync(workflow = 'dar', inputs = {}) {
   if (!supabase) return { error: 'No Supabase client' };
+  if (blockedByPreview('triggerSync')) return { error: PREVIEW_BLOCKED_MESSAGE };
   const sbUrl = import.meta.env.VITE_SUPABASE_URL || '';
   if (!sbUrl) return { error: 'VITE_SUPABASE_URL not set' };
   const { data: { session } } = await supabase.auth.getSession();
@@ -8480,6 +8510,7 @@ export async function insertAppNotifications(rows) {
 // in-app-bell insert itself.
 export function sendPushForNotification(notificationId) {
   if (!supabase || !notificationId) return;
+  if (blockedByPreview('sendPush')) return;
   (async () => {
     try {
       const sbUrl = import.meta.env.VITE_SUPABASE_URL || '';

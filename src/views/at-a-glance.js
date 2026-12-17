@@ -60,6 +60,7 @@ import { ModalShell, Z } from '../components/ModalShell.js';
 // restyle (the one front-door tile whose content is a genuine single-dominant-stat "balance
 // card" shape, per the mockup's own VACATION/"12.5 days left" card).
 import { StatusPill, Eyebrow, CapsuleToggle } from '../components/PersonBadge.js';
+import { isBlankFobRow } from '../engine/fob-snapshots.js';
 
 // Dispatch #143 -- ExportDropdown lives in store-dash.js, a 145 KB module (+ the chart.js/auto
 // runtime it pulls in) that AtAGlance -- App.js's default landing view, statically imported via
@@ -2002,7 +2003,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // FOB is monthly data (dated the 1st of each month).
   // Always show the most recent available month — don't filter by the weekly dateRange.
   const fobRecent = React.useMemo(()=>_mark('compute:fobRecent',()=>{
-    const rows=ds?.fobRows||[];
+    const rows=(ds?.fobRows||[]).filter(r=>!isBlankFobRow(r));
     if(!rows.length)return [];
     const dates=rows.map(r=>r.date).filter(Boolean);
     if(!dates.length)return [];
