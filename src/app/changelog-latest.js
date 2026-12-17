@@ -11,4 +11,4 @@
 // `node scripts/gen-changelog-latest.mjs --write` after adding a new src/app/changelog/<version>.js
 // file; src/__tests__/changelog-latest-sync.test.js fails the suite if this drifts from the real
 // max version, so a forgotten regen is caught before it ships, not after (R6, dispatch16).
-export const LATEST_CHANGELOG_ENTRY = {version:'6.194', date:'2026-12-17', headline:'Speed targets match what they measure: each peak is graded against its own window, and front counter is not graded as receipt to print.'};
+export const LATEST_CHANGELOG_ENTRY = {version:'6.195', date:'2026-12-17', headline:'A food over base upload can no longer overwrite the operating supplies dollars that come from the Purchase Ledger.'};
