@@ -99,7 +99,8 @@ describe('#130 RecordDayTab -- print/export reflects the currently active tab, v
     let exportBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Export'));
     expect(exportBtn).toBeTruthy();
     await act(async () => { exportBtn.click(); });
-    const csvBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Download CSV'));
+    // v6.201: the shared Export menu (items render in a portal on document.body): Print, CSV, Excel, PDF.
+    const csvBtn = [...document.body.querySelectorAll('button')].find(b => b.textContent.includes('CSV'));
     expect(csvBtn).toBeTruthy();
     await act(async () => { csvBtn.click(); });
   }

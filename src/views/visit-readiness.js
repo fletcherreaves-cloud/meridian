@@ -6,7 +6,8 @@
 // score shows its driving metrics (actual vs the store's own target).
 import * as React from 'react';
 import { computeVisitReadiness, analyzeGradedVisits, srcMeta, daysSince, activeVisitSuspension } from '../engine/visit-readiness.js';
-import { readinessReportHTML, readinessAuditCSV, reportFileBase, fmtMetric } from './visit-readiness-report.js';
+import { readinessReportHTML, readinessAuditCSV, readinessStoreTable, reportFileBase, fmtMetric } from './visit-readiness-report.js';
+import { ReportExportMenu } from '../components/ReportExportMenu.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups, activeStoreLocs } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
@@ -61,12 +62,7 @@ const fmt = fmtMetric;
 const scoreColor = s => s == null ? '#6b7280' : s >= 85 ? '#10b981' : s >= 70 ? '#f59e0b' : '#ef4444';
 const pct2 = v => v == null ? '—' : (v * 100).toFixed(2) + '%';
 
-// Push a built report to the browser: print window for HTML, download for CSV.
-// `shareTitle` (Sous Chef rollout, 2026-12-10) is optional so printStoreReport below -- which
-// has its own natural per-store title -- can opt in too without a second function.
-function openPrint(html, shareTitle) {
-  printHtml(html, shareTitle ? { share: { title: shareTitle } } : undefined);
-}
+// Download helper for the calibration audit CSV (Print / PDF go through the shared Export menu).
 function downloadCsv(text, filename) {
   const blob = new Blob([text], { type: 'text/csv' });
   const url = URL.createObjectURL(blob);
@@ -687,31 +683,8 @@ function CoverageGaps({ res }) {
         res.method?.dailyWindow, ' ', res.method?.monthlyWindow)));
 }
 
-// Dispatch #69 — "Report detail" used to sit as its own pill-button pair among the scope
-// filters, styled identically to All/OK/FL (which DO change the on-screen view). It printed
-// nothing on its own and only ever affected what doPrint() built, so it read as a broken view
-// toggle. Split-button dropdown on the action it actually modifies, per the backlog's own
-// direction: Report ▾ → Full audit / Summary, each option prints immediately.
-function ReportButton({ detail, setDetail, onPrint }) {
-  const { useState, useRef, useEffect } = React;
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
-  }, [open]);
-  const pick = v => { setDetail(v); setOpen(false); onPrint(v); };
-  return h('div', { ref, style: { position: 'relative', display: 'inline-block' } },
-    h('button', { className: 'btn btn-sm', title: 'Print / PDF the Visit Readiness calibration report for this scope', style: { fontSize: 10 }, onClick: () => setOpen(o => !o) }, '🖨 Report ▾'),
-    open && h('div', { style: { position: 'absolute', top: '100%', right: 0, marginTop: 3, background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', boxShadow: '0 4px 16px rgba(0,0,0,.35)', zIndex: 10, minWidth: 130, overflow: 'hidden' } },
-      [['full', 'Full audit'], ['summary', 'Summary']].map(([v, l]) => h('div', {
-        key: v, onClick: () => pick(v),
-        style: { padding: '7px 12px', fontSize: 10.5, cursor: 'pointer', color: detail === v ? 'var(--amber)' : 'var(--text)', fontWeight: detail === v ? 700 : 400, background: detail === v ? 'rgba(245,188,0,.08)' : 'transparent' },
-      }, l))));
-}
-
+// Print detail (Full audit / Summary) is a select beside the shared Export menu (v6.201; Dispatch #69 had made it a
+// split-button on the old Report button).
 export function VisitReadinessPanel({ ds, onClose, initialScope }) {
   const { useMemo, useState } = React;
   // Scope follows the app-wide selector standard (All → State → Patch → Store) and is
@@ -752,10 +725,9 @@ export function VisitReadinessPanel({ ds, onClose, initialScope }) {
   const [detail, setDetail] = useState('full');   // print: full per-store audit vs summary
   const d = res.district;
 
-  // Dispatch #69 — takes an explicit detail level rather than reading `detail` state, so the
-  // dropdown below can print immediately with the just-picked value (setDetail is async; a
-  // closure read here could still see the PREVIOUS value on the same click).
-  const doPrint = dtl => openPrint(readinessReportHTML(res, { scopeLabel, detail: dtl ?? detail }), `Visit Readiness — ${scopeLabel}`);
+  // v6.201: Print and PDF in the shared Export menu both produce the full printed calibration report
+  // (readinessReportHTML) at the level picked in the small select beside it; CSV / Excel carry the
+  // per-store list on screen. The one-row-per-metric calibration audit stays its own download.
   const doCsv = () => downloadCsv(readinessAuditCSV(res, { scopeLabel }), reportFileBase(scopeLabel, 'audit') + '.csv');
 
   const stat = (label, val, col) => h('div', { style: { flex: '1 1 96px', minWidth: 90, background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderRadius: 8, padding: '8px 12px' } },
@@ -776,8 +748,15 @@ export function VisitReadinessPanel({ ds, onClose, initialScope }) {
       h(InfoIcon, { articleKey: 'visit_readiness_guide' })),
     onBack: onClose,
     headerExtra: h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-      h(ReportButton, { detail, setDetail, onPrint: doPrint }),
-      h('button', { className: 'btn btn-sm', title: 'Download the full calibration audit — one row per store × area × metric, with targets, tolerances and sources', style: { fontSize: 10 }, onClick: doCsv }, '⬇ Audit CSV')),
+      h('select', { value: detail, onChange: e => setDetail(e.target.value), 'aria-label': 'Print detail', title: 'How much detail Print and PDF include',
+        style: { fontSize: 10, padding: '4px 6px', background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)' } },
+        h('option', { value: 'full' }, 'Print: full audit'), h('option', { value: 'summary' }, 'Print: summary')),
+      h(ReportExportMenu, {
+        title: 'Visit Readiness', filename: reportFileBase(scopeLabel, 'stores'), enabled: !!d,
+        getExportData: () => readinessStoreTable(res, { scopeLabel }),
+        getPrintHTML: () => readinessReportHTML(res, { scopeLabel, detail }),
+      }),
+      h('button', { className: 'btn btn-sm', title: 'Download the full calibration audit — one row per store × area × metric, with targets, tolerances and sources', style: { fontSize: 10 }, onClick: doCsv }, '⬇ Calibration audit CSV')),
   },
     // ── Scope + report options ──
     h('div', { style: { padding: '0 0 10px', borderBottom: '.5px solid var(--bdr)', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },

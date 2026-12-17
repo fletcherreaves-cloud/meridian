@@ -6,6 +6,7 @@ import { forecastDay, getModelAssignment, InfoIcon } from '../engine/forecast.js
 import { runWhyEngineScan, runWhyEngineDistrict, diagnoseMiss } from '../engine/why.js';
 import { grade } from '../utils/fmt.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
+import { ReportExportMenu } from '../components/ReportExportMenu.js';
 import { loadForecastSnapshots } from '../lib/supabase.js';
 
 const {useState, useEffect, useMemo, useRef, useCallback} = React;
@@ -547,6 +548,33 @@ function LifeLenzBridgePanel({stores, ds, settings, userEvents, onClose, headerT
     navigator.clipboard.writeText(lines.join('\n')).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),2000);});
   };
 
+  // Shared Export menu data (v6.201) -- whatever the current mode shows: the 14-day / range scan for one
+  // store, the district bias table, or the closed-week accuracy reconciliation.
+  const getBridgeExport=()=>{
+    const d2=x=>x.toLocaleDateString('en-US',{year:'numeric',month:'2-digit',day:'2-digit'});
+    const pct=v=>v==null?'':+v.toFixed(2);
+    if(mode==='district'){
+      const rows=Object.entries(districtResults||{}).filter(([,r])=>r&&r.biasStats)
+        .sort((a,b)=>Math.abs(b[1].biasStats.overall.avgBiasPct)-Math.abs(a[1].biasStats.overall.avgBiasPct))
+        .map(([loc,r])=>{const t=r.days&&r.days[0];return [sName(loc),pct(r.biasStats.overall.avgBiasPct),r.biasStats.overall.n,t?pct(t.adjustmentPct):'',r.days?r.days.filter(x=>x.shapeFlag).length:0];});
+      return {title:'MBI vs LifeLenz Accuracy — District',subtitle:rows.length+' stores scanned',
+        headers:['Store','Hist. bias %','Observations',useCustomRange?'First day adj %':'Tomorrow adj %','Shape flags'],rows};
+    }
+    if(mode==='accuracy'){
+      const r=accResult;
+      const rows=((r&&r.days)||[]).map(x=>[d2(x.date),x.lfz?x.lfz.forecast:'',x.mbi?x.mbi.forecast:'',x.lfz?x.lfz.actual:(x.mbi?x.mbi.actual:''),pct(x.lfzVarPct),pct(x.mbiVarPct)]);
+      return {title:'MBI vs LifeLenz Accuracy — '+(r?sName(r.loc):''),subtitle:r?d2(r.start)+' to '+d2(r.end):'',
+        headers:['Date','LifeLenz forecast','Meridian forecast','Actual','LifeLenz variance %','Meridian variance %'],rows};
+    }
+    const r=scanResult;
+    const rows=((r&&r.days)||[]).map(x=>[d2(x.date),x.meridianForecast,x.lfzProjection,pct(x.adjustmentPct),SRC_LABEL[x.source]||'PATTERN',x.shapeFlag?x.shapeFlag.note:'']);
+    return {title:'LifeLenz Adjustment — '+(STORE_NAMES[selLoc]||selLoc),subtitle:(useCustomRange?rangeStart+' to '+rangeEnd:'Next 14 days'),
+      headers:['Date','Meridian forecast','LifeLenz projection','Adjustment %','Source','Note'],rows};
+  };
+  const bridgeHasData=mode==='district'?!!(districtResults&&Object.values(districtResults).some(r=>r&&r.biasStats))
+    :mode==='accuracy'?!!(accResult&&accResult.days&&accResult.days.length)
+    :!!(scanResult&&scanResult.days&&scanResult.days.length);
+
   if(!ds||!ds.loaded) return h(ModalShell,{title:'MBI vs LifeLenz Accuracy',icon:'🌉',onClose,maxWidth:480,zIndex:Z.nested,
     headerExtra:headerTabs||null},
     div({style:{textAlign:'center',color:'var(--text3)',padding:40}},
@@ -561,6 +589,7 @@ function LifeLenzBridgePanel({stores, ds, settings, userEvents, onClose, headerT
     subtitle:h('span',null,'A number to type into LifeLenz before the schedule locks, plus a Wednesday-start weekly reconciliation of Meridian vs LifeLenz’s own forecast',h(InfoIcon,{articleKey:'lifelenz_bridge'})),
     headerExtra: div({style:{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}},
       headerTabs||null,
+      h(ReportExportMenu,{title:'MBI vs LifeLenz Accuracy',filename:'MBIvsLifeLenz_'+mode+'_'+dKey(new Date()),enabled:bridgeHasData,getExportData:getBridgeExport}),
       div({style:{display:'flex',gap:3}},
         ...[['single','📍 Single Store'],['district','🏙 District'],['accuracy','📈 Accuracy']].map(([id,l])=>
           btn({key:id,style:{fontSize:'9px',padding:'4px 10px',borderRadius:'var(--r)',

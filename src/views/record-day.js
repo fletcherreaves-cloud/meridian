@@ -8,26 +8,11 @@ import {
   computeHourRecords, scopeHourRecords, windowLabel,
   computeHourLeaderboard, scopeHourLeaderboard, HOUR_CATEGORIES, HOUR_METRICS,
 } from '../engine/record-hour.js';
-import { printHtml } from '../utils/print-html.js';
 // Dispatch #136 Part 2 -- location scope (LocationSelector, mode:'progressive' per this app's
 // standing mobile-usability convention, PanelControls.js). This panel had NO location filtering
 // at all before this dispatch.
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
-
-// ExportDropdown lives in store-dash.js -- a 145 KB module (+ the chart.js/auto runtime it
-// pulls in) that App.js deliberately keeps OUT of the entry chunk via a dynamic `import()`
-// (#232 Finding 3). Before dispatch #203, record-day.js was itself statically imported by App.js
-// (RecordDayPanel was not behind lazyPanel()), so a top-level `import {ExportDropdown} from
-// './store-dash.js'` here would have dragged that whole module back into the entry chunk for
-// every user on every load -- exactly the regression #232 fixed elsewhere. Dispatch #203 folded
-// this file's content (now RecordDayTab) into store-dash.js's LeaderboardPanel as a mode, and
-// store-dash.js is itself only ever reached through a lazy dynamic import -- so record-day.js is
-// no longer in the entry chunk at all, and this file could now import ExportDropdown directly.
-// Left as React.lazy anyway: it's still correct (just no longer load-bearing for the entry-chunk
-// budget) and touching it isn't this dispatch's job.
-const LazyExportDropdown = React.lazy(() =>
-  import('./store-dash.js').then(m => ({ default: m.ExportDropdown }))
-);
+import { ReportExportMenu, specToExportData } from '../components/ReportExportMenu.js';
 
 const h        = React.createElement;
 const { useState, useMemo, useCallback, useEffect } = React;
@@ -1622,11 +1607,6 @@ export function RecordDayTab({ stores, ds }) {
   // never a stale or unscoped one.
   const exportSpec = useMemo(() => tabExportSpec(tab, viewData, windowDays, hourViewData), [tab, viewData, windowDays, hourViewData]);
 
-  const handlePrintReport = useCallback(() => {
-    const html = buildFullReportHtml(viewData, windowDays, hourViewData);
-    printHtml(html, { autoPrint: false });
-  }, [viewData, windowDays, hourViewData]);
-
   return div({},
     // Was ModalShell's headerExtra (title/subtitle row + Export/Print/Reset actions) --
     // presentation-only move, same content, now an ordinary top row.
@@ -1644,10 +1624,13 @@ export function RecordDayTab({ stores, ds }) {
       // Record Hour DOES export/print -- tabExportSpec/buildFullReportHtml both take hourViewData
       // explicitly (see their own call sites below), unlike viewData's other tabs this isn't a
       // gap to route around.
-      viewData && h(React.Suspense, { fallback: h('button',{ style:{...S.ghostBtn, opacity:.5}, disabled:true }, '⬇ Export') },
-        h(LazyExportDropdown, { btnClassName:undefined, rows:exportSpec.rows, columns:exportSpec.columns, title:exportSpec.title, filename:exportSpec.filename }),
-      ),
-      viewData && h('button',{ style:S.ghostBtn, onClick:handlePrintReport }, '🖨 Print Report'),
+      // v6.201: the shared Export menu. CSV / Excel carry the active tab's table (tabExportSpec); Print and
+      // PDF keep this panel's own full records report (buildFullReportHtml) rather than a flat table.
+      viewData && h(ReportExportMenu, {
+        title: 'Record Days', filename: exportSpec.filename,
+        getExportData: () => specToExportData(exportSpec),
+        getPrintHTML: () => buildFullReportHtml(viewData, windowDays, hourViewData),
+      }),
       confirmReset
         ? div({ style:{ display:'flex',alignItems:'center',gap:8,fontSize:12 } },
             span({ style:{color:'var(--txt3)'} }, 'Reset all saved records?'),

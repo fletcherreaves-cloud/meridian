@@ -10,7 +10,7 @@ import { DateRangeControl, DATE_RANGE_PRESETS, resolveDatePreset, LocationSelect
 // against. oepeSeconds is the one shared, already-reconciled definition -- reused here, not
 // re-derived, matching graded-visits.js and supabase.js's loadQsrActSummary.
 import { oepeSeconds } from '../utils/oepe.js';
-import { printHtml } from '../utils/print-html.js';
+import { ReportExportMenu } from '../components/ReportExportMenu.js';
 // withAlpha (not string-concat) for any NEW alpha-tinted color -- R4 ratchet
 // (src/__tests__/ratchet-color-alpha-concat.test.js) caps color+hex-suffix concatenation sites in
 // src/ and requires new alpha tints go through this helper instead (safe for both hex-literal and
@@ -21,15 +21,6 @@ import { InfoIcon } from '../engine/forecast.js';
 import { canSeePipelineDetail } from '../engine/permissions.js';
 import { DAYPART_SLOTS } from '../engine/labor-standard.js';
 import { oepeTarget } from '../engine/oepe-windows.js';
-
-// Dispatch #136 Part 1 -- ExportDropdown lives in store-dash.js, a 145 KB module (+ chart.js/
-// auto, which this panel already pulls in directly) that this session's established pattern
-// (record-day.js, dispatch #130) keeps out of the immediately-loaded panel code via React.lazy:
-// the actual import() only fires on first render of the Export control, which only happens once
-// this already-lazyPanel()'d panel is open AND has data to export.
-const LazyExportDropdown = React.lazy(() =>
-  import('./store-dash.js').then(m => ({ default: m.ExportDropdown }))
-);
 
 // Local HTML-escaper for the print report only -- same tiny pattern every print/export builder
 // in this codebase repeats locally (record-day.js, analytics.js, eom-dashboard.js, etc.) rather
@@ -968,13 +959,6 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
     () => dtExportSpec(sorted, station, shortLabel, rangeLabel, trendLabel),
     [sorted, station, shortLabel, rangeLabel, trendLabel]);
 
-  const handlePrintReport = React.useCallback(() => {
-    const html = buildDtPrintHtml({ rows, activeLocs, station, rangeLabel, trendLabel, sorted,
-      stationData, hourData, daypartData, districtAvg, totalTrans, bestStore, worstStore, bestDp, worstDp });
-    printHtml(html, { autoPrint: false });
-  }, [rows, activeLocs, station, rangeLabel, trendLabel, sorted, stationData, hourData, daypartData,
-      districtAvg, totalTrans, bestStore, worstStore, bestDp, worstDp]);
-
   // route:true (dispatch #206, URL migration batch 3) — RoutePanelShell replaces this
   // component's own hand-rolled position:fixed/inset:0/rgba(0,0,0 backdrop + sheet + '✕' close
   // button (same treatment as this batch's other backdrop conversions, and dispatch #205/#192's
@@ -1016,11 +1000,18 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
       // Dispatch #136 Part 1 -- Export (CSV/JSON, current station + on-screen sort) and Print
       // Report (full district document -- station/store/weekly-trend/daypart/hour tables, not
       // just a chart image). Hidden while loading/empty, matching this session's other panels.
-      !loading && rows.length > 0 && h(React.Suspense, {
-        fallback: h('button', { className:'btn btn-sm', style:{ opacity:.5 }, disabled:true }, '⬇ Export') },
-        h(LazyExportDropdown, { rows:exportSpec.rows, columns:exportSpec.columns, title:exportSpec.title, filename:exportSpec.filename }),
-      ),
-      !loading && rows.length > 0 && btn({ className:'btn btn-sm', onClick:handlePrintReport }, '🖨 Print Report'),
+      // v6.201: the shared Export menu (Print / CSV / Excel / PDF; Share is the shell's). The store
+      // table + station on screen feed CSV/Excel; Print and PDF keep this panel's own full district
+      // print report (station / store / trend / daypart / hour tables) rather than a flat table.
+      h(ReportExportMenu, {
+        title: 'Speed of Service', filename: exportSpec.filename, enabled: !loading && rows.length > 0,
+        getExportData: () => ({
+          title: exportSpec.title, subtitle: `${trendLabel} · ${rangeLabel}`,
+          headers: exportSpec.columns.map(c => c.label), rows: exportSpec.rows.map(r => exportSpec.columns.map(c => r[c.key])),
+        }),
+        getPrintHTML: () => buildDtPrintHtml({ rows, activeLocs, station, rangeLabel, trendLabel, sorted,
+          stationData, hourData, daypartData, districtAvg, totalTrans, bestStore, worstStore, bestDp, worstDp }),
+      }),
     ),
   },
       loading

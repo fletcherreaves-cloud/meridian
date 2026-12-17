@@ -1,0 +1,9 @@
+// @ts-nocheck
+export default {version:'6.201', date:'2026-12-17', headline:'Every one of the seventeen reports now has the same Export menu: Print, CSV, Excel and PDF, plus Share.', changes:[
+  'The Export menu (Print, CSV, Excel, PDF) that seven reports already had is now on the other ten: Scorecard, Form completions, Performance trends, Forecast accuracy, Drive-thru speed, Food cost and inventory, Pay rate history, Guest experience, Visit readiness and Leaderboards. Share is the screenshot button every report screen already carries.',
+  'One menu, one code path: src/components/ReportExportMenu.js, which the report shell now uses too. CSV and Excel export the table the screen is showing (current filters, location scope and date range, read when you click). The older private CSV, JSON and Print buttons on those screens are gone.',
+  'Print and PDF keep each screen\'s own layout where it has one: the Store One-Pager brief, the Drive-thru speed full report, the Visit Readiness calibration report (with its Full audit or Summary choice) and the Record Days report. Screens without one print the table.',
+  'Guest experience and Leaderboards carry the menu on every tab (Scorecard, Performance, Opportunities, Dayparts and Comments; Rankings, Record Days and Top and Bottom). Forecast accuracy carries it on both its Accuracy and LifeLenz comparison tabs. Inventory Control carries it on its store table. The other report tabs there keep their own Print.',
+  'Performance trends\' CSV now repeats the as-of date on every row instead of in two lines at the top, so the file stays a plain table. Pay rate history exports raw numbers (rates, dollars) rather than formatted text.',
+  'PDF export no longer restyles the app while it renders: a print layout\'s page-wide style rules are now scoped to the off-screen capture. Visit Readiness\' one-row-per-metric file is still there, now labeled Calibration audit CSV. No schema change.',
+]};

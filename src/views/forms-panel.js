@@ -40,6 +40,7 @@ import {
 } from '../engine/forms-completion.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, DateRangeControl, useCustomLocationGroups } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { ReportExportMenu } from '../components/ReportExportMenu.js';
 // WARN_GRACE_DAYS/CRIT_GRACE_DAYS reused from stream-freshness.js rather than re-deriving new
 // grace numbers -- same "a daily stream silent 2 days is an incident" calibration every other
 // auto-pulled stream uses. This panel does its OWN per-stream check (below), not a pooled
@@ -290,6 +291,20 @@ export function FormsCompletionPanel({ onClose, stores, userRole }) {
   // frictionless-reveal (src/views/security-panel.js).
   const isPrivileged = userRole === 'admin' || userRole === 'owner';
 
+  // Export data = the per-form summary the screen shows, for whatever window / range / scope is selected.
+  const windowLabel = customRange && customRange.s && customRange.e ? `${customRange.s} to ${customRange.e}` : `last ${windowDays} days`;
+  const scopeLabelText = scope.level === 'all' ? 'All stores' : `${locs.length} store${locs.length === 1 ? '' : 's'}`;
+  const scopeFile = (customRange && customRange.s && customRange.e ? `${customRange.s}_${customRange.e}` : `${windowDays}d`) + '_' + scope.level;
+  const getExportData = () => ({
+    title: 'Form Completions', subtitle: `${windowLabel} · ${scopeLabelText}`,
+    headers: ['Form', 'Completed', 'Resolved', 'Completion %', 'Threshold %', 'Store-days passed', 'Store-days', 'Store-day pass %'],
+    rows: summary.map(f => [
+      f.formTitle, f.completedCount, f.resolvedCount,
+      f.passRate == null ? '' : +(f.passRate * 100).toFixed(1), Math.round(f.threshold * 100),
+      f.storeDaysPassed, f.storeDaysTotal, f.storeDaysPassRate == null ? '' : +(f.storeDaysPassRate * 100).toFixed(1),
+    ]),
+  });
+
   return div({ style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 } },
     div({ style: { display: 'flex', gap: 8, padding: '10px 14px', borderBottom: '1px solid var(--bdr)', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' } },
       div({ style: { display: 'flex', gap: 8, alignItems: 'center' } },
@@ -302,8 +317,13 @@ export function FormsCompletionPanel({ onClose, stores, userRole }) {
           },
         }, `${d}d`)),
       ),
-      freshness && span({ style: { fontSize: 10.5, color: FRESH_COLOR[freshness.severity] } },
-        freshness.staleDays <= 0 ? 'Synced today' : `Last synced ${freshness.staleDays}d ago`),
+      div({ style: { display: 'flex', alignItems: 'center', gap: 10 } },
+        freshness && span({ style: { fontSize: 10.5, color: FRESH_COLOR[freshness.severity] } },
+          freshness.staleDays <= 0 ? 'Synced today' : `Last synced ${freshness.staleDays}d ago`),
+        // Shared Export menu (v6.201): Print / CSV / Excel / PDF of the per-form summary on screen
+        // (current window, date range and location scope). Share is the route shell's own button.
+        h(ReportExportMenu, { title: 'Form Completions', filename: `FormCompletions_${scopeFile}`, enabled: dataState === 'loaded' && summary.length > 0, getExportData }),
+      ),
     ),
     // Real date-range control (dispatch #101 part 4), alongside the pills above.
     div({ style: { display: 'flex', gap: 8, padding: '8px 14px', borderBottom: '1px solid var(--bdr)', alignItems: 'center', flexWrap: 'wrap' } },

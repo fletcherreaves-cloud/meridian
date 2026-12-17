@@ -11,6 +11,7 @@ import { pushBlob as _pushBlob, readBlobLocal as _readBlobLocal, hydrateBlob as 
 import { runWhyEngineScan, diagnoseMiss, runWhyEngineDistrict, CauseLinks } from '../engine/why.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
+import { ReportExportMenu } from '../components/ReportExportMenu.js';
 import { AlertBanner, statusFill } from '../components/PersonBadge.js';
 import { TargetFieldConfigEditor } from '../components/TargetFieldConfigEditor.js';
 import { applyFieldConfig } from '../engine/target-field-config.js';
@@ -870,7 +871,9 @@ function StoreOnePager({stores, ds, settings, onClose}) {
       laborPct,tpph,oepe,park:avg(oR,'park'),fob,obs:obs.slice(0,5)};
   },[selLoc,period,ds,settings]);
 
-  const generateAndPrint = () => {
+  // v6.201: builds the one-pager HTML; Print AND PDF in the shared Export menu both use this exact
+  // layout (owner-critical print layouts are never replaced), and the main button prints it too.
+  const buildOnePagerHTML = () => {
     const d=data;
     const fmt$=v=>v?'$'+Math.round(v).toLocaleString():'—';
     const fmtP=v=>v!=null?(v*100).toFixed(2)+'%':'—';
@@ -1040,8 +1043,40 @@ function StoreOnePager({stores, ds, settings, onClose}) {
 </div>
 </body></html>`;
 
-    printHtml(html, { autoPrint: false });
+    return html;
   };
+  const generateAndPrint = () => printHtml(buildOnePagerHTML(), { autoPrint: false });
+
+  // Shared Export menu data (v6.201): the same KPI / day-of-week / observation figures the one-pager prints.
+  const getOnePagerExport = () => {
+    const d=data, tgt=d.tgt;
+    const fmtP=v=>v!=null?(v*100).toFixed(2)+'%':'';
+    const status=(val,target,lowerBetter)=>{
+      if(val==null||target==null) return '';
+      const gap=lowerBetter?(val-target)/target:(target-val)/target;
+      return gap<=0.05?'On Target':gap<=0.15?'Watch':'Off Track';
+    };
+    const r1=v=>v!=null?Math.round(v*100)/100:'';
+    const kpis=[
+      ['Daily Sales ($)',d.sales!=null?Math.round(d.sales):'','',''],
+      ['Guest Count',d.gc!=null?Math.round(d.gc):'','',''],
+      ['Avg Check',r1(d.check),tgt.tAvgCheck??'',status(d.check,tgt.tAvgCheck,false)],
+      ['Labor %',fmtP(d.laborPct),fmtP(resolveLaborTarget(tgt)),status(d.laborPct,resolveLaborTarget(tgt),true)],
+      ['TPPH',r1(d.tpph),tgt.tTpph??'',status(d.tpph,tgt.tTpph,false)],
+      ['OEPE (seconds)',d.oepe!=null?Math.round(d.oepe):'',tgt.tOepe??'',status(d.oepe,tgt.tOepe,true)],
+      ['Park %',fmtP(d.park),fmtP(tgt.tPark),status(d.park,tgt.tPark,true)],
+      ['FOB %',fmtP(d.fob),fmtP(tgt.tFOBBase),status(d.fob,tgt.tFOBBase,true)],
+    ].map(k=>['Key performance indicator',...k,'','']);
+    const dow=d.byDOW.map(x=>['Day of week',x.day,x.sales!=null?Math.round(x.sales):'','','',x.gc!=null?Math.round(x.gc):'',x.n]);
+    const obs=d.obs.map(o=>['Observation',o,'','','','','']);
+    return {
+      title:'Store One-Pager — '+(STORE_NAMES[selLoc]||selLoc),
+      subtitle:(PERIODS.find(p=>p.id===period)?.l||period)+' · Store #'+selLoc,
+      headers:['Section','Item','Actual / avg sales','Target','Status','Avg guest count','Days'],
+      rows:[...kpis,...dow,...obs],
+    };
+  };
+  const onePagerFile=()=>`StoreOnePager_${selLoc}_${period}`;
 
   const LOCS = ONE_PAGER_LOCS;
 
@@ -1056,6 +1091,7 @@ function StoreOnePager({stores, ds, settings, onClose}) {
     title:'Store One-Pager Generator',
     subtitle:h('span',null,'Professional print-ready brief — opens in new tab, save as PDF via browser print',h(InfoIcon,{articleKey:'store_one_pager_guide'})),
     onBack:onClose,
+    headerExtra:h(ReportExportMenu,{title:'Store One-Pager',filename:onePagerFile,getExportData:getOnePagerExport,getPrintHTML:buildOnePagerHTML,enabled:!!selLoc}),
   },
     div({style:{display:'flex',flexDirection:'column',gap:14,maxWidth:640}},
       div(null,
@@ -4311,28 +4347,17 @@ function ForecastAccuracyPanel({stores, ds, settings, userEvents, onClose, heade
     return get(a)-get(b);
   }):[];
 
-  // Export CSV
-  const exportCSV=()=>{
-    if(!results) return;
+  // Shared Export menu data (v6.201): the per-store model MAPE table, in the order it is sorted on screen.
+  const getAccuracyExport=()=>{
     const hdr=['Store#','Store Name','Days','LY Adj MAPE','AI Forecast MAPE','AI Model Used','Blend MAPE','Simple MAPE','Dialed-In MAPE','Sched Proj MAPE (LifeLenz)','Best Model'];
+    const f=v=>v!=null?v.toFixed(2)+'%':'—';
     const rows=sorted.map(loc=>{
       const s=results.byStore[String(loc)];
-      const nm=sNameC(String(loc));
-      return[loc,nm,s.dayCount,
-        s.lyMape!=null?s.lyMape.toFixed(2)+'%':'—',
-        s.aiMape!=null?s.aiMape.toFixed(2)+'%':'—',
+      return[loc,sNameC(String(loc)),s.dayCount,f(s.lyMape),f(s.aiMape),
         s.aiModelUsed&&s.aiModelUsed!=='dow'?(MODEL_CODE_LABELS[s.aiModelUsed]||s.aiModelUsed):'DOW Trend',
-        s.blendMape!=null?s.blendMape.toFixed(2)+'%':'—',
-        s.simpleMape!=null?s.simpleMape.toFixed(2)+'%':'—',
-        s.diMape!=null?s.diMape.toFixed(2)+'%':'—',
-        s.qsrMape!=null?s.qsrMape.toFixed(2)+'%':'—',
-        s.best];
+        f(s.blendMape),f(s.simpleMape),f(s.diMape),f(s.qsrMape),s.best];
     });
-    const csv=[hdr,...rows].map(r=>r.map(v=>'"'+String(v||'').replace(/"/g,'""')+'"').join(',')).join('\n');
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
-    a.download='ForecastAccuracy_'+curP.l.replace(/\s/g,'_')+'_'+new Date().toISOString().slice(0,10)+'.csv';
-    a.click();
+    return {title:'Forecast Accuracy',subtitle:(results?.periodLabel||curP.l)+(results?.rangeLabel?' · '+results.rangeLabel:''),headers:hdr,rows};
   };
 
   const thS={fontSize:'8px',fontWeight:700,textTransform:'uppercase',letterSpacing:'.5px',
@@ -4395,7 +4420,7 @@ function ForecastAccuracyPanel({stores, ds, settings, userEvents, onClose, heade
           div({style:{fontSize:'14px',fontWeight:800,color:'var(--text)',display:'flex',alignItems:'center'}},'🎯 Forecast Accuracy Report',h(InfoIcon,{articleKey:'fcst_accuracy_guide'})),
           div({style:{fontSize:'8px',color:'var(--text3)',marginTop:2}},'Backtest each model against completed actuals. Lower MAPE = more accurate. Green <5% · Yellow 5-8% · Red >8%.')),
         headerTabs||null,
-        results&&btn({className:'btn btn-sm',style:{color:'#10b981',borderColor:'rgba(16,185,129,.3)'},onClick:exportCSV},'⬇ Export CSV'),
+        results&&h(ReportExportMenu,{title:'Forecast Accuracy',filename:'ForecastAccuracy_'+curP.l.replace(/\s/g,'_')+'_'+new Date().toISOString().slice(0,10),getExportData:getAccuracyExport}),
         btn({className:'btn btn-sm',style:{color:'var(--text3)'},onClick:onClose},'✕')
       ),
 

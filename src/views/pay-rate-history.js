@@ -14,6 +14,7 @@
 //     (written by the pull script's own diff) -- managementRateChanges() just reshapes it.
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
+import { ReportExportMenu } from '../components/ReportExportMenu.js';
 import { STORE_NAMES, sName, sNameC, INV_ORG_COORDS, unpadLoc } from '../constants.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, DateRangeControl, resolveDatePreset, useCustomLocationGroups } from '../components/PanelControls.js';
 import { loadLifeLenzShiftPay, loadLifeLenzShiftAssignments, logAppAccess } from '../lib/supabase.js';
@@ -227,8 +228,23 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
     return out;
   }, [storeRollup]);
 
+  // Shared Export menu data (v6.201): the change table on screen (current location filter + crew window),
+  // raw numbers rather than formatted strings so CSV / Excel stay sortable.
+  // Wage data leaving the app is logged like the view is (app_access_log only allows 'login'/'panel_view',
+  // so an export is recorded as a panel_view of 'pay-rate-history:export' -- no schema change).
+  const getPayExport = () => { logAppAccess('panel_view', 'pay-rate-history:export').catch(() => {}); return {
+    title: 'Pay Rate History', subtitle: `${locSelLabel || 'All stores'} · crew window ${range.s} to ${range.e}`,
+    headers: ['Store', 'Employee', 'Role', 'Effective', 'From rate', 'To rate', 'Change', 'Weekly $', 'Annualized $', 'Hours basis', 'Rate basis'],
+    rows: filteredChanges.map(c => [
+      sName(c.loc) || c.loc || '', c.name, c.jobTitle || (c.source === 'crew' || c.source === 'crew-roster' ? 'Crew' : ''), c.effectiveDate,
+      c.fromRate ?? '', c.toRate ?? '', c.delta ?? '', c.weeklyImpact ?? '', c.annualizedImpact ?? '',
+      c.hoursBasis === 'measured' ? 'measured' : (c.hoursBasis === 'assumed' ? 'assumed 40h/wk' : ''), c.rateBasis || '',
+    ]),
+  }; };
+
   return h(RoutePanelShell, {
     title: 'Pay Rate History', icon: '💰', onBack: onClose,
+    headerExtra: h(ReportExportMenu, { title: 'Pay Rate History', filename: `PayRateHistory_${range.s}_${range.e}_${locSel.level}`, enabled: dataState === 'loaded' && filteredChanges.length > 0, getExportData: getPayExport }),
     // InfoIcon lives in subtitle, never title -- see metric-lineage.js/store-analytics.js for why
     // (dispatch 2026-11-10 KB rollout).
     subtitle: h('span', null, `Every detected pay-rate change, crew (trailing ${Math.round((new Date(range.e) - new Date(range.s)) / 604800000)} weeks) + management (full history on file) — Owner/Admin/DO only.`, h(InfoIcon, { articleKey: 'pay_rate_history_guide' })),
