@@ -79,7 +79,7 @@ export function formatAsOf(date, now = new Date()) {
 // The stored Supabase session (localStorage, read LOCALLY -- no network) names the signed-in user; the device stamp names the role,
 // scope, developer flag and overrides that user's last CONFIRMED session had.  When both agree and the stamp is fresh, Home may paint
 // the role-specific view from the restored cached ds while the server round trips (profile + overrides) are still in flight.
-// Everything below is a pure decision; the write guard (lib/provisional-guard.js) and the reconcile step enforce the rest.
+// Everything below is a pure decision; the write guard (lib/preview-guard.js) and the reconcile step enforce the rest.
 export function readStoredSessionUserId() {
   try {
     for (let i = 0; i < localStorage.length; i++) {

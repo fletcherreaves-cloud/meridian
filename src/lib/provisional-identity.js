@@ -1,11 +1,11 @@
 // @ts-nocheck
 // Provisional identity state, shared by AuthGate (which decides and confirms) and App (which paints from it).
-// Lifecycle:  begin(identity) -> [UI paints the remembered role; ALL writes blocked, lib/provisional-guard.js]
+// Lifecycle:  begin(identity) -> [UI paints the remembered role; ALL writes blocked, lib/preview-guard.js]
 //             -> confirm()  (AuthGate's own server read agreed: guard lifted)
 //             |  reject(kinds) (any mismatch: stamp cleared, guard stays on until the reload that renders the REAL identity)
 // A watchdog drops a provisional session that is never confirmed (the server read hung): it clears the stamp and reloads, so the
 // next load has no stamp and takes the normal path.  Nothing here ever lifts the guard without a confirmation.
-import { setProvisionalMode } from './provisional-guard.js';
+import { setProvisionalMode } from './preview-guard.js';
 import { clearHomeCache, reconcileIdentity } from '../engine/home-cache.js';
 
 export const PROVISIONAL_MAX_WAIT_MS = 20000;

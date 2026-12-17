@@ -22,7 +22,7 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
 });
 
 const HC = await import('../engine/home-cache.js');
-const PG = await import('../lib/provisional-guard.js');
+const PG = await import('../lib/preview-guard.js');
 const PI = await import('../lib/provisional-identity.js');
 const { AuthGate } = await import('../components/AuthGate.js');
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -75,19 +75,19 @@ describe('guardrail 3 -- reconcile: one test per mismatch kind (pure)', () => {
   it('no server answer at all is a mismatch, never a pass', () => expect(HC.reconcileIdentity(prov, null)).toEqual(['no-identity']));
 });
 
-describe('guardrail 2 -- no writes while provisional (the twin of the View-as preview guard)', () => {
+describe('guardrail 2 -- no writes while provisional (rides the View-as preview guard wrapper with its own flag)', () => {
   function client() {
     const calls = [];
     const b = t => ({ select() { return Promise.resolve({ data: [1] }); }, insert() { calls.push(t + '.insert'); return Promise.resolve({ data: 'w' }); },
       update() { calls.push(t + '.update'); return Promise.resolve({ data: 'w' }); }, upsert() { calls.push(t + '.upsert'); return Promise.resolve({ data: 'w' }); }, delete() { calls.push(t + '.delete'); return Promise.resolve({ data: 'w' }); } });
-    return { calls, c: PG.wrapProvisionalClient({ from: t => b(t), rpc: n => { calls.push('rpc.' + n); return Promise.resolve({ data: 'w' }); },
+    return { calls, c: PG.wrapSupabaseClient({ from: t => b(t), rpc: n => { calls.push('rpc.' + n); return Promise.resolve({ data: 'w' }); },
       storage: { from: () => ({ upload() { calls.push('upload'); return Promise.resolve({ data: 'w' }); }, download() { return Promise.resolve({ data: 'r' }); } }) }, auth: { x: 1 } }) };
   }
   it('while on: insert/update/upsert/delete, mutating RPC and storage upload are refused; reads, read-only RPC-less paths and auth pass', async () => {
     const { calls, c } = client(); PG.setProvisionalMode(true);
-    for (const m of ['insert', 'update', 'upsert', 'delete']) { const r = await c.from('t')[m]({}); expect(r.error.code).toBe('PROVISIONAL_READONLY'); }
-    expect((await c.rpc('some_mutation')).error.code).toBe('PROVISIONAL_READONLY');
-    expect((await c.storage.from('b').upload('p', 'x')).error.code).toBe('PROVISIONAL_READONLY');
+    for (const m of ['insert', 'update', 'upsert', 'delete']) { const r = await c.from('t')[m]({}); expect(r.error.code).toBe('PREVIEW_READONLY'); }
+    expect((await c.rpc('some_mutation')).error.code).toBe('PREVIEW_READONLY');
+    expect((await c.storage.from('b').upload('p', 'x')).error.code).toBe('PREVIEW_READONLY');
     expect((await c.from('t').select()).data).toEqual([1]);
     expect((await c.storage.from('b').download('p')).data).toBe('r');
     expect(c.auth.x).toBe(1);
@@ -100,7 +100,7 @@ describe('guardrail 2 -- no writes while provisional (the twin of the View-as pr
   });
   it('the shared app client is wrapped (a revert of the supabase.js wiring would let writes through)', async () => {
     const src = (await import('node:fs')).readFileSync('src/lib/supabase.js', 'utf8');
-    expect(src).toMatch(/wrapProvisionalClient\(createClient\(URL, KEY\)\)/);
+    expect(src).toMatch(/wrapSupabaseClient\(createClient\(URL, KEY\)\)/);
   });
 });
 

@@ -1,7 +1,6 @@
 // @ts-nocheck
 import { createClient } from '@supabase/supabase-js';
 import { adoptNullTenant } from './profile-tenant.js';
-import { wrapProvisionalClient } from './provisional-guard.js';
 import { orgConfigRead } from './org-config-batch.js';
 import { wrapSupabaseClient, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from './preview-guard.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
@@ -43,8 +42,8 @@ if (!URL || !KEY) {
 // supabase is null in local-only mode; all callers must guard with `if (supabase)`
 // Wrapped so every write (insert/update/upsert/delete, storage write, mutating rpc) is refused while a "View as" preview
 // is active (lib/preview-guard.js) -- one choke point instead of ~200 call sites. Reads, auth and realtime pass through.
-// Provisional-identity guard (lib/provisional-guard.js, a twin of the preview guard with its own flag) sits UNDER it: either switch refuses writes.
-export const supabase = (URL && KEY) ? wrapSupabaseClient(wrapProvisionalClient(createClient(URL, KEY))) : null;
+// The provisional-identity switch (lib/preview-guard.js's setProvisionalMode) rides the same wrapper: either switch refuses writes.
+export const supabase = (URL && KEY) ? wrapSupabaseClient(createClient(URL, KEY)) : null;
 
 // ── Cached current-user resolver (dispatch, 2026-12-09) ──────────────────────────────────────
 // A live browser trace showed 463 Supabase requests / 28.5s at startup. Root cause: this file

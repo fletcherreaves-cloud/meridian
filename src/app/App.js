@@ -505,7 +505,7 @@ import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targ
 import { targetsDateNow, monthKeyForDate, mergeTargetsForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
 import { takeGateHandoff, waitForGateHandoff } from '../lib/gate-handoff.js';
 import { getProvisionalIdentity } from '../lib/provisional-identity.js';
-import { isProvisionalMode } from '../lib/provisional-guard.js';
+import { isProvisionalMode } from '../lib/preview-guard.js';
 import { readHomeCacheStamp, writeHomeCacheStamp, claimHomeCache, formatAsOf } from '../engine/home-cache.js';
 import HomeOutline from '../components/HomeOutline.js';
 import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
