@@ -11,4 +11,4 @@
 // `node scripts/gen-changelog-latest.mjs --write` after adding a new src/app/changelog/<version>.js
 // file; src/__tests__/changelog-latest-sync.test.js fails the suite if this drifts from the real
 // max version, so a forgotten regen is caught before it ships, not after (R6, dispatch16).
-export const LATEST_CHANGELOG_ENTRY = {version:'6.237', date:'2026-12-17', headline:'A new or cleared device no longer re-reads weeks of stored reports after loading, which used a lot of memory.'};
+export const LATEST_CHANGELOG_ENTRY = {version:'6.243', date:'2026-12-17', headline:'The Knowledge Base text no longer loads at startup, so the app opens with a lighter first download.'};
