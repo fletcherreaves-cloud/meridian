@@ -24,7 +24,7 @@ Built and used by the same person (Fletcher Reaves, owner + developer). Currentl
 | Repo / CI | GitHub (fletcherreaves-cloud/meridian), Actions for daily LifeLenz + QSRSoft sync |
 | Client cache | Dexie.js (IndexedDB / OPFS) — fallback only, not source of truth |
 | PDF parsing | pdfjs-dist (lazy-loaded) |
-| Automation scripts | Node.js + Playwright (`scripts/lifelenz-pull.mjs`, `scripts/qsrsoft-ebos-pull.mjs`, `scripts/qsrsoft-dar-pull.mjs`) |
+| Automation scripts | Node.js + Playwright (`scripts/lifelenz-pull.mjs`, `scripts/qsrsoft-mcp-pull.mjs`, `scripts/qsrsoft-email-parse.mjs`). The QSRSoft credential-login pulls (ebos, dar, ...) were retired 2026-12-17 and live in `archive/qsrsoft-login-pulls/`. |
 
 **Dev commands:**
 - `npm run dev` — local dev server
@@ -65,9 +65,9 @@ src/db/index.js        — Dexie wrapper
 src/utils/             — date, fmt, holidays, register-audit
 
 supabase/functions/    — Edge Functions (sage-chat, qsrsoft-ingest, etc.)
-scripts/               — lifelenz-pull.mjs, qsrsoft-ebos-pull.mjs, qsrsoft-dar-pull.mjs
-.github/workflows/     — lifelenz-pull.yml, qsrsoft-ebos-pull.yml, qsrsoft-dar-pull.yml
-                         (all run daily at 10:00 UTC = 5am CDT)
+scripts/               — lifelenz-pull.mjs, qsrsoft-mcp-pull.mjs, qsrsoft-email-parse.mjs
+.github/workflows/     — lifelenz-pull.yml, qsrsoft-mcp-pull.yml, qsrsoft-email-parse.yml
+archive/qsrsoft-login-pulls/ — the 39 retired QSRSoft login workflows + 38 scripts (README.md = restore manual)
 ```
 
 ---
@@ -77,8 +77,8 @@ scripts/               — lifelenz-pull.mjs, qsrsoft-ebos-pull.mjs, qsrsoft-dar
 | Source | Status | How |
 |---|---|---|
 | LifeLenz (labor/scheduling) | ✅ Automated | GitHub Actions daily sync, REST API, X-Auth-Token secret → `lifelenz_schedule` |
-| QSRSoft eBOS Purchases | ✅ Automated | GitHub Actions daily 10:00 UTC, Playwright auth, all 27 stores → `qsr_ebos_daily` |
-| QSRSoft Daily Activity (DAR) | ✅ Automated | GitHub Actions daily 10:00 UTC, Playwright auth, all 27 stores/hour → `qsr_daily_activity` |
+| QSRSoft eBOS Purchases | 🗄 Retired 2026-12-17 | Login pull archived (`archive/qsrsoft-login-pulls/`); `qsr_ebos_daily` frozen at its last pull; manual `purchase-ledger` upload only |
+| QSRSoft Daily Activity (DAR) | 🗄 Retired 2026-12-17 | Login pull archived; `qsr_daily_activity` frozen at 2026-11-17; LifeLenz DAR + manual DAR upload feed the app through `withDarAutoFallback` |
 | QSRSoft P&L / Food Cost | 🔄 Partial | Email pipeline: Apps Script → Edge Function; also manual CSV upload |
 | Guest Voice (CSAT, SMG today) | 📤 Manual | PDF drop (comments) + Excel drop (FullScale aggregate) — migrating to Qualtrics 2026-12-28/30, see Panels & Modules below |
 | Operations Report | 📤 Manual | Excel upload |
@@ -88,19 +88,24 @@ scripts/               — lifelenz-pull.mjs, qsrsoft-ebos-pull.mjs, qsrsoft-dar
 
 **Automation principle:** automate everything eventually; always keep manual upload as fallback.
 
-**Automated scripts:** all three pull scripts use a two-path auth: direct token (fast) → Playwright fallback if 401 (captures fresh session). Token secrets: `LIFELENZ_TOKEN`, `QSRSOFT_TOKEN`, `QSRSOFT_USERNAME`, `QSRSOFT_PASSWORD`.
+**Automated scripts:** the LifeLenz pull uses a two-path auth: direct token (fast) → Playwright fallback if 401 (captures fresh session). Token secret: `LIFELENZ_TOKEN`. The QSRSoft credential-login pulls (and their `QSRSOFT_*` secrets) were retired 2026-12-17 — see the QSRSoft notes below.
 
 **LifeLenz token:** `LIFELENZ_TOKEN` GitHub Secret. Expires (roughly monthly). When sync fails with 401/403, refresh manually: DevTools → Network → any `us01-connect.lifelenz.com` request → copy `X-Auth-Token` header → update GitHub Secret. See `memory/lifelenz-session.md` for full runbook.
 
-**QSRSoft token:** ⚠️ **Do NOT rotate `QSRSOFT_TOKEN` — it cannot work as a stored secret.** It is a Cognito ID token with a **~1h TTL**, so a value held in a GitHub Secret is expired ~23 of every 24 hours *by construction, no matter how often it is rotated* (#312, 2026-08-15). Every pull reading one falls through to its Playwright fallback every time — expected, not degradation. The fix is `scripts/lib/qsrsoft-auth.mjs`'s `getFreshToken()`, which mints one in-process per run (expiry-aware + reactive re-mint). ✅ **The migration is DONE — do not re-dispatch it** (dispatch #82; re-measured 2026-08-24: **19 scripts call `getFreshToken()`, and exactly one live `process.env.QSRSOFT_TOKEN` read remains**, in `scripts/qsrsoft-explore.mjs`, an ad-hoc probe that is in no workflow). This line previously read "5 scripts use it, 11 still read the dead secret — converting those is the open work"; that was true on 2026-08-23 and #82 closed it the next day. Note when re-measuring that a plain grep for `process.env.QSRSOFT_TOKEN` **undercounts** — `qsrsoft-inventory-history-pull.mjs` was affected only indirectly, through `scripts/lib/ebos-auth.mjs`'s `resolveEbosToken()`, and never appeared in #82's own file count. The obsolete refresh process, kept only because the value is still occasionally useful for a one-off manual probe within the hour: DevTools → Network → any `api.reports.myqsrsoft.com` or `v3.myqsrsoft.com` request → copy `X-Auth-Token` header → update GitHub Secret.
+**QSRSoft token (RETIRED 2026-12-17):** ⚠️ **No code in the repo reads `QSRSOFT_TOKEN`, `QSRSOFT_USERNAME` or `QSRSOFT_PASSWORD` any more** — the credential-login pulls and `scripts/lib/qsrsoft-auth.mjs` (`getFreshToken()`) were archived to `archive/qsrsoft-login-pulls/` (restore manual: its `README.md`; knowledge record: `memory/archive-qsrsoft-login-pulls-2026-12-17.md`). The one lesson that still matters if anyone ever restores them: **never rotate `QSRSOFT_TOKEN`** — it is a Cognito ID token with a ~1h TTL, so a stored secret is stale ~23 of every 24 hours by construction (#312); the scripts mint a fresh one per run instead.
 
 **⚠️ QSRSoft Operator Security Notice (2026-11-16) — standing compliance context, read before
 touching any `qsrsoft-*.mjs` script.** QSRSoft sent a formal letter stating they actively block
 AI-bot/credential-login scraping per their Subscriber Agreement (Section 1's "person"-only
 Service User definition, Section 2.1's internal-use-only license, no credential sharing).
-**All ~33 of Meridian's existing credential-login pull scripts use exactly that pattern and are
-DELIBERATELY RETAINED, untouched — owner decision, do not disable or migrate them wholesale**
-("I do not need to push this too hard and jeopardize losing access altogether"). What DID ship:
+**All ~33 of Meridian's credential-login pull scripts used exactly that pattern. ✅ RETIRED
+2026-12-17 (owner decision, supersedes the earlier "deliberately retained" call): all 39 workflows,
+38 scripts, `scripts/lib/qsrsoft-auth.mjs`, 17 script-only tests and the registry/Sync-button wiring
+were removed from the live tree and archived under `archive/qsrsoft-login-pulls/` — `README.md`
+there is the restore manual, `memory/archive-qsrsoft-login-pulls-2026-12-17.md` the knowledge record.
+Tables and data are untouched. Do not restore, re-propose or "migrate" them without an owner decision
+about the QSRSoft relationship.** (Earlier history: on 2026-11-16 the owner first kept them running —
+"I do not need to push this too hard and jeopardize losing access altogether".) What DID ship:
 a real OAuth2 connection to QSRSoft's new **Native MCP Server** (`https://mcp.myqsrsoft.com`),
 one of the letter's own sanctioned alternatives, pulling its only 2 exposed report types (Time
 Slice Summary, Service Time Statistics) into new parallel tables (`qsr_mcp_time_slice_summary`/
@@ -121,11 +126,10 @@ after the run). Full verification detail in that memory file's "RESOLVED" sectio
 **🛑 STANDING FACT, not an open question — read this before diagnosing ANY blank/zero tile on a
 post-2026-11-17 date (owner-mandated 2026-12-14, after this got re-discovered as if new multiple
 times in one session).** `qsr_daily_activity`/`qsr_daily_activity_rollup` (QSRSoft DAR) and
-`qsr_cash_sheet` (QSRSoft Operations Report API pull) are **schedule-paused indefinitely** since
-2026-11-16/17 for the Security Notice compliance triage above — their GitHub Actions `on.schedule`
-blocks are literally commented out in `.github/workflows/qsrsoft-dar-pull.yml` /
-`qsrsoft-ops-pull.yml`. This is **not an outage to re-find** — it is the deliberate, permanent
-state until the owner says otherwise. **The owner has been manually uploading real replacement
+`qsr_cash_sheet` (QSRSoft Operations Report API pull) have been **stopped since 2026-11-16/17** for
+the Security Notice compliance triage above, and as of 2026-12-17 their pulls are **retired and
+archived** (`archive/qsrsoft-login-pulls/`; Stream Health shows them as RETIRED). This is **not an
+outage to re-find** — it is the deliberate, permanent state until the owner says otherwise. **The owner has been manually uploading real replacement
 data every single day since the pause** (Data Manager's DAR Excel upload → `dar_rows`; Operations
 Report → `ops_rows`/`ctrl_rows`, also auto-fed daily by the `ops_report` email-parse HANDLER since
 2026-11-30) — confirmed live 2026-12-14: `dar_rows`/`ctrl_rows` both current through *today*, while
@@ -858,7 +862,7 @@ actual code — this note nearly caused a duplicate reimplementation.
 - **A commit body is the durable handoff.** Since field-note queues (Notes NN) are pasted into a session and die with it, spell out in the commit body what was deferred, skipped, or left as a "first slice" — and *why*. That text is the only thing a future session can recover open items from. (This already works: v4.839's "does NOT run the two scripts, needs the owner's go-ahead" survived its session; the Notes 56 list it came from did not.)
 - Performance reviews: do not hard-code org names (remove "Murphy Family Restaurants" refs).
 - When adding LifeLenz API features: do NOT re-investigate GraphQL `GetPdfReportsBusinessOfficeLocations` (returns location IDs, not schedule IDs). See `memory/lifelenz-session.md` for dead ends.
-- **QSRSoft DAR API auth:** `api.reports.myqsrsoft.com` requires browser session cookies — server-side Node.js fetch with token alone returns 401. Must use Playwright in-browser fetch (`page.evaluate()`) with explicit `X-Auth-Token` header (no `credentials: 'include'`). Use one `page.evaluate()` per date, not one evaluate with an internal loop (the latter hangs with no output). See `memory/project-qsrsoft-daily-activity.md`.
+- **QSRSoft DAR API auth (historical — the pull was retired 2026-12-17, code in `archive/qsrsoft-login-pulls/`):** `api.reports.myqsrsoft.com` requires browser session cookies — server-side Node.js fetch with token alone returns 401. Must use Playwright in-browser fetch (`page.evaluate()`) with explicit `X-Auth-Token` header (no `credentials: 'include'`). Use one `page.evaluate()` per date, not one evaluate with an internal loop (the latter hangs with no output). See `memory/project-qsrsoft-daily-activity.md`.
 - **`qsr_daily_activity` table:** PK is `(loc, dt, hour_slot)`. `loc` = NSN zero-padded to 7 chars. `hour_slot` = `endQtrHourTime` (e.g., "06:00" = 5am–6am block). LY fields use `ly_` prefix in DB (mapped from `ly.*` dot-notation in API response).
 - **Any code reading `qsr_daily_activity` (or similar raw tables) rows directly must normalize `loc` before matching it against a UI-supplied loc list — this is a recurring, live-bug-causing trap (v5.830, 2026-11-18).** The DB row's `loc` is zero-padded ("0003708"); `STORE_NAMES`/`LocationSelector`-supplied locs are not ("3708"). A dozen+ panels already normalize this (`unpad()`/`padStart(7,'0')` locally in `eom-dashboard.js`, `one-pager.js`, `attention-now.js`, `analytics.js`, etc.) — use the canonical exported `unpadLoc` from `constants.js` instead of writing another local copy. The new "OEPE w/o Parked by Daypart" report shipped without this and rendered **every cell blank, with no error**, because rows were bucketed under the padded key and looked up under the short one — looked like a data problem, was a join-key mismatch. Most code that reads through `ds.*`/`metric-source.js` instead of raw rows never hits this (that layer already normalizes internally) — the trap is specifically for new code that bypasses it to query Supabase directly.
 - **PII / credential-handling standing rules (indexed here 2026-09-08 from `memory/pm-handoff-2026-08-15.md`

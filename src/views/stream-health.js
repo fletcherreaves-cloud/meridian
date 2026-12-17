@@ -54,8 +54,11 @@ const span = (p, ...c) => h('span', p, ...c);
 // — the row shows its paused reason (if any) instead of a button, rather than a button that
 // would 400 against an unknown workflow key.
 export const DISPATCH_WF = {
-  // dar/fob/ebos/securityEvents/onHand/variance were removed 2026-12-17: their QSRSoft login pulls
-  // are archived (archive/qsrsoft-login-pulls/) and the trigger-dar-sync entries are gone too.
+  // dar/fob/ebos/securityEvents were removed 2026-12-17: their QSRSoft login pulls are archived
+  // (archive/qsrsoft-login-pulls/) and trigger-dar-sync no longer has entries for them (#2551).
+  // onHand/variance KEEP a button: it dispatches qsrsoft-email-parse.yml (not the archived pull),
+  // which re-parses on-hand/variance files dropped in the watched folder.
+  onHand: 'onhand', variance: 'variance',
   lifelenz: 'lifelenz', lifelenzDar: 'lifelenz_dar',
   glimpse: 'glimpse', cashSheet: 'cashSheet', salesLedger: 'salesLedger',
   lifelenzAttendance: 'lifelenzAttendance', scheduleVariance: 'scheduleVariance',

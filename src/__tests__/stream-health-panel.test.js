@@ -89,14 +89,14 @@ describe('StreamHealthPanel', () => {
     expect(triggerSyncMock).toHaveBeenCalledWith('squadle', {});
   });
 
-  it('a QSRSoft-compliance-paused stream with no compliant replacement (FOB) shows a disabled button that never dispatches, with the same reason text as Data Manager\'s own button', async () => {
+  it('a retired QSRSoft login stream (FOB, archived 2026-12-17) reads RETIRED with the date and reason, has no button, and never dispatches', async () => {
     await mount({ qsrFobRows: [{ date: daysAgoISO(1) }] });
     const row = rowFor('fob');
-    const btn = row.querySelector('button');
-    expect(btn).toBeTruthy();
-    await act(async () => { btn.click(); await Promise.resolve(); });
+    expect(row.querySelector('button')).toBeFalsy();
+    expect(row.textContent).toMatch(/RETIRED/);
+    expect(row.textContent).toMatch(/Retired 2026-12-17: QSRSoft login pulls stopped per QSRSoft's security notice/);
+    expect(row.textContent).not.toMatch(/STALE|AGING/);
     expect(triggerSyncMock).not.toHaveBeenCalled();
-    expect(row.textContent).toMatch(/upload the FOB Excel export manually/i);
   });
 
   it('a stream flagged paused in STREAMS but repointed to a COMPLIANT on-demand replacement (On-Hand) still dispatches for real, not disabled', async () => {
