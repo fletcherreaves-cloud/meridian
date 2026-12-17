@@ -2886,7 +2886,10 @@ export async function saveFobRows(rows) {
     labor_pct:            r.laborPct            ?? null,
     tpph:                 r.tpph                ?? null,
     sales_vs_ly:          r.salesVsLY           ?? null,
-    ops_supplies:         r.opsSupplies         ?? null,
+    // ops_supplies is deliberately NOT written here (2026-12-17): the Purchase Ledger pipeline (qsrsoft-email-parse 'purchase-ledger')
+    // owns fob_rows.ops_supplies. The workbook's Ops Supplies column parses as 0 on every snapshot date (measured: no FOB-upload row
+    // has ever carried a nonzero value), and an upsert that includes the column would overwrite a ledger value that landed first.
+    // Omitting it makes PostgREST's upsert leave the existing column untouched (new rows get the column default, null).
     fob_dollar:           r.fobDollar           ?? null,
     fob_wo_unexp_pct:     r.fobWOUnexpPct       ?? null,
     fob_wo_unexp_dollar:  r.fobWOUnexpDollar    ?? null,
