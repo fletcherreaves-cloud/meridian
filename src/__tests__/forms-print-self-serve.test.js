@@ -86,58 +86,19 @@ describe('FormsPrintPanel — self-serve form-pull request', () => {
     expect(container.textContent).not.toContain('Breakfast Pre-Shift');
   });
 
-  it('a search with no matches offers to request a pull scoped to that exact query', async () => {
+  // Owner go 2026-12-17 (QSRSoft login-pull off-switch, step b): the "Request pull" button dispatched
+  // qsrsoft-forms-pull.yml, a QSRSoft credential-login pull, for every user. It is gone.
+  it('a search with no matches says so, and offers no Request pull button', async () => {
     await mount();
     const search = container.querySelector('input[placeholder*="Search forms"]');
     await act(async () => { setInputValue(search, 'travel path'); });
     expect(container.textContent).toContain('No captured form matches "travel path"');
-    const reqBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Request pull'));
-    expect(reqBtn).toBeTruthy();
-    expect(reqBtn.textContent).toContain('travel path');
+    expect([...container.querySelectorAll('button')].some(b => /Request pull/i.test(b.textContent))).toBe(false);
   });
 
-  it('clicking Request pull dispatches triggerSync(\'forms\', {forms_match: <escaped query>}) and shows the success message', async () => {
-    triggerSync.mockResolvedValue({ status: 'dispatched', workflow: 'forms', message: 'Printable Forms Library sync started — data will refresh in ~10 minutes.' });
+  it('no Request pull button on the default screen either, and nothing ever calls triggerSync', async () => {
     await mount();
-    const search = container.querySelector('input[placeholder*="Search forms"]');
-    await act(async () => { setInputValue(search, 'travel path'); });
-    const reqBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Request pull'));
-    await act(async () => { reqBtn.click(); });
-    await flush();
-
-    expect(triggerSync).toHaveBeenCalledTimes(1);
-    expect(triggerSync).toHaveBeenCalledWith('forms', { forms_match: 'travel path' });
-    expect(container.textContent).toContain('data will refresh in ~10 minutes');
-  });
-
-  it('regex-special characters in the query are escaped before being sent as forms_match', async () => {
-    triggerSync.mockResolvedValue({ status: 'dispatched', message: 'ok' });
-    await mount();
-    const search = container.querySelector('input[placeholder*="Search forms"]');
-    // A title containing parens/plus, which would otherwise break the server-side regex.
-    await act(async () => { setInputValue(search, 'Q3 (2026)+'); });
-    const reqBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Request pull'));
-    await act(async () => { reqBtn.click(); });
-    await flush();
-    expect(triggerSync).toHaveBeenCalledWith('forms', { forms_match: 'Q3 \\(2026\\)\\+' });
-  });
-
-  it('a request failure shows the error, not a silent no-op', async () => {
-    triggerSync.mockResolvedValue({ error: 'GitHub API error 502' });
-    await mount();
-    const reqBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Request pull'));
-    await act(async () => { reqBtn.click(); });
-    await flush();
-    expect(container.textContent).toContain('GitHub API error 502');
-  });
-
-  it('with an empty search box, Request pull asks for every form, not an empty/undefined match', async () => {
-    triggerSync.mockResolvedValue({ status: 'dispatched', message: 'ok' });
-    await mount();
-    const reqBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Request pull'));
-    expect(reqBtn.textContent).toContain('all forms');
-    await act(async () => { reqBtn.click(); });
-    await flush();
-    expect(triggerSync).toHaveBeenCalledWith('forms', {});
+    expect(container.textContent).not.toMatch(/Request pull/i);
+    expect(triggerSync).not.toHaveBeenCalled();
   });
 });
