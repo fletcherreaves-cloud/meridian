@@ -37,7 +37,7 @@ import { scoreColor, rollupValue, SCORE_CSS, SCORE_FILL } from '../engine/scorin
 import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS, staleAgeText, staleSentence } from '../engine/stream-freshness.js';
 import { evaluateCashIntegrityDistrict, formatCashWindow } from '../engine/cash-integrity.js';
 import { reportRender as _traceRender, mark as _mark, count as _count } from '../utils/click-trace.js';
-import { tolStatusesDistrict, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
+import { tolStatusesDistrict, tolMergedTarget, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
 import { computeManualPullTriggers } from '../engine/manual-pull-triggers.js';
 import { printHtml } from '../utils/print-html.js';
 import { useAttentionFeed } from './attention-now.js';
@@ -2689,11 +2689,11 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     })).filter(x=>x.laborPct!=null).sort((a,b)=>a.laborPct-b.laborPct);
     // Labor target for the tile's color (scoring rulebook): each store's own resolved target, sales-weighted by
     // the store's matched-period sales (equal weights if any store has no sales figure yet), never a plain mean.
-    const _lbRows=[...sumLocs].map(loc=>{const t=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};const st=(stores||[]).find(s=>String(unpadLoc(s.loc))===String(unpadLoc(loc)));return{value:resolveLaborTarget(t),sales:st&&st.pSales>0?st.pSales:0};}).filter(r=>r.value>0);
+    const _lbRows=[...sumLocs].map(loc=>{const t=tolMergedTarget(ds,loc,settings);const st=(stores||[]).find(s=>String(unpadLoc(s.loc))===String(unpadLoc(loc)));return{value:resolveLaborTarget(t),sales:st&&st.pSales>0?st.pSales:0};}).filter(r=>r.value>0);
     const _lbEq=_lbRows.some(r=>!(r.sales>0));
     const laborTgt=rollupValue('labor',_lbRows.map(r=>({value:r.value,sales:_lbEq?1:r.sales})));
     return{laborPct,laborTgt,tpph,avn,otHrs,actHrs,crewHrs,avgRate,okLaborAvg,flLaborAvg,okTpphAvg,flTpphAvg,ranked};
-  }),[labInRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,ds,effectiveDateRange,stores,settings&&settings.targets]);
+  }),[labInRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,ds,effectiveDateRange,stores,settings]);
 
   // ── Service section ───────────────────────────────────────────
   const serviceSec=React.useMemo(()=>_mark('compute:serviceSec',()=>{
@@ -2910,12 +2910,12 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     if(!stores.length) return null;
     // Weighted district targets (sales-weighted where possible, else simple avg)
     const getTgt=(tKey,dflt)=>{
-      const vals=allLocs.map(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};return t[tKey]??dflt;});
+      const vals=allLocs.map(l=>{const t=tolMergedTarget(ds,l,settings);return t[tKey]??dflt;});
       return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:dflt;
     };
     // #164: laborTgt routes through resolveLaborTarget (tCrewLabor), not the generic
     // getTgt('tLabor', ...) — same field the score/findings/other panels now all cite.
-    const laborTgt=(()=>{const vals=allLocs.map(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};return resolveLaborTarget(t)??0.22;});return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0.22;})();
+    const laborTgt=(()=>{const vals=allLocs.map(l=>{const t=tolMergedTarget(ds,l,settings);return resolveLaborTarget(t)??0.22;});return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0.22;})();
     const fobTgt=getTgt('tFOBTotal',0.279);
     const oepeTgt=getTgt('tOepe',140);
     const tpphTgt=getTgt('tTpph',5.5);
@@ -2930,7 +2930,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // Per-store alert analysis
     const diMap=settings.dialedIn||{};
     const storeAlerts=allLocs.map(loc=>{
-      const t=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};
+      const t=tolMergedTarget(ds,loc,settings);
       const locLabor=laborSec?.ranked?.find(r=>r.loc===String(loc))?.laborPct;
       const locMape=diMap[loc]?.mape6w??diMap[loc]?.mape4w??diMap[loc]?.mape;
       const s=stores.find(st=>st.loc===String(loc));
@@ -2947,13 +2947,13 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // Which of the three Intelligence-Summary targets are REAL (>=1 store has one set) vs the hardcoded
     // 22% / 27.9% / 140s fallback getTgt/laborTgt fall to when NO store does. The status badges name the
     // target they graded against, so a fallback must say "default", never pose as a store's own target.
-    const _real=(fn)=>allLocs.some(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};const v=fn(t);return v!=null&&v>0;});
+    const _real=(fn)=>allLocs.some(l=>{const t=tolMergedTarget(ds,l,settings);const v=fn(t);return v!=null&&v>0;});
     // NOTE: `real` = at least ONE in-scope store has an owner-set target for the field (the shown number is then the
     // district average of the real ones, with the hardcoded default only filling stores that lack one). `false` =
     // NO store has one, so the number shown is purely the hardcoded fallback.
     const tgtReal={labor:_real(t=>resolveLaborTarget(t)),fob:_real(t=>t.tFOBTotal),oepe:_real(t=>t.tOepe),tred:_real(t=>t.tRedAPct),fobBase:_real(t=>t.tFOBBase)};
     return{laborTgt,fobTgt,oepeTgt,tpphTgt,parkTgt,tRedTgt,fobBaseTgt,tgtReal,storeAlerts,declineSt,laborSt,mapeSt};
-  }),[allLocs,stores,settings,laborSec]);
+  }),[allLocs,stores,settings,laborSec,ds]);
 
   // ── Existing district projection (reuse existing data) ────────
   const [deepStore,setDeepStore]=React.useState(null);
