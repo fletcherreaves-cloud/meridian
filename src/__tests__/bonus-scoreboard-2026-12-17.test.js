@@ -177,9 +177,17 @@ describe('DONE WHEN 5 -- a 24-row upload is flagged and not loaded', () => {
     expect(chk.ok.every((r) => r.loc === '3708')).toBe(true);
     expect(chk.flagged).toHaveLength(1);
   });
-  it('any other count (a part day) is held back too, and a clean file has no message', () => {
-    expect(checkDarUploadShape(quarterDay('3708').slice(0, 60)).flagged[0].shape).toBe('other');
+  it('a partial quarter-hour day (a same-morning export) still loads; a clean file has no message', () => {
+    const part = checkDarUploadShape(quarterDay('3708').slice(0, 20));
+    expect(part.ok).toHaveLength(20);
+    expect(part.flagged).toHaveLength(0);
+    expect(part.message).toBeNull();
     expect(checkDarUploadShape(quarterDay('3708')).message).toBeNull();
+  });
+  it('a store-day with more than 96 rows (duplicates) is held back as other', () => {
+    const dup = checkDarUploadShape([...quarterDay('3708'), ...quarterDay('3708').slice(0, 4)]);
+    expect(dup.ok).toHaveLength(0);
+    expect(dup.flagged[0]).toMatchObject({ loc: '3708', count: 100, shape: 'other' });
   });
 });
 

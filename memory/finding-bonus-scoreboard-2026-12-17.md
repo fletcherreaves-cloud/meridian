@@ -5,7 +5,8 @@ No real store values here (public repo). Built by Vera. Draft PR, not merged.
 ## What shipped
 - `src/engine/bonus-oepe.js` (pure): window resolution, store-day completeness, guest-count-weighted scoreboard, patch/district rollups that add the same two legs (sum of oepe*gc, sum of gc).
 - `src/views/bonus-scoreboard.js` (lazy, `route:true`, `kind:'test-kitchen'`, `section:'operations'`, registry id `bonus-scoreboard`, tkOrder 25).
-- `src/engine/dar-upload-check.js` + `App.js` handleFiles: a DAR store-day that is not 96 rows is held back and named in the upload summary (`data-testid="dar-held-banner"`).
+- `src/engine/dar-upload-check.js` + `App.js` handleFiles: a DAR store-day at hourly granularity (every slot on :00) or with more than 96 rows is held back and named in the upload summary (`data-testid="dar-held-banner"`). A partial quarter-hour day (a same-morning export) still loads, because the next upload replaces the store-day in full; the scoreboard leaves it uncounted as `part` until it is complete. Narrowed at coordinator review, 2026-12-17.
+- OEPE column confirmed at review: main's manual DAR parser (`parseDARData`) maps `oepePk` to the "OEPE W/O Parked" column and `oepe` to plain "OEPE"; live `oepe_pk` reads below `oepe` at every store checked, as w/o-parked should. Default `oepeCol='oepePk'` stands.
 - `supabase/schema-store-dt-hours-2026-12-17.sql` (also appended to `schema.sql`): `store_dt_hours`, tenant_id + RLS (tenant read, admin/owner write), seeded from the card's list. NOT applied live; Mise applies after review. Until it is applied the panel reads an empty list and the engine falls back to 05:00-23:00 for every store (no seeded exceptions, so 6:00 AM and 24-hour stores would be graded on the wrong window).
 
 ## Rules as built
