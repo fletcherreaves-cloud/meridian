@@ -51,8 +51,8 @@ describe('syncGloballyDisabledPanelsFromSupabase / pushGloballyDisabledPanelsToS
   afterEach(() => { localStorage.removeItem('mf_global_disabled_panels_v1'); });
 
   it('sync reads org_config key "globally_disabled_panels" and caches it to localStorage', async () => {
-    const maybeSingle = vi.fn().mockResolvedValue({ data: { data: ['pmix', 'why-engine'] } });
-    const sb = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle }) }) }) };
+    // org_config reads are coalesced now (lib/org-config-batch.js): select('key,data').eq('key', k) resolves to rows.
+    const sb = { from: () => ({ select: () => ({ eq: () => Promise.resolve({ data: [{ key: 'globally_disabled_panels', data: ['pmix', 'why-engine'] }], error: null }) }) }) };
     const result = await syncGloballyDisabledPanelsFromSupabase(sb);
     expect(result).toEqual(['pmix', 'why-engine']);
     expect(getGloballyDisabledPanels()).toEqual(['pmix', 'why-engine']);
@@ -60,9 +60,9 @@ describe('syncGloballyDisabledPanelsFromSupabase / pushGloballyDisabledPanelsToS
 
   it('sync with no client, no rows, or a thrown error all resolve to null without crashing (fail-open to "nothing disabled")', async () => {
     expect(await syncGloballyDisabledPanelsFromSupabase(null)).toBe(null);
-    const emptySb = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: null }) }) }) }) };
+    const emptySb = { from: () => ({ select: () => ({ eq: () => Promise.resolve({ data: [], error: null }) }) }) };
     expect(await syncGloballyDisabledPanelsFromSupabase(emptySb)).toBe(null);
-    const throwingSb = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: () => Promise.reject(new Error('down')) }) }) }) };
+    const throwingSb = { from: () => ({ select: () => ({ eq: () => Promise.reject(new Error('down')) }) }) };
     expect(await syncGloballyDisabledPanelsFromSupabase(throwingSb)).toBe(null);
   });
 
