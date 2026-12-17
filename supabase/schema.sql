@@ -1281,6 +1281,11 @@ create table if not exists public.fob_rows (
   fob_wo_unexp_dollar  float,
   pl_food_cost_dollar  float,
   pl_paper_cost_dollar float,
+  as_of_date           date,
+  report_from          date,
+  report_to            date,
+  source               text,
+  uploaded_at          timestamptz,
   updated_at           timestamptz default now(),
   primary key (loc, date)
 );

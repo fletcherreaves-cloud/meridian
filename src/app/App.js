@@ -6378,6 +6378,7 @@ function App() {
           // 'analytics.store' 2026-09-28 alongside that same sidebar handler and shell.js's
           // NotificationBell gate itself — all three must move together (see NotificationBell's
           // own comment in shell.js).
+          if(modal==='stream-health')  perm('data.opsVisibility')&&goRoute('stream-health');
           if(modal==='eom-dashboard'||modal.startsWith('eom-dashboard:'))
             perm('analytics.store')&&(setEomInitialMode('scoreboard'),setEomInitialStore(modal.includes(':')?modal.split(':')[1]:null),goRoute('eom-dashboard'));
         }
@@ -6698,7 +6699,7 @@ function App() {
         subtitle:'Every data stream Meridian pulls or accepts — source, frequency, measured freshness, on-demand refresh',
         onBack:()=>goBack(),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(StreamHealthPanel,{ds,onClose:()=>goBack()})),
+      }, h(StreamHealthPanel,{ds,role:effectiveRole,onClose:()=>goBack()})),
       routePanel==='signals'&&h(RoutePanelShell,{
         title:'📡 Signals',
         onBack:()=>goBack(),

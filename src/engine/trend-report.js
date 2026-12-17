@@ -14,6 +14,7 @@ import { metricRate, metricSeries, metricDirection, metricSumRatio } from './met
 import { lastClosedBusinessDay } from '../utils/date.js';
 import { locsForWindow, unpadLoc, isStoreActiveInWindow, FALLBACK_STORE_OPEN_DATES, FALLBACK_STORE_LIFECYCLE, currentStoreLifecycle } from '../constants.js';
 import { lyBasisForRange, lyDateFor } from './trading-days.js';
+import { selectFobSnapshot } from './fob-snapshots.js';
 
 const _iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 
@@ -138,6 +139,17 @@ export function fobSnapshotPeriod(ds, locs, range) {
     if (r.prodSalesAmt > 0) consider(loc, { asOf: d, kind: 'qsr_fob', num, den: r.prodSalesAmt });
     else consider(loc, { asOf: d, kind: 'contributors', num, den: null });
   }
+  // Operations Report FOB sheets (fob_rows): one snapshot per store from the shared lookup -- the month close for a full month, else the
+  // first report taken after the inventory count posted, else the closest on file. A window it cannot answer (not one calendar month from
+  // the 1st) keeps the older any-row-in-range scan below. The picked snapshot is tried FIRST; the scan's other rows stay as backups for
+  // when the pick fails the sales-base check below (a bad pick must not hide a good older report).
+  for (const loc of list) {
+    const sel = selectFobSnapshot(ds, loc, range);
+    if (!sel) continue;
+    const r = sel.row;
+    if (!(r.sales > 0) || r.fobPct == null || isNaN(r.fobPct)) continue;
+    consider(loc, { asOf: _dISO(sel.asOf), kind: 'fob_rows', num: r.sales * r.fobPct, den: r.sales, pick: true });
+  }
   for (const r of (ds.fobRows || [])) {
     if (!r || r.loc == null || !r.date) continue;
     const loc = _locKey(r.loc);
@@ -159,7 +171,7 @@ export function fobSnapshotPeriod(ds, locs, range) {
     // otherwise is left out of FOB (numerator AND base) -- Nov reads 3.98 / OK 4.08 (the owner's 3.99 / 4.08) until its final count is loaded.
     const closedOn = ((currentStoreLifecycle() || {})[loc]) || FALLBACK_STORE_LIFECYCLE[loc];
     const finalOnly = !!closedOn && closedOn < range.e;
-    const ordered = (cands[loc] || []).filter(c => !finalOnly || c.asOf >= range.e).slice().sort((a, b) => (a.asOf < b.asOf ? 1 : a.asOf > b.asOf ? -1 : _FOB_RANK[a.kind] - _FOB_RANK[b.kind]));
+    const ordered = (cands[loc] || []).filter(c => !finalOnly || c.asOf >= range.e).slice().sort((a, b) => ((b.pick ? 1 : 0) - (a.pick ? 1 : 0)) || (a.asOf < b.asOf ? 1 : a.asOf > b.asOf ? -1 : _FOB_RANK[a.kind] - _FOB_RANK[b.kind]));
     let used = null, c = null;
     for (const cand of ordered) {
       const base = _salesBetween(ds, loc, range.s, cand.asOf);
