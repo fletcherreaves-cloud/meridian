@@ -15,9 +15,9 @@ describe('collectStreamHealthSummary', () => {
     expect(r.totalChecked).toBeGreaterThan(0);
     expect(r.staleCount).toBe(r.totalChecked); // everything non-paused is ancient -> all stale
     expect(r.okCount).toBe(0);
-    // Paused streams (dar/fob/opsCash/opsLabor/opsService/opsSalesMix — QSRSoft compliance pause)
-    // are excluded from totalChecked but counted separately.
-    expect(r.pausedCount).toBeGreaterThan(0);
+    // The QSRSoft login streams (dar/fob/ops*/...) were retired 2026-12-17: they have no registry
+    // entry any more, so nothing is checked or counted as paused for them.
+    expect(r.pausedCount).toBe(0);
     expect(r.totalChecked + r.pausedCount).toBeLessThanOrEqual(Object.keys(PULL_REGISTRY).length);
     // Sorted worst (highest staleHours) first.
     for (let i = 1; i < r.results.length; i++) {

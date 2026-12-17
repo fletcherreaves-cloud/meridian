@@ -13,7 +13,8 @@ import { PULL_REGISTRY } from '../../scripts/lib/scheduled-pull-registry.mjs';
 describe('scheduled-pull-registry.mjs stays in step with stream-freshness.js STREAMS', () => {
   it('every STREAMS key has a registry entry', () => {
     // noPullWatch streams (opsSales) are deliberately NOT watched by the pull watchdog -- see the flag's comment in stream-freshness.js.
-    const missing = STREAMS.filter(s => !s.noPullWatch).map(s => s.key).filter(k => !(k in PULL_REGISTRY));
+    // retired streams (archive/qsrsoft-login-pulls/, 2026-12-17) have no workflow left to watch and must NOT have an entry.
+    const missing = STREAMS.filter(s => !s.noPullWatch && !s.retired).map(s => s.key).filter(k => !(k in PULL_REGISTRY));
     expect(missing,
       'STREAMS has a key with no scheduled-pull-registry.mjs entry -- the watchdog would ' +
       'silently skip checking it. Add a { table, dateCol, workflowFile } entry.',
@@ -23,6 +24,17 @@ describe('scheduled-pull-registry.mjs stays in step with stream-freshness.js STR
   it('a noPullWatch stream is exactly opsSales and has NO registry entry (the watchdog would dispatch a workflow that cannot fix a missed owner upload)', () => {
     expect(STREAMS.filter(s => s.noPullWatch).map(s => s.key)).toEqual(['opsSales']);
     expect('opsSales' in PULL_REGISTRY).toBe(false);
+  });
+
+  it('a retired stream (QSRSoft login pull archived 2026-12-17) has NO registry entry and reads as paused/retired', () => {
+    const retired = STREAMS.filter(s => s.retired);
+    expect(retired.length).toBeGreaterThan(0);
+    for (const s of retired) {
+      expect(s.key in PULL_REGISTRY, `${s.key} is retired but still in PULL_REGISTRY`).toBe(false);
+      expect(s.paused, `${s.key} is retired so must stay paused:true`).toBe(true);
+      expect(s.retired).toBe('2026-12-17');
+      expect(s.pausedReason).toMatch(/^Retired 2026-12-17: QSRSoft login pulls stopped per QSRSoft's security notice/);
+    }
   });
 
   it('the registry lists no key that is not in STREAMS (no phantom coverage)', () => {
@@ -53,7 +65,7 @@ describe('scheduled-pull-registry.mjs stays in step with stream-freshness.js STR
 
   it('sanity: finds a non-trivial number of streams (guards against a broken import)', () => {
     expect(STREAMS.length).toBeGreaterThanOrEqual(9);
-    expect(Object.keys(PULL_REGISTRY).length).toBe(STREAMS.filter(s => !s.noPullWatch).length);
+    expect(Object.keys(PULL_REGISTRY).length).toBe(STREAMS.filter(s => !s.noPullWatch && !s.retired).length);
   });
 
   // QSRSoft Operator Security Notice compliance pause (2026-11-16) -- STREAMS' `paused` flag
@@ -64,7 +76,7 @@ describe('scheduled-pull-registry.mjs stays in step with stream-freshness.js STR
   // hidden as paused. See memory/finding-qsrsoft-security-notice-2026-11-16.md.
   it('every STREAMS/PULL_REGISTRY pair agrees on `paused`', () => {
     const disagreements = STREAMS
-      .filter(s => Boolean(s.paused) !== Boolean(PULL_REGISTRY[s.key]?.paused))
+      .filter(s => !s.retired && Boolean(s.paused) !== Boolean(PULL_REGISTRY[s.key]?.paused))
       .map(s => `${s.key}: STREAMS.paused=${Boolean(s.paused)} vs PULL_REGISTRY.paused=${Boolean(PULL_REGISTRY[s.key]?.paused)}`);
     expect(disagreements).toEqual([]);
   });

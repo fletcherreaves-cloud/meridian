@@ -44,7 +44,7 @@ describe('WRITE-THROUGH — qsrsoft-email-parse.mjs reuses the automated pull\'s
     vi.resetModules();
     vi.stubEnv('VITE_SUPABASE_URL', 'https://fake.supabase.test');
     vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'fake-anon-key');
-    onhandModule = await import('../../scripts/qsrsoft-onhand-pull.mjs');
+    onhandModule = await import('../../scripts/lib/eom-count-shared.mjs');
     emailParseModule = await import('../../scripts/qsrsoft-email-parse.mjs');
   });
   afterEach(() => { vi.unstubAllEnvs(); });

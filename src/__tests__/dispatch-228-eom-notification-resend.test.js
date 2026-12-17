@@ -57,7 +57,7 @@ vi.mock('../../scripts/lib/resend-notify.mjs', async (importOriginal) => {
 import {
   buildResendRow, padLoc, loadOnHandRowsForStore, resendNotificationForStore,
 } from '../../scripts/eom-notification-resend.mjs';
-import { notifyRow } from '../../scripts/qsrsoft-onhand-pull.mjs';
+import { notifyRow } from '../../scripts/lib/eom-count-shared.mjs';
 import { triggerLabel, buildEmailContent } from '../../scripts/lib/resend-notify.mjs';
 
 beforeEach(() => { sendEmailMock.mockClear(); sendSmsMock.mockClear(); });
