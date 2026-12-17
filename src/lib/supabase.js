@@ -8804,6 +8804,37 @@ export async function saveReportSubs(subs) {
   } catch { return { ok: true, cloud: false }; }
 }
 
+// ── Scheduled report email (card req-1797366000009, v6.207) ──────────────────
+// The kill switch (report_email_settings.sending_enabled) and the dry-run log (report_email_runs).
+// supabase/schema-report-email-2026-12-17.sql. Every read fails soft to "OFF" / empty: a missing table
+// or a failed read must never read as "sending is on". Writes are RLS-limited to admin/owner.
+export async function loadReportEmailSwitch() {
+  if (!supabase) return { enabled: false, known: false };
+  try {
+    const { data, error } = await supabase.from('report_email_settings').select('sending_enabled').maybeSingle();
+    if (error) return { enabled: false, known: false };
+    return { enabled: data?.sending_enabled === true, known: true };
+  } catch { return { enabled: false, known: false }; }
+}
+export async function saveReportEmailSwitch(enabled) {
+  if (!supabase) return { saved: false, error: 'Supabase not configured' };
+  try {
+    const uid = await getCachedUserId();
+    const { error } = await supabase.from('report_email_settings')
+      .upsert({ sending_enabled: enabled === true, updated_by: uid, updated_at: new Date().toISOString() }, { onConflict: 'tenant_id' });
+    return error ? { saved: false, error: error.message } : { saved: true };
+  } catch (e) { return { saved: false, error: String(e?.message || e) }; }
+}
+export async function loadReportEmailRuns(limit = 100) {
+  if (!supabase) return [];
+  try {
+    const { data, error } = await supabase.from('report_email_runs')
+      .select('id,user_id,report_key,period,mode,status,format,attachment_name,attachment_bytes,detail,created_at')
+      .order('created_at', { ascending: false }).limit(limit);
+    return error ? [] : (data || []);
+  } catch { return []; }
+}
+
 // Per-store secondary-review status (day-2): owner marks a store reviewed/flagged with a note.
 export async function saveEomSecondaryReview(row) {
   if (!supabase || !row?.loc) return { error: 'no-op' };

@@ -1,0 +1,37 @@
+name: Report Email Send
+
+# Scheduled "Email me weekly" from My Reports (card req-1797366000009, v6.207).
+#
+# NOTHING RUNS ON A SCHEDULE: the cron below is COMMENTED OUT on purpose (owner, 2026-12-17: "build it,
+# but don't send any emails yet"). It is dispatch-only, and every dispatch is forced into dry-run:
+#   - REPORT_EMAIL_DRY_RUN_ONLY=1 below makes the script ignore the in-app kill switch entirely.
+#   - RESEND_API_KEY is deliberately not passed, so even a code path that reached the mailer could not send.
+# Going live later takes three separate, deliberate changes: uncomment the cron, drop REPORT_EMAIL_DRY_RUN_ONLY,
+# pass RESEND_API_KEY -- and an admin/owner turning the kill switch on in My Reports. Add this workflow's
+# name to sync-failure-watch.yml in the same change that uncomments the cron (the suite enforces it).
+on:
+  # schedule:
+  #   - cron: '7 * * * *'   # hourly; the script only acts on subscriptions due this CT hour
+  workflow_dispatch:
+
+concurrency:
+  group: report-email-send
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Report email (dry run only)
+        run: node scripts/report-email-send.mjs
+        env:
+          VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          REPORT_EMAIL_DRY_RUN_ONLY: '1'
