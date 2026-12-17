@@ -4829,3 +4829,4 @@ this, don't trust the habit of "I added it."*
 - [plan-drift-alert-2026-12-16.md](plan-drift-alert-2026-12-16.md) - nightly app vs settled Operations Report drift alert: design, independence rule, measured first-run drift
 - [finding-dar-reupload-skipped-2026-12-16.md](finding-dar-reupload-skipped-2026-12-16.md) -- Dec 15 DAR re-upload saved 0 rows (key-novelty filter); quarter-hour+hourly stacking 1.75x; MCP speed pull late-tick skip. Upload fix v6.187 (#2509); speed pull fix v6.190.
 - [decision-icon-set-phosphor-2026-12-17.md](decision-icon-set-phosphor-2026-12-17.md) -- owner chose Phosphor for DayBreak card 6 (regular nav / fill active / duotone tiles); Lucide is the pre-approved fallback
+- [parked-claude-integrations-2026-12-17.md](parked-claude-integrations-2026-12-17.md) -- PARKED by owner: Claude insights panel, store notes, deploy record, SAGE notes (A-C). Resurfaces when claude_data_health has 14/14 business days; Stream Health shows the count
