@@ -124,7 +124,7 @@ const ROW_SET_ALLOWLIST = [
   { file: 'src/views/signals.js', fn: 'DataReadiness', count: 10, reason: "Signals data-readiness chips: row counts per upload vs a minimum, not a metric value." },
   { file: 'src/views/signals.js', match: /const hasData =/, count: 3, reason: "Signals empty-state guard: row-count existence check, no metric value read." },
   { file: 'src/views/eom-supervisor.js', match: /const fobLoaded =/, count: 2, reason: "EOM header 'is any FOB loaded' banner flag (.length existence check), no metric value read." },
-  { file: 'src/views/targets-vs-actual-report.js', match: /\?\.length/, count: 4, reason: "Targets-vs-Actual late-data re-run fingerprint/deps: row COUNTS only, to notice a background fetch landing." },
+  { file: 'src/views/targets-vs-actual-report.js', match: /\?\.length/, count: 6, reason: "Targets-vs-Actual late-data re-run fingerprint/deps: row counts plus fobRows identity (v6.215, same-length cloud copy replacing the device cache), only to notice a background fetch landing." },
 ];
 
 const DB_CEILINGS = {
