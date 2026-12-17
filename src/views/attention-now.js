@@ -10,11 +10,12 @@
 import * as React from 'react';
 import { STORE_NAMES, DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, unpadLoc } from '../constants.js';
 import { matchedVsLY } from '../engine/vs-ly.js';
-import { metricAvg, metricRate } from '../engine/metric-source.js';
+import { metricAvg, metricRate, metricSeries } from '../engine/metric-source.js';
 import { computeVisitReadiness } from '../engine/visit-readiness.js';
 import { lastClosedBusinessDay } from '../engine/swing-feed.js';
 import { addD } from '../utils/date.js';
 import { buildAttentionFeed, mergeWorstSalesLY } from '../engine/attention-feed.js';
+import { topAlertsFor, MAX_CARDS_PER_USER } from '../engine/alert-quality.js';
 import { rankCommentOpportunities } from '../engine/csat-opportunities.js';
 import { computeOepeDollarGap, computeDaypartErosion } from '../engine/revenue-opportunity.js';
 import { districtOpportunity, mtdRange } from '../engine/opportunity-district.js';
@@ -120,7 +121,16 @@ export function useAttentionFeed({ ds, stores, dateRange, max = 20 }) {
     const ageDays = fresh.length ? Math.floor((tMs - Math.max(...fresh)) / 864e5) : null;
 
     const fobByStore = fobByStoreLatest(ds?.qsrFobRows || []);
-    const salesLYWindow = allLocs.map(loc => { const m = matchedVsLY(ds, [loc], dateRange); return { loc, cur: m.cur, ly: m.ly }; })
+    // Card req-1797365100007 (e): no card fires on a value that came from a fallback window or a feed
+    // that has gone quiet. (1) a caller range that says it silently fell back (`isFallback`, set by
+    // At A Glance's effectiveDateRange) contributes no window-based rows; (2) a store whose own feed has
+    // no value for ANY of the last 3 closed business days is a missing feed, not a store at zero, so its
+    // sales / guest-count / speed rows are dropped rather than graded on stale or empty history.
+    const windowOk = !(dateRange && dateRange.isFallback);
+    const _recentEnd = lastClosedBusinessDay();
+    const _recent = { s: addD(_recentEnd, -2), e: _recentEnd };
+    const feedLive = (loc, key) => { try { return Object.keys(metricSeries(ds, loc, _recent, key) || {}).length > 0; } catch { return false; } };
+    const salesLYWindow = !windowOk ? [] : allLocs.filter(loc => feedLive(loc, 'sales')).map(loc => { const m = matchedVsLY(ds, [loc], dateRange); return { loc, cur: m.cur, ly: m.ly }; })
       .filter(r => r.ly > 0);
     // Rolling 28-day window, independent of whatever dateRange is currently selected — a
     // real multi-week decline shouldn't need to clear salesBehindLY's threshold in one
@@ -133,7 +143,7 @@ export function useAttentionFeed({ ds, stores, dateRange, max = 20 }) {
     // swing-feed.js's businessDate() doc).
     const lastClosedRolling = lastClosedBusinessDay();
     const rollingRange = { s: addD(lastClosedRolling, -27), e: lastClosedRolling };
-    const salesLYRolling = allLocs.map(loc => {
+    const salesLYRolling = allLocs.filter(loc => feedLive(loc, 'sales')).map(loc => {
       const m = matchedVsLY(ds, [loc], rollingRange);
       return { loc, cur: m.cur, ly: m.ly, days: m.days };
     }).filter(r => r.ly > 0 && r.days >= 14);
@@ -143,9 +153,9 @@ export function useAttentionFeed({ ds, stores, dateRange, max = 20 }) {
 
     // GH #316 — guest counts get the same auto-first/matched-day/worst-of-two-windows
     // treatment as sales above (mirrors salesLYWindow/salesLYRolling exactly, kind:'gc').
-    const gcLYWindow = allLocs.map(loc => { const m = matchedVsLY(ds, [loc], dateRange, 'gc'); return { loc, cur: m.cur, ly: m.ly }; })
+    const gcLYWindow = !windowOk ? [] : allLocs.filter(loc => feedLive(loc, 'gc')).map(loc => { const m = matchedVsLY(ds, [loc], dateRange, 'gc'); return { loc, cur: m.cur, ly: m.ly }; })
       .filter(r => r.ly > 0);
-    const gcLYRolling = allLocs.map(loc => {
+    const gcLYRolling = allLocs.filter(loc => feedLive(loc, 'gc')).map(loc => {
       const m = matchedVsLY(ds, [loc], rollingRange, 'gc');
       return { loc, cur: m.cur, ly: m.ly, days: m.days };
     }).filter(r => r.ly > 0 && r.days >= 14);
@@ -183,7 +193,7 @@ export function useAttentionFeed({ ds, stores, dateRange, max = 20 }) {
     // metricRate/DEFAULT_TARGETS above), not store.p.oepe — preserving dispatch #155's freshness
     // fix rather than silently reverting to whatever staleness that dispatch moved away from.
     const storesByLoc = new Map((stores || []).map(s => [s.loc, s]));
-    const dtRows = allLocs.map(loc => {
+    const dtRows = (!windowOk ? [] : allLocs.filter(loc => feedLive(loc, 'oepe'))).map(loc => {
       const dt = metricRate(ds, [loc], dateRange, 'oepe');
       const tgt = (DEFAULT_TARGETS[unpad(loc)] || {}).tOepe;
       if (dt == null || tgt == null) return null;
@@ -248,3 +258,13 @@ export function useAttentionFeed({ ds, stores, dateRange, max = 20 }) {
 // (issue #115, Part 2 of the merge into Needs Attention — AttentionPanel in analytics.js).
 // Its content is fully absorbed there: the pinned district strip carries the loc-less
 // items (staleData, signalDecay) this panel used to be the only surface for.
+
+
+// The card list every card surface reads (Needs You Today today; Vera's "My store today" next): the same
+// feed, then alert-quality.js's topAlertsFor() -- usable, one per store per cause, ranked by dollars,
+// at most `n` cards plus the count behind "see all". `locs` narrows to a store scope; `isAcked` hides
+// what the viewer already dismissed.
+export function useTopAlerts({ ds, stores, dateRange, locs, isAcked, n = MAX_CARDS_PER_USER }) {
+  const feed = useAttentionFeed({ ds, stores, dateRange, max: Infinity });
+  return useMemo(() => topAlertsFor({ items: feed, locs, isAcked }, n), [feed, locs, isAcked, n]);
+}
