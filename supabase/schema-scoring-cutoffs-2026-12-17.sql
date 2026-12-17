@@ -1,4 +1,4 @@
--- Scoring cutoffs (card req-1797474900005, first slice, 2026-12-17). NOT YET APPLIED -- owner reviews and applies.
+-- Scoring cutoffs (card req-1797474900005, first slice, 2026-12-17). APPLIED LIVE 2026-12-17 ~03:30 UTC by Mise (Management API): 4 policies, RLS on; no-grant insert refused 42501, editor insert allowed (rolled back).
 --
 -- What this adds: ONE new table, public.scoring_cutoffs. It holds the "Yellow up to" column of the monthly
 -- workbook's Settings tab, one row per (metric, year, month). The value is stored exactly as the workbook

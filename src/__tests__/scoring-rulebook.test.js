@@ -167,6 +167,7 @@ describe('Settings-tab reader (synthetic sheet)', () => {
   });
   it('label mapping order: crew before combined, total food before base food', () => {
     expect(metricIdForLabel('Crew Labor %')).toBe('crewlbr');
+    expect(metricIdForLabel('Transactions per Labor Hour')).toBe('tpph');
     expect(metricIdForLabel('Total Food Cost %')).toBe('fobTot');
     expect(metricIdForLabel('Base Food %')).toBe('baseFd');
     expect(metricIdForLabel('KVS Healthy Usage')).toBe('kvsu');

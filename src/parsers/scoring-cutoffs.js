@@ -12,8 +12,8 @@
 // Order matters: the more specific pattern first (crew labor before labor, total food before food, ...).
 const LABEL_RULES = [
   ['crewlbr', /crew\s*labor/i],
-  ['labor', /labor/i],
   ['tpph', /tpph|transactions?\s*per\s*(person|labor)/i],
+  ['labor', /labor/i],
   ['kvsu', /kvs.*(usage|healthy)/i],
   ['kvst', /kvs/i],
   ['r2p', /r2p|ready\s*to\s*pay/i],
