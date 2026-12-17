@@ -55,7 +55,7 @@ describe('PULL_CATALOG stays in step with the real workflow files', () => {
     }
   });
 
-  it('every real schedule-triggered workflow is covered by EITHER the catalog or the compliance-paused list', () => {
+  it('every real schedule-triggered workflow is covered by EITHER the catalog or the retired-QSRSoft list', () => {
     // scheduled-pull-watchdog.yml is deliberately excluded (infrastructure, not a data pull --
     // see pull-catalog.js's own header for why exposing pause/cadence control over the
     // watchdog itself would undermine its purpose). stream-reconciliation.yml (2026-12-10) is

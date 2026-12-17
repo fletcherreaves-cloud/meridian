@@ -2524,7 +2524,10 @@ function App() {
   // interacts after 30 min of inactivity. All consumers (Morning Brief,
   // Today's Pace card, Live Ops) share this data so one refresh covers all.
   const STALE_MS = 30 * 60 * 1000;
-  const refreshDar = useCallback(async (targetDate) => {
+  // opts.force skips the 30-minute throttle: a user's explicit Sync Now must always re-read (2026-12-17, Duet card
+  // req-1797520174508 -- the throttle swallowed Signals' post-sync refresh, so the screen said fresh data had
+  // loaded when nothing was re-read).
+  const refreshDar = useCallback(async (targetDate, opts) => {
     if (!supabase) return;
     // businessDate(), not new Date().toISOString().slice(0,10) -- the UTC calendar day is already
     // tomorrow for a US timezone past 6pm CST/7pm CDT, and `qsr_daily_activity` is itself keyed on
@@ -2533,7 +2536,7 @@ function App() {
     // wider blast radius: this feeds Morning Brief's Today's Pace card and Live Ops too.
     const dt = targetDate || businessDate();
     const cache = darFetchRef.current;
-    if (cache.date === dt && Date.now() - cache.ts < STALE_MS) return;
+    if (!opts?.force && cache.date === dt && Date.now() - cache.ts < STALE_MS) return;
     darFetchRef.current = { date: dt, ts: Date.now() }; // claim slot to prevent parallel fetches
     // Column list must stay in sync with loadDailyActivity() (src/lib/supabase.js) -- that loader
     // carries the full fc_*/mfy1_*/mfy2_*/dt_carsheld/actual_punched_dollars/prod_sales_scrubbed/

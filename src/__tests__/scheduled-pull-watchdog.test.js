@@ -462,7 +462,7 @@ describe('checkStream() — QSRSoft Operator Security Notice compliance pause (2
   // The owner's own follow-up instruction was "make sure there are no other failsafes that
   // will override it again" -- this is the watchdog half of that: a paused stream must never
   // reach fetchLatest, dispatchWorkflow, or issue creation, no matter how stale it looks.
-  it('a paused stream (dar) short-circuits before fetchLatest is even called -- no GitHub API calls, regardless of staleness', async () => {
+  it('a retired stream (dar, archived 2026-12-17: no registry entry) short-circuits before fetchLatest is even called -- no GitHub API calls, regardless of staleness', async () => {
     const { impl, calls } = makeFetchImpl();
     const fetchLatest = vi.fn(async () => '2000-01-01'); // maximally stale, if it were ever checked
     const result = await checkStream('dar', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl });
@@ -490,10 +490,10 @@ describe('checkStream() — QSRSoft Operator Security Notice compliance pause (2
 
 describe('closeIfRecovered() — closes a stale-issue once the stream is fresh again', () => {
   it('closes and comments on the open issue when the stream has recovered', async () => {
-    const existing = { number: 9, title: '🟡 Scheduled pull may be stale: DAR (QSRSoft daily activity)' };
+    const existing = { number: 9, title: '🟡 Scheduled pull may be stale: LifeLenz labor/schedule' };
     const { impl, calls } = makeFetchImpl({ openIssue: existing });
     const fetchLatest = vi.fn(async () => '2026-08-29'); // fresh now
-    await closeIfRecovered('dar', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl });
+    await closeIfRecovered('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl });
 
     const patchCall = calls.find(c => c.method === 'PATCH');
     expect(patchCall, 'expected the issue to be closed via PATCH').toBeTruthy();
@@ -503,7 +503,7 @@ describe('closeIfRecovered() — closes a stale-issue once the stream is fresh a
   it('does nothing when the stream is fresh and no issue is open', async () => {
     const { impl, calls } = makeFetchImpl({ openIssue: null });
     const fetchLatest = vi.fn(async () => '2026-08-29');
-    const closed = await closeIfRecovered('dar', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl });
+    const closed = await closeIfRecovered('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl });
     expect(closed).toBeNull();
     expect(calls.some(c => c.method === 'PATCH')).toBe(false);
   });

@@ -31,7 +31,7 @@ vi.mock('../../scripts/lib/resend-notify.mjs', async (importOriginal) => {
   };
 });
 
-import { deliverNotifications, notifyRow, buildNotificationRow } from '../../scripts/qsrsoft-onhand-pull.mjs';
+import { deliverNotifications, notifyRow, buildNotificationRow } from '../../scripts/lib/eom-count-shared.mjs';
 import { computeCountProgress, diagnoseIncompleteCount, detectCountNotifications } from '../engine/eom-inventory.js';
 
 beforeEach(() => {
