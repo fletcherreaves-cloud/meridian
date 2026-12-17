@@ -6,6 +6,10 @@
 // like the real export (title row "<loc>_Inventory Summary and Usage_<start>_to_<end>", "Display as
 // Cases" metadata row, Cost as a "$x.xx" string) -- no owner values.
 import { describe, it, expect, vi } from 'vitest';
+// The email-parse script builds a Supabase client at import. On Node 20 (CI's verify (20)) supabase-js's realtime
+// client throws without a native WebSocket, so stub the client the same way the sibling email-parse tests do
+// (dispatch-eom-dense-cron-gate / dispatch-dar-pmix-manual-upload). These tests never touch the network.
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from: () => ({}), storage: { from: () => ({}) } }) }));
 import * as XLSX from 'xlsx';
 import { parseInventoryData, parseInvUOM, ensureInventoryXLSXReady } from '../parsers/inventory-parse.js';
 import { inventorySummaryDbRow, inventorySummaryDbRows, filterNotNewerWindow, inventorySummaryAsOf } from '../lib/inventory-summary-map.js';
