@@ -56,6 +56,7 @@ import { weeklyExceptions, WEEKDAY_NAMES, itemVarianceWindows } from '../engine/
 import { detectSessions, cycleCompliance, isActive as isActiveOnHand, COVER_FRAC, diffNewWrins, WEEKLY_DUE_DAYS } from '../engine/count-cycle.js';
 import { dowOf, weekStartOf, dKey, businessDate, utcHourToCtLabel } from '../utils/date.js';
 import { printHtml } from '../utils/print-html.js';
+import { ReportExportMenu } from '../components/ReportExportMenu.js';
 import { fobDailyTrace, annotateTouchpoints, biggestJumpDay, lastCountAnchor } from '../engine/variance-trace.js';
 // Dispatch #189 — Count Cycle folded in as a tab (harvested from the retired standalone
 // count-cycle.js route/panel; see count-cycle-panel.js's own header for the full story).
@@ -3315,7 +3316,10 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   // District CSV export of the (filtered) all-stores table. Store/State/Count%/FOB%/FOB$ columns
   // read scoreboardRowFields(r) (dispatch #227) — the same helper eom-team-snapshot.js's "send to
   // teams" report reuses, so the two views can never drift on these 5 numbers.
-  const exportCSV = useCallback(() => {
+  // v6.201: feeds the shared Export menu (Print / CSV / Excel / PDF; Share is the shell's) with the
+  // same all-stores table the old CSV button wrote. Called at click time, so it reflects the
+  // current scope / period filters.
+  const getEomExport = useCallback(() => {
     const cols = [
       ['Store', r => scoreboardRowFields(r).store], ['State', r => scoreboardRowFields(r).state],
       ['Count %', r => { const v = scoreboardRowFields(r).countPct; return v != null ? (v * 100).toFixed(2) : ''; }],
@@ -3324,9 +3328,10 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
       ['Diagnosis', r => DIAG_LABEL[r.diagnosis] || r.diagnosis],
       ['Communication', r => COMMS_LABEL[r.comms] || r.comms],
     ];
-    const header = cols.map(c => csvCell(c[0])).join(',');
-    const body = rows.map(r => cols.map(c => csvCell(c[1](r))).join(',')).join('\n');
-    downloadFile(header + '\n' + body, `eom-dashboard-${period}.csv`, 'text/csv');
+    return {
+      title: 'Inventory Control', subtitle: `Period ${period} · ${rows.length} store${rows.length === 1 ? '' : 's'} in scope`,
+      headers: cols.map(c => c[0]), rows: rows.map(r => cols.map(c => c[1](r))),
+    };
   }, [rows, period]);
 
   const summary = useMemo(() => {
@@ -3418,11 +3423,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     style: { background: 'var(--surf3)', color: 'var(--text)', border: '1px solid var(--bdr2)', borderRadius: '6px', padding: '6px 10px', fontSize: '13px' },
   }, periods.map(p => h('option', { key: p, value: p }, p)));
 
-  const exportSlotContent = h('button', {
-    onClick: exportCSV, title: 'Download the all-stores table as CSV',
-    disabled: rows.length === 0,
-    style: { background: 'var(--surf3)', color: 'var(--text2)', border: '1px solid var(--bdr2)', borderRadius: '6px', padding: '6px 10px', fontSize: '12px', fontWeight: 600, cursor: rows.length ? 'pointer' : 'not-allowed' },
-  }, '⬇ CSV');
+  const exportSlotContent = h(ReportExportMenu, { title: 'Inventory Control', filename: `InventoryControl_${period}`, enabled: rows.length > 0, getExportData: getEomExport });
 
   // dispatch #225 Task 2 — the shared LocationSelector (All → State → Patch → Store, progressive
   // reveal, same mode/pill styling every other consumer uses — feedback-selector-ui-standard.md).

@@ -58,6 +58,29 @@ export function reportFileBase(scopeLabel, kind) {
   return `visit-readiness-${kind}-${slug}-${new Date().toISOString().slice(0, 10)}`;
 }
 
+// ── Shared Export menu table (v6.201): the per-store list the screen shows, one flat row per store.
+// The deeper one-row-per-metric file stays as readinessAuditCSV (the panel's "Calibration audit CSV").
+export function readinessStoreTable(res, opts = {}) {
+  const scopeLabel = opts.scopeLabel || 'All stores';
+  const areaKeys = ['speed', 'accuracy', 'quality', 'leadership'];
+  const rows = (res.stores || []).map(s => {
+    const by = Object.fromEntries((s.audit || []).map(a => [a.key, a]));
+    const area = k => { const a = by[k]; return a && !a.excluded && a.contribution != null ? +a.contribution.toFixed(2) : ''; };
+    const risks = (s.topDrivers || []).filter(d => d.score < 0.85).slice(0, 3)
+      .map(d => `${String(d.label).split('(')[0].trim()} (${fmtMetric(d.actual, d.unit)} vs ${fmtMetric(d.target, d.unit)})`).join('; ');
+    const lv = s.lastVisit ? `${s.lastVisit.type || 'Visit'} ${Number(s.lastVisit.score).toFixed(2)}%${s.lastVisit.dateISO ? ' on ' + s.lastVisit.dateISO : ''}` : '';
+    return [sName(s.loc), s.loc, s.visitsSuspended ? 'Suspended' : +Number(s.readiness).toFixed(1), s.visitsSuspended ? 'Suspended' : (BAND_L[s.band] || s.band),
+      s.coverage == null ? '' : +(s.coverage * 100).toFixed(1), FS_L[s.fsFlag] || s.fsFlag || '', FS_SOURCE_L[s.fsSource] || s.fsSource || '',
+      ...areaKeys.map(area), risks, lv];
+  });
+  return {
+    title: 'Visit Readiness', subtitle: `${scopeLabel} · ${rows.length} store${rows.length === 1 ? '' : 's'} with data`,
+    headers: ['Store', 'NSN', 'Readiness', 'Band', 'Data coverage %', 'Food-safety flag', 'Food-safety source',
+      'Speed pts', 'Accuracy pts', 'Quality pts', 'Leadership pts', 'Top risk drivers', 'Last visit'],
+    rows,
+  };
+}
+
 // ── CSV: the composite exploded, one row per metric ──────────────────────────────────
 const csvCell = c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"';
 

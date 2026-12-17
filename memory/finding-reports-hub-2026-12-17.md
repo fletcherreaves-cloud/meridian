@@ -64,17 +64,8 @@ That is the sidebar's own decision applied honestly, not a hub rule.
    (sm_am_dm/price-change-impact, sm_am_dm/fob-reference-table, area_supervisor/controls-food-cost-link,
    vp/dt-oepe-report all flipped from hidden to visible for a role on the legacy model). Hiding them from the
    sidebar needs a deliberate RBAC mapping (host's perm or bundle), so it waits for the tab build.
-3. **DONE WHEN 2, the same export menu (Print, PDF, CSV, Excel, Share) on all 17: NOT DONE.** Measured per
-   primary screen (`ReportShell` = Print/CSV/Excel/PDF in the Export menu, plus Share from `RoutePanelShell`):
-   - On the shared menu (7): Sales channels, Item velocity, What moved sales, Cash and controls, Supplier
-     efficiency, Labor opportunity cost, Custom reports.
-   - Own partial export, not the shared menu (3): Performance trends (CSV, print), Food cost and inventory
-     (CSV, print), Guest experience (CSV, print).
-   - No export menu on the primary screen (7): Scorecard (one-pager prints its own layout), Form completions,
-     Forecast accuracy, Drive-thru speed (the two OEPE members do have the shared menu), Pay rate history,
-     Visit readiness, Leaderboards.
-   Fix is to move each onto `ReportShell` (or lift its export menu into `RoutePanelShell`), per report.
-   No fake menu items were added.
+3. **DONE WHEN 2, the same export menu (Print, PDF, CSV, Excel, Share) on all 17: DONE in v6.201** (see
+   "Export menu, v6.201" below). It was NOT done in v6.200.
 4. **DONE WHEN 4, any report emailed weekly from My Reports: NOT DONE, and it is bigger than a UI change.**
    `report_subscriptions` rows are saved launch configurations (`{id, report, scope, period, panels, label}`),
    not scheduled sends: nothing in `scripts/` or `supabase/functions/` reads them. The scheduled emails that
@@ -97,3 +88,39 @@ recents. Retired as superseded (they pinned the old ~40-tile catalog): `reports-
 `reports-catalog-tier1`, `reports-catalog-tier3`, `reports-hub.test.js`. Updated: `shell-nav-snapshot`
 (Tools section), `dispatch-panel-access-overrides-wiring` (pricing-engine section), KB reports-hub article
 test. Bundle: eager 835.94 KB before, 836.00 KB after (budget 850).
+
+## Export menu, v6.201 (DONE WHEN 2)
+
+One menu: `src/components/ReportExportMenu.js` (`useReportExport` / `ReportExportMenu` / `specToExportData`).
+`ReportShell` was refactored onto the same hook, so the 7 shell reports and the 10 new ones share one code path.
+Print, CSV, Excel, PDF live in the "Export" menu; Share is `RoutePanelShell`'s screenshot button (every report
+screen is `route:true`). Data is read at click time via `getExportData()` -> `{title, subtitle, headers, rows}`, so
+CSV/Excel follow the current filters, scope and range. `getPrintHTML()` (optional) is used for BOTH Print and PDF so a
+screen's own layout is never replaced. `exportReportPDFFromHTML` now scopes the print HTML's CSS to the off-screen
+capture (`scopePdfCss`); before, a layout's `*{margin:0}` reset restyled the live app while the PDF rendered.
+
+Re-measured before building (the v6.200 list above was partly wrong: several "no menu" screens had a private
+control). Per report, primary screen, state after v6.201 (P=Print, C=CSV, X=Excel, F=PDF, S=Share; all five work
+unless noted):
+
+| Report | Was | Now |
+|---|---|---|
+| Scorecard (one-pager) | generate-only button (own print) | menu; Print and PDF = the one-pager brief (owner layout, unchanged); CSV/Excel = KPI table + day-of-week + observations for the picked store and period |
+| Form completions | none | menu in the panel's toolbar; CSV/Excel = the per-form completion table (window, range, scope); occurrence drill-down rows are NOT in the export |
+| Sales channels, Item velocity, What moved sales, Cash and controls, Supplier efficiency, Labor opportunity cost, Custom reports | shared menu | unchanged (now the same hook) |
+| Performance trends | CSV + print | menu on both views (Store Detail, Email Summary); CSV carries as-of on every row |
+| Forecast accuracy | CSV button (Accuracy tab only) | menu on Accuracy tab AND the MBI vs LifeLenz tab (Single, District, Accuracy modes) |
+| Drive-thru speed | private ExportDropdown (CSV/JSON/HTML) + Print Report | menu; Print and PDF = the existing full report; CSV/Excel = store ranking for the station on screen; JSON dropped |
+| Food cost and inventory | CSV | menu on the store table (Scoreboard, EOM Count, Cadence, Count Cycle). Supervisor Rollup, Missing Items, Team Snapshot, Recount Impact, Count Swings keep their own Print (menu is hidden there, as the old CSV was) |
+| Pay rate history | none | menu; CSV/Excel = the change table, raw numbers. Wage data: export is not access-logged (only the panel view is) |
+| Guest experience | CSV + print on each tab | menu on all five tabs (Scorecard, Performance, Opportunities, Dayparts, Comments); graded-visits and customer-complaints (other screens of this report) untouched |
+| Visit readiness | Report print + Audit CSV | menu; Print and PDF = the calibration report (Full audit / Summary select beside it); CSV/Excel = per-store list; the one-row-per-metric file stays as "Calibration audit CSV" |
+| Leaderboards | ExportDropdown on Rankings only | menu on all three modes (Rankings, Record Days, Top and Bottom); Record Days Print/PDF = its full report |
+
+Not a gap, but worth knowing: the menu is on each report's PRIMARY screen (and the tabs above). The 22 "Also in this
+report" member screens were not touched; the ones that were already on `ReportShell` have it, the rest keep what
+they had. Tests: `src/__tests__/dispatch-reports-export-menu-2026-12-17.test.js` (renders the real menu, Form
+completions, Pay rate history, Top and Bottom, Store One-Pager; pure tests for the Visit Readiness table and
+`scopePdfCss`; a source check that all 17 primary screens use the shared menu). Updated:
+`dispatch-130-record-day-export`, `dispatch-trends-email-summary-asof-2026-12-16`. Bundle: eager 836.00 KB (v6.200) ->
+835.74 KB (budget 850).

@@ -10,7 +10,9 @@
 // offered here at all -- PERFORMER_METRICS only lists rankable keys (see that file's own guard
 // test cross-checking it against rankableMetricKeys()).
 import * as React from 'react';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, isValidCustomRange } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, locationScopeLabel, isValidCustomRange } from '../components/PanelControls.js';
+import { ReportExportMenu } from '../components/ReportExportMenu.js';
+import { dKey } from '../utils/date.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { Bar } from './visit-readiness.js';
 import { rankPerformers, PERFORMER_METRICS } from '../engine/top-bottom-performers.js';
@@ -99,8 +101,22 @@ export function TopBottomTab({ stores, ds, onSelectStore }) {
 
   return div({},
     // Was ModalShell's title/subtitle -- now an ordinary top row, same text.
-    div({ style: { padding: '0 0 10px', fontSize: 11, color: 'var(--text3)' } },
-      'Ranked at the individual store — never a cross-store average'),
+    div({ style: { padding: '0 0 10px', fontSize: 11, color: 'var(--text3)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'space-between' } },
+      span(null, 'Ranked at the individual store — never a cross-store average'),
+      // v6.201: the shared Export menu (Print / CSV / Excel / PDF; Share is the Leaderboards shell's) -- every
+      // ranked store (not just the five best and worst shown), then the stores too thin to rank.
+      h(ReportExportMenu, {
+        title: 'Top and Bottom Performers', filename: `TopBottom_${metric.key}_${windowId}`, enabled: rows.length > 0 || thinRows.length > 0,
+        getExportData: () => ({
+          title: 'Top and Bottom Performers — ' + metric.label,
+          subtitle: `${locationScopeLabel(scope, tree)} · ${dKey(range.s)} to ${dKey(range.e)} · ` + (result.rollup === 'sum' ? 'period total (Σ ÷ Σ)' : 'daily average'),
+          headers: ['Rank', 'Store', 'NSN', metric.label, 'Days of data', 'Status'],
+          rows: [
+            ...rows.map((r, i) => [i + 1, sName(r.loc) || r.loc, r.loc, metric.fmt(r.value), r.n, 'Ranked']),
+            ...thinRows.map(r => ['', sName(r.loc) || r.loc, r.loc, '', r.n, 'Insufficient data — excluded']),
+          ],
+        }),
+      })),
     // Dispatch #104 -- 16 metrics as a flat pill row read as two wrapped rows in the owner's
     // screenshot ("cleaner look"). A <select> keeps identical semantics (one metricKey, one
     // active choice) in one line.

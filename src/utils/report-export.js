@@ -98,12 +98,30 @@ export async function exportReportPDF({ filename, title, subtitle, headers, rows
 // Report-level opt-in: a report with no getPrintHTML() (the ReportShell default) is completely
 // unaffected -- this only ever replaces the flat-table PDF for a report that already built bespoke
 // HTML for Print, which is exactly the set of reports where the two could visibly disagree.
+// v6.201: the print HTML's own <style> used to be cloned into the LIVE document for the second or two
+// the rasterize runs, so a print layout's global reset (`*{margin:0;padding:0}`, `body{background:...}`)
+// restyled the whole app underneath. Scope every top-level rule under `scope`, map html/body/* onto it,
+// and drop @import and @media blocks (print-only rules mean nothing for a canvas capture). Plain
+// regex on flat CSS, which is all a print layout carries.
+export function scopePdfCss(css, scope) {
+  const flat = String(css || '')
+    .replace(/@import[^;]+;/g, '')
+    .replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
+  return flat.replace(/(^|\})\s*([^{}@]+)\{/g, (m, pre, sel) => pre + sel.split(',').map(x => {
+    const t = x.trim();
+    if (t === 'html' || t === 'body') return scope;
+    if (t === '*') return `${scope}, ${scope} *`;
+    return `${scope} ${t.replace(/^(html|body)\s+/, '')}`;
+  }).join(',') + '{');
+}
+
 export async function exportReportPDFFromHTML({ filename, html }) {
   const [{ jsPDF }, html2canvas] = await Promise.all([loadJsPDF(), loadHtml2Canvas()]);
   const container = document.createElement('div');
   // Off-screen, not display:none -- html2canvas (like its "📸 Share" sibling) cannot rasterize an
   // element the browser never actually lays out and paints.
   container.style.cssText = 'position:fixed;left:-99999px;top:0;z-index:-1;';
+  container.className = 'pdf-capture-scope';
   document.body.appendChild(container);
   try {
     // Parse the print HTML's own <style> + body markup into our live container so the SAME rules
@@ -111,7 +129,11 @@ export async function exportReportPDFFromHTML({ filename, html }) {
     // exactly as they do in the real print preview window -- this is the identical document, not
     // a re-derived approximation of it.
     const parsed = new DOMParser().parseFromString(html, 'text/html');
-    for (const styleEl of parsed.querySelectorAll('style')) container.appendChild(styleEl.cloneNode(true));
+    for (const styleEl of parsed.querySelectorAll('style')) {
+      const st = document.createElement('style');
+      st.textContent = scopePdfCss(styleEl.textContent, '.pdf-capture-scope');
+      container.appendChild(st);
+    }
     const body = document.createElement('div');
     body.innerHTML = parsed.body.innerHTML;
     container.appendChild(body);

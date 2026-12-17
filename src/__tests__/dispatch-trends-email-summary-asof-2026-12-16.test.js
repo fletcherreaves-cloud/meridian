@@ -271,15 +271,21 @@ describe('TrendReportPanel Email Summary -- "As of" control (real render)', () =
 
     await openSummary();
     await pressPreset('Last month-end');
-    const btn = (t) => [...container.querySelectorAll('button')].find(b => b.textContent.includes(t));
+    // v6.201: CSV / Print now come from the shared Export menu (Print, CSV, Excel, PDF).
+    const pickExport = async (t) => {
+      await act(async () => { [...container.querySelectorAll('button')].find(b => b.textContent.includes('Export')).click(); });
+      await act(async () => { [...document.body.querySelectorAll('button')].find(b => b.textContent.includes(t)).click(); });
+    };
 
-    await act(async () => { btn('CSV').click(); });
+    await pickExport('CSV');
     const csv = captured.parts.join('');
-    expect(csv.split('\n').slice(0, 2)).toEqual(['Performance Trends — Email Summary', 'As of 2026-11-30']);
+    // The shared CSV has no title lines, so the as-of date rides on every row (and in the file name).
+    expect(csv.split('\n')[0]).toContain('"As of"');
+    expect(csv.split('\n')[1]).toContain('"2026-11-30"');
     expect(csv).toContain('Nov (Full Month - 30 Days)');
-    expect(captured.name).toBe('performance-trends-email-summary-as-of-2026-11-30.csv');
+    expect(captured.name).toBe('PerformanceTrends_EmailSummary_2026-11-30.csv');
 
-    await act(async () => { btn('Print').click(); });
+    await pickExport('Print');
     await settle(); await act(async () => { await new Promise(r => setTimeout(r, 0)); });
     expect(printed.html.length).toBe(1);
     expect(printed.html[0]).toContain('As of 2026-11-30');
@@ -293,10 +299,10 @@ describe('TrendReportPanel Email Summary -- "As of" control (real render)', () =
     URL.createObjectURL = () => 'blob:test'; URL.revokeObjectURL = () => {};
     vi.spyOn(window.HTMLAnchorElement.prototype, 'click').mockImplementation(function () { captured.name = this.download; });
     await openSummary();
-    const btn = (t) => [...container.querySelectorAll('button')].find(b => b.textContent.includes(t));
-    await act(async () => { btn('CSV').click(); });
-    expect(captured.parts.join('')).toContain('As of 2026-12-14');
-    expect(captured.name).toBe('performance-trends-email-summary-as-of-2026-12-14.csv');
+    await act(async () => { [...container.querySelectorAll('button')].find(b => b.textContent.includes('Export')).click(); });
+    await act(async () => { [...document.body.querySelectorAll('button')].find(b => b.textContent.includes('CSV')).click(); });
+    expect(captured.parts.join('')).toContain('"2026-12-14"');
+    expect(captured.name).toBe('PerformanceTrends_EmailSummary_2026-12-14.csv');
   });
 });
 

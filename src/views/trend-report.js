@@ -8,6 +8,7 @@
 import * as React from 'react';
 import { STORE_NAMES, INV_ORG_COORDS, sNameC, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
+import { ReportExportMenu } from '../components/ReportExportMenu.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, locationScopeLabel, useCustomLocationGroups, DateRangeControl, resolveDatePreset, MTD_PRESET, MONTH_END_PRESET } from '../components/PanelControls.js';
 import { lastClosedBusinessDay } from '../utils/date.js';
 import { escapeHtml } from '../utils/fmt.js';
@@ -186,24 +187,21 @@ function PeriodSection({ period, metric, rankMode, priorPoints, scopeLabel }) {
   );
 }
 
-function exportCSV(metric, sections, scopeLabel) {
-  const lines = [`Performance Trends — ${metric.label} (${scopeLabel})`, ''];
+// Shared Export menu data (v6.201) -- one flat table, one row per ranked store per period, with the
+// period's combined figure on its own row so CSV / Excel / PDF carry what the screen shows.
+function detailExportData(metric, sections, scopeLabel) {
+  const rows = [];
   for (const period of sections) {
-    lines.push(`${period.label} (${period.s} to ${period.e})`);
-    lines.push(`${combinedLabel(scopeLabel).replace(/,/g, ' ')},${fmtTrendValue(period.combined, metric.unit)}`);
-    lines.push('Rank,Loc #,Location,Value,Percentile');
-    for (const r of period.rows) lines.push(`${r.rank},${r.loc},${sNameC(r.loc)},${fmtTrendValue(r.value, metric.unit)},${r.pct ?? ''}`);
-    lines.push('');
+    rows.push([period.label, `${period.s} to ${period.e}`, '', combinedLabel(scopeLabel), '', fmtTrendValue(period.combined, metric.unit), '']);
+    for (const r of period.rows) rows.push([period.label, `${period.s} to ${period.e}`, r.rank, r.loc, sNameC(r.loc), fmtTrendValue(r.value, metric.unit), r.pct ?? '']);
   }
-  const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = `performance-trends-${metric.key}-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+  return {
+    title: `Performance Trends — ${metric.label}`, subtitle: scopeLabel,
+    headers: ['Period', 'Dates', 'Rank', 'Loc #', 'Location', metric.label, 'Percentile'], rows,
+  };
 }
 
-function printReport(metric, sections, scopeLabel) {
+function detailPrintHTML(metric, sections, scopeLabel) {
   const rowsHtml = sections.map(period => `
     <h3>${escapeHtml(period.label)} <span style="font-weight:400;color:#888;font-size:12px">(${period.s} to ${period.e})</span></h3>
     <div style="margin:4px 0 8px;font-size:14px"><b>${escapeHtml(combinedLabel(scopeLabel))}:</b> ${fmtTrendValue(period.combined, metric.unit)}</div>
@@ -214,7 +212,7 @@ function printReport(metric, sections, scopeLabel) {
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Performance Trends</title>
     <style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#111;padding:24px}h1{font-size:18px;margin:0 0 2px}h3{font-size:14px;margin:14px 0 4px}</style>
     </head><body><h1>Performance Trends — ${escapeHtml(metric.label)}</h1><div style="color:#666;font-size:12px;margin-bottom:14px">${escapeHtml(scopeLabel)} · generated ${new Date().toLocaleDateString()}</div>${rowsHtml}</body></html>`;
-  import('../utils/print-html.js').then(m => m.printHtml(html));
+  return html;
 }
 
 // ── Email Summary -- the owner's own reference table (2026-09-14: "for the first project, I
@@ -257,25 +255,20 @@ function ScopeSummaryTable({ title, rows }) {
   );
 }
 
-function exportSummaryCSV(scopeTables, asOfISO) {
-  const lines = [`Performance Trends — Email Summary`, `As of ${asOfISO}`, ''];
-  for (const { title, rows } of scopeTables) {
-    lines.push(title);
-    // Headline (all-stores) comps + the same-store comps as their own columns, so the export carries both.
-    const allCols = SUMMARY_COLS.filter(c => c.comp);
-    lines.push('Month,' + SUMMARY_COLS.map(c => c.label).join(',') + ',' + allCols.map(c => c.label.replace(' vs LY', ' same-store')).join(',') + ',Stores');
-    for (const r of rows) lines.push([r.label, ...SUMMARY_COLS.map(c => fmtSummaryCell(c, r)), ...allCols.map(c => fmtCompPct(r[c.allPct])), r.storeCount || ''].join(','));
-    lines.push('');
+function summaryExportData(scopeTables, asOfISO) {
+  // Headline (all-stores) comps + the same-store comps as their own columns, so the export carries both.
+  const allCols = SUMMARY_COLS.filter(c => c.comp);
+  const rows = [];
+  for (const { title, rows: trs } of scopeTables) {
+    for (const r of trs) rows.push([title, asOfISO, r.label, ...SUMMARY_COLS.map(c => fmtSummaryCell(c, r)), ...allCols.map(c => fmtCompPct(r[c.allPct])), r.storeCount || '']);
   }
-  const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = `performance-trends-email-summary-as-of-${asOfISO}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+  return {
+    title: 'Performance Trends — Email Summary', subtitle: `As of ${asOfISO}`,
+    headers: ['Scope', 'As of', 'Month', ...SUMMARY_COLS.map(c => c.label), ...allCols.map(c => c.label.replace(' vs LY', ' same-store')), 'Stores'], rows,
+  };
 }
 
-function printSummary(scopeTables, asOfISO) {
+function summaryPrintHTML(scopeTables, asOfISO) {
   const tablesHtml = scopeTables.map(({ title, rows }) => `
     <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px">
       <thead><tr><th colspan="${SUMMARY_COLS.length + 1}" style="text-align:left;background:#4472c4;color:#fff;padding:6px 10px">${escapeHtml(title)}</th></tr>
@@ -285,7 +278,7 @@ function printSummary(scopeTables, asOfISO) {
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Performance Trends — Email Summary</title>
     <style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#111;padding:24px}</style>
     </head><body><h1 style="font-size:18px;margin:0 0 4px">Performance Trends — Email Summary</h1><div style="color:#666;font-size:12px;margin-bottom:12px">As of ${escapeHtml(asOfISO)}</div>${tablesHtml}<p style="font-size:11px;color:#666">${escapeHtml(COMP_NOTE)}</p></body></html>`;
-  import('../utils/print-html.js').then(m => m.printHtml(html));
+  return html;
 }
 
 export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
@@ -475,14 +468,14 @@ const scopeLabel = locationScopeLabel(scopeValue, tree);
       // 2026-11-02 (see panel-contract.md); no other change needed, same as pricing-engine.js's
       // own Cross-Store Compare conversion.
       viewMode === 'detail' && h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true, collapsed: true }),
-      btn({
-        className: 'btn btn-sm', disabled: viewMode === 'detail' && (detailLoading || detailRows == null),
-        onClick: () => (viewMode === 'summary' ? exportSummaryCSV(scopeTables, asOfISO) : exportCSV(metric, sections, scopeLabel)),
-      }, '⬇ CSV'),
-      btn({
-        className: 'btn btn-sm', disabled: viewMode === 'detail' && (detailLoading || detailRows == null),
-        onClick: () => (viewMode === 'summary' ? printSummary(scopeTables, asOfISO) : printReport(metric, sections, scopeLabel)),
-      }, '🖨 Print'),
+      // Shared Export menu (v6.201): Print / CSV / Excel / PDF for whichever view is showing; Share is the shell's own.
+      h(ReportExportMenu, {
+        title: 'Performance Trends',
+        filename: viewMode === 'summary' ? `PerformanceTrends_EmailSummary_${asOfISO}` : `PerformanceTrends_${metric.key}_${new Date().toISOString().slice(0, 10)}`,
+        enabled: !(viewMode === 'detail' && (detailLoading || detailRows == null)),
+        getExportData: () => (viewMode === 'summary' ? summaryExportData(scopeTables, asOfISO) : detailExportData(metric, sections, scopeLabel)),
+        getPrintHTML: () => (viewMode === 'summary' ? summaryPrintHTML(scopeTables, asOfISO) : detailPrintHTML(metric, sections, scopeLabel)),
+      }),
     ),
   },
     viewMode === 'summary'

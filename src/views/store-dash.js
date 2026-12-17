@@ -24,6 +24,7 @@ import { aggregateAutoPeaks } from '../engine/daypart-peaks.js';
 import { worstStream, staleSentence, STREAMS } from '../engine/stream-freshness.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { DateRangeControl, DATE_RANGE_PRESETS, isValidCustomRange, LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { ReportExportMenu } from '../components/ReportExportMenu.js';
 import { printHtml } from '../utils/print-html.js';
 // Dispatch #203 -- LeaderboardPanel (below) merges Rankings/Record Days/Top-Bottom Performers
 // into one panel with three modes, so this file pulls in the other two's content components.
@@ -2918,17 +2919,23 @@ function RankingTab({stores, ds, settings, defaultMetric, onSelectStore}) {
       div({style:{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',padding:'0 0 10px'}},
         div({style:{flex:1,minWidth:160,fontSize:11,color:'var(--text3)'}},
           DR&&('Period: '+(DR.label||new Date(DR.s).toLocaleDateString('en-US',{month:'short',day:'numeric'})+' – '+new Date(DR.e).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})))),
-        h(ExportDropdown,{
+        // v6.201: the shared Export menu (Print / CSV / Excel / PDF; Share is the Leaderboards shell's).
+        h(ReportExportMenu,{
           title:'Store Rankings',
-          filename:'rankings_'+new Date().toISOString().slice(0,10),
-          rows:sorted.map(s=>({
-            Store: sName(s.loc),
-            [m.l]: m.fmt(m.fn(s)),
-            'Labor %': s.p.laborPct!=null?((s.p.laborPct*100).toFixed(2)+'%'):'—',
-            'TPPH': s.p.tpph!=null?s.p.tpph.toFixed(2):'—',
-            'OEPE': s.p.oepe?Math.round(s.p.oepe)+'s':'—',
-            'Sales': s.p.sales>0?f$(s.p.sales):'—',
-          })),
+          filename:'Rankings_'+m.l.replace(/[^A-Za-z0-9]/g,'')+'_'+new Date().toISOString().slice(0,10),
+          enabled:sorted.length>0,
+          getExportData:()=>({
+            title:'Store Rankings — '+m.l,
+            subtitle:DR?('Period: '+(DR.label||new Date(DR.s).toLocaleDateString('en-US',{month:'short',day:'numeric'})+' – '+new Date(DR.e).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}))):'',
+            headers:['Rank','Store',m.l,'Labor %','TPPH','OEPE','Sales'],
+            rows:sorted.map((s,i)=>[
+              i+1, sName(s.loc), m.fmt(m.fn(s)),
+              s.p.laborPct!=null?((s.p.laborPct*100).toFixed(2)+'%'):'—',
+              s.p.tpph!=null?s.p.tpph.toFixed(2):'—',
+              s.p.oepe?Math.round(s.p.oepe)+'s':'—',
+              s.p.sales>0?f$(s.p.sales):'—',
+            ]),
+          }),
         }),
       ),
       // Unconditional now (was `onDateChange&&...`, 2026-12-14 date-selector audit cleanup) --

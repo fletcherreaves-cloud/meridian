@@ -10,12 +10,11 @@
 // Row shape: { loc, storeName, reportStart, reportEnd, commentDate, visitDate, nsn, text, satisfactionLabel, score }
 import * as React from 'react';
 import { INV_ORG_COORDS, supervisorOf } from '../constants';
-import { escapeHtml as esc } from '../utils/fmt';
 import { rankCommentOpportunities, MIN_N } from '../engine/csat-opportunities';
 import { LocationSelector } from '../components/PanelControls.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
-import { printHtml } from '../utils/print-html.js';
+import { ReportExportMenu } from '../components/ReportExportMenu.js';
 import { statusFill } from '../components/PersonBadge.js';
 
 const h = React.createElement;
@@ -90,41 +89,13 @@ function VoiceFilterBar({ locs, orgFilter, setOrgFilter, storeSel, setStoreSel, 
   );
 }
 
-// ── CSV export + print (shared) ─────────────────────────────────────────────
-const _csvCell = v => {
-  const s = v == null ? '' : String(v);
-  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-};
-function exportCSV(filename, headers, rows) {
-  const lines = [headers.map(_csvCell).join(','), ...rows.map(r => r.map(_csvCell).join(','))];
-  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = filename;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-function printReport(title, subtitle, headers, rows) {
-  const th = headers.map(x => `<th>${esc(x)}</th>`).join('');
-  const trs = rows.map(r => `<tr>${r.map(c => `<td>${c == null ? '' : esc(c)}</td>`).join('')}</tr>`).join('');
-  const html = `<!doctype html><html><head><title>${esc(title)}</title><style>
-    body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:24px;color:#111}
-    h1{font-size:18px;margin:0 0 2px} .sub{color:#666;font-size:12px;margin-bottom:14px}
-    table{border-collapse:collapse;width:100%;font-size:11px}
-    th,td{border:1px solid #ccc;padding:4px 7px;text-align:center}
-    th{background:#f3f4f6;text-transform:uppercase;font-size:9px;letter-spacing:.4px}
-    td:first-child,th:first-child{text-align:left}
-    </style></head><body><h1>${esc(title)}</h1><div class="sub">${esc(subtitle)}</div>
-    <table><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table></body></html>`;
-  printHtml(html);
-}
-// Small toolbar of Export/Print buttons; caller supplies the data builders.
-function ExportButtons({ onCsv, onPrint }) {
-  const s = { padding: '4px 9px', borderRadius: 6, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text3)', cursor: 'pointer', fontSize: 10, fontWeight: 700, whiteSpace: 'nowrap' };
-  return h('div', { style: { display: 'flex', gap: 6 } },
-    h('button', { onClick: onCsv, style: s, title: 'Export current view to CSV' }, '⬇ CSV'),
-    h('button', { onClick: onPrint, style: s, title: 'Print current view' }, '🖨 Print'),
-  );
+// ── Export (shared menu, v6.201) ─────────────────────────────────────────────
+// Every tab's toolbar now carries the one shared Export menu (Print / CSV / Excel / PDF; Share is the
+// route shell's) instead of its own CSV + Print pair. Each tab hands over what it shows via
+// getExportData() -> { title, subtitle, headers, rows }, read at click time.
+function ExportButtons({ filename, getExportData }) {
+  const fileBase = String(filename || 'VOICE').replace(/\.csv$/i, '');
+  return h(ReportExportMenu, { title: 'Guest Voice', filename: fileBase, getExportData });
 }
 
 // ── Settings storage ───────────────────────────────────────────────────────────
@@ -503,17 +474,12 @@ function FullScalePanel({ fsRows, stores, inScope, storeSel }) {
         ),
         h('div', { style:{ display:'flex', gap:6, alignItems:'center', marginLeft:'auto' } },
           h(ExportButtons, {
-            onCsv: () => {
+            filename: `VOICE_Scorecard_${activePeriod}`,
+            getExportData: () => {
               const headers = ['Rank', 'Store', 'NSN', ...FS_METRICS.map(m => m.label)];
               const body = sorted.map((r, i) => [i + 1, sName(r.loc), r.loc, ...FS_METRICS.map(m => m.fmt(r[m.key]))]);
               body.unshift(['', 'District Average', '', ...FS_METRICS.map(m => m.fmt(distAvg[m.key]))]);
-              exportCSV(`VOICE_Scorecard_${activePeriod}.csv`, headers, body);
-            },
-            onPrint: () => {
-              const headers = ['Rank', 'Store', ...FS_METRICS.map(m => m.label)];
-              const body = sorted.map((r, i) => [i + 1, sName(r.loc), ...FS_METRICS.map(m => m.fmt(r[m.key]))]);
-              body.unshift(['', 'District Average', ...FS_METRICS.map(m => m.fmt(distAvg[m.key]))]);
-              printReport('VOICE Scorecard (FullScale)', `${periods.find(p => p.key === activePeriod)?.label || activePeriod} · ${sorted.length} stores`, headers, body);
+              return { title: 'VOICE Scorecard (FullScale)', subtitle: `${periods.find(p => p.key === activePeriod)?.label || activePeriod} · ${sorted.length} stores`, headers, rows: body };
             },
           }),
           h('button', { onClick:()=>setShowSettings(v=>!v),
@@ -758,17 +724,12 @@ function VoicePerfPanel({ rows, stores, inScope, storeSel }) {
       ),
       h('span', { style: { marginLeft: 'auto', fontSize: 10, color: 'var(--text3)' } }, `${filtered.length} stores · ${activePeriod}`),
       h(ExportButtons, {
-        onCsv: () => {
+        filename: `VOICE_Performance_${activePeriod}_${selType}`,
+        getExportData: () => {
           const headers = ['Store', 'NSN', 'Operator', ...VP_METRICS.map(m => m.label)];
           const body = sorted.map(r => [sName(r.loc), r.loc, r.operator_name || '', ...VP_METRICS.map(m => r[m.key] != null ? r[m.key] + '%' : '')]);
           body.unshift(['District Average', '', '', ...VP_METRICS.map(m => distAvg[m.key] != null ? distAvg[m.key] + '%' : '')]);
-          exportCSV(`VOICE_Performance_${activePeriod}_${selType}.csv`, headers, body);
-        },
-        onPrint: () => {
-          const headers = ['Store', ...VP_METRICS.map(m => m.label)];
-          const body = sorted.map(r => [sName(r.loc), ...VP_METRICS.map(m => m && r[m.key] != null ? r[m.key] + '%' : '—')]);
-          body.unshift(['District Average', ...VP_METRICS.map(m => distAvg[m.key] != null ? distAvg[m.key] + '%' : '—')]);
-          printReport(`VOICE Performance — ${TYPE_LABELS[selType]}`, `${periodFmt(activePeriod)} · ${filtered.length} stores`, headers, body);
+          return { title: `VOICE Performance — ${TYPE_LABELS[selType]}`, subtitle: `${periodFmt(activePeriod)} · ${filtered.length} stores`, headers, rows: body };
         },
       }),
     ),
@@ -941,12 +902,12 @@ function DaypartPanel({ rows, stores, inScope, storeSel, nameOf }) {
         periods.map(p => h('option', { key: p, value: p }, pfmt(p)))),
       storeSel === 'all' && h('span', { style: { fontSize: 9, color: 'var(--text3)' } }, 'Pick a store in the filter bar to drill in'),
       h('div', { style: { marginLeft: 'auto' } }, h(ExportButtons, {
-        onCsv: () => exportCSV(`VOICE_Daypart_${(titleStore).replace(/[^a-z0-9]+/gi, '_')}_${activePeriod}.csv`,
-          ['Metric', ...DAYPARTS_ORDER.map(d => `${DAYPART_LABEL[d]} (${d})`)],
-          VP_METRICS.map(m => [m.label, ...DAYPARTS_ORDER.map(d => grid[m.key][d] != null ? grid[m.key][d] + '%' : '')])),
-        onPrint: () => printReport(`VOICE Dayparts — ${titleStore}`, `${TYPE_LABELS[selType]} · ${activePeriod}`,
-          ['Metric', ...DAYPARTS_ORDER.map(d => DAYPART_LABEL[d])],
-          VP_METRICS.map(m => [m.label, ...DAYPARTS_ORDER.map(d => grid[m.key][d] != null ? grid[m.key][d] + '%' : '—')])),
+        filename: `VOICE_Daypart_${(titleStore).replace(/[^a-z0-9]+/gi, '_')}_${activePeriod}`,
+        getExportData: () => ({
+          title: `VOICE Dayparts — ${titleStore}`, subtitle: `${TYPE_LABELS[selType]} · ${activePeriod}`,
+          headers: ['Metric', ...DAYPARTS_ORDER.map(d => `${DAYPART_LABEL[d]} (${d})`)],
+          rows: VP_METRICS.map(m => [m.label, ...DAYPARTS_ORDER.map(d => grid[m.key][d] != null ? grid[m.key][d] + '%' : '')]),
+        }),
       })),
     ),
     h('div', { style: { overflow: 'auto', flex: 1, padding: 16 } },
@@ -1164,12 +1125,12 @@ export function SMGVoicePanel({ ds, stores, voicePerf, voiceDaypart, onBackfillC
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderBottom: '1px solid var(--bdr)', flexShrink: 0 } },
           h('span', { style: { fontSize: 11, color: 'var(--text3)' } }, `${oppResult.stores.length} stores · ranked by detractors`),
           h('div', { style: { marginLeft: 'auto' } }, h(ExportButtons, {
-            onCsv: () => exportCSV(`VOICE_Opportunities_${orgDesc(orgFilter, storeSel, nameOf).replace(/[^a-z0-9]+/gi, '_')}.csv`,
-              ['Rank', 'Store', 'NSN', 'Comments', 'Detractors', 'Neg %', 'Avg', 'Top Issues'],
-              oppResult.stores.map((s, i) => [i + 1, s.name, s.loc, s.total, s.neg, (s.negRate * 100).toFixed(2) + '%', s.avgScore != null ? s.avgScore.toFixed(2) : '', s.topThemes.slice(0, 4).map(t => `${t.label}(${t.count})`).join('; ')])),
-            onPrint: () => printReport('VOICE Store Opportunities', `${orgDesc(orgFilter, storeSel, nameOf)} · ${oppResult.stores.length} stores`,
-              ['Rank', 'Store', 'Comments', 'Detractors', 'Neg %', 'Avg', 'Top Issues'],
-              oppResult.stores.map((s, i) => [i + 1, s.name, s.total, s.neg, (s.negRate * 100).toFixed(2) + '%', s.avgScore != null ? s.avgScore.toFixed(2) : '', s.topThemes.slice(0, 4).map(t => `${t.label}(${t.count})`).join('; ')])),
+            filename: `VOICE_Opportunities_${orgDesc(orgFilter, storeSel, nameOf).replace(/[^a-z0-9]+/gi, '_')}`,
+            getExportData: () => ({
+              title: 'VOICE Store Opportunities', subtitle: `${orgDesc(orgFilter, storeSel, nameOf)} · ${oppResult.stores.length} stores`,
+              headers: ['Rank', 'Store', 'NSN', 'Comments', 'Detractors', 'Neg %', 'Avg', 'Top Issues'],
+              rows: oppResult.stores.map((s, i) => [i + 1, s.name, s.loc, s.total, s.neg, (s.negRate * 100).toFixed(2) + '%', s.avgScore != null ? s.avgScore.toFixed(2) : '', s.topThemes.slice(0, 4).map(t => `${t.label}(${t.count})`).join('; ')]),
+            }),
           })),
         ),
         h(OpportunitiesPanel, { result: oppResult, scopeText: orgDesc(orgFilter, storeSel, nameOf) }),
@@ -1245,12 +1206,12 @@ export function SMGVoicePanel({ ds, stores, voicePerf, voiceDaypart, onBackfillC
                 h('option', { value: 'score-desc' }, 'Best first'),
               ),
               h(ExportButtons, {
-                onCsv: () => exportCSV(`VOICE_Comments_${orgDesc(orgFilter, storeSel, nameOf).replace(/[^a-z0-9]+/gi,'_')}.csv`,
-                  ['Store', 'NSN', 'Visit Date', 'Comment Date', 'Satisfaction', 'Score', 'Comment'],
-                  visibleRows.map(r => [nameOf(r.loc), r.loc, r.visitDate || '', r.commentDate || '', r.satisfactionLabel || '', Number.isFinite(r.score) ? r.score : '', r.text || ''])),
-                onPrint: () => printReport('VOICE Guest Comments', `${orgDesc(orgFilter, storeSel, nameOf)} · ${visibleRows.length} comments`,
-                  ['Store', 'Visit', 'Satisfaction', 'Comment'],
-                  visibleRows.map(r => [nameOf(r.loc), r.visitDate || '', r.satisfactionLabel || '', r.text || ''])),
+                filename: `VOICE_Comments_${orgDesc(orgFilter, storeSel, nameOf).replace(/[^a-z0-9]+/gi,'_')}`,
+                getExportData: () => ({
+                  title: 'VOICE Guest Comments', subtitle: `${orgDesc(orgFilter, storeSel, nameOf)} · ${visibleRows.length} comments`,
+                  headers: ['Store', 'NSN', 'Visit Date', 'Comment Date', 'Satisfaction', 'Score', 'Comment'],
+                  rows: visibleRows.map(r => [nameOf(r.loc), r.loc, r.visitDate || '', r.commentDate || '', r.satisfactionLabel || '', Number.isFinite(r.score) ? r.score : '', r.text || '']),
+                }),
               }),
             ),
           ),
