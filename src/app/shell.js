@@ -10,6 +10,7 @@ import { PanelHoldContext, HoldPill, isHeldForViewer } from '../components/Panel
 import { supabase, loadEomCountNotifications, countUnreadEomCountNotifications, markEomCountNotificationRead, dismissEomCountNotification, loadAppNotifications, countUnreadAppNotifications, markAppNotificationRead, dismissAppNotification, checkSupabaseConnectivity, loadTimeOffLastLogins } from '../lib/supabase.js';
 import { detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../lib/push-subscribe.js';
 import { SEVERITY_COLOR } from '../engine/app-notifications.js';
+import { dedupeNotifications } from '../engine/alert-quality.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { useUpdateAvailable } from '../lib/update-check.js';
 import { useActiveAnnouncements } from '../lib/announcements.js';
@@ -1178,7 +1179,7 @@ function NotificationBell({ onOpenModal, seesPanel }) {
         ? loadEomCountNotifications({ limit: NOTIF_LIST_LIMIT }).then(rows => { rawEomLen = rows.length; return rows.map(r => ({ ...r, _source: 'eom' })); })
         : Promise.resolve([]),
       loadAppNotifications({ limit: NOTIF_LIST_LIMIT, forUserId: myId })
-        .then(rows => { rawGenericLen = rows.length; return rows.filter(canSeeGeneric).map(r => ({ ...r, _source: 'generic' })); }),
+        .then(rows => { rawGenericLen = rows.length; return dedupeNotifications(rows.filter(canSeeGeneric)).map(r => ({ ...r, _source: 'generic' })); }),
     ]).then(([eom, generic]) => {
       if (!live) return;
       const merged = [...eom, ...generic].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -1197,7 +1198,7 @@ function NotificationBell({ onOpenModal, seesPanel }) {
   const onRowClick = (row) => {
     if (!row.read_at) {
       const markRead = row._source === 'eom' ? markEomCountNotificationRead : markAppNotificationRead;
-      markRead(row.id).catch(() => {});
+      [row.id, ...(row._dupeIds || [])].forEach(id => markRead(id).catch(() => {}));
       setItems(prev => prev.map(r => (r.id === row.id ? { ...r, read_at: new Date().toISOString() } : r)));
       setUnread(u => Math.max(0, u - 1));
     }
@@ -1220,7 +1221,7 @@ function NotificationBell({ onOpenModal, seesPanel }) {
   // dismissed_at, exclude from future loads), so this is a one-line dispatch, not two code paths.
   const onDismiss = (row) => {
     const dismiss = row._source === 'eom' ? dismissEomCountNotification : dismissAppNotification;
-    dismiss(row.id).catch(() => {});
+    [row.id, ...(row._dupeIds || [])].forEach(id => dismiss(id).catch(() => {}));
     setItems(prev => prev.filter(r => r.id !== row.id));
     if (!row.read_at) setUnread(u => Math.max(0, u - 1));
   };

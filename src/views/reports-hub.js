@@ -19,6 +19,9 @@ import { reportsCatalog, REPORT_GROUPS } from '../app/reports-catalog.js';
 import { ReportSubscriptionsBody } from './report-subscriptions.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 
+// Admin/owner kill switch + dry-run log for scheduled report email. Lazy so it costs nobody else a byte.
+const ReportEmailAdmin = React.lazy(() => import('./report-email-admin.js'));
+
 export const PINS_LS_KEY = 'mf_reports_hub_pins_v1';
 export const PINS_SETTING = 'reports_hub_pins';
 export const RECENTS_LS_KEY = 'mf_reports_hub_recents_v1';
@@ -56,7 +59,7 @@ const tabStyle = (active) => ({
  *  caller that has no `sees`. onOpenPanel(id): routes to a screen's own existing route. A screen
  *  the reader cannot open is never listed, so it can never be clicked. onLaunchSubscription(sub):
  *  the saved My Reports launcher. onClose: goBack(). */
-export function ReportsHub({ sees, can, onOpenPanel, onLaunchSubscription, onClose }) {
+export function ReportsHub({ sees, can, onOpenPanel, onLaunchSubscription, onClose, canManageReportEmail = false }) {
   const { useState, useMemo, useEffect } = React;
   const [tab, setTab] = useState('all'); // 'all' | one of REPORT_GROUPS | 'my-reports'
   const [query, setQuery] = useState('');
@@ -140,7 +143,13 @@ export function ReportsHub({ sees, can, onOpenPanel, onLaunchSubscription, onClo
       btn({ onClick: () => setTab('my-reports'), style: tabStyle(tab === 'my-reports') }, '⭐ My Reports')),
 
     tab === 'my-reports'
-      ? h(ReportSubscriptionsBody, { onLaunch: onLaunchSubscription })
+      ? div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+        // Entries saved from a hub report (sub.hub) open that report's own screen; legacy entries keep their launcher.
+        h(ReportSubscriptionsBody, {
+          hubReports: catalog,
+          onLaunch: (sub) => { const e = sub && sub.hub ? byId[sub.report] : null; if (e) open(e); else onLaunchSubscription && onLaunchSubscription(sub); },
+        }),
+        canManageReportEmail && h(React.Suspense, { fallback: null }, h(ReportEmailAdmin)))
       : div({ style: { display: 'flex', flexDirection: 'column', gap: 18 } },
         tab === 'all' && pinned.length > 0 && section('★ Pinned', pinned, 'pinned'),
         tab === 'all' && recent.length > 0 && section('Recently run', recent, 'recent'),

@@ -52,3 +52,22 @@ Measured through real RLS (anon key + signed-in JWTs from `sec/h.mjs`; the two t
 | admin assigns (self) | -- | 201, then update 200 rows=1; trigger stamped updated_by = that user |
 
 App side: PR #2511 (claude/targets-edit-gate) mirrors this -- gate = active grant only, assign tab admin-only. Until it merges, a non-designated user who clicks Apply or uploads sees the save fail (RLS), rather than the button being hidden.
+
+## 2026-12-17 — org_config write lockdown (owner: "yes" to locking app-wide settings to admin/owner)
+
+Found while applying the gap-target-rules policy: `org_config`'s "config: admin/supervisor write" let **area_supervisor write
+every key**, including `org_roles` (role permissions) and `globally_disabled_panels`, so an AS could grant themselves more
+access. "config: tenant write" allowed admin plus a legacy `supervisor` value no profile holds. Owner could write nothing.
+
+Applied live (`supabase/schema-org-config-write-lockdown-2026-12-17.sql`; old policies backed up to the session scratchpad first):
+- admin, owner -> any key in their tenant.
+- area_supervisor -> only `custom_location_groups` (saved location groups) and `eom_manual_<year>_<month>` (Inventory Control >
+  Supervisor Rollup). These are the only two keys an AS-reachable screen writes (grep of every org_config write path).
+- `gap_target_rules` keeps its own policy (admin/owner or official-targets editor). Reads unchanged.
+
+Measured in rolled-back transactions with real identities (no profile role changed; nothing left behind):
+- AS (a real area_supervisor profile): insert new key -> 42501; update `org_roles` -> 0 rows; delete
+  `globally_disabled_panels` -> 0 rows; insert `eom_manual_2099_1` -> 1 row.
+- GM (Maria Chen test login): insert `eom_manual_2099_2` -> 42501; still reads `org_roles`.
+- Fletcher (role admin): update `org_roles` -> 1 row.
+Not measured with an actual `owner` profile (none tested); the policy names it explicitly.

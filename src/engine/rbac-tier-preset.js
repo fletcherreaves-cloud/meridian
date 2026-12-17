@@ -182,6 +182,15 @@ const EXEC_OUT = [
 
 const uniq = (a) => [...new Set(a)];
 
+// Permission keys the preset also GRANTS, per tier (everything else in this file is disabledPanels only).
+// 'analytics.sageBeta' (owner 2026-12-17: "Sage let's go for supervisors and up"): Patch, District and Executive get it;
+// Store (gm / sm_am_dm / manager) does NOT -- GM is planned later, and 'sage' being in STORE_IN above only means the
+// preset never HIDES it, the permission is what keeps it off. A grant only ever sets a key to true; it never removes one.
+export const TIER_PERMISSION_GRANTS = {
+  'analytics.sageBeta': ['patch', 'district', 'executive'],
+};
+const grantsForTier = (tier) => Object.keys(TIER_PERMISSION_GRANTS).filter(k => TIER_PERMISSION_GRANTS[k].includes(tier));
+
 function buildTiers() {
   const storePending = Object.keys(STORE_PENDING);
   const patchPending = Object.keys(PATCH_PENDING);
@@ -232,7 +241,9 @@ export function applyTierPresetToRole(role) {
   const tin = new Set(TIER_PRESET[tier].in);
   const kept = (role.disabledPanels || []).filter(id => !tin.has(id));
   const disabledPanels = uniq([...kept, ...tierDisabledPanels(tier)]);
-  return { ...role, disabledPanels };
+  const grants = grantsForTier(tier);
+  const permissions = grants.length ? { ...(role.permissions || {}), ...Object.fromEntries(grants.map(k => [k, true])) } : role.permissions;
+  return grants.length ? { ...role, disabledPanels, permissions } : { ...role, disabledPanels };
 }
 
 /** Applies the preset to every tiered role in a list; non-tiered roles pass through untouched. */
@@ -241,7 +252,7 @@ export function applyTierPreset(roles) {
 }
 
 /** Per-role diff of what applyTierPreset would change, for the admin confirm step:
- *  [{ id, label, tier, hide: [panelId...], unhide: [panelId...] }] -- roles with no change omitted. */
+ *  [{ id, label, tier, hide: [panelId...], unhide: [panelId...], grant: [permKey...] }] -- roles with no change omitted. */
 export function tierPresetDiff(roles) {
   const out = [];
   for (const r of roles || []) {
@@ -251,7 +262,8 @@ export function tierPresetDiff(roles) {
     const after = new Set(applyTierPresetToRole(r).disabledPanels);
     const hide = [...after].filter(id => !before.has(id));
     const unhide = [...before].filter(id => !after.has(id));
-    if (hide.length || unhide.length) out.push({ id: r.id, label: r.label, tier, hide, unhide });
+    const grant = grantsForTier(tier).filter(k => !r.permissions?.[k]);
+    if (hide.length || unhide.length || grant.length) out.push({ id: r.id, label: r.label, tier, hide, unhide, grant });
   }
   return out;
 }

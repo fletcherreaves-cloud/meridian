@@ -2303,6 +2303,10 @@ export function darRowsToDailyActivityShape(rows) {
     product_sales: r.sales, prod_sales_scrubbed: r.sales,
     trans_scrubbed: r.gc,
     _mdOepeSec: r.oepe, _mdR2pSec: r.r2p, _mdCtpSec: r.ctp,
+    // OEPE W/O Parked (the DAR's own column, parsed as oepePk). Always <= _mdOepeSec; measured
+    // 2026-12-17 on 359 store-hours, 114 strictly lower. The Daily Activity Feed reads this one,
+    // matching the W/O Parked basis its QSRSoft path already uses.
+    _mdOepeWoPkSec: r.oepePk > 0 ? r.oepePk : null,
   }));
 }
 
@@ -2568,6 +2572,7 @@ export function _collapseManualToHourly(rows) {
       _src: 'manual', loc: g[0].loc, dt: g[0].dt, hour_slot: slot,
       product_sales: sum('product_sales'), prod_sales_scrubbed: sum('prod_sales_scrubbed'), trans_scrubbed: sum('trans_scrubbed'),
       _mdOepeSec: wavg('_mdOepeSec'), _mdR2pSec: wavg('_mdR2pSec'), _mdCtpSec: wavg('_mdCtpSec'),
+      _mdOepeWoPkSec: wavg('_mdOepeWoPkSec'),
     });
   }
   return out;
@@ -8351,7 +8356,7 @@ export async function countUnreadAppNotifications(forUserId = null, { isVisible 
   // in the tenant (a blind head-count read "99+" over a nearly-empty list). Only the columns the
   // two filters read are selected, so this stays a light 60s poll.
   const { data, error } = await supabase.from('app_notifications')
-    .select('id,type,link,target_user_ids')
+    .select('id,type,link,target_user_ids,loc,resolve_key,created_at')
     .is('read_at', null).is('dismissed_at', null).is('cleared_at', null)
     .limit(1000);
   if (error) { console.warn('[app_notifications] unread-count error:', error.message); return 0; }
@@ -8802,6 +8807,37 @@ export async function saveReportSubs(subs) {
       .upsert({ user_id: uid, subs: clean, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
     return { ok: true, cloud: !error };
   } catch { return { ok: true, cloud: false }; }
+}
+
+// ── Scheduled report email (card req-1797366000009, v6.207) ──────────────────
+// The kill switch (report_email_settings.sending_enabled) and the dry-run log (report_email_runs).
+// supabase/schema-report-email-2026-12-17.sql. Every read fails soft to "OFF" / empty: a missing table
+// or a failed read must never read as "sending is on". Writes are RLS-limited to admin/owner.
+export async function loadReportEmailSwitch() {
+  if (!supabase) return { enabled: false, known: false };
+  try {
+    const { data, error } = await supabase.from('report_email_settings').select('sending_enabled').maybeSingle();
+    if (error) return { enabled: false, known: false };
+    return { enabled: data?.sending_enabled === true, known: true };
+  } catch { return { enabled: false, known: false }; }
+}
+export async function saveReportEmailSwitch(enabled) {
+  if (!supabase) return { saved: false, error: 'Supabase not configured' };
+  try {
+    const uid = await getCachedUserId();
+    const { error } = await supabase.from('report_email_settings')
+      .upsert({ sending_enabled: enabled === true, updated_by: uid, updated_at: new Date().toISOString() }, { onConflict: 'tenant_id' });
+    return error ? { saved: false, error: error.message } : { saved: true };
+  } catch (e) { return { saved: false, error: String(e?.message || e) }; }
+}
+export async function loadReportEmailRuns(limit = 100) {
+  if (!supabase) return [];
+  try {
+    const { data, error } = await supabase.from('report_email_runs')
+      .select('id,user_id,report_key,period,mode,status,format,attachment_name,attachment_bytes,detail,created_at')
+      .order('created_at', { ascending: false }).limit(limit);
+    return error ? [] : (data || []);
+  } catch { return []; }
 }
 
 // Per-store secondary-review status (day-2): owner marks a store reviewed/flagged with a note.

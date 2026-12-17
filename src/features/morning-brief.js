@@ -10,6 +10,8 @@ import { lastClosedBusinessDay } from '../engine/swing-feed.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { DAYPART_SLOTS } from '../engine/labor-standard.js';
 import { oepeSeconds, hourSlotLabel } from '../utils/oepe.js';
+import { dedupeBriefFlags } from '../engine/alert-quality.js';
+import { stationAvgSec, accumulateStation, newStationCell, DT_FIELDS } from '../engine/dt-station-math.js';
 import { managersOnDuty, canRevealAttributedName } from '../engine/shift-roster.js';
 import { classifyObviousPair } from '../engine/signal-registry.js';
 import { buildLocationHierarchy, LocationSelector, locationSelectorLocs } from '../components/PanelControls.js';
@@ -64,6 +66,7 @@ const MORNING_RULES = [
     }},
 
   { id:'REFUND_OVERRING', name:'Large Refund or Overring', category:'controls', icon:'🧾',
+    dollars(d){ return Math.max(d.refundAmt||0, d.posOverAmt||d.manualRefAmt||0); },
     evaluate(d){
       const refund=d.refundAmt||0, over=d.posOverAmt||d.manualRefAmt||0;
       const maxV=Math.max(refund,over), isRef=refund>=over;
@@ -215,6 +218,7 @@ const MORNING_RULES = [
     }},
 
   { id:'CASH_OS', name:'Cash Over/Short Variance', category:'controls', icon:'💵',
+    dollars(d){ return Math.abs(d.cashOSAmt||0); },
     evaluate(d){
       const v=d.cashOSAmt;
       if(v==null||v===0) return null;
@@ -334,10 +338,14 @@ function assembleBriefStoreData(loc, targetDate, ds, darByLoc, managersByLoc){
   // Use 7-day window: email files have no date in their filename so they get
   // the processing date, which may be 1-2 days after the actual report date.
   const locInt = parseInt(locStr, 10);
-  const eMatch = r => parseInt(r.loc, 10) === locInt && Math.abs(r.date - targetDate) < 7*86400000;
+  // Card req-1797365100007 (e): this window was 7 days, so a store with no report for the day quietly borrowed
+  // a different WEEK's Glimpse/Cash row (and its OEPE, KVS, parked %, sales) and the rules below flagged
+  // it as today. Same +/-1 CALENDAR day as `nearby` above now: a late-landing processing date still
+  // matches, a different week does not -- the value stays blank rather than borrowed.
+  const eMatch = r => parseInt(r.loc, 10) === locInt && Math.abs(_calDayDiff(r.date, targetDate)) <= 1;
   const glimpse = (ds.glimpseRows||[]).filter(eMatch).sort((a,b)=>Math.abs(a.date-targetDate)-Math.abs(b.date-targetDate))[0] || null;
   const cash    = (ds.cashRows||[]).filter(eMatch).sort((a,b)=>Math.abs(a.date-targetDate)-Math.abs(b.date-targetDate))[0] || null;
-  const peaks  = (ds.peaksSvcRows||[]).filter(r=>String(r.loc)===locStr&&Math.abs(r.date-targetDate)<3*86400000);
+  const peaks  = (ds.peaksSvcRows||[]).filter(r=>String(r.loc)===locStr&&Math.abs(_calDayDiff(r.date, targetDate))<=1);
   const norms  = computeStoreNorms(loc, ds);
 
   // Aggregate peaks to daily
@@ -353,7 +361,11 @@ function assembleBriefStoreData(loc, targetDate, ds, darByLoc, managersByLoc){
   const dar = darByLoc?.[locStr] || null;
   // DAR-derived actVsNeed and DT serve time (fallback when labor/3Peaks not uploaded)
   const darActVsNeed = dar && dar.needed > 0 ? +(dar.punched - dar.needed).toFixed(1) : null;
-  const darOepe      = dar && dar.dtCnt > 0  ? +(dar.dtTime / dar.dtCnt / 1000).toFixed(0) : null;
+  // Card req-1797365100007 (f): the DAR day OEPE is the dt-sos figure (dt-station-math.js), not the old
+  // Σdt_untilserve/Σcars ratio (which still carried parked time and so read high against dt-sos). Falls back
+  // to that raw ratio only for a hand-built `dar` with no finished `.oepe`.
+  const darOepe      = dar && dar.oepe > 0 ? Math.round(dar.oepe)
+                     : (dar && dar.oepe === undefined && dar.dtCnt > 0 ? +(dar.dtTime / dar.dtCnt / 1000).toFixed(0) : null);
 
   const darSales = dar ? dar.sales : null;
   const darProjSales = dar ? dar.projSales : null;
@@ -489,7 +501,12 @@ function assembleBriefStoreData(loc, targetDate, ds, darByLoc, managersByLoc){
     // Service fields — 3 Peaks first, then Daily Glimpse (daily aggregate), then DAR-derived,
     // then the shared resolver as a final fallback (data-integrity sweep signature #2 — this
     // never read opsServiceRows/opsRows at all, so a store covered only by those went blank).
-    oepe: oepe ?? (glimpse?.oepe > 0 ? glimpse.oepe : (darOepe ?? metricDaily(ds, loc, targetDate, 'oepe'))),
+    // Auto/DAR first (the same figure the DT Speed of Service report and the Service tile read), then the
+    // shared resolver, then the emailed Glimpse snapshot, and only last the manual 3-Peaks average -- which
+    // is also required to be a real positive value: avgPeaks() used to return a hard 0 when every row for the
+    // window carried oepe 0, and `oepe ?? ...` kept it, so a store with no real feed showed "OEPE 0s".
+    oepe: (darOepe > 0 ? darOepe : null) ?? (metricDaily(ds, loc, targetDate, 'oepe') > 0 ? metricDaily(ds, loc, targetDate, 'oepe') : null)
+          ?? (glimpse?.oepe > 0 ? glimpse.oepe : null) ?? (oepe > 0 ? oepe : null),
     kvst: kvst ?? (glimpse?.kvst > 0 ? glimpse.kvst : metricDaily(ds, loc, targetDate, 'kvst')),
     kvsu: kvsu ?? (()=>{const v=metricDaily(ds, loc, targetDate, 'kvsHealthy'); return v==null?null:(v<=1?v*100:v);})(),
     dtPark: dtPark ?? (glimpse?.parkedPct > 0 ? Math.round(glimpse.parkedPct * 1000) / 10
@@ -535,10 +552,17 @@ function visibleToViewer(rule, viewerRoleId){
   return rule.onlyRoles.includes(viewerRoleId);
 }
 function evaluateStoreCorrelations(data, viewerRoleId){
-  return MORNING_RULES.filter(rule=>visibleToViewer(rule, viewerRoleId)).map(rule=>{
-    try{ return rule.evaluate(data) ? {...rule.evaluate(data), id:rule.id, name:rule.name, icon:rule.icon, category:rule.category} : null; }
+  const flags = MORNING_RULES.filter(rule=>visibleToViewer(rule, viewerRoleId)).map(rule=>{
+    try{
+      const r = rule.evaluate(data);
+      return r ? {...r, id:rule.id, name:rule.name, icon:rule.icon, category:rule.category, dollars: rule.dollars ? rule.dollars(data) : 0} : null;
+    }
     catch(e){ return null; }
   }).filter(Boolean);
+  // Card req-1797365100007 (a): one flag per root cause per store -- the same cause map and winner rule the
+  // Needs You Today feed uses (engine/alert-quality.js), so a drawer-open spike, a T-Red spike and a large
+  // refund on one store read as ONE register-activity flag, not three.
+  return dedupeBriefFlags(flags);
 }
 
 // ── Compute full district morning brief ──────────────────────────────────────
@@ -705,6 +729,8 @@ function StoreBriefCard({store, expanded, setExpanded, effectiveRole}){
             h('div',{style:{fontSize:'11px',fontWeight:600,color:'var(--text,#1f2937)',
                             borderLeft:'2px solid '+SCOLOR[f.severity],paddingLeft:'8px',lineHeight:'1.6'}},
               '→ '+f.action),
+            f.merged&&f.merged.length>0&&h('div',{'data-testid':'brief-merged',style:{fontSize:'10px',color:'var(--text3,#6b7280)',marginTop:'6px'}},
+              'Same cause, also flagged: '+f.merged.map(m=>m.name).join(', ')),
           ))
       ),
       // Managers on duty -- owner-requested 2026-11-11 ("list out all managers present every
@@ -953,7 +979,7 @@ export function useBriefDarByLoc(briefDate, darRows){
     // withDarAutoFallback completes the same 3-tier chain here (LifeLenz DAR, then the dar_rows
     // manual upload) rather than re-deriving a third copy of the fallback logic.
     supabase.from('qsr_daily_activity')
-      .select('loc,dt,hour_slot,product_sales,proj_sales_dollars,dt_untilserve,dt_untilstore,dt_heldtime,dt_trans_cnt,actual_punched_hours,total_needed_hours')
+      .select('loc,dt,hour_slot,product_sales,proj_sales_dollars,dt_untilserve,dt_untilstore,dt_heldtime,dt_trans_cnt,trans_scrubbed,actual_punched_hours,total_needed_hours')
       .eq('dt', briefDateStr)
       .then(({data}) => withDarAutoFallback(data, { startDt: briefDateStr, endDt: briefDateStr }))
       .then(rows => { if (!cancelled) setOwnDarRows(rows || []); });
@@ -970,19 +996,24 @@ export function useBriefDarByLoc(briefDate, darRows){
       // quarter hours had the biggest opportunity"): additive, every existing field/consumer
       // below is unchanged, so this never risks the pre-existing daily-sum callers (App.js's
       // TodayPaceCard/Live Ops share this same hook's rows, but read the summed fields only).
-      if(!map[key]) map[key] = {sales:0,projSales:0,punched:0,needed:0,dtTime:0,dtCnt:0,slots:[]};
+      if(!map[key]) map[key] = {sales:0,projSales:0,punched:0,needed:0,dtTime:0,dtCnt:0,slots:[],_oepeCell:newStationCell()};
       const s = map[key];
       if((r.product_sales||0) > 0){ s.sales += r.product_sales||0; s.projSales += r.proj_sales_dollars||0; }
       s.punched += r.actual_punched_hours||0;
       s.needed  += r.total_needed_hours  ||0;
       s.dtTime  += r.dt_untilserve       ||0;
       s.dtCnt   += r.dt_trans_cnt        ||0;
+      accumulateStation(s._oepeCell, r, DT_FIELDS, 'dt');
       if(r.hour_slot) s.slots.push({
         slot: r.hour_slot,
         dt_untilserve: r.dt_untilserve||0, dt_untilstore: r.dt_untilstore||0,
         dt_heldtime: r.dt_heldtime||0, dt_trans_cnt: r.dt_trans_cnt||0,
       });
     }
+    // Card req-1797365100007 (f): the day's DT OEPE, finished by the SAME station math dt-sos uses
+    // (engine/dt-station-math.js) -- store/held time subtracted, fallback tiers via their own
+    // transaction-weighted seconds. The Brief used to divide Σdt_untilserve by Σcars (WITH parked time).
+    for(const k in map){ const v = stationAvgSec('dt', map[k]._oepeCell); map[k].oepe = v!=null && v>0 ? v : null; delete map[k]._oepeCell; }
     return map;
   },[activeDarRows]);
 }
