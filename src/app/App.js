@@ -4925,7 +4925,7 @@ function App() {
     // key diff against what is already loaded -- a fuller re-upload of an already-saved day has the SAME
     // keys and a diff would save nothing. One entry per file so each file replaces its own store-days.
     const _freshDarFiles=[];
-    const _darHeld=[]; // DAR store-days held back: hourly export or more than 96 rows (checkDarUploadShape)
+    const _darHeld=[]; // DAR store-days held back: anything but a complete 96-row quarter-hour day (checkDarUploadShape)
     // Product Mix save-on-upload (task #52, 2026-12-03) — ds.pmixData is keyed by FILENAME
     // (holding {rows,byFamily} per file), not a flat accumulating array like onHandRows/
     // varianceRows, so it needs its own diff: track which filenames already existed before this
@@ -5319,7 +5319,7 @@ function App() {
             // (labor fields defaulted 0 instead of null) — see memory/project-labor-pct-tail-236.md.
             // Card req-1797474900004 item 3: a DAR store-day is 96 quarter-hour rows. An hourly export (every
             // slot on :00) or an over-count (duplicates) is held back -- not saved, not kept in this session --
-            // and named in the upload summary. A partial quarter-hour day (same-morning export) still loads.
+            // and named in the upload summary. So is a partial quarter-hour day (owner, 2026-12-17: "leave it as qtr required").
             const _darChk=checkDarUploadShape(freshDarRows(_bD,currentDS));
             if(_darChk.flagged.length){
               _darHeld.push({name:file.name,message:_darChk.message});

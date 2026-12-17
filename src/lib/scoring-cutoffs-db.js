@@ -30,13 +30,40 @@ export async function saveScoringCutoffs(byMetric, labels, year, month) {
 }
 
 
+// The real Settings tab stores "0.25%" as a percent-formatted cell whose value is 0.0025. Read raw, that is
+// 0.0025 "points" (100x too tight). A numeric cell whose formatted text ends in % is handed to the reader as
+// its points text instead ("0.25%" -> 0.25 points), so normalizeCutoff's points -> fraction step is right.
+// A plain number with no % format (TPPH 0.2) passes through as written.
+function withPercentCells(aoa, ws) {
+  if (!ws || !Array.isArray(aoa)) return aoa;
+  const out = aoa.map(r => (Array.isArray(r) ? r.slice() : r));
+  for (const addr of Object.keys(ws)) {
+    if (addr[0] === '!') continue;
+    const cell = ws[addr];
+    if (!cell || cell.t !== 'n' || !/%\s*$/.test(String(cell.w || ''))) continue;
+    const m = /^([A-Z]+)(\d+)$/.exec(addr);
+    if (!m) continue;
+    let c = 0;
+    for (const ch of m[1]) c = c * 26 + (ch.charCodeAt(0) - 64);
+    c -= 1;
+    const r = (+m[2]) - 1 - rangeTop(ws);
+    if (r < 0 || !out[r]) continue;
+    out[r][c] = String(Math.round(cell.v * 100 * 1e9) / 1e9) + '%';
+  }
+  return out;
+}
+function rangeTop(ws) {
+  const m = /^[A-Z]+(\d+)/.exec(String(ws['!ref'] || 'A1'));
+  return m ? (+m[1]) - 1 : 0;
+}
+
 // Settings tab of the monthly workbook -> { found, byMetric, labels, unmatched }. Never throws; { found:false } when the
 // workbook has no such tab.
 export function parseScoringCutoffs(wb) {
   const none = { found: false, headerRow: -1, byMetric: {}, labels: {}, unmatched: [] };
   try {
     const sn = (wb.SheetNames || []).find(n => /^settings$/i.test(String(n).trim()));
-    return sn ? parseScoringCutoffsRows(parseRaw(wb, sn)) : none;
+    return sn ? parseScoringCutoffsRows(withPercentCells(parseRaw(wb, sn), wb.Sheets[sn])) : none;
   } catch (e) { return none; }
 }
 
