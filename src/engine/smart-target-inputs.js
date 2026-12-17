@@ -51,12 +51,27 @@ function dataFor(ds) {
   return { yearly: yearlyDataFor(ds), monthly: (ds && ds.allMonthlyTargets) || {}, overrides: ds && ds.targetOverrides };
 }
 
-// { value, source, field } for one store and the planned month. value is null when nothing is uploaded.
-export function smartOfficial(ds, metricKey, loc, planned) {
+// Labor % Official can be read two ways (owner, card req-1797474900003): the monthly Crew Labor % target (default; what the
+// Monthly tab grades) or the yearly sheet's Labor % column. Both are graded against the same punched-labor actual, so this
+// changes the target and its label only. 'both' reads the monthly one as the primary and returns the yearly one alongside.
+export const LABOR_BASES = ['monthly', 'yearly', 'both'];
+export const LABOR_BASIS_NOTE = 'Monthly Crew Labor % is set each month and is what the Monthly tab grades; Yearly Labor % is the annual sheet\'s one figure for the year and is a separate target that need not match it. Either is compared with the same punched labor.';
+export const normLaborBasis = b => (LABOR_BASES.includes(b) ? b : 'monthly');
+
+// { value, source, field, temporary, temporaryNote } for one store and the planned month. value is null when nothing is
+// uploaded. temporary is the resolver's own flag (yearly fallback in use because the month has no monthly value).
+// opts.laborBasis ('monthly' | 'yearly' | 'both') only matters for the labor metric.
+export function smartOfficial(ds, metricKey, loc, planned, opts = {}) {
   const spec = SMART_OFFICIAL[metricKey];
-  if (!spec || !planned) return { value: null, source: null, field: null };
-  const r = resolveTarget(loc, planned.first, spec.id, spec.lens, dataFor(ds));
-  return { value: r.value, source: r.source, field: r.field };
+  if (!spec || !planned) return { value: null, source: null, field: null, temporary: false, temporaryNote: null };
+  const lens = metricKey === 'laborpct' && opts.laborBasis === 'yearly' ? 'yearly' : spec.lens;
+  const r = resolveTarget(loc, planned.first, spec.id, lens, dataFor(ds));
+  const out = { value: r.value, source: r.source, field: r.field, temporary: !!r.temporary, temporaryNote: r.temporaryNote || null };
+  if (metricKey === 'laborpct' && opts.laborBasis === 'both') {
+    const y = resolveTarget(loc, planned.first, spec.id, 'yearly', dataFor(ds));
+    out.alt = { value: y.value, source: y.source, field: y.field, label: 'Yearly Labor %' };
+  }
+  return out;
 }
 export function smartOfficialComponent(ds, compKey, loc, planned) {
   const id = COMPONENT_IDS[compKey];
@@ -190,11 +205,13 @@ export function fobApplyParts(total, parts) {
 }
 
 // ── What the screen says each number is built from ───────────────────────────────────────────────────────────────
-export function smartBasisNote(metricKey, planned, salesSrc) {
+export function smartBasisNote(metricKey, planned, salesSrc, opts = {}) {
   const target = planned ? planned.label : 'the planned month';
   const official = {
     sales: 'Official = the uploaded monthly Product Sales target for ' + target,
-    laborpct: 'Official = the uploaded monthly Crew Labor % target for ' + target,
+    laborpct: opts.laborBasis === 'yearly' ? 'Official = the yearly Labor % target (the annual sheet\'s labor column), not the monthly Crew Labor %'
+      : opts.laborBasis === 'both' ? 'Official = the uploaded monthly Crew Labor % target for ' + target + ', with the yearly Labor % beside it'
+      : 'Official = the uploaded monthly Crew Labor % target for ' + target,
     fob: 'Official = the uploaded monthly FOB target for ' + target,
     tpph: 'Official = the uploaded monthly TPPH target for ' + target,
     basefood: 'Official = the uploaded monthly Base Food target for ' + target,
