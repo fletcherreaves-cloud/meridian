@@ -93,7 +93,16 @@ export function parseChatRequest(body) {
   if (VIEWS.includes(c.view)) context.view = c.view;
   if (typeof c.storeLoc === 'string' && /^\d{1,7}$/.test(c.storeLoc.trim())) context.storeLoc = c.storeLoc.trim();
   if (typeof c.routePanelId === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(c.routePanelId)) context.routePanelId = c.routePanelId;
-  return { ok: true, messages: norm.messages, mode, context: mode === 'chat' ? context : {} };
+  return { ok: true, messages: norm.messages, mode, context: mode === 'chat' ? context : {}, previewLocs: parsePreviewLocs(body.previewLocs) };
+}
+
+// "View as" preview scope sent by the client (card req-1797516000001). It can only NARROW: request-pipeline intersects it with the
+// caller's real accessible stores (scope.js narrowScopeToPreview). Absent/null -> no preview. A present value that is not an
+// array fails CLOSED (zero stores) rather than being ignored; array entries that are not real store locs are dropped.
+export function parsePreviewLocs(raw) {
+  if (raw === undefined || raw === null) return null;
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 200).filter(l => /^\d{1,7}$/.test(String(l == null ? '' : l).trim())).map(l => String(parseInt(String(l).trim(), 10)));
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

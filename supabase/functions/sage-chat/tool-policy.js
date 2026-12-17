@@ -9,9 +9,11 @@
 //     schema the model sees and forced to false at execution time.
 
 export const WRITE_TOOLS = ['log_event'];
+// Modes with no writes: a scheduled run (nobody watching) and a "View as" preview (the previewer's real login must not write).
+const READ_ONLY_MODES = ['scheduled', 'preview'];
 
 export function toolsForMode(tools, mode) {
-  if (mode !== 'scheduled') return tools;
+  if (!READ_ONLY_MODES.includes(mode)) return tools;
   return tools
     .filter(t => !WRITE_TOOLS.includes(t.name))
     .map(t => {
@@ -23,8 +25,8 @@ export function toolsForMode(tools, mode) {
 
 // Execution-time gate. Returns an error string to hand back to the model, or null to proceed.
 export function refuseToolInMode(name, mode) {
-  if (mode === 'scheduled' && WRITE_TOOLS.includes(name)) {
-    return `The ${name} tool is not available in scheduled runs (read-only).`;
+  if (READ_ONLY_MODES.includes(mode) && WRITE_TOOLS.includes(name)) {
+    return mode === 'preview' ? `The ${name} tool is not available while previewing another role (read-only).` : `The ${name} tool is not available in scheduled runs (read-only).`;
   }
   return null;
 }
@@ -32,6 +34,6 @@ export function refuseToolInMode(name, mode) {
 // Input sanitiser applied before execution. In scheduled mode a model-supplied save_finding is dropped.
 export function sanitizeToolInput(name, input, mode) {
   const i = (input && typeof input === 'object') ? { ...input } : {};
-  if (mode === 'scheduled' && name === 'check_delivery_tax_rates') delete i.save_finding;
+  if (READ_ONLY_MODES.includes(mode) && name === 'check_delivery_tax_rates') delete i.save_finding;
   return i;
 }

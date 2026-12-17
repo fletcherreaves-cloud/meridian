@@ -1519,7 +1519,7 @@ Deno.serve(async (req: Request) => {
     if (resolved.status === 401 || resolved.status === 403) console.warn('[sage-chat] request refused:', resolved.status, resolved.error);
     return deny(resolved.status, resolved.error);
   }
-  const { messages, mode, scope, systemPrompt, tools } = resolved;
+  const { messages, mode, scope, systemPrompt, tools, toolMode } = resolved;
 
   const encoder = new TextEncoder();
 
@@ -1592,7 +1592,7 @@ Deno.serve(async (req: Request) => {
 
           const toolResults: unknown[] = await Promise.all(toolUses.map(async (tu: any) => {
             try {
-              const result = await runTool(tu.name, tu.input as Record<string, unknown>, scope.allowed, scope.role, scope.tenantId, mode === 'scheduled' ? null : scope.userId, mode);
+              const result = await runTool(tu.name, tu.input as Record<string, unknown>, scope.allowed, scope.role, scope.tenantId, mode === 'scheduled' ? null : scope.userId, toolMode || mode);
               return { type: 'tool_result', tool_use_id: tu.id, content: result };
             } catch (e) {
               return { type: 'tool_result', tool_use_id: tu.id, content: `Error: ${e}`, is_error: true };

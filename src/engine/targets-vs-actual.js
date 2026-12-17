@@ -121,7 +121,7 @@ export function monthEndPace(actual, range, targetMonthYm) {
 // completes the current in-progress month's pace projection on top of that. A caller grades
 // status off `paced` (the number that actually answers "are we on track for the year") while
 // still showing `real` as the honest supporting figure, exactly like the Monthly tab's Sales $.
-function _yearlySalesRollup(ds, loc, targetYear, asOf) {
+function _yearlySalesRollup(ds, loc, targetYear, asOf, kind = 'sales') {
   let real = 0, paced = 0, any = false;
   for (let m = 1; m <= 12; m++) {
     const monthStart = new Date(targetYear, m - 1, 1);
@@ -129,7 +129,7 @@ function _yearlySalesRollup(ds, loc, targetYear, asOf) {
     const isCurrentMonth = asOf.getFullYear() === targetYear && asOf.getMonth() + 1 === m;
     const monthEndDate = isCurrentMonth ? asOf : new Date(targetYear, m, 0);
     const monthRange = { s: monthStart, e: monthEndDate };
-    const monthActual = autoFirstTotal(ds, loc, monthRange, 'sales');
+    const monthActual = autoFirstTotal(ds, loc, monthRange, kind);
     if (!(monthActual > 0)) continue;
     any = true;
     real += monthActual;
@@ -292,6 +292,19 @@ export const FOB_COMPONENT_KEYS = _FOB_LEG_MAP
 // instead of a flat sum; every ratio/rate metric below it is already dollar-weighted or
 // mean-of-daily by construction, so simply widening its window to YTD is the complete fix with
 // no new math needed.
+// First target year the yearly file carries its own total-day speed targets, a yearly sales goal and a guest-count goal
+// (the 2027 workbook). The Yearly tab's speed rows are graded against whole-day actuals, so from this year they read the
+// TOTAL-DAY target rather than the 3-peak one (same rule as the Daily tab, D8). Earlier years are untouched.
+export const YEARLY_TAB_2027_FROM_YEAR = 2027;
+// Rows that exist only for target years from 2027 (their columns first appear in that workbook).
+export const YEARLY_TAB_2027_ONLY_KEYS = ['yGuests', 'yBonusLabor', 'yBonusFob'];
+// Yearly-tab metric key -> resolver metric + lens. A blank cell on a real row stays null (never 0, never a built-in value).
+export const YEARLY_TAB_2027_TARGETS = {
+  yOepe: { id: 'oepe', lens: 'day' }, yPark: { id: 'park', lens: 'day' }, yKvst: { id: 'kvst', lens: 'day' }, yR2p: { id: 'r2p', lens: 'day' },
+  yGuests: { id: 'guests', lens: 'yearly' },
+  // Sales: the year goal wins when the row has one; otherwise the old path (yearly prod_sales, then the monthly rollup) is kept.
+  yProdSales: { id: 'sales', lens: 'yearly', fallbackToOld: true },
+};
 export const YEARLY_TARGET_METRICS = [
   {
     // paced:true + paceFn mirrors the Monthly tab's Sales $ row: `actual` stays the honest,
@@ -310,6 +323,16 @@ export const YEARLY_TARGET_METRICS = [
     paceFn: (ds, loc, range) => _yearlySalesRollup(ds, loc, range.s.getFullYear(), range.e).paced,
   },
   {
+    // Guest Count (2027 yearly file's "Guest Counts" column, tYearGuests). Same shape as Sales $ right above: the honest
+    // year-to-date total is the Actual, a month-end-paced projection of the in-progress month grades the status, and no
+    // monthly rollup exists to fall back on (rollupFromMonthly is off), so a store with no yearly guest target shows a
+    // dash, never 0. Only listed for target years from 2027 (computeTargetsVsActual drops it for earlier years, where no
+    // such column exists), so every earlier year renders exactly as before.
+    key: 'yGuests', label: 'Guest Count', targetField: 'tYearGuests', unit: 'whole', better: 'higher', paced: true,
+    actual: (ds, loc, range) => _yearlySalesRollup(ds, loc, range.s.getFullYear(), range.e, 'gc').real,
+    paceFn: (ds, loc, range) => _yearlySalesRollup(ds, loc, range.s.getFullYear(), range.e, 'gc').paced,
+  },
+  {
     // Same labor-basis.js routing as the monthly tab's crewLaborPct, and for the identical
     // reason: review-engine.js's own REVIEW_METRIC_TARGET_FIELD.labor comment (dispatch #142)
     // already corrected this exact field away from the legacy tLabor to tCrewLabor for yearly
@@ -325,6 +348,13 @@ export const YEARLY_TARGET_METRICS = [
     // metricRate, same 2026-12-15 fix as the Monthly tab's crewLaborPct row above (see its
     // comment) -- a bare metricSumRatio call bypasses laborPct's manual-fallback chain whenever
     // qsr_labor_summary alone is empty for the YTD range.
+    actual: (ds, loc, range) => metricRate(ds, [loc], range, 'laborPct'),
+  },
+  {
+    // Bonus Crew Labor % (2027 yearly file's "Bonus Labor", tBonusLabor): a stricter line on the SAME punched-labor actual as
+    // Crew Labor % above, so the pair reads as "target / bonus line" (owner rule D7: every target is its own target, none
+    // replaces another). Bonus values come from the yearly row only and are never overridable. Only listed from 2027.
+    key: 'yBonusLabor', label: 'Bonus Crew Labor %', targetField: 'tBonusLabor', unit: 'pct', better: 'lower',
     actual: (ds, loc, range) => metricRate(ds, [loc], range, 'laborPct'),
   },
   {
@@ -354,6 +384,13 @@ export const YEARLY_TARGET_METRICS = [
   {
     key: 'yR2p', label: 'R2P (sec)', targetField: 'tR2p', unit: 'sec', better: 'lower',
     actual: (ds, loc, range) => metricRate(ds, [loc], range, 'r2p'),
+  },
+  {
+    // Bonus FOB % (2027 yearly file's "Bonus FOB", tBonusFOB): a stricter line on the same FOB Target % actual as the row
+    // below. Which FOB measure the bonus is read against is an open owner confirmation (memory/finding-target-resolver-2026-12-17.md
+    // item 3); this uses the FOB Target % (w/o Disc Coupon) the plain FOB target is graded on. Only listed from 2027.
+    key: 'yBonusFob', label: 'Bonus FOB %', targetField: 'tBonusFOB', unit: 'pct', better: 'lower',
+    actual: (ds, loc, range) => resolveMetricForRange(ds, loc, 'fobTargetPct', range),
   },
   {
     // Same dollar-rollup equivalence as yLabor above: resolveMetricForRange sums fob-reference.js's
@@ -424,23 +461,37 @@ function _monthsInRange(range) {
 // it were an ordinary single-month one. If the window spans two months but only one has a real
 // target, `blend` still has length 1 -- the UI renders that case as "covers Nd of <month> only"
 // rather than claiming a blend that didn't happen, see targets-vs-actual-report.js.
-export function _blendedMonthlyTarget(def, range, allMonthlyTargets, loc) {
+// Monthly fields that have the SAME target at the yearly cadence (the resolver's `monthlyFallbackYearly`: TPPH and FOB target).
+// From 2027, a month with no monthly value for the store uses the yearly sheet's value (marked temporary) instead of the
+// built-in one, exactly as Smart Targets' planned-month Official column does. Earlier years keep the built-in fill.
+const _YEARLY_FALLBACK_FIELDS = ['tTpph', 'tFOBTarget'];
+const _YEARLY_FALLBACK_FROM_YEAR = 2027;
+
+export function _blendedMonthlyTarget(def, range, allMonthlyTargets, loc, allYearlyTargets) {
   const months = _monthsInRange(range);
+  const fallbackMonths = [];
   const resolved = months.map(m => {
     const targets = effectiveMonthlyTarget(loc, m.ym, allMonthlyTargets);
-    const raw = def.target ? def.target(targets) : targets[def.targetField];
+    let raw = def.target ? def.target(targets) : targets[def.targetField];
+    if (allYearlyTargets && !def.target && _YEARLY_FALLBACK_FIELDS.includes(def.targetField)) {
+      const yy = Number(String(m.ym).split('-')[0]);
+      const monthRow = allMonthlyTargets && allMonthlyTargets[m.ym] && allMonthlyTargets[m.ym][_normLoc(loc)];
+      const yv = yy >= _YEARLY_FALLBACK_FROM_YEAR && !(monthRow && monthRow[def.targetField] != null)
+        ? (allYearlyTargets[yy] && allYearlyTargets[yy][_normLoc(loc)] || {})[def.targetField] : null;
+      if (yv != null && yv !== '') { raw = yv; fallbackMonths.push(m.ym); }
+    }
     const value = (raw == null || raw === '') ? null : Number(raw);
     return { ...m, value: Number.isFinite(value) ? value : null };
   });
   const parts = resolved.filter(p => p.value != null);
-  if (!parts.length) return { value: null, blend: null };
+  if (!parts.length) return { value: null, blend: null, fallback: false };
   // A true single-month window needs no proration -- the flat monthly target stays exactly as
   // every existing single-month consumer (including pacing, which only ever applies within one
   // month) already expects. Only once the WINDOW itself spans more than one month does a flat
   // monthly $ figure stop meaning anything on its own -- at that point every contributing month's
   // value must be day-scaled, even if only one month ended up contributing (a lone month's own
   // FULL target would wildly overstate a partial week drawn from it).
-  if (months.length === 1) return { value: parts[0].value, blend: null };
+  if (months.length === 1) return { value: parts[0].value, blend: null, fallback: fallbackMonths.length > 0 };
   // Every window month is listed here, including one with no resolvable value (`missing: true`)
   // -- so the UI can be honest that the target doesn't cover the FULL window even in the
   // single-contributing-month case, not just when two months both had data to blend.
@@ -452,7 +503,7 @@ export function _blendedMonthlyTarget(def, range, allMonthlyTargets, loc) {
     const totalDays = parts.reduce((a, p) => a + p.daysInWindow, 0);
     value = totalDays > 0 ? parts.reduce((a, p) => a + p.value * p.daysInWindow, 0) / totalDays : null;
   }
-  return { value, blend };
+  return { value, blend, fallback: fallbackMonths.length > 0 };
 }
 
 // Effective yearly target: the latest-available yearly_targets row for this store/year, falling
@@ -560,6 +611,10 @@ export const DAILY_TARGET_METRICS = [
   { key: 'oepe',        label: 'OEPE (sec)',       targetField: 'tOepe',       unit: 'sec',    better: 'lower' },
   { key: 'kvst',        label: 'KVS Time (sec)',   targetField: 'tKvst',       unit: 'sec',    better: 'lower' },
   { key: 'park',        label: 'Parked %',         targetField: 'tPark',       unit: 'pct',    better: 'lower' },
+  // 2027 total-day targets the Daily tab had no row for (owner ask 2026-12-17). Listed only for a range that ends on or after
+  // DAILY_YEARLY_TARGETS_FROM (computeTargetsVsActual drops them earlier), so every 2026 Daily view renders exactly as before.
+  { key: 'r2p',         label: 'R2P (sec)',        targetField: 'tR2p',        unit: 'sec',    better: 'lower', from2027: true },
+  { key: 'kvsHealthy',  label: 'KVS Healthy Usage %', targetField: 'tKvsu',    unit: 'pct',    better: 'higher', from2027: true },
   { key: 'avgCheck',    label: 'Average Check',    targetField: 'tAvgCheck',   unit: 'dollar', better: 'higher' },
   { key: 'tRedAPct',    label: 'T-Red A %',        targetField: 'tRedAPct',    unit: 'pct',    better: 'lower' },
   { key: 'tRedBPct',    label: 'T-Red B %',        targetField: 'tRedBPct',    unit: 'pct',    better: 'lower' },
@@ -608,7 +663,11 @@ function _yearToDateRange(range, targetYear) {
 // (loadAllYearlyTargets) already stores it. The daily tab's targets are DEFAULT_TARGETS as-is
 // (no monthly override table exists for those fields).
 export function computeTargetsVsActual(ds, locs, { which, range, allMonthlyTargets, targetMonthYm, allYearlyTargets, targetYear }) {
-  const metricDefs = which === 'daily' ? DAILY_TARGET_METRICS : which === 'yearly' ? YEARLY_TARGET_METRICS : MONTHLY_TARGET_METRICS;
+  const yearly2027 = which === 'yearly' && Number(targetYear) >= YEARLY_TAB_2027_FROM_YEAR;
+  const dailyOn2027 = which === 'daily' && !!(range?.e && _ymdLocal(range.e) >= DAILY_YEARLY_TARGETS_FROM);
+  const metricDefs = which === 'daily' ? DAILY_TARGET_METRICS.filter(d => dailyOn2027 || !d.from2027)
+    : which === 'yearly' ? YEARLY_TARGET_METRICS.filter(d => yearly2027 || !YEARLY_TAB_2027_ONLY_KEYS.includes(d.key))
+    : MONTHLY_TARGET_METRICS;
   const list = (Array.isArray(locs) ? locs : [locs]).map(_normLoc);
   // D8 (2026-12-17): the Daily tab reads the yearly TOTAL-DAY targets from 2027-01-01 on, keyed by the range END date.
   // Earlier dates, and any Daily metric without a yearly field, keep the DEFAULT_TARGETS value exactly as before.
@@ -628,9 +687,20 @@ export function computeTargetsVsActual(ds, locs, { which, range, allMonthlyTarge
     const metrics = metricDefs.map(def => {
       let target, blend = null, targetSource = null;
       if (which === 'monthly') {
-        ({ value: target, blend } = _blendedMonthlyTarget(def, range, allMonthlyTargets, loc));
+        let fb = false;
+        ({ value: target, blend, fallback: fb } = _blendedMonthlyTarget(def, range, allMonthlyTargets, loc, allYearlyTargets));
+        if (fb) targetSource = 'yearly-fallback';
       } else if (which === 'yearly') {
         ({ value: target, blend, source: targetSource } = _yearlyTarget(def, targets, actualRange, allMonthlyTargets, loc));
+        const y27 = yearly2027 && YEARLY_TAB_2027_TARGETS[def.key];
+        if (y27 && allYearlyTargets) {
+          const r = resolveTarget(loc, `${targetYear}-01-01`, y27.id, y27.lens, { yearly: allYearlyTargets });
+          if (y27.fallbackToOld) {
+            if (r.value != null) { target = r.value; blend = null; targetSource = 'yearly-goal'; }
+          } else if (r.basis.yearlyRow) {
+            target = r.value; blend = null; targetSource = y27.lens === 'day' ? 'yearly-total-day' : 'yearly-goal';
+          }
+        }
       } else {
         target = def.target ? def.target(targets) : (targets[def.targetField] ?? null);
         const rid = DAILY_TAB_DAY_METRICS[def.key];

@@ -393,7 +393,7 @@ describe('YEARLY_TARGET_METRICS / effectiveYearlyTarget() / computeTargetsVsActu
     const YEARLY_FIELDS = new Set(['tOepe', 'tPark', 'tKvst', 'tKvsu', 'tR2p', 'tOsat', 'tOsatB2B', 'tVoiceEAD',
       't1800Contacts', 'tDigAppPct', 'tDigAppGCRD', 'tMcdGCRD', 'tMcdWait', 'tMcdStars', 'tCrewStaffing',
       'tShiftLeaders', 'tManagers', 'tHeadcount', 'tToShiftLeader', 'tToCrew090', 'tToCrewYTD', 'tTpph',
-      'tLabor', 'tFOBTarget', 'tProdSales', 'tCrewLabor']);
+      'tLabor', 'tFOBTarget', 'tProdSales', 'tCrewLabor', 'tBonusLabor', 'tBonusFOB', 'tYearGuests']); // last three: 2027 yearly-file columns
     for (const m of YEARLY_TARGET_METRICS) {
       expect(typeof m.actual).toBe('function');
       expect(YEARLY_FIELDS.has(m.targetField)).toBe(true);

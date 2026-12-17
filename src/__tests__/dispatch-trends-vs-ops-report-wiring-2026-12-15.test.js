@@ -217,7 +217,7 @@ describe('FOB % (Operations Report: Nov 3.988% all 28 stores / 3.980% the 27 on 
   it('a mis-dated mid-month fob_rows row (dated 11-01, $5.08M = half a month) cannot masquerade as the month', () => {
     const ds = buildDs({ withContrib: false });
     ds.qsrFobRows = [];                               // only fob_rows left
-    ds.fobRows = FIX.fob.fob_rows.filter(r => r[1] === '2026-11-01').map(([loc, date, sales, fobPct]) => ({ loc, date: new Date(date + 'T00:00:00'), sales, fobPct }));
+    ds.fobRows = FIX.fob.fob_rows.filter(r => r[1] === '2026-11-01').map(([loc, date, sales, fobPct]) => ({ loc, date: new Date(date + 'T00:00:00'), sales, fobPct, updatedAt: '2026-11-17T19:49:03Z' })); // live Nov 1 rows were saved Nov 17
     expect(fobSnapshotPeriod(ds, ALL_LOCS, { s: '2026-11-01', e: '2026-11-30' })).toBeNull();
   });
   it('if the freshest snapshot fails the 10% base check, the next-freshest VALID one is used (not the chain)', () => {

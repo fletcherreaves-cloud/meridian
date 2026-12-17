@@ -146,10 +146,11 @@ describe('Operations-Report-first rules behind Labor / FOB', () => {
     fobRows: rowsFob,
   });
   const fob = (ds, e) => fobSnapshotPeriod(ds, ['A'], { s: '2026-12-01', e });
-  it('FOB: a snapshot dated up to 2 days AFTER the as-of day (the 12-16 MTD upload for as-of 12-14) is used; 3 days after is not', () => {
+  it('FOB: a snapshot dated up to 2 days AFTER the as-of day (the 12-16 MTD upload for as-of 12-14) is used; more than 10 days after is not (cap widened from 2 on 2026-12-17: owner wants the closest report when one was not uploaded in time, labelled "count not posted yet")', () => {
     const ds = fobDs([{ loc: 'A', date: '2026-12-16', sales: 10000, fobPct: 0.0366 }]);
     expect(fob(ds, '2026-12-14').value).toBeCloseTo(0.0366, 6);
-    expect(fob(ds, '2026-12-13')).toBeNull();            // 3 days past: too late to be this period's snapshot
+    expect(fob(ds, '2026-12-13').value).toBeCloseTo(0.0366, 6); // closest on file, 2 days past the as-of
+    expect(fob(ds, '2026-12-04')).toBeNull();            // as-of Dec 15 is 11 days past Dec 4: a different period's snapshot
   });
   it('FOB: a Dec 1-2 snapshot is December\'s MTD and can never be November\'s final', () => {
     const ds = { qsrActSummaryRows: [{ loc: 'A', date: D2('2026-11-30'), sales: 10000, gc: 1 }], fobRows: [{ loc: 'A', date: '2026-12-01', sales: 10000, fobPct: 0.09 }] };
