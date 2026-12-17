@@ -12,11 +12,11 @@ import { describe, it, expect } from 'vitest';
 import { metricSumRatio, metricAvg, metricRate, rollupCapableMetricKeys, METRIC_SOURCES } from '../engine/metric-source.js';
 
 describe('rollupCapableMetricKeys', () => {
-  it('is exactly the 10 ratio metrics dispatch #77 named, plus spph/fobPct (dispatch #104), plus oepe/r2p (dispatch #153), plus dtMixPct (dispatch #165), plus kvst (dispatch #221), plus condiment/empMeal/unexplained (2026-09-13, closing dispatch #229\'s own "no chain today" follow-on), plus posOverPct (added while building the Cash Controls Cockpit tab -- the % had no chain at all; posOverAmt/posOverCnt did), plus paperCost (2026-11-14, closing daily-review.js\'s own flagged gap), plus mealDiscPct (2026-12-10, cash-controls/food-cost crossover)', () => {
+  it('is exactly the 10 ratio metrics dispatch #77 named, plus spph/fobPct (dispatch #104), plus oepe/r2p (dispatch #153), plus dtMixPct (dispatch #165), plus kvst (dispatch #221), plus condiment/empMeal/unexplained (2026-09-13, closing dispatch #229\'s own "no chain today" follow-on), plus posOverPct (added while building the Cash Controls Cockpit tab -- the % had no chain at all; posOverAmt/posOverCnt did), plus paperCost (2026-11-14, closing daily-review.js\'s own flagged gap), plus mealDiscPct (2026-12-10, cash-controls/food-cost crossover), plus promoPct (2026-12-17, Targets vs Actual audit: promoPct is promo $ / net sales exactly)', () => {
     const keys = rollupCapableMetricKeys().sort();
     expect(keys).toEqual([
       'avgCheck', 'cashOSPct', 'compWaste', 'condiment', 'discPct', 'dtMixPct', 'empMeal',
-      'fobPct', 'kvst', 'laborPct', 'mealDiscPct', 'oepe', 'paperCost', 'posOverPct', 'r2p',
+      'fobPct', 'kvst', 'laborPct', 'mealDiscPct', 'oepe', 'paperCost', 'posOverPct', 'promoPct', 'r2p',
       'rawWaste', 'spph', 'statVar', 'tRedAPct', 'tRedBPct', 'tpph', 'unexplained',
     ].sort());
   });
@@ -387,6 +387,8 @@ const RATIO_METRIC_ROWS = {
   // Added while building the Cash Controls Cockpit tab -- same opsCashRows $-over-net-sales
   // pattern as its cashOSPct/tRedAPct/tRedBPct siblings just above.
   posOverPct: { src: 'opsCashRows',      numField: 'posOverAmt',      denField: 'netSalesAmt' },
+  // 2026-12-17 (Targets vs Actual audit) -- promo $ / net sales, same opsCashRows pattern.
+  promoPct:   { src: 'opsCashRows',      numField: 'promoAmt',        denField: 'netSalesAmt' },
 };
 
 describe('per-metric numerator/denominator assertions (dispatch #87 item 2)', () => {

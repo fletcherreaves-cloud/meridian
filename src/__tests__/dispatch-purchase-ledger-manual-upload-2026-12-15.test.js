@@ -68,11 +68,9 @@ describe('parsePurchaseLedger — real file, real measured value', () => {
     expect(r.opsSupplies).toBeCloseTo(1882.618, 4);
   });
 
-  it('does NOT pick up "Total Transfers" row\'s Ops Supplies value (a separate row, never summed in)', () => {
-    // Real file's Total Transfers row has Ops Supplies = $0.0000 — if this parser were instead
-    // reading the WRONG row (Total Transfers at row 5, not Total Purchases at row 4), this would
-    // come back 0, not 1882.618. Belt-and-suspenders with the exact-value assertion above.
+  it('the real file\'s Total Transfers row is $0.0000, so netting it leaves the figure unchanged', () => {
     const r = parsePurchaseLedger(realWb(), REAL_FILENAME)[0];
+    expect(r.opsSupplies).toBeCloseTo(1882.618, 4);
     expect(r.opsSupplies).not.toBe(0);
   });
 
@@ -90,23 +88,31 @@ describe('parsePurchaseLedger — real file, real measured value', () => {
     expect(parsePurchaseLedger(wbFromAOA(aoaNoTitle), 'unrelated.xlsx')).toEqual([]);
   });
 
-  it('warns (does not throw or silently net) if a future export ever shows Total Transfers carrying a nonzero Ops Supplies figure', () => {
-    // Synthetic AOA built from the real file's own header + Total Purchases row, with a
-    // Total Transfers row whose Ops Supplies is deliberately nonzero — proves the "don't net,
-    // just warn" behavior this parser documents, without needing a second real sample.
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const aoa = [
+  describe('Total Transfers is netted into Ops Supplies with its sign (owner D9, 2026-12-17; synthetic numbers)', () => {
+    const mk = (transferCell) => [
       ['03708_Ledger_November 2026_2026-11-01_to_2026-11-30'],
       [],
       ['Vendor / Invoice', 'Invoice', 'Posted', 'Type', 'WRIN', 'Description', 'Totals / WRIN Status', 'Food', 'Paper', 'Ops Supplies', 'Linens', 'Non-Product Kids Meal Premiums', 'Non-Product Other', 'Other Charges or Credits', 'Tax 1', 'Tax 2', 'Tax 3', 'State Tax'],
-      ['Total Purchases', '', '', '', '', '', '$110,312.7365', '$90,011.4155', '$12,017.4720', '$1,882.6180', '$0.0000', '$6,692.6330', '$144.3980', '-$435.8000', 15.13, 64.94, 0, 77.99],
-      ['Total Transfers', '', '', '', '', '', '-$336.8200', '-$339.2700', '$2.4500', '$55.0000', '$0.0000', '$0.0000', '$0.0000', '$0.0000', 0, 0, 0, 0],
+      ['Total Purchases', '', '', '', '', '', '$1,000.0000', '$500.0000', '$100.0000', '$1,000.0000', '$0.0000', '$0.0000', '$0.0000', '$0.0000', 0, 0, 0, 0],
+      ['Total Transfers', '', '', '', '', '', '$0.0000', '$0.0000', '$0.0000', transferCell, '$0.0000', '$0.0000', '$0.0000', '$0.0000', 0, 0, 0, 0],
     ];
-    const rows = parsePurchaseLedger(wbFromAOA(aoa), REAL_FILENAME);
-    expect(rows[0].opsSupplies).toBeCloseTo(1882.618, 4); // unchanged — never netted
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-    expect(warnSpy.mock.calls[0][0]).toMatch(/Total Transfers carries a nonzero Ops Supplies/);
-    warnSpy.mockRestore();
+    it('a positive transfer adds', () => {
+      expect(parsePurchaseLedger(wbFromAOA(mk('$6.2900')), REAL_FILENAME)[0].opsSupplies).toBeCloseTo(1006.29, 4);
+    });
+    it('a negative transfer subtracts', () => {
+      expect(parsePurchaseLedger(wbFromAOA(mk('-$45.1000')), REAL_FILENAME)[0].opsSupplies).toBeCloseTo(954.9, 4);
+    });
+    it('a zero transfer changes nothing, and no warning is logged any more', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      expect(parsePurchaseLedger(wbFromAOA(mk('$0.0000')), REAL_FILENAME)[0].opsSupplies).toBeCloseTo(1000, 4);
+      parsePurchaseLedger(wbFromAOA(mk('$6.2900')), REAL_FILENAME);
+      expect(warnSpy).not.toHaveBeenCalled();
+      warnSpy.mockRestore();
+    });
+    it('a missing Total Transfers row leaves Total Purchases as is', () => {
+      const aoa = mk('$0.0000').slice(0, 4);
+      expect(parsePurchaseLedger(wbFromAOA(aoa), REAL_FILENAME)[0].opsSupplies).toBeCloseTo(1000, 4);
+    });
   });
 });
 

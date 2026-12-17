@@ -10,9 +10,9 @@ import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
 import { DATE_RANGE_PRESETS, MTD_PRESET } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC, activeStoreLocs, lazyRoster } from '../constants.js';
-import { ymKey } from '../engine/monthly-targets-v2.js';
-import { computeTargetsVsActual, YEARLY_TARGET_METRICS, FOB_COMPONENT_KEYS, FOB_SUMMARY_KEYS } from '../engine/targets-vs-actual.js';
+import { computeTargetsVsActual, targetPeriodForRange, YEARLY_TARGET_METRICS, FOB_COMPONENT_KEYS, FOB_SUMMARY_KEYS } from '../engine/targets-vs-actual.js';
 import { fP, f$, fN } from '../utils/fmt.js';
+import { loadQsrActSummary, loadGlimpse, loadOpsLaborSummary, loadOpsServiceStats } from '../lib/supabase.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -275,27 +275,61 @@ function _dsFingerprint(ds) {
   ].join('|');
 }
 
+// Yearly tab data window (2026-12-17 audit). The app loads these four streams for only ~60 days, so a year-to-date Yearly run saw ~2
+// months of a 12-month window (Sales $ ~24% low, YTD OEPE/KVS/R2P/TPPH skewed to the recent weeks). The report fetches its own Jan-1-onward
+// slice, lazily and only for the Yearly tab's year, and computes Yearly over `{...ds, ...slice}` -- LOCAL to this panel on purpose: the
+// global wideLoaders/ensureLazyFillWide tier would replace ds.<field> app-wide, and the next startup delta merge (mergeQsrActSummaryDelta/
+// mergeEmailReportDelta) prunes it straight back to 60 days. An empty fetch (offline, no rows) never replaces what the app already holds.
+export const YEARLY_WIDE_LOADERS = {
+  qsrActSummaryRows: d => loadQsrActSummary(d, { since: null }),
+  glimpseRows: d => loadGlimpse(d, { since: null }),
+  opsLaborRows: d => loadOpsLaborSummary(d),
+  opsServiceRows: d => loadOpsServiceStats(d),
+};
+export function yearlyWideDaysBack(targetYear, now = new Date()) {
+  return Math.max(1, Math.ceil((now - new Date(targetYear, 0, 1)) / 86400000) + 3);
+}
+export async function loadYearlyWideSlice(targetYear, loaders = YEARLY_WIDE_LOADERS, now = new Date()) {
+  const days = yearlyWideDaysBack(targetYear, now);
+  const entries = await Promise.all(Object.entries(loaders).map(async ([k, fn]) => [k, await fn(days)]));
+  const slice = {};
+  for (const [k, rows] of entries) if (Array.isArray(rows) && rows.length) slice[k] = rows;
+  return slice;
+}
+
 export function TargetsVsActualReportPanel({ ds, stores, onClose }) {
   const { useState, useEffect, useRef } = React;
   const [tab, setTab] = useState('monthly');
   const [result, setResult] = useState(null); // { monthly: [...], daily: [...] } | null
   const [runInfo, setRunInfo] = useState(null); // { range, scope } from the last Run, for export/print subtitles
   const lastRunRef = useRef(null); // { range, locs } from the last Run, for the auto-refresh effect below
+  const wideRef = useRef(null);    // { year, slice } -- the Yearly tab's own full-year data (see YEARLY_WIDE_LOADERS)
+  const inflightRef = useRef(null);
+  const dsRef = useRef(ds); dsRef.current = ds;
+  const [yearlyLoad, setYearlyLoad] = useState('idle'); // 'idle' | 'loading' | 'error'
 
   const compute = (dsNow, range, locs) => {
-    const rangeEnd = range?.e ? new Date(range.e) : new Date();
-    const targetMonthYm = range?.e ? (() => {
-      const d = new Date(range.e);
-      return d.getFullYear() + '-' + (d.getMonth() + 1);
-    })() : ymKey(new Date());
-    const targetYear = rangeEnd.getFullYear();
+    const { targetYear, targetMonthYm } = targetPeriodForRange(range);
     const allMonthlyTargets = dsNow?.allMonthlyTargets || {};
     const allYearlyTargets = dsNow?.allYearlyTargets || {};
+    const yearly = d => computeTargetsVsActual(d, locs, { which: 'yearly', range, allMonthlyTargets, allYearlyTargets, targetYear });
+    const wide = wideRef.current && wideRef.current.year === targetYear ? wideRef.current.slice : null;
     setResult({
       monthly: computeTargetsVsActual(dsNow, locs, { which: 'monthly', range, allMonthlyTargets, targetMonthYm }),
       daily: computeTargetsVsActual(dsNow, locs, { which: 'daily', range }),
-      yearly: computeTargetsVsActual(dsNow, locs, { which: 'yearly', range, allMonthlyTargets, allYearlyTargets, targetYear }),
+      // Until the full-year slice lands this is the loaded-window figure, flagged by the loading banner on the Yearly tab.
+      yearly: yearly(wide ? { ...dsNow, ...wide } : dsNow),
     });
+    if (!wide && inflightRef.current !== targetYear) {
+      inflightRef.current = targetYear;
+      setYearlyLoad('loading');
+      loadYearlyWideSlice(targetYear).then(slice => {
+        inflightRef.current = null;
+        wideRef.current = { year: targetYear, slice };
+        setYearlyLoad('idle');
+        setResult(prev => prev ? { ...prev, yearly: yearly({ ...dsRef.current, ...slice }) } : prev);
+      }).catch(e => { inflightRef.current = null; console.warn('[targets-vs-actual] full-year load failed:', e); setYearlyLoad('error'); });
+    }
   };
 
   const run = async ({ range, locs, scope }) => {
@@ -352,6 +386,12 @@ export function TargetsVsActualReportPanel({ ds, stores, onClose }) {
         : tab === 'yearly'
         ? `Target reads the uploaded yearly targets workbook for the selected range's year first; Sales $ and Crew Labor % fall back to a roll-up of real Monthly Targets when the yearly workbook has no value for that field (a small "From Monthly Targets (…)" line under the Target makes this explicit) — every other yearly-workbook field has no such fallback, since there's no monthly equivalent to roll up from, and reads as blank rather than a guess. Covers the ${YEARLY_TARGET_METRICS.length} yearly-workbook fields with a verified daily/auto actual source; CSAT, Digital, and People (OSAT, turnover, headcount, McDelivery, etc.) aren't wired in yet — see Yearly Projections → Target Categories for those targets on their own. Actual is year-to-date (Jan 1 through the picker's end date), not the narrow 7/14/21/28/MTD window — a flat month's data compared against a full annual target didn't make sense. Variance and Status always grade off the same number, so they can never disagree: for Sales $, that's a pace projection that sums each completed month's real total plus the current month's own pace (shown as a "Pace:" line) — the real to-date actual stays fully visible as its own number, it's just not what Variance subtracts from Target. Crew Labor % and FOB Target % are dollar-weighted across the whole year-to-date span, never an average of monthly percentages.`
         : 'Target is each store\'s standing daily operational target — there is no monthly override for these.'),
+    tab === 'yearly' && yearlyLoad !== 'idle' && result
+      ? div({ style: { fontSize: '10.5px', color: yearlyLoad === 'error' ? 'var(--red)' : 'var(--text3)', margin: '0 0 10px', padding: '6px 10px', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', background: 'var(--surf2)' } },
+          yearlyLoad === 'error'
+            ? 'The full-year data could not be loaded, so these Yearly figures cover only the recent window the app already holds and understate the year.'
+            : 'Loading the full year of data. Yearly figures below cover only the recent window until this finishes.')
+      : null,
     activeRows == null
       ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'Choose a date range and location, then Run Report.')
       : !activeRows.length

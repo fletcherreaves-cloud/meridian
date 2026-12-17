@@ -53,6 +53,9 @@ function _buildDs() {
     baseFoodPct: 0.27, condiment: 0.019, discCoupon: 0.013, pLPaperPct: 0.035, pLFoodPct: 0.28,
     compWaste: 0.0018, rawWaste: 0.0022, opsSupplies: 1882.62,
   });
+  // Op Supply is a cumulative Purchase Ledger figure stamped with its period END (2026-12-17 audit): the real store's ledger row for
+  // this Dec 1-14 report is the 12-15 snapshot, not the 12-04 FOB upload row.
+  fobRows.push({ loc: REAL_LOC, date: new Date('2026-12-15T00:00:00'), opsSupplies: 1882.62 });
   // The store under test (5985) itself only has the gap-shaped row for this window -- the exact
   // shape the owner's screenshot showed (one manual row in-window, comp/raw/ops all 0).
   fobRows.push({

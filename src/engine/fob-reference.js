@@ -158,6 +158,16 @@ function _fobWindowRatio(deltas, legKey, start, end) {
 }
 
 function _ebosSum(ds, loc, range) {
+  // Only a COMPLETE window: the automated eBOS stream is paused (last row 2026-11-17), so a window it only partly reaches would
+  // silently total a partial period (Nov showed ~44% of the real full-month figure and graded green). Reach is judged on the whole
+  // stream's newest date, not this store's, since a store can legitimately have no purchase on a given day.
+  let reach = null;
+  for (const r of (ds?.ebosRows || [])) {
+    const d = r.date instanceof Date ? r.date : new Date(r.date);
+    if (!isNaN(d) && (reach == null || d > reach)) reach = d;
+  }
+  const eDay = new Date(range.e.getFullYear(), range.e.getMonth(), range.e.getDate());
+  if (reach == null || new Date(reach.getFullYear(), reach.getMonth(), reach.getDate()) < eDay) return null;
   const L = _normLoc(loc);
   let sum = 0, any = false;
   for (const r of (ds?.ebosRows || [])) {
@@ -287,7 +297,10 @@ function _fobManualWindowAvg(ds, loc, field, start, end) {
 // E when its coverage date is E..E+2 (older understates the window; more than two days newer is a different period); a 1st-stamped
 // row answers only the FULL month it names.
 const _SETTLED_MAX_OVERSHOOT_DAYS = 2;
-function _settledSnapshotValue(ds, loc, field, range) {
+// opts.stampedIsCoverage (Purchase Ledger / ops_supplies): a ledger row is CUMULATIVE month-to-date $ stamped with the period END date, so
+// it covers through the stamped date itself (not date-1), and a 1st-stamped row is not a "full month it names" there -- it is just Day 1.
+function _settledSnapshotValue(ds, loc, field, range, opts) {
+  const stamped = !!opts?.stampedIsCoverage;
   const s = range?.s, e = range?.e;
   if (!(s instanceof Date) || !(e instanceof Date)) return null;
   if (s.getDate() !== 1 || s.getFullYear() !== e.getFullYear() || s.getMonth() !== e.getMonth()) return null;
@@ -301,7 +314,8 @@ function _settledSnapshotValue(ds, loc, field, range) {
     if (isNaN(d)) continue;
     const lastOfMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
     let cov;
-    if (d.getDate() === 1) { if (!fullMonth || d.getFullYear() !== s.getFullYear() || d.getMonth() !== s.getMonth()) continue; cov = eDay; }
+    if (stamped) cov = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    else if (d.getDate() === 1) { if (!fullMonth || d.getFullYear() !== s.getFullYear() || d.getMonth() !== s.getMonth()) continue; cov = eDay; }
     else if (d.getDate() === lastOfMonth) cov = d;
     else cov = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
     const gap = Math.round((cov - eDay) / 86400000);
@@ -395,7 +409,10 @@ function _resolveWindow(ds, loc, metric, range, deltasForLoc) {
     // sibling crewLaborPct right above it already used metricRate — the one remaining
     // metricAvg call in this report for a ratio-capable metric. Switched to match.
     case 'tpphTarget':      return metricRate(ds, [loc], range, 'tpph');
-    case 'opSupplyTarget':  { const auto = _ebosSum(ds, loc, range); return auto != null ? auto : _fobManualWindowAvg(ds, loc, 'opsSupplies', range.s, range.e); }
+    // Ledger first (2026-12-17 audit): fob_rows.ops_supplies carries cumulative month-to-date Purchase Ledger $ stamped with the period end,
+    // so it is PICKED (never averaged) via the settled-snapshot rule with coverage = the stamped date. The eBOS sum answers only a window
+    // it fully reaches; otherwise null -- never a partial month. A window not starting on the 1st can only come from a complete eBOS.
+    case 'opSupplyTarget':  { const led = _settledSnapshotValue(ds, loc, 'opsSupplies', range, { stampedIsCoverage: true }); return led != null ? led : _ebosSum(ds, loc, range); }
     default: return null;
   }
 }
