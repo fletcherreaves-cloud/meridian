@@ -99,3 +99,15 @@ Full measurements: memory/finding-home-load-root-cause-2026-12-17.md. Summary, m
 
 - Home load, GM login, real app on current main (Osei's harness, read-only, 90 s): avg request 425 / 299 ms over two runs (bar: 0.6 s), 0 5xx or aborts, ~180 requests. Admin Home load over HTTP not measured (would mean minting a session for the owner's real account); admin evidence is the EXPLAIN numbers above.
 - Still open: `qsr_security_events` has no `my_locs()` restrictive scope (a GM with the reveal flag reads every store's events). Not changed here.
+
+## 2026-12-17 -- qsr_security_events store scope (owner: "as you suggested is fine")
+Gap found during the Home-load work: the table's only read policy checked tenant + role (+ the GM identity-reveal flag) and never `my_locs()`.
+Applied live 15:5x UTC: `supabase/schema-security-events-loc-scope-2026-12-17.sql`, a restrictive `qsr_security_events_loc_scope` policy, the same shape as every other store table's `<table>_loc_scope`.
+Measured through real RLS (authenticated role + each login's JWT claims, rolled-back transactions; GM run with the reveal flag switched on inside the same rolled-back transaction):
+
+| login | before | after |
+|---|---|---|
+| admin (Fletcher) | 759,600 rows / 28 stores | 759,600 / 28 |
+| GM test login (1 store, reveal on) | 759,600 / 28 | 31,591 / 1 |
+| area supervisor (3 stores) | 759,600 / 28 | 78,703 / 3 |
+| OM test login | 0 (role not in the read policy) | 0 |

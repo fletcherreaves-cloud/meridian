@@ -12070,3 +12070,17 @@ export async function deleteAnnouncement(id) {
   if (error) { console.error('[app_announcements] delete error:', error.message); return { error: error.message }; }
   return { error: null };
 }
+
+// ── claude_data_health (card req-1797373938001) ──────────────────────────────────────────────
+// Rows from `fromDate` (YYYY-MM-DD business date) onward, newest first. Read-only for every
+// signed-in user (RLS select); only the service level writes. [] when supabase is absent or the
+// read fails (e.g. the table has not been migrated yet) so the badge degrades to the app's own
+// freshness check instead of throwing.
+export async function loadClaudeDataHealthRows(fromDate) {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('claude_data_health')
+    .select('business_date,status,headline,checks,checked_at')
+    .gte('business_date', fromDate).order('business_date', { ascending: false }).limit(60);
+  if (error) { console.warn('[claude_data_health] load error:', error.message); return []; }
+  return data || [];
+}
