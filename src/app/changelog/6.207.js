@@ -1,0 +1,8 @@
+// @ts-nocheck
+export default {version:'6.207', date:'2026-12-17', headline:'My Reports can now schedule any report to email weekly, with sending switched off so nothing goes out yet.', changes:[
+  'Every saved report in My Reports has an "Email me weekly" setting: day of the week, hour in Central time, and format (PDF, CSV or Excel). All of the reports in the Reports Hub you can open can be saved there, not only the five that were offered before.',
+  'Sending is OFF. Each setting shows "Email sending is off, nothing will be sent yet." An admin or owner sees a switch and a log under My Reports. The switch is public.report_email_settings.sending_enabled, defaults to off, and only admin and owner can change it.',
+  'While the switch is off, a report that comes due writes a dry-run record instead of an email: the user id, the report, the period, and the attachment name and size. No mail provider is called, and the log holds no addresses, names or report figures.',
+  'When it does send, each recipient gets only a report their own role can open (checked again at send time, not just when they subscribed), built from their own stores. Weekly Count Status has a server-side renderer today; other reports are logged as "No renderer yet" until theirs is added.',
+  'Reuses the existing digest sender (resend-notify.mjs, now able to carry an attachment) and its owner-only recipient gate. The workflow for it has its schedule commented out and is dispatch-only and forced to dry run. SQL to apply: supabase/schema-report-email-2026-12-17.sql (new tables report_email_settings and report_email_runs).',
+]};

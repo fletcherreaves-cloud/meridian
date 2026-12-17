@@ -23,9 +23,10 @@
 import { tolDirectionFor, TOL_METRICS } from './tolerance-status.js';
 import { weightedMean } from './weighted.js';
 
-// ⚠️ OWNER DECISION D5 (2026-12-16) STARTING VALUES -- not final, pending Fletcher's edits. Frozen on
-// purpose: the Targets-and-Colors editor (a later card item) will own storing and changing them, gated
-// by canEditOfficialTargets. Until then they are code constants and nothing writes them.
+// ⚠️ OWNER DECISION D5 (2026-12-16) STARTING VALUES -- not final, pending Fletcher's edits. They stay code
+// constants and are never written: the Colors editor (src/views/scoring-cutoffs-editor.js, behind
+// canEditOfficialTargets) edits by storing a row in scoring_cutoffs for the month, and a stored row wins over
+// the band. The editor shows these as the current value (source "Starting band") until a row exists.
 export const RULEBOOK_STARTING_BANDS = Object.freeze({
   oepe:  Object.freeze({ kind: 'abs', v: 10 }),     // seconds
   labor: Object.freeze({ kind: 'abs', v: 0.005 }),  // 0.5 point
