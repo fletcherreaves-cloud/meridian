@@ -225,6 +225,50 @@ export function DateRangeControl({ presets = DATE_RANGE_PRESETS, value, onChange
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// DayStepper -- single-day picker with previous/next arrows (owner ask 2026-12-17: "adding
+// arrows to left and right of picker to easily advance date as well as selecting from dropdown").
+// The sibling of DateRangeControl for DAILY-scope panels: same token styling, the native
+// calendar dropdown kept for jumping to any date, a one-day step either side, and a Today jump.
+// Purely controlled: `onChange(iso)` is the only output, so the owner panel's existing
+// date-change handler/loader stays the single place a load is triggered (no double loads).
+// ═══════════════════════════════════════════════════════════════════════════════
+
+// Pure: shift an ISO 'YYYY-MM-DD' by n days (local noon anchor, so DST never skips/repeats a day).
+export function shiftIsoDay(iso, n) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  if (!m) return iso;
+  const d = new Date(+m[1], +m[2] - 1, +m[3], 12);
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const _stepBtnStyle = (disabled) => ({
+  background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)',
+  color: disabled ? 'var(--text3)' : 'var(--text)', fontSize: '12px', fontWeight: 700,
+  padding: '4px 9px', lineHeight: 1, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.45 : 1,
+});
+
+// value/max/min are ISO date strings. `max` is the newest selectable day (the next arrow
+// disables there); the caller decides what "today" means.
+export function DayStepper({ value, onChange, max, min, todayLabel = 'Today' }) {
+  const atMax = !!max && value >= max;
+  const atMin = !!min && value <= min;
+  const go = (n) => {
+    const nx = shiftIsoDay(value, n);
+    if ((max && nx > max) || (min && nx < min)) return;
+    onChange?.(nx);
+  };
+  return div({ className: 'day-stepper', style: { display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } },
+    btn({ type: 'button', 'aria-label': 'Previous day', title: 'Previous day', disabled: atMin, onClick: () => go(-1), style: _stepBtnStyle(atMin) }, '\u25C0'),
+    inp({ type: 'date', value, max, min, 'aria-label': 'Select date',
+      onChange: (e) => { if (e.target.value) onChange?.(e.target.value); },
+      style: { ..._dateInputStyle, cursor: 'pointer' } }),
+    btn({ type: 'button', 'aria-label': 'Next day', title: 'Next day', disabled: atMax, onClick: () => go(1), style: _stepBtnStyle(atMax) }, '\u25B6'),
+    max && value !== max && btn({ type: 'button', title: 'Jump to the newest day', onClick: () => onChange?.(max), style: { ..._stepBtnStyle(false), fontWeight: 600, fontSize: '11px' } }, todayLabel),
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // LocationSelector
 // ═══════════════════════════════════════════════════════════════════════════════
 

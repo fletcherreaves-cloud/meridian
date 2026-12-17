@@ -21,7 +21,7 @@ vi.mock('@supabase/supabase-js', () => ({
       const cfg = __fakeConfig[table] || { rows: [] };
       const builder = {
         select(_cols, opts) { builder._headMode = !!(opts && opts.head); return builder; },
-        gte() { return builder; }, in() { return builder; }, order() { return builder; },
+        gte() { return builder; }, lt() { return builder; }, in() { return builder; }, order() { return builder; },
         eq() { return builder; },
         range() {
           return Promise.resolve({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } });
