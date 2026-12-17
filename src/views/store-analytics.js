@@ -27,6 +27,7 @@ import { addLocationGroup } from '../engine/location-groups.js';
 import { loadCustomLocationGroups, saveCustomLocationGroups } from '../lib/supabase.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
+import { oepeTarget, gradeOepe, oepeWindowForSlice, OEPE_WINDOWS } from '../engine/oepe-windows.js';
 import { DAYPART_SLOTS } from '../engine/labor-standard.js';
 import { computeLaborGapSplit, laborCoachVerdict, DEFAULT_LABOR_COACH_HRS_PER_DAY } from '../engine/labor-gap-split.js';
 // dispatch #200 (Task Group C) -- the same live-data record-computation engine record-day.js's
@@ -184,17 +185,22 @@ function ShiftAnalysisTab({store, ds, settings, userEvents}) {
   const best  = dowData.reduce((b,d)=>d.sales>b.sales?d:b,dowData[0]);
   const worst = dowData.filter(d=>d.sales>0).reduce((b,d)=>d.sales<b.sales?d:b,dowData.find(d=>d.sales>0)||dowData[0]);
 
+  const _oepeYmd = businessDate(new Date());
   const SliceCard = ({sl, data}) => {
     const info={breakfast:{label:'Breakfast',time:'7–9 AM',col:'#f59e0b'},lunch:{label:'Lunch',time:'11 AM–2 PM',col:'#10b981'},dinner:{label:'Dinner',time:'5–7 PM',col:'#818cf8'}};
     const inf=info[sl]||{label:sl,time:'',col:'#94a3b8'};
     if(!data||(!data.oepe&&!data.netSales))return null;
-    const oepeOk=data.oepe>0&&t.tOepe>0?data.oepe<=t.tOepe:null;
+    // Each peak is graded ONLY against its own window's target (7-9am / 11am-2pm / 5-7pm), never the 3-peak or
+    // total-day one. Before 2027 no per-peak target exists, so the peak shows ungraded (card req-1797474900009).
+    const _pw=oepeWindowForSlice(sl);
+    const _pt=_pw?oepeTarget({ds,loc,ymd:_oepeYmd,window:_pw}):null;
+    const oepeOk=_pt?gradeOepe(data.oepe,_pt):null;
     return div({style:{background:'var(--surf2)',border:`.5px solid ${inf.col}33`,borderRadius:'var(--r)',padding:'10px 12px',flex:1,minWidth:140}},
       div({style:{display:'flex',alignItems:'baseline',gap:6,marginBottom:8}},
         span({style:{fontSize:'12px',fontWeight:700,color:inf.col}},inf.label),
         span({style:{fontSize:'9px',color:'var(--text3)'}},inf.time)
       ),
-      [{l:'OEPE',v:data.oepe>0?Math.round(data.oepe)+'s':'—',ok:oepeOk},
+      [{l:'OEPE '+(_pw?OEPE_WINDOWS[_pw].label:inf.time)+(_pt&&_pt.graded?' (target '+Math.round(_pt.value)+'s)':' (not graded)'),v:data.oepe>0?Math.round(data.oepe)+'s':'—',ok:oepeOk},
        {l:'R2P', v:data.r2p>0?Math.round(data.r2p)+'s':'—',ok:data.r2p>0?data.r2p<=90:null},
        {l:'KVS', v:data.kvst>0?Math.round(data.kvst)+'s':'—',ok:data.kvst>0&&t.tKvst>0?data.kvst<=t.tKvst:null},
        {l:'Parked',v:data.parkPct>0?fP(data.parkPct,2):'—',ok:null},
@@ -292,7 +298,7 @@ function ShiftAnalysisTab({store, ds, settings, userEvents}) {
       div({style:{overflowX:'auto'}},
         tbl({style:{width:'100%',borderCollapse:'collapse',fontSize:'10px',tableLayout:'fixed'}},
           h('thead',null,tr(null,
-            ...[['Day',60],['Days',38],['Sales',70],['OEPE',55],['KVS',50],['Park%',52],['R2P',48],['TPPH',50],['KVS%',50],['Labor%',55],['OT',44]]
+            ...[['Day',60],['Days',38],['Sales',70],['OEPE day',55],['KVS',50],['Park%',52],['R2P',48],['TPPH',50],['KVS%',50],['Labor%',55],['OT',44]]
             .map(([l,w])=>th({style:{padding:'4px 6px',background:'var(--surf3)',fontSize:'8px',textTransform:'uppercase',letterSpacing:'.3px',color:'var(--text2)',textAlign:l==='Day'?'left':'right',borderBottom:'.5px solid var(--bdr)',width:w,whiteSpace:'nowrap'}},l))
           )),
           h('tbody',null,dowData.map((d,i)=>{
@@ -403,7 +409,9 @@ function ShiftAnalysisTab({store, ds, settings, userEvents}) {
         const svcRows=ds.peaksSvcRows.filter(r=>String(r.loc||'').trim()===locStr&&normSlice(r.slice)===sl&&r.oepe>0);
         if(svcRows.length<3) return null;
         const avgOepe=svcRows.reduce((a,r)=>a+r.oepe,0)/svcRows.length;
-        const tOepe=t.tOepe||avgOepe; // if no target, use own average as baseline
+        // This peak's OWN window target; with none (before 2027) the peak's own average is the baseline, as before.
+        const _pwt=oepeTarget({ds,loc,ymd:_oepeYmd,window:oepeWindowForSlice(sl)});
+        const tOepe=_pwt.graded?_pwt.value:avgOepe;
         const highOepe=svcRows.filter(r=>r.oepe>tOepe);
         const okOepe  =svcRows.filter(r=>r.oepe<=tOepe);
         // If all above target, compare top-half vs bottom-half by OEPE
@@ -917,7 +925,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
               div({style:{fontFamily:'var(--mono)',fontSize:'22px',fontWeight:700,color:'#f59e0b',marginBottom:4}},
                 f$(opData.oepe.monthlyOpportunity)+'/mo'),
               div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:10}},
-                'Estimated additional revenue if OEPE reaches '+store.t.tOepe+'s target'),
+                'Estimated additional revenue if total-day OEPE reaches '+store.t.tOepe+'s target'),
               [
                 ['Current OEPE', Math.round(store.p.oepe)+'s'],
                 ['Target OEPE', store.t.tOepe+'s'],

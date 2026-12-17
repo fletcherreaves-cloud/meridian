@@ -3936,7 +3936,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
             // put true OEPE at 174.2s against this tile's own ~162s for the same days.
             oepe!=null&&{icon:'⚡',label:'OEPE (w/o Parked)',
              val:Math.round(oepe)+'s',
-             sub:it?(it.tgtReal?.oepe?'Target ':'Default target ')+Math.round(it.oepeTgt||140)+'s · DT Parked: '+((park||0)*100).toFixed(2)+'%'+(park>(it.parkTgt||0.12)?' ⚠ Over target':''):'No service data',
+             sub:it?(it.tgtReal?.oepe?'Total-day target ':'Default total-day target ')+Math.round(it.oepeTgt||140)+'s · DT Parked: '+((park||0)*100).toFixed(2)+'%'+(park>(it.parkTgt||0.12)?' ⚠ Over target':''):'No service data',
              col:oepe<(it?.oepeTgt||140)?'#10b981':oepe<(it?.oepeTgt||140)+15?'#f59e0b':'#ef4444',
              dot:oepe<(it?.oepeTgt||140)?'🟢':oepe<(it?.oepeTgt||140)+15?'🟡':'🔴',
              tgt:_tgtLabel(it?.tgtReal?.oepe,Math.round(it?.oepeTgt||140)+'s'),

@@ -1230,7 +1230,7 @@ function OpsScorecard({store, settings}) {
   // [label, raw_6wk, raw_2wk, raw_4wk, target_raw, higher_better, note, fmt]
   // fmt: 'sec'|'pct'|'num'|'dollar'|null
   const opsRows = [
-    ['OEPE W/O Parked', p.oepe, q2.oepe, q4.oepe, t.tOepe, false, 'Lower = faster DT', 'sec'],
+    ['OEPE W/O Parked (total day)', p.oepe, q2.oepe, q4.oepe, t.tOepe, false, 'Lower = faster DT', 'sec'],
     ['KVS Time/GC',     p.kvst, q2.kvst, q4.kvst, t.tKvst, false, 'Kitchen speed',      'sec'],
     ['KVS Healthy %',   p.kvsu!=null?p.kvsu*100:null, q2.kvsu!=null?q2.kvsu*100:null, q4.kvsu!=null?q4.kvsu*100:null,
                         t.tKvsu!=null?t.tKvsu*100:null, true,  'Dual-side utilization', 'pct'],
@@ -1601,7 +1601,7 @@ function PeaksTab({ds, loc, tgt, settings}) {
         ),
         div({style:{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(120px,1fr))',gap:8}},
           [
-            {l:'OEPE',v:p.oepe>0?Math.round(p.oepe)+'s':'—',ok:oepeOk,tg:tgt.tOepe?'Target: '+tgt.tOepe+'s':''},
+            {l:'OEPE (total day)',v:p.oepe>0?Math.round(p.oepe)+'s':'—',ok:oepeOk,tg:tgt.tOepe?'Target: '+tgt.tOepe+'s':''},
             {l:'R2P',v:p.r2p>0?Math.round(p.r2p)+'s':'—',ok:r2pOk,tg:'Target: ≤90s'},
             {l:'KVS Time',v:p.kvst>0?Math.round(p.kvst)+'s':'—',ok:p.kvst>0&&tgt.tKvst>0?p.kvst<=tgt.tKvst:null,tg:tgt.tKvst?'Target: '+tgt.tKvst+'s':''},
             {l:'TPPH',v:p.tpph>0?p.tpph.toFixed(2):'—',ok:p.tpph>0&&tgt.tTpph>0?p.tpph>=tgt.tTpph:null,tg:tgt.tTpph?'Target: '+tgt.tTpph:''},

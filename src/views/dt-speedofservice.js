@@ -20,6 +20,7 @@ import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { canSeePipelineDetail } from '../engine/permissions.js';
 import { DAYPART_SLOTS } from '../engine/labor-standard.js';
+import { oepeTarget } from '../engine/oepe-windows.js';
 
 // Dispatch #136 Part 1 -- ExportDropdown lives in store-dash.js, a 145 KB module (+ chart.js/
 // auto, which this panel already pulls in directly) that this session's established pattern
@@ -48,11 +49,12 @@ const fmtDT = (s) => s == null || isNaN(s) ? '—' : Math.round(s) + 's';
 // Dispatch #128 Part 2 -- green/amber thresholds now take an explicit (green, amber) pair instead
 // of the flat module constants, so callers can pass a per-store, per-station target. Default
 // params keep every pre-existing flat-threshold call site byte-identical.
+// green === null means "no target exists for this view": the value is shown ungraded (neutral), never colored.
 const dtColor = (s, green = DT_GREEN, amber = DT_AMB) =>
-  s == null ? 'var(--text3)' : s < green ? '#10b981' : s < amber ? '#f59e0b' : '#ef4444';
+  s == null ? 'var(--text3)' : green === null ? 'var(--text)' : s < green ? '#10b981' : s < amber ? '#f59e0b' : '#ef4444';
 
 const dtBg = (s, green = DT_GREEN, amber = DT_AMB) =>
-  s == null ? 'transparent' : s < green ? 'rgba(16,185,129,.08)' : s < amber ? 'rgba(245,158,11,.08)' : 'rgba(239,68,68,.08)';
+  s == null || green === null ? 'transparent' : s < green ? 'rgba(16,185,129,.08)' : s < amber ? 'rgba(245,158,11,.08)' : 'rgba(239,68,68,.08)';
 
 // Dispatch #128 -- station → per-store target field, confirmed via src/lib/supabase.js's own
 // derivation comments (not guessed): DT→tOepe (location-intel.js's existing oepeTgt=t.tOepe||240
@@ -61,7 +63,24 @@ const dtBg = (s, green = DT_GREEN, amber = DT_AMB) =>
 // serve time ÷ total MFY transaction count"). Beverage has no per-store target (owner-confirmed) →
 // null. tKvsu (KVS *utilization*, a 0-1 fraction) is deliberately NOT used anywhere here — a
 // different metric class, not a seconds-based speed threshold.
-const TARGET_FIELD = { dt: 'tOepe', fc: 'tR2p', kitchen: 'tKvst', bev: null };
+// Card req-1797474900009: Front Counter until-serve is NOT receipt-to-print, so it is never graded against tR2p.
+// It has no target of its own, so it is shown ungraded (UNGRADED_STATIONS), not against a borrowed band.
+// DT is graded against the TOTAL-DAY OEPE target (see dtTargetFor); no hourly OEPE target exists, so hour rows are
+// never colored.
+const TARGET_FIELD = { dt: 'tOepe', fc: null, kitchen: 'tKvst', bev: null };
+const UNGRADED_STATIONS = { fc: true };
+const NO_BANDS = { green: null, amber: null, hasTarget: false, ungraded: true };
+const bandText = (b) => (b.green == null ? 'not graded' : Math.round(b.green) + 's / ' + Math.round(b.amber) + 's' + (b.hasTarget ? '' : ' (default)'));
+
+// Date the targets are read for: the END of the range on screen (same convention as targetPeriodForRange).
+// Set once per render by the panel; module-level so the many band helpers below stay one-liners.
+let _tgtCtx = { ds: null, ymd: null };
+function dtTargetFor(loc) {
+  const legacy = DEFAULT_TARGETS[loc]?.tOepe;
+  if (!_tgtCtx.ymd) return legacy != null ? legacy : null;
+  const r = oepeTarget({ ds: _tgtCtx.ds, loc, ymd: _tgtCtx.ymd, window: 'day', legacy });
+  return r.graded ? r.value : null;
+}
 const STATION_SHORT = { dt: 'DT', fc: 'FC', kitchen: 'Kitchen', bev: 'Bev' };
 
 // Per-store, per-station green/amber bands. Green < target, amber < target+40 (reusing the
@@ -70,8 +89,9 @@ const STATION_SHORT = { dt: 'DT', fc: 'FC', kitchen: 'Kitchen', bev: 'Bev' };
 // (Beverage) or this store is missing that field in DEFAULT_TARGETS — hasTarget:false marks that
 // fallback so callers can render it as a visually distinct "not a calibrated target" state.
 function stationBands(stationKey, loc) {
+  if (UNGRADED_STATIONS[stationKey]) return NO_BANDS;
   const field = TARGET_FIELD[stationKey];
-  const t = field ? DEFAULT_TARGETS[loc]?.[field] : null;
+  const t = stationKey === 'dt' ? dtTargetFor(loc) : (field ? DEFAULT_TARGETS[loc]?.[field] : null);
   const green = t != null ? t : DT_GREEN;
   return { green, amber: green + 40, hasTarget: t != null };
 }
@@ -81,8 +101,10 @@ function stationBands(stationKey, loc) {
 // across the stores actually in scope. Falls back to the flat bands when the station has no
 // target field or none of the in-scope stores carry one.
 function scopeBands(stationKey, locs) {
+  if (UNGRADED_STATIONS[stationKey]) return NO_BANDS;
   const field = TARGET_FIELD[stationKey];
-  const vals = field ? locs.map(l => DEFAULT_TARGETS[l]?.[field]).filter(v => v != null) : [];
+  const vals = stationKey === 'dt' ? locs.map(l => dtTargetFor(l)).filter(v => v != null)
+    : (field ? locs.map(l => DEFAULT_TARGETS[l]?.[field]).filter(v => v != null) : []);
   if (!vals.length) return { green: DT_GREEN, amber: DT_AMB, hasTarget: false };
   const green = vals.reduce((a, b) => a + b, 0) / vals.length;
   return { green, amber: green + 40, hasTarget: true };
@@ -166,6 +188,7 @@ function newStationCell() { return { us: 0, store: 0, held: 0, cnt: 0, pcW: 0, p
 // store missing that field) renders a dashed border + "(default)" label so a guessed band never
 // looks as trustworthy as a real per-store target.
 function StationGauge({ value, green, amber, hasTarget, width = 100, height = 6 }) {
+  if (green == null) return span({ style:{ fontSize:'7px', color:'var(--text3)', fontStyle:'italic', whiteSpace:'nowrap' }}, 'not graded');
   const scaleMax = amber; // "0 → red-threshold" per the dispatch's own gauge spec
   const pct = v => Math.max(0, Math.min(100, (v / scaleMax) * 100));
   const greenPct = pct(green), amberPct = pct(amber);
@@ -293,7 +316,7 @@ function DtTrendChart({ rows, activeLocs, label, mode = 'avg', station = 'dt' })
   useChart(ref, canvas => {
     if (!weeks.length) return null;
     const labels = weeks.map(w => new Date(w + 'T00:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric' }));
-    const green = Math.round(bands.green), amber = Math.round(bands.amber);
+    const green = bands.green == null ? null : Math.round(bands.green), amber = bands.amber == null ? null : Math.round(bands.amber);
     // type param (dispatch #110 item 2): 'avg' mode's single ref lines need an explicit
     // type:'line' override once the base chart is type:'bar' (Chart.js mixed-chart requirement --
     // a dataset with no type inherits the base chart's type). 'store'/'patch' modes keep the base
@@ -317,15 +340,15 @@ function DtTrendChart({ rows, activeLocs, label, mode = 'avg', station = 'dt' })
       const data = series[0]?.data || [];
       const barColors = data.map(v => v == null ? '#60a5fa' : dtColor(v, bands.green, bands.amber));
       datasets = [
-        refLine(green, 'rgba(16,185,129,.4)', `🟢 ${green}s target`, 'line'),
-        refLine(amber, 'rgba(239,68,68,.35)',  `🔴 ${amber}s caution`, 'line'),
+        ...(green == null ? [] : [refLine(green, 'rgba(16,185,129,.4)', `🟢 ${green}s target`, 'line'),
+          refLine(amber, 'rgba(239,68,68,.35)',  `🔴 ${amber}s caution`, 'line')]),
         { label: `Avg ${STATION_SHORT[station]}`, data, backgroundColor: barColors.map(c => withAlpha(c, 'b3')), borderRadius: 3, order: 1 },
       ];
     } else {
       chartType = 'line';
       datasets = [
-        refLine(green, 'rgba(16,185,129,.35)', `${green}s`),
-        refLine(amber, 'rgba(239,68,68,.3)',    `${amber}s`),
+        ...(green == null ? [] : [refLine(green, 'rgba(16,185,129,.35)', `${green}s`),
+          refLine(amber, 'rgba(239,68,68,.3)',    `${amber}s`)]),
         ...series.map((s, i) => {
           const c = SERIES_COLORS[i % SERIES_COLORS.length];
           return { label: s.name, data: s.data, borderColor: c, backgroundColor: c + '22',
@@ -376,7 +399,7 @@ function DtDaypartChart({ daypartData, green = DT_GREEN, amber = DT_AMB, station
     if (!daypartData.length) return null;
     const labels = daypartData.map(d => d.label);
     const data   = daypartData.map(d => d.avg != null ? Math.round(d.avg * 10) / 10 : null);
-    const colors = data.map(v => v == null ? 'rgba(148,163,184,.5)' : v < green ? 'rgba(16,185,129,.7)' : v < amber ? 'rgba(245,158,11,.7)' : 'rgba(239,68,68,.7)');
+    const colors = data.map(v => v == null || green == null ? 'rgba(148,163,184,.5)' : v < green ? 'rgba(16,185,129,.7)' : v < amber ? 'rgba(245,158,11,.7)' : 'rgba(239,68,68,.7)');
     return new Chart(canvas, {
       type: 'bar',
       data: {
@@ -443,7 +466,7 @@ function dtExportSpec(sorted, station, shortLabel, rangeLabel, trendLabel) {
       [`Avg ${shortLabel}`]: fmtDT(s.avg),
       Transactions: s.trans,
       Trend: s.trend==null ? '—' : (s.trend<0?'▲ ':'▼ ')+Math.abs(s.trend).toFixed(1)+'s',
-      'Target (green)': Math.round(sBands.green)+'s'+(sBands.hasTarget?'':' (default)'),
+      'Target (green)': sBands.green == null ? 'not graded' : Math.round(sBands.green)+'s'+(sBands.hasTarget?'':' (default)'),
       'Caution Threshold (amber)': Math.round(sBands.amber)+'s',
     };
   });
@@ -483,7 +506,7 @@ function buildDtPrintHtml({ rows, activeLocs, station, rangeLabel, trendLabel, s
   const stationRows = stationData.map(s => {
     const sBands = scopeBands(s.key, activeLocs);
     return [esc(s.icon+' '+s.label), `<b style="color:${dtColor(s.avg, sBands.green, sBands.amber)}">${fmtDT(s.avg)}</b>`,
-      Math.round(sBands.green)+'s / '+Math.round(sBands.amber)+'s'+(sBands.hasTarget?'':' (default)'),
+      bandText(sBands),
       s.cnt.toLocaleString()];
   });
 
@@ -492,7 +515,7 @@ function buildDtPrintHtml({ rows, activeLocs, station, rangeLabel, trendLabel, s
     const trendStr = s.trend == null ? '—' : (s.trend < 0 ? '▲ ' : '▼ ') + Math.abs(s.trend).toFixed(1) + 's';
     return [esc(sName(s.loc)), `<b style="color:${dtColor(s.avg, sBands.green, sBands.amber)}">${fmtDT(s.avg)}</b>`,
       s.trans.toLocaleString(), trendStr,
-      Math.round(sBands.green)+'s / '+Math.round(sBands.amber)+'s'+(sBands.hasTarget?'':' (default)')];
+      bandText(sBands)];
   });
 
   const { weeks, series } = weeklySeriesFor(rows, activeLocs, 'avg', trendLabel, station);
@@ -663,7 +686,7 @@ function DriveThruLane({ sorted, station, activeLocs }) {
     ...groups.map(g => {
       const placed = g.members.map(s => {
         const b = stationBands(station, s.loc);
-        const xFrac = laneXFrac(s.avg, b.green, b.amber);
+        const xFrac = b.green == null ? null : laneXFrac(s.avg, b.green, b.amber);
         return { s, b, x: xFrac == null ? null : pad + xFrac * (trackW - 2 * pad) };
       }).filter(p => p.x != null).sort((a, b) => a.x - b.x);
 
@@ -680,6 +703,7 @@ function DriveThruLane({ sorted, station, activeLocs }) {
       // Pickup-window shading -- the scope-averaged green/amber boundary, drawn once as a shared
       // visual reference even though each car is scored against its OWN store's band.
       const sb = scopeBands(station, activeLocs);
+      if (sb.green == null) return null;
       const scaleMin = sb.green * 0.5, scaleMax = sb.amber + (sb.amber - sb.green);
       const frac = v => Math.max(0, Math.min(1, (v - scaleMin) / (scaleMax - scaleMin)));
       const xGreen = pad + frac(sb.green) * (trackW - 2 * pad);
@@ -932,6 +956,7 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
   // Dispatch #128 Part 2/3 -- scope-level bands (target averaged across activeLocs) for the
   // aggregate views (by-station boxes, weekly trend, daypart, By Hour); Store Ranking colors each
   // row against that STORE's own band via stationBands(station, loc) instead.
+  _tgtCtx = { ds, ymd: dateRange && dateRange.e ? String(dateRange.e).slice(0, 10) : null };
   const bands      = scopeBands(station, activeLocs);
   const shortLabel = STATION_SHORT[station];
 
@@ -1093,7 +1118,7 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
               padding:'10px 12px' }},
               div({ style:{ fontSize:'10px', fontWeight:800, color:'var(--text)', marginBottom:6 }},
                 `Avg ${shortLabel} by Daypart`),
-              h(DtDaypartChart, { daypartData, green:bands.green, amber:bands.amber, stationShort:shortLabel }),
+              h(DtDaypartChart, { daypartData, green:null, amber:null, stationShort:shortLabel }), // dayparts are not total-day: no matching target, ungraded
             ),
 
             // ── Store table + Hour breakdown ──────────────────────
@@ -1170,7 +1195,8 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
               div({ style:{ flex:'2 1 300px', background:'var(--surf2)', border:'.5px solid var(--bdr)',
                 borderRadius:'var(--r)', overflow:'hidden', overflowX:'auto' }},
                 div({ style:{ padding:'8px 12px', borderBottom:'.5px solid var(--bdr)',
-                  fontSize:'10px', fontWeight:800, color:'var(--text)' }}, `By Hour — ${shortLabel} — ` + trendLabel),
+                  fontSize:'10px', fontWeight:800, color:'var(--text)' }}, `By Hour — ${shortLabel} — ` + trendLabel,
+                  span({ style:{ marginLeft:8, fontSize:'8px', fontWeight:400, color:'var(--text3)' }}, 'not graded: no hourly target exists')),
                 h('table', { style:{ width:'max-content', minWidth:'100%', borderCollapse:'collapse' }},
                   h('thead', null,
                     h('tr', null,
@@ -1189,17 +1215,17 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
                         // aggregates every store in scope, so no single target applies.
                         h('td', { style:{ padding:'4px 6px 4px 0', fontSize:'9px', textAlign:'right' }},
                           div({ style:{ display:'flex', alignItems:'center', justifyContent:'flex-end', gap:4 }},
-                            span({ style:{ fontWeight:700, color:dtColor(r.avg, bands.green, bands.amber), fontVariantNumeric:'tabular-nums' }},
+                            span({ style:{ fontWeight:700, color:dtColor(r.avg, null, null), fontVariantNumeric:'tabular-nums' }},
                               fmtDT(r.avg)),
                             div({ style:{ height:6, width:Math.round(r.avg / maxAvg * 60),
-                              background:withAlpha(dtColor(r.avg, bands.green, bands.amber), '66'), borderRadius:2, flexShrink:0 }}),
+                              background:withAlpha(dtColor(r.avg, null, null), '66'), borderRadius:2, flexShrink:0 }}),
                           )
                         ),
                         h('td', { style:{ padding:'4px 6px 4px 0', fontSize:'8px', textAlign:'right' }},
                           div({ style:{ display:'flex', alignItems:'center', justifyContent:'flex-end', gap:4 }},
                             span({ style:{ color:'var(--text3)' }}, r.trans.toLocaleString()),
                             div({ style:{ height:6, width:Math.round(r.trans / maxTrans * 60),
-                              background:dtColor(r.avg, bands.green, bands.amber)+'66', borderRadius:2, flexShrink:0 }}),
+                              background:dtColor(r.avg, null, null)+'66', borderRadius:2, flexShrink:0 }}),
                           )
                         ),
                       )
