@@ -88,7 +88,7 @@ import { buildEomDigest, DIGEST_CLASS_ORDER, DEFAULT_EOM_DIGEST_CONFIG } from '.
 import { diagnoseIncompleteCount, computeCountProgress } from '../src/engine/eom-inventory.js';
 import {
   STORE_NSNS, fetchFobSnapshotForStore, resolveFobTargets, buildFobTargetReport, toEngineRows,
-} from './qsrsoft-onhand-pull.mjs';
+} from './lib/eom-count-shared.mjs';
 import { inCountWindow } from './lib/count-window.mjs';
 import { sendDigestEmail, reportContactDirectoryHealth } from './lib/eom-digest-notify.mjs';
 

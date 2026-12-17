@@ -41,7 +41,7 @@ import { rollupShiftsByRole, shiftsForEmployeeSchedule, enrichRowsWithJobTitleBy
 // diff logic scripts/qsrsoft-employee-roster-pull.mjs already proves out for management, with
 // source:'lifelenz_roster' instead of the default 'qsr_tenure'. See pullEmployeeRoster() below
 // and supabase/schema-lifelenz-employee-roster.sql for the full design.
-import { computePayRateChanges } from './qsrsoft-employee-roster-pull.mjs';
+import { computePayRateChanges } from './lib/pay-rate-changes.mjs';
 // Status twin of computePayRateChanges (Time Off Sync Exceptions, 2026-12-06) -- see
 // supabase/schema-lifelenz-roster-status-changes.sql and detectAndRecordLifelenzRosterChanges() below.
 import { computeRosterStatusChanges, computeJobTitleChanges } from '../src/engine/lifelenz-roster-status.js';

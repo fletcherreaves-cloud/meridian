@@ -559,13 +559,13 @@ const PLANNING_TABS = [
   { id: 'smart',   label: 'Smart',       icon: '🧭' },
 ];
 export function PlanningHubPanel({ ds, stores, settings, customSignalDefs, initialTab, onUpdateSettings, onClose,
-  canOwnProjections, canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners }) {
+  canOwnProjections, canEditTargets, canEditGapRules, userId, userName, projOwnerGrants, onNotifyOwners }) {
   const [tab, setTab] = useState(initialTab && PLANNING_TABS.some(t => t.id === initialTab) ? initialTab : 'targets');
   // Projection/Targets ownership (owner request 2026-11-07) — Targets/Monthly/Yearly/Smart all
   // share the SAME ownership zone as Projections lock ("the same zone" per the owner), so one
   // prop set spreads into every tab via `common` rather than threading each separately.
   const common = { ds, stores, settings, onUpdateSettings, onClose, embedded: true,
-    canOwnProjections, canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners };
+    canOwnProjections, canEditTargets, canEditGapRules, userId, userName, projOwnerGrants, onNotifyOwners };
   const active =
     tab === 'targets' ? h(UnifiedTargetsPanel, common) :
     tab === 'monthly' ? h(MonthlyProjectionsPanel, { ...common, customSignalDefs }) :
@@ -2151,7 +2151,7 @@ function App() {
   // only, judged on the EFFECTIVE role so View-As previews what that role gets. Same gate as the changelog
   // itself (src/lib/app-changelog.js) -- not a second rule. The server (RLS on app_changelog) still decides
   // what data comes back; this decides whether the modal can open at all.
-  const canOpenFullAbout = canViewTechnicalChangelog({ role: effectiveRole, isDeveloper: isDeveloper && !viewAsActive });
+  const canOpenFullAbout = canViewTechnicalChangelog({ role: effectiveRole, isDeveloper: isDeveloper && !(canViewAsRole && viewAsRole) });
   const markWhatsNewSeen = (version) => {
     const v = version || whatsNewNewestRef.current;
     if (v) { setWhatsNewSeen(v); whatsNewNewestRef.current = v; }
@@ -2590,7 +2590,10 @@ function App() {
   // interacts after 30 min of inactivity. All consumers (Morning Brief,
   // Today's Pace card, Live Ops) share this data so one refresh covers all.
   const STALE_MS = 30 * 60 * 1000;
-  const refreshDar = useCallback(async (targetDate) => {
+  // opts.force skips the 30-minute throttle: a user's explicit Sync Now must always re-read (2026-12-17, Duet card
+  // req-1797520174508 -- the throttle swallowed Signals' post-sync refresh, so the screen said fresh data had
+  // loaded when nothing was re-read).
+  const refreshDar = useCallback(async (targetDate, opts) => {
     if (!supabase) return;
     // businessDate(), not new Date().toISOString().slice(0,10) -- the UTC calendar day is already
     // tomorrow for a US timezone past 6pm CST/7pm CDT, and `qsr_daily_activity` is itself keyed on
@@ -2599,7 +2602,7 @@ function App() {
     // wider blast radius: this feeds Morning Brief's Today's Pace card and Live Ops too.
     const dt = targetDate || businessDate();
     const cache = darFetchRef.current;
-    if (cache.date === dt && Date.now() - cache.ts < STALE_MS) return;
+    if (!opts?.force && cache.date === dt && Date.now() - cache.ts < STALE_MS) return;
     darFetchRef.current = { date: dt, ts: Date.now() }; // claim slot to prevent parallel fetches
     // Column list must stay in sync with loadDailyActivity() (src/lib/supabase.js) -- that loader
     // carries the full fc_*/mfy1_*/mfy2_*/dt_carsheld/actual_punched_dollars/prod_sales_scrubbed/
@@ -5777,6 +5780,8 @@ function App() {
   // convention, so view-as previews the real answer for that role.
   const canEditTargets = canEditOfficialTargets(effectiveRole, targetEditGrants, userId);
   canEditTargetsRef.current = canEditTargets;
+  // Smart Targets "Gap target rules" (cash floor/cap, peer-flag %): the official-targets holder OR any level-1 role (admin/owner), so the owner is never locked out of tuning a threshold. Accepting a target still needs canEditTargets alone.
+  const canEditGapRules = canEditTargets || ((getRoleById(effectiveRole, orgRoles) || {}).level <= 1);
   // Owner request 2026-11-02: "role-based panel active/inactive toggles" — finer-grained than
   // perm() above (several panels share one perm key; this is one specific panel id per role).
   // isPanelGloballyEnabled checked FIRST and with no bypass -- a systemwide-disabled panel stays
@@ -6660,7 +6665,7 @@ function App() {
       routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds:dsView,stores:scopedStores,settings,perm,initialTab:schedTab,onClose:()=>goBack(),onPayEventSaved:refreshPayEvents,userRole:effectiveRole,isDeveloper}),
       // planning — Dispatch #207: moved to the routePanel gate in the main content area
       // (RoutePanelShell now lives inside PlanningHubPanel itself; see routePanel==='planning').
-      routePanel==='planning'&&h(PlanningHubPanel,{ds:dsView,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
+      routePanel==='planning'&&h(PlanningHubPanel,{canEditGapRules,ds:dsView,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
         canOwnProjections,canEditTargets,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
       routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores:scopedStores,ds:dsView,settings,userRole:effectiveRole,orgRoles,
         initialTab:perfReviewsEntry?.tab, initialCustomizeSection:perfReviewsEntry?.section,

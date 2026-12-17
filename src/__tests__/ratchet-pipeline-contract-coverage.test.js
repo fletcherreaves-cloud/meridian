@@ -32,22 +32,21 @@ const ROOT = 'scripts';
 // re-verification the same day. 20 scripts: the 18 it named as lacking an assert-on-zero guard,
 // plus the two (qsrsoft-pmix-pull.mjs, qsrsoft-ops-pull.mjs) it confirmed already have one.
 const NAMED_SCRIPTS = [
-  'qsrsoft-dar-pull.mjs', 'qsrsoft-ebos-pull.mjs', 'qsrsoft-digital-app-pull.mjs',
-  'qsrsoft-employee-roster-pull.mjs', 'qsrsoft-forms-pull.mjs', 'qsrsoft-inventory-history-pull.mjs',
-  'qsrsoft-kb-pull.mjs', 'qsrsoft-mcdelivery-pull.mjs', 'qsrsoft-onhand-pull.mjs',
-  'qsrsoft-roster-stats-pull.mjs', 'qsrsoft-shift-manager-pull.mjs', 'qsrsoft-turnover-pull.mjs',
-  'qsrsoft-variance-pull.mjs', 'lifelenz-people-pull.mjs', 'lifelenz-pull.mjs',
-  'qsrsoft-email-parse.mjs', 'qsrsoft-pull.mjs', 'forecast-week-precompute.mjs',
-  'qsrsoft-pmix-pull.mjs', 'qsrsoft-ops-pull.mjs',
+  // The 16 QSRSoft credential-login scripts that used to be named here (dar/ebos/digital-app/
+  // employee-roster/forms/inventory-history/kb/mcdelivery/onhand/roster-stats/shift-manager/turnover/
+  // variance/pull/pmix/ops) were archived 2026-12-17 (archive/qsrsoft-login-pulls/) and are no longer scripts/ files.
+  'lifelenz-people-pull.mjs', 'lifelenz-pull.mjs',
+  'qsrsoft-email-parse.mjs', 'forecast-week-precompute.mjs',
 ];
-// Measured fresh on this branch AFTER converting lifelenz-pull.mjs, qsrsoft-dar-pull.mjs
+// 2026-12-17: ceiling re-measured after the QSRSoft login scripts moved to archive/ (3 of the 4 remaining named scripts lack the contract).
+// Earlier history -- measured fresh on this branch AFTER converting lifelenz-pull.mjs, qsrsoft-dar-pull.mjs
 // (dispatch #32's own two hand-conversions), and qsrsoft-ebos-pull.mjs (2026-09-18, opportunistic
 // per this file's own "convert opportunistically, never as a sweep" scope note — added
 // checkFreshness in main() plus logPartitionCoverage on both the token-fetch and Playwright-
 // fallback paths, mirroring qsrsoft-dar-pull.mjs's own adoption shape) — not copied from
 // dispatch #25/#32's own text, per the standing rule those two dispatches (and R7 before this
 // one) both state explicitly.
-const CEILING = 17;
+const CEILING = 3;
 
 function importsContract(file) {
   const p = join(ROOT, file);

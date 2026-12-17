@@ -1101,6 +1101,37 @@ export async function saveTargetOverride({ scope_type, scope_id, field, value, y
   return { error: null };
 }
 
+// Upsert many overrides in one go (Smart Targets "accept", card req-1797474900003 follow-up A). Same gate and same per-row
+// validation as saveTargetOverride; any invalid row refuses the whole batch so a half-written set cannot happen from a bad
+// input. RLS (can_edit_official_targets) is still the real boundary.
+export async function saveTargetOverridesBatch(rows, actor = null) {
+  if (!actor || actor.canEdit !== true) return { error: OFFICIAL_TARGETS_REFUSAL, saved: 0 };
+  if (!Array.isArray(rows) || !rows.length) return { error: null, saved: 0 };
+  for (const r of rows) {
+    const v = validateOverrideInput(r);
+    if (!v.ok) return { error: v.error, saved: 0 };
+    if (r.value == null || isNaN(r.value)) return { error: 'value is required and must be numeric', saved: 0 };
+  }
+  if (!supabase) return { error: 'Supabase not configured', saved: 0 };
+  const uid = await getCachedUserId();
+  const now = new Date().toISOString();
+  const payload = rows.map(r => ({
+    scope_type: r.scope_type, scope_id: r.scope_type === 'company' ? 'ALL' : String(r.scope_id ?? ''),
+    field: r.field, value: Number(r.value), year: Number(r.year), month: Number(r.month), updated_at: now, updated_by: uid || null,
+  }));
+  let saved = 0;
+  for (let i = 0; i < payload.length; i += 500) {
+    const chunk = payload.slice(i, i + 500);
+    const { error } = await supabase.from('target_overrides').upsert(chunk, { onConflict: 'tenant_id,scope_type,scope_id,field,year,month' });
+    if (error) {
+      console.error('[target_overrides] batch save error:', error.message);
+      return { error: error.message, saved };
+    }
+    saved += chunk.length;
+  }
+  return { error: null, saved };
+}
+
 export async function deleteTargetOverride(id, actor = null) {
   if (!actor || actor.canEdit !== true) return { error: OFFICIAL_TARGETS_REFUSAL };
   if (!supabase) return { error: 'Supabase not configured' };
@@ -6036,6 +6067,19 @@ export async function loadOrgConfig(key) {
     .select('data').eq('key', key).maybeSingle();
   if (error) return null;
   return data?.data ?? null;
+}
+
+// Gap-target rules (Smart Targets 2027 screen): one small org_config blob. Unlike saveOrgConfig this returns the error, because
+// org_config's write policy admits only some roles (see supabase/schema-org-config-gap-target-rules-2026-12-17.sql) and the screen
+// must say so rather than look saved. The editor gate is decided by the caller; RLS is the real boundary.
+export async function saveGapTargetRules(rules, actor = null) {
+  if (!actor || actor.canEdit !== true) return { error: 'Only the person in charge of targets, or an admin or owner, can change these rules' };
+  if (!supabase) return { error: 'Supabase not configured' };
+  const user = await getCachedUser();
+  const { error } = await supabase.from('org_config').upsert(
+    { key: 'gap_target_rules', data: rules, updated_by: user?.id || null, updated_at: new Date().toISOString() },
+    { onConflict: 'key,tenant_id' });
+  return { error: error ? error.message : null };
 }
 
 // ── Panel ownership grants (owner request 2026-11-07) ────────────────────────────────────────────

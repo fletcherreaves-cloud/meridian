@@ -17,13 +17,12 @@ describe('streamRegistryEntries', () => {
     const entries = streamRegistryEntries();
     // Same roster this session's Task #70 coverage audit left STREAMS/PULL_REGISTRY in lockstep
     // on -- both real, live modules, not a fixture, so a drift in either would show up here too.
-    expect(entries.length).toBe(STREAMS.filter(s => !s.noPullWatch).length);   // opsSales is deliberately unwatched
-    const dar = entries.find(e => e.key === 'dar');
-    expect(dar).toMatchObject({ label: 'DAR (QSRSoft daily activity)', cadenceDays: 1, table: 'qsr_daily_activity_rollup', dateCol: 'dt' });
-    // A month-keyed stream (Task #70's own coverage addition) carries its real dateCol, not a
-    // daily 'date' -- the whole reason those 6 streams need cadenceDays:31, not 1.
-    const roster = entries.find(e => e.key === 'rosterStats');
-    expect(roster).toMatchObject({ cadenceDays: 31, table: 'roster_statistics', dateCol: 'period_month' });
+    expect(entries.length).toBe(STREAMS.filter(s => !s.noPullWatch && !s.retired).length);   // opsSales is deliberately unwatched; retired QSRSoft login streams (2026-12-17) have no registry entry
+    const ll = entries.find(e => e.key === 'lifelenz');
+    expect(ll).toMatchObject({ label: 'LifeLenz labor/schedule', cadenceDays: 1, table: 'lifelenz_schedule', dateCol: 'updated_at' });
+    // The QSRSoft login streams were retired 2026-12-17 (archive/qsrsoft-login-pulls/): SAGE's data
+    // health tool no longer reports them -- a retired stream is not a stale one.
+    for (const k of ['dar', 'fob', 'rosterStats']) expect(entries.some(e => e.key === k), k).toBe(false);
   });
 
   it('every entry has a real table+dateCol (no silent gaps in the live registries)', () => {

@@ -94,4 +94,22 @@ export const TARGET_OVERRIDE_FIELDS = [
     note: 'No workbook target column (checked parseYearlyTargets in full — nothing maps to "overall problem"). '
       + 'Actual is real and auto-sourced from SMG FullScale, Overall section, "Experienced a Problem (Yes)" — '
       + 'the OVERALL question, not the B2B-qualified one epb2b above uses. Override-only until the owner sets one.' },
+  // ── Follow-up A (card req-1797474900003): the seven Daily-tab metrics the 2027 yearly file has no column for. No
+  // review metric reads them (reviewKey null), so they are exempt from the review-engine sync checks. Smart Targets
+  // proposes a per-store value for each and writes these rows on accept (src/engine/gap-targets.js); this registry
+  // is what lets the Targets editor set or correct the same fields by hand, at any scope.
+  { field: 'tAvgCheck', reviewKey: null, label: 'Average Check ($)', unit: 'num',
+    note: 'No yearly column. Daily tab target (higher is better). Smart Targets proposes it from the store\'s own trailing check.' },
+  { field: 'tRedAPct', reviewKey: null, label: 'T-Red A % of sales', unit: 'pct',
+    note: 'No yearly column. Daily tab target (lower is better).' },
+  { field: 'tRedBPct', reviewKey: null, label: 'T-Red B % of sales', unit: 'pct',
+    note: 'No yearly column. Daily tab target (lower is better).' },
+  { field: 'tPosOverPct', reviewKey: null, label: 'POS Overring % of sales', unit: 'pct',
+    note: 'No yearly column. Daily tab target (lower is better).' },
+  { field: 'tCashOSPct', reviewKey: null, label: 'Cash Over/Short % of sales', unit: 'pct',
+    note: 'No yearly column. Daily tab grades the size of the miss, over or short (closer to zero is better); stored as a negative number like the built-in values.' },
+  { field: 'tDrawer', reviewKey: null, label: 'Drawer Opens per day', unit: 'num',
+    note: 'No yearly column. Daily tab target (lower is better). It scales with store volume, so a company-wide number rarely fits.' },
+  { field: 'tPromoPct', reviewKey: null, label: 'Promo % of sales', unit: 'pct',
+    note: 'No yearly column. Daily tab target (lower is better).' },
 ];

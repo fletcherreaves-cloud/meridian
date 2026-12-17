@@ -141,7 +141,7 @@ export function ChecklistFillPanel({ onClose, stores, initialSlug }) {
         : (index.length === 0
           ? div({ style: { color: 'var(--text2)', fontSize: 12, padding: 10, lineHeight: 1.5 } },
               div({ style: { fontWeight: 700, color: 'var(--text)', marginBottom: 4 } }, 'No forms captured yet'),
-              'Run the pull: node scripts/qsrsoft-forms-pull.mjs',
+              'The forms capture script was retired 2026-12-17 (archive/qsrsoft-login-pulls/) — forms already captured stay available.',
               err ? div({ style: { marginTop: 8, color: 'var(--warn,#f59e0b)' } }, 'Note: ' + err) : null,
             )
           : Object.keys(groups).sort().map(cat =>

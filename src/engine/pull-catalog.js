@@ -31,7 +31,7 @@ export const PULL_CATEGORIES = Object.freeze({
   forecasting: 'Forecasting & Analysis',
   notifications: 'Scheduled Notifications',
   content: 'External Content',
-  compliance: 'QSRSoft (Compliance-Paused)',
+  compliance: 'QSRSoft (Retired 2026-12-17)',
 });
 
 // Pros/cons are written per CATEGORY, not per the 60 individual streams below -- this repo's
@@ -65,7 +65,7 @@ export const CATEGORY_TRADEOFFS = Object.freeze({
     slower: 'Less load on the source feeds/API; a mention may take longer to appear.',
   },
   compliance: {
-    faster: 'Not applicable -- these pulls are paused at the GitHub Actions level for the 2026-11-16 QSRSoft Operator Security Notice and cannot be resumed from this panel.',
+    faster: 'Not applicable -- these pulls were retired 2026-12-17 (archived to archive/qsrsoft-login-pulls/) after the 2026-11-16 QSRSoft Operator Security Notice and cannot be resumed from this panel.',
     slower: 'Not applicable.',
   },
 });
@@ -163,12 +163,13 @@ export const PULL_CATALOG = Object.freeze([
     description: 'Searches YouTube for videos mentioning the district\'s towns.', cronTickMinutes: 1440, defaultCadenceMinutes: 1440 }),
 ]);
 
-// The 32 QSRSoft credential-login pulls paused 2026-11-16 for the Operator Security Notice
-// (CLAUDE.md) -- their workflow YAML has the `schedule:` block itself commented out, so these
-// are paused at the GitHub Actions layer, not by this panel's pull_schedule_config table at
-// all. Listed here (locked, no controls) purely so "everything" in the panel's scope means
-// everything, per the owner's own answer to that scoping question -- not because anything here
-// is editable. Measured directly against .github/workflows/, 2026-12-02.
+// The QSRSoft credential-login pulls, paused 2026-11-16 for the Operator Security Notice
+// (CLAUDE.md) and RETIRED 2026-12-17: their workflow files no longer exist under
+// .github/workflows/ -- they were moved to archive/qsrsoft-login-pulls/workflows/ (restore manual:
+// archive/qsrsoft-login-pulls/README.md). This list is display-only history: the Data Pull Schedule
+// panel shows it as locked "retired" chips with no controls, so the panel's scope still reads as
+// "everything" and nobody wonders where the QSRSoft pulls went. Nothing here is ever dispatched.
+// (Export name kept from when these were merely paused.)
 export const COMPLIANCE_PAUSED_WORKFLOWS = Object.freeze([
   'qsrsoft-backfill.yml', 'qsrsoft-cash-anomaly-check.yml', 'qsrsoft-dar-pull.yml',
   'qsrsoft-digital-app-pull.yml', 'qsrsoft-ebos-pull.yml', 'qsrsoft-employee-roster-pull.yml',
