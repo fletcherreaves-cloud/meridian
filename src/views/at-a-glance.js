@@ -28,6 +28,7 @@ import { fobDailyTrace } from '../engine/variance-trace.js';
 import { ledgerScopeDiff } from '../engine/eom-ledger-baseline.js';
 import { metricSeries, metricAvg, metricRate, metricDaily, metricSumCoverage } from '../engine/metric-source.js';
 import { matchedVsLY } from '../engine/vs-ly.js';
+import { opsSalesChannelRows } from '../engine/ops-sales-channel.js';
 import { layerServiceRows } from '../engine/service-effective.js';
 import { PageTitle } from '../components/PersonBadge.js';
 import { PatchHeatmap } from './patch-heatmap.js';
@@ -2193,7 +2194,15 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       // ctrlRows win that day in full, T-Red included.
       if(!byKey.has(key))continue;
       const ex=byKey.get(key);
-      byKey.set(key,{...ex,
+      // Every OTHER ctrlRows field, gap-only (2026-12-17, QSRSoft re-wire 2/3). The whole-row mergeFresh
+      // below drops the ctrlRows row for any day ctrlAuto covers, and ctrlAuto covers every day that has a
+      // DAR or Glimpse row -- so OT hours/$, Act vs Need, drawer opens, discount %, meals, act hours, promo
+      // count, manual refunds (the fields the frozen opsLaborRows/opsCashRows used to supply) all read as
+      // missing, and OT showed a confident 0.0h. Measured live Dec 1-16: ctrl_rows held 1,804.5 OT hours /
+      // $36,541 on 147 store-days, all under a day with a Glimpse/Cash row. ex wins on any field it carries.
+      const _rest={};
+      for(const f in c2){ if(f!=='loc'&&f!=='date'&&ex[f]==null&&c2[f]!=null) _rest[f]=c2[f]; }
+      byKey.set(key,{...ex,..._rest,
         tRedAPct:ex.tRedAPct??c2.tRedAPct,tRedACnt:ex.tRedACnt??c2.tRedACnt,
         tRedBPct:ex.tRedBPct??c2.tRedBPct,tRedBCnt:ex.tRedBCnt??c2.tRedBCnt,
         // Cash O/S (Duet third-check card 2): the Operations Report's Controls sheet is the SETTLED
@@ -2255,13 +2264,17 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // fill only (dispatch #223 / issue #362 — was inverted: manual used to win same-day over
   // fresh auto) — the auto-combined layer wins on any day it covers; manual only fills a
   // day neither auto source reaches yet.
+  const opsChan = React.useMemo(()=>opsSalesChannelRows(ds),[ds]);
   const channelRows = React.useMemo(()=>_mark('compute:channelRows',()=>{
     const lab=(ds?.laborRows||[]).filter(r=>r.dtSales||r.bfSales||r.mopSales||r.kioskSales);
     const led=(ds?.salesLedgerRows||[]);
     const mix=(ds?.opsSalesMixRows||[]).map(mixToChannelShape);
-    const merged=mergeFresh(mergeFresh(led,mix),lab).filter(r=>inRange(r.date,effectiveDateRange));
-    return {rows:merged,auto:lab.length===0&&(led.length>0||mix.length>0)};
-  }),[ds?.laborRows?.length,ds?.salesLedgerRows?.length,ds?.opsSalesMixRows?.length,effectiveDateRange]);
+    // ops_sales_daily (Operations Report Sales sheet, settled) layered AFTER the Ledger and the frozen Sales Mix, BEFORE manual
+    // labor rows (2026-12-17 re-wire; mapping + measurement in engine/ops-sales-channel.js).
+    const ops=opsChan;
+    const merged=mergeFresh(mergeFresh(mergeFresh(led,mix),ops),lab).filter(r=>inRange(r.date,effectiveDateRange));
+    return {rows:merged,auto:lab.length===0&&(led.length>0||mix.length>0||ops.length>0)};
+  }),[ds?.laborRows?.length,ds?.salesLedgerRows?.length,ds?.opsSalesMixRows?.length,opsChan,effectiveDateRange]);
 
   // anyMode=true keeps 0 (and negative) values — for SIGNED/zero-legitimate fields (Cash O/S %,
   // T-Reds %, Discount %, Promo %: a real 0% is good news, not "no data"), matching

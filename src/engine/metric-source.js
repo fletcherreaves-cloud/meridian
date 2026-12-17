@@ -213,10 +213,18 @@ export const METRIC_SOURCES = {
   // #150/#178 item 6: mode:'pos' rejected a real 0% (a store legitimately never using the
   // 2nd-side KVS window) as "not found," so it fell through to the next source or resolved
   // to nothing — a genuine zero discarded as missing data. mode:'any' accepts it.
-  kvsHealthy: { mode: 'any', direction: 'higher', srcs: [['glimpseRows', 'kvsHealthy'], ['opsServiceRows', 'kvsHealthy'], ['qsrActSummaryRows', 'kvsHealthy'], ['opsRows', 'kvsu']] },
+  // qsrMcpServiceTimeStatsRows.healthyUsePct added 2026-12-17 (QSRSoft re-wire 2/3): the sanctioned MCP pull's
+  // Service Time Statistics `Healthy Use %` equals qsr_service_stats' healthy/(healthy+unhealthy) to 1% on
+  // 176 of 176 store-days Nov 10-16 (service role, measured), and it is daily-current while opsServiceRows /
+  // qsrActSummaryRows are frozen at 2026-11-17. Ahead of the manual opsRows fill, never ahead of the other autos.
+  kvsHealthy: { mode: 'any', direction: 'higher', srcs: [['glimpseRows', 'kvsHealthy'], ['opsServiceRows', 'kvsHealthy'], ['qsrActSummaryRows', 'kvsHealthy'], ['qsrMcpServiceTimeStatsRows', 'healthyUsePct'], ['opsRows', 'kvsu']] },
   // Same fix — a genuine 0% DT park rate (no cars ever pulled forward) was being discarded as
   // missing under mode:'pos'.
-  park:      { mode: 'any', srcs: [['glimpseRows', 'parkedPct'], ['opsServiceRows', 'park'], ['opsRows', 'park']] },
+  // qsrMcpServiceTimeStatsRows.dtPctPullForward added 2026-12-17 (re-wire 2/3): MCP's `DT % Pull Forward` equals
+  // qsr_service_stats' dt_cars_held / dt_serve_trans (the opsServiceRows `park` leg) to 1% on 182 of 182
+  // store-days Nov 10-16, and covers every store-day Dec 1-16 where the manual opsRows fill misses 25 of 432.
+  // service-effective.js's layering already reads this field; the chain did not.
+  park:      { mode: 'any', srcs: [['glimpseRows', 'parkedPct'], ['opsServiceRows', 'park'], ['qsrMcpServiceTimeStatsRows', 'dtPctPullForward'], ['opsRows', 'park']] },
   // R2P (Receipt to Print) — manual Ops Report first, else the cloud-fresh DAR-derived
   // R2P = (fc_untilserve − fc_untilclosedrawer) ÷ fc_trans_cnt (reconciled exactly to the
   // QSRSoft Daily Activity R2P column). The DAR fallback populates current-day One-Pager.

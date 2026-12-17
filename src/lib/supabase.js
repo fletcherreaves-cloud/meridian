@@ -5723,6 +5723,22 @@ export async function loadRuntimeErrorReports({ limit = 200 } = {}) {
   return data || [];
 }
 
+// Days after the newest tier-1 (qsr_daily_activity) day in `rows`, through endDate, for one store, from
+// withDarAutoFallback's LifeLenz DAR -> dar_rows chain. Returns rows shaped {dt, hour_slot, product_sales}.
+async function _darTailAfter(rows, loc, endDate) {
+  const newest = rows.reduce((m, r) => (r.dt > m ? r.dt : m), '');
+  if (!newest || newest >= endDate) return [];
+  const tailStart = new Date(new Date(newest + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10);
+  // A failing fallback read must never take the primary history down with it.
+  try {
+    const tail = await withDarAutoFallback([], { startDt: tailStart, endDt: endDate, locs: [loc] });
+    return tail.map(r => ({ dt: r.dt, hour_slot: r.hour_slot, product_sales: r.product_sales }));
+  } catch (e) {
+    console.warn('[Meridian] DAR tail fill failed, using qsr_daily_activity history only:', e?.message || e);
+    return [];
+  }
+}
+
 // ── New Store Launch Planner (memory/project-new-store-launch-planner.md, 2026-11-06) ──────────
 // Minimal single-store daily-sales reader for src/engine/new-store-ramp.js's comparable-store
 // blending (matureBaseline/rampShape expect {loc,date,sales} rows). loadDailyActivityRangeForStore
@@ -5740,6 +5756,10 @@ export async function loadDailySalesForStore(loc, startDate, endDate) {
     .lte('dt', endDate)
     .order('dt')
     .range(lo, hi), 1000, 'qsr_daily_activity');
+  // Post-freeze tail (2026-12-17 re-wire): a comparable-store history window always holds old rows, so
+  // withDarAutoFallback (tier 1 empty only) would never engage on its own. Fill just the days after the newest
+  // qsr_daily_activity day through endDate from LifeLenz DAR / dar_rows, scoped to this store.
+  rows.push(...await _darTailAfter(rows, loc, endDate));
   const byDate = new Map();
   for (const r of rows) {
     const s = Number(r.product_sales) || 0;
@@ -5790,6 +5810,7 @@ export async function loadHourlySalesForStore(loc, startDate, endDate) {
     .lte('dt', endDate)
     .order('dt')
     .range(lo, hi), 1000, 'qsr_daily_activity');
+  rows.push(...await _darTailAfter(rows, loc, endDate)); // same post-freeze tail fill as loadDailySalesForStore
   const unpadded = String(loc).replace(/^0+/, '') || String(loc);
   return rows.map(r => ({ loc: unpadded, date: r.dt, hourSlot: r.hour_slot, sales: Number(r.product_sales) || 0 }));
 }
