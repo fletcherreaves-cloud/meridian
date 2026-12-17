@@ -113,6 +113,18 @@ if (missing.length) {
 
 const entryKB = gzipByFile.get(entryFile);
 
+// Chunks that must NEVER be eager (entry or modulepreload). Matched on the chunk's base name
+// (everything before the content hash). knowledge-base = ~120 KB gz of KB_ARTICLES text that used to
+// ride inside the forecast chunk (v6.243); it loads on first InfoIcon click / Knowledge Base open.
+// A static import of src/engine/knowledge-base.js from the startup path brings it straight back.
+const FORBIDDEN_EAGER = ['knowledge-base'];
+const forbiddenHit = eagerFiles.filter(f => FORBIDDEN_EAGER.some(n => f.replace(/\.(js|css)$/, '').replace(/-[\w-]{8}$/, '') === n));
+if (forbiddenHit.length) {
+  console.error(`\n✗ Forbidden chunk(s) are in the eager startup set: ${forbiddenHit.join(', ')}`);
+  console.error('  They must stay behind a dynamic import() -- see FORBIDDEN_EAGER in scripts/check-bundle-budget.mjs.');
+  process.exit(1);
+}
+
 console.log(`\nEager-payload budget check (entry + ${modulepreloadFiles.length} modulepreload chunk${modulepreloadFiles.length === 1 ? '' : 's'}):`);
 console.log(`  entry only: ${entryFile}  gzip: ${entryKB.toFixed(2)} KB  (reference only, not gated)`);
 console.log(`  eager total: ${eagerKB.toFixed(2)} KB  (budget ${BUDGET_KB} KB, headroom ${(BUDGET_KB - eagerKB).toFixed(2)} KB)`);
@@ -124,4 +136,4 @@ if (eagerKB > BUDGET_KB) {
   console.error('  do not ship over it silently.');
   process.exit(1);
 }
-console.log('✓ Within budget.');
+console.log(`✓ Within budget. Forbidden-eager chunks absent: ${FORBIDDEN_EAGER.join(', ')}.`);
