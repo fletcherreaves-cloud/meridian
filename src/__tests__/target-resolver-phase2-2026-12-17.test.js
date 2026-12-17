@@ -19,7 +19,7 @@ const oldHome = (settings, loc) => (settings.targets && settings.targets[loc]) |
 
 const allY = {
   2026: { [A]: { tOepe: 131, tTpph: 6.1, tPark: 0.09, tKvst: 47 } },
-  2027: { [A]: { tOepe: 128, tOepeDay: 152, tTpph: 6.4, tPark: 0.08, tKvst: 46, tBonusLabor: 0.19 } },
+  2027: { [A]: { tOepe: 128, tOepeDay: 152, tTpph: 6.4, tPark: 0.08, tParkDay: 0.07, tKvst: 46, tKvstDay: 45, tBonusLabor: 0.19 } },
 };
 const allM = {
   '2026-12': { [A]: { tCrewLabor: 0.231, tTpph: 6.2, tFOBTarget: 0.041 } },
@@ -62,7 +62,7 @@ describe('tolMergedTarget (Store Dash, Store Analytics, coaching, pull triggers)
     expect(o.tTpph).toBe(6.2);                  // December's monthly value
     expect(n.tTpph).toBe(6.5);                  // January's
     expect(o.tPark).toBe(0.09);                 // 2026 yearly
-    expect(n.tPark).toBe(0.08);                 // 2027 yearly
+    expect(n.tPark).toBe(0.07);                 // 2027 yearly (total-day, see next test)
   });
   it('OLD WRONG 2: from 2027-01-01 the flat OEPE target is the total-day target, not the 3-peak one', () => {
     clock('2027-01-02');

@@ -209,7 +209,8 @@ export function tolValuesForLoc(ds, metricId, loc, sinceMs) {
 export function tolMergedTarget(ds, loc, settings) {
   // Phase 2 of the one target resolver (card req-1797474900003): the date-keyed official merge, not this file's own
   // copy of the chain. settings.targets (App.js's already-merged mergedTargets, when a caller passes it) still sits on top.
-  return {...officialTargetsForLoc(ds, loc), ...((settings&&settings.targets&&settings.targets[loc])||{})};
+  const { _targetBasis, ...official } = officialTargetsForLoc(ds, loc); // keep this function's flat legacy shape
+  return {...official, ...((settings&&settings.targets&&settings.targets[loc])||{})};
 }
 
 // ── The tol-based threshold comparison (dispatch #94 Phase 1, direction added 2026-12-16) ──────
