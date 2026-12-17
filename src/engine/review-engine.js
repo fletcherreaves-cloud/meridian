@@ -1,5 +1,6 @@
 // Performance Review Engine — config, storage, and scoring
 import { DEFAULT_TARGETS } from '../constants.js';
+import { orgConfigRead } from '../lib/org-config-batch.js';
 import { metricAvg, metricRate, metricSeries } from './metric-source.js';
 import { applyTargetOverrides } from './target-overrides.js';
 import { mergeTargetsForDate, targetsDateNow } from './targets-by-date.js';
@@ -657,7 +658,7 @@ export function applyReviewOverrides(review, overrides) {
 export async function syncConfigFromSupabase(sb, key = 'review_config') {
   if (!sb) return;
   try {
-    const { data, error } = await sb.from('org_config').select('data').eq('key', key).maybeSingle();
+    const { data, error } = await orgConfigRead(sb, key);
     if (error || !data) return;
     try { localStorage.setItem(REVIEW_CONFIG_KEY, JSON.stringify(data.data)); } catch {}
   } catch {}
@@ -732,7 +733,7 @@ export function saveTemplates(list) {
 export async function syncTemplatesFromSupabase(sb, key = 'review_templates') {
   if (!sb) return;
   try {
-    const { data, error } = await sb.from('org_config').select('data').eq('key', key).maybeSingle();
+    const { data, error } = await orgConfigRead(sb, key);
     if (error || !data || !Array.isArray(data.data)) return;
     try { localStorage.setItem(REVIEW_TEMPLATES_KEY, JSON.stringify(data.data)); } catch {}
   } catch {}
