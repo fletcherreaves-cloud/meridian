@@ -185,6 +185,9 @@ const AtAGlance = (props) => React.createElement(React.Suspense, { fallback: nul
 const _laborTools = () => import('../views/labor-tools.js');
 const TargetsUploadPreview = lazyPanel(() => import('../views/targets-upload-preview.js').then(m => ({ default: m.TargetsUploadPreview })), 'targets-upload-preview');
 const ChecklistFillPanel  = lazyPanel(() => import('../views/checklist-fill.js').then(m => ({ default: m.ChecklistFillPanel })), 'checklist-fill');
+// Labor Analysis (one tab of the Scheduling hub) was the only hub tab still statically imported -- 36 KB of source in
+// every user's startup bundle. Lazy like its sibling tabs; brought the eager payload back under the 850 KB budget (2026-12-17).
+const LaborAnalysisPanel  = lazyPanel(() => import('../views/labor-analysis.js').then(m => ({ default: m.LaborAnalysisPanel })), 'labor-analysis');
 const DARDaypartPanel     = lazyPanel(() => _laborTools().then(m => ({ default: m.DARDaypartPanel })), 'dar-daypart');
 const ProductMixPanel     = lazyPanel(() => _laborTools().then(m => ({ default: m.ProductMixPanel })), 'product-mix-panel');
 const LaborAnalyticsPanel = lazyPanel(() => _laborTools().then(m => ({ default: m.LaborAnalyticsPanel })), 'labor-analytics');
@@ -385,7 +388,6 @@ const SignalsPanel = lazyPanel(() => import('../views/signals.js').then(m => ({ 
 // this stays a separate chunk from Signals' own.
 const LiveOpsPanel = lazyPanel(() => import('../views/live-ops.js').then(m => ({ default: m.LiveOpsPanel })), 'live-ops');
 const SmartTargetsPanel = lazyPanel(() => import('../views/smart-targets.js').then(m => ({ default: m.SmartTargetsPanel })), 'smart-targets-panel');
-import { LaborAnalysisPanel } from '../views/labor-analysis.js';
 // #232: PaceToTargetPanel's only real weight is CurrentMonthPaceSection (analytics.js) — a
 // static import here was the second path pinning analytics.js in the entry chunk.
 const PaceToTargetPanel = lazyPanel(() => import('../views/pace-to-target.js').then(m => ({ default: m.PaceToTargetPanel })), 'pace-to-target-panel');

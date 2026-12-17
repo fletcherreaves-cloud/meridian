@@ -33,7 +33,8 @@ export function plannedMonth(businessYmd) {
 // Smart metric key -> the resolver id + lens its Official column reads.
 //  * sales / labor / FOB / TPPH / base food / paper / disc-coup: the MONTHLY sheet ('plan' lens).
 //  * OEPE and R2P are graded as total-day speeds here, so they read the yearly total-day targets ('day' lens).
-//  * avg check and promo % have no monthly or yearly target field at all: their Official is blank, not a default.
+//  * avg check and promo % have no monthly or yearly target field at all: their Official is blank, not a default, until a
+//    proposal is accepted for the planned month (an accepted target_overrides row), which the 'day' lens then serves.
 export const SMART_OFFICIAL = {
   sales:     { id: 'sales',        lens: 'plan' },
   laborpct:  { id: 'laborPct',     lens: 'plan' },
@@ -44,6 +45,9 @@ export const SMART_OFFICIAL = {
   disccoup:  { id: 'discCoupPct',  lens: 'plan' },
   oepe:      { id: 'oepe',         lens: 'day' },
   r2p:       { id: 'r2p',          lens: 'day' },
+  // No yearly column: blank until a store's proposal is ACCEPTED (a scoped override for the planned month), then that value.
+  avgcheck:  { id: 'avgCheck',     lens: 'day' },
+  promopct:  { id: 'promoPct',     lens: 'day' },
 };
 const COMPONENT_IDS = { compWaste: 'compWaste', rawWaste: 'rawWaste', condiment: 'condiment', empFood: 'empFood', statLoss: 'statLoss', unex: 'unexDiff' };
 
