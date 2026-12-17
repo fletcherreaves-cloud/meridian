@@ -1151,6 +1151,10 @@ function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
     const locRaw=opsLocCell(row[C.loc])||String(row[C.loc]||'').trim().split('-')[0].trim().replace(/[^0-9]/g,'');
     if(!locRaw||isNaN(+locRaw))continue;
     const loc=String(+locRaw);
+    // A store line with no FOB figure at all (blank Prod Net Sales / Base Food % / FOB % / P&L Food Cost %) is not a snapshot: the
+    // `parseFloat(..)||0` coercion below would store it as a row of literal zeros that looks like a measured result.
+    const _blankC=ci=>ci<0||row[ci]==null||String(row[ci]).trim()==='';
+    if(_blankC(C.sales)&&_blankC(C.baseFoodPct)&&_blankC(C.fobPct)&&_blankC(C.pLFoodPct))continue;
     const _rawDt=C.date>=0?parseXLDate(row[C.date]):_summaryDate;
     const dt=C.date>=0?_endOfMonth(_rawDt):_rawDt;
     rows.push({
@@ -1178,6 +1182,11 @@ function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
       fobWOUnexpDollar: parseFloat(row[C.fobWOUnexpDollar])||0,
       pLFoodCostDollar: parseFloat(row[C.pLFoodCostDollar])||0,
       pLPaperCostDollar:parseFloat(row[C.pLPaperCostDollar])||0,
+      // Snapshot-history provenance (fob_rows.report_from/report_to/source): the report's OWN picked range, which the FOB sheet itself
+      // ignores (it is month-to-date through the day before it was generated). Null when the caller did not know the range.
+      reportFrom: fromDate instanceof Date&&!isNaN(fromDate)?fromDate:null,
+      reportTo:   defaultDateOverride instanceof Date&&!isNaN(defaultDateOverride)?defaultDateOverride:null,
+      source:     'manual',
     });
   }
   return rows;
