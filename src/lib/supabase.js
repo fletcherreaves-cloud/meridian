@@ -2906,8 +2906,12 @@ export async function saveFobRows(rows) {
 
 export async function loadFobRows() {
   if (!supabase) return [];
-  const { data, error } = await supabase.from('fob_rows').select('*').order('date', { ascending: false });
-  if (error || !data) { console.warn('[fob_rows] load error:', error); return []; }
+  // Paginated (2026-12-17 audit): 1,481 rows exist and a bare select returns only the first 1,000, which silently dropped the oldest
+  // history. A stable (date, loc) order keeps pages from skipping or repeating rows that tie on date.
+  const data = await fetchAll((from, to) => supabase.from('fob_rows').select('*')
+    .order('date', { ascending: false }).order('loc', { ascending: true })
+    .range(from, to), 1000, 'fob_rows');
+  if (!data) { console.warn('[fob_rows] load error'); return []; }
   return data.map(r => ({
     loc:                r.loc,
     date:               new Date(r.date + 'T00:00:00'),

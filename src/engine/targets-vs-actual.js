@@ -43,6 +43,14 @@ function _localMidnight(v) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
 
+// The target month ('YYYY-M', same shape as monthly-targets-v2's ymKey) and year a report range resolves to -- always its END date's
+// LOCAL calendar month. The panel used to derive these with `new Date(range.e)`, which reads a date-only 'YYYY-MM-01' as UTC midnight:
+// in any US timezone an end date of 2027-01-01 came back as 2026-12-31 and the whole report graded December 2026 / year 2026.
+export function targetPeriodForRange(range, now = new Date()) {
+  const d = range?.e ? _localMidnight(range.e) : now;
+  return { targetYear: d.getFullYear(), targetMonthYm: d.getFullYear() + '-' + (d.getMonth() + 1) };
+}
+
 // Month-end pace projection (owner request 2026-11-15: "for the sales target can you come up
 // with a way to pace it based on what the actual is MTD vs projected"). Not a new method --
 // this is the exact linear run-rate the live Projection Workspace's "Actuals vs Target" pace
@@ -549,7 +557,7 @@ export const DAILY_TARGET_METRICS = [
   { key: 'tRedAPct',    label: 'T-Red A %',        targetField: 'tRedAPct',    unit: 'pct',    better: 'lower' },
   { key: 'tRedBPct',    label: 'T-Red B %',        targetField: 'tRedBPct',    unit: 'pct',    better: 'lower' },
   { key: 'posOverPct',  label: 'POS Overring %',       targetField: 'tPosOverPct', unit: 'pct',    better: 'lower' },
-  { key: 'cashOSPct',   label: 'Cash O/S %',       targetField: 'tCashOSPct',  unit: 'pct',    better: 'lower' },
+  { key: 'cashOSPct',   label: 'Cash O/S %',       targetField: 'tCashOSPct',  unit: 'pct',    better: 'lower', gradeAbs: true },
   { key: 'drawerOpens', label: 'Drawer Opens',     targetField: 'tDrawer',     unit: 'count',  better: 'lower' },
   { key: 'promoPct',    label: 'Promo %',          targetField: 'tPromoPct',   unit: 'pct',    better: 'lower' },
 ].map(m => ({
@@ -646,11 +654,16 @@ export function computeTargetsVsActual(ds, locs, { which, range, allMonthlyTarge
       //      pacing is exactly the case this restores. The raw to-date actual stays fully visible
       //      right next to it (the Actual column's own number, with Pace as its own labeled line)
       //      so nothing from (2) is hidden, it's just no longer the number Variance itself grades.
-      const diff = (target != null && graded != null) ? graded - target : null;
-      const diffPct = (diff != null && Math.abs(target) > 1e-9) ? diff / Math.abs(target) : null;
+      // gradeAbs (Cash O/S %): over AND short are both misses and the targets are small negative numbers, so "lower is better" on the
+      // signed value read a -1.18% shortage as beating a -0.06% target. Grade, and report Variance, on the absolute amounts (closer to
+      // zero is better) so the two still agree.
+      const _g = def.gradeAbs && target != null && graded != null;
+      const gTarget = _g ? Math.abs(target) : target, gGraded = _g ? Math.abs(graded) : graded;
+      const diff = (gTarget != null && gGraded != null) ? gGraded - gTarget : null;
+      const diffPct = (diff != null && Math.abs(gTarget) > 1e-9) ? diff / Math.abs(gTarget) : null;
       return {
         key: def.key, label: def.label, unit: def.unit, better: def.better,
-        target, blend, targetSource, actual, pace, diff, diffPct, status: targetStatus(target, graded, def.better),
+        target, blend, targetSource, actual, pace, diff, diffPct, status: targetStatus(gTarget, gGraded, def.better),
       };
     });
     return { loc, metrics };
