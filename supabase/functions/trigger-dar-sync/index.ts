@@ -16,10 +16,14 @@ const GITHUB_REPO  = 'meridian';
 // Allowlist of dispatchable workflows. `inputs` are the ONLY keys forwarded to
 // GitHub — sending an input a workflow doesn't declare returns HTTP 422, so each
 // entry lists exactly that workflow's dispatch inputs with fast-refresh defaults.
+// QSRSoft credential-login pulls: never dispatchable from the app (owner go 2026-12-17, off-switch step a).
+// The QSRSoft MCP pull (qsrsoft-mcp-pull.yml) is the sanctioned path and is NOT in this set.
+const QSRSOFT_LOGIN_PULL_FILES = new Set(['qsrsoft-dar-pull.yml', 'qsrsoft-ebos-pull.yml', 'qsrsoft-pull.yml', 'qsrsoft-ops-pull.yml', 'qsrsoft-security-events-pull.yml', 'qsrsoft-forms-pull.yml']);
+
 const WORKFLOWS: Record<string, { file: string; inputs: Record<string, string>; label: string }> = {
-  dar:      { file: 'qsrsoft-dar-pull.yml',  label: 'Daily Activity',    inputs: { days_back: '7',  days_recent: '1', force_full: '0', debug: '0' } },
-  ebos:     { file: 'qsrsoft-ebos-pull.yml', label: 'eBOS Purchases',    inputs: { days_back: '30', days_recent: '2', force_full: '0', debug: '0' } },
-  fob:      { file: 'qsrsoft-pull.yml',      label: 'FOB / P&L Cost',    inputs: { days_back: '30', days_recent: '2', debug: '0' } },
+  // dar (qsrsoft-dar-pull.yml): REMOVED 2026-12-17, owner go (QSRSoft login-pull off-switch, step a). QSRSoft credential-login pulls may not be started from the app.
+  // ebos (qsrsoft-ebos-pull.yml): REMOVED 2026-12-17, owner go (QSRSoft login-pull off-switch, step a). QSRSoft credential-login pulls may not be started from the app.
+  // fob (qsrsoft-pull.yml): REMOVED 2026-12-17, owner go (QSRSoft login-pull off-switch, step a). QSRSoft credential-login pulls may not be started from the app.
   // Signals Live Ops's "⟳ Sync Now" button (src/views/signals.js's handleSync, via
   // src/lib/supabase.js's triggerDarSync wrapper). It used to dispatch the 'dar' entry above
   // (qsrsoft-dar-pull.yml), but that workflow has been schedule-paused since 2026-11-16 for
@@ -35,7 +39,7 @@ const WORKFLOWS: Record<string, { file: string; inputs: Record<string, string>; 
   // stores until a manual workflow_dispatch of fob+ops caught them up). Empty days_back/
   // days_recent/start_date/end_date defer entirely to qsrsoft-ops-pull.yml's own defaults
   // (45/14) -- same rolling-window re-pull a normal scheduled run does, just on demand.
-  ops:      { file: 'qsrsoft-ops-pull.yml', label: 'Operations Report (Cash/Labor/Service)', inputs: { days_back: '', days_recent: '', start_date: '', end_date: '', debug: '0' } },
+  // ops (qsrsoft-ops-pull.yml): REMOVED 2026-12-17, owner go (QSRSoft login-pull off-switch, step a). QSRSoft credential-login pulls may not be started from the app.
   lifelenz: { file: 'lifelenz-pull.yml',     label: 'LifeLenz Schedule', inputs: { days_back: '7', safety_days: '3', days_fwd: '14', debug: '0' } },
   // EOM on-demand pulls (Notes 35). Originally dispatched qsrsoft-onhand-pull.yml/qsrsoft-
   // variance-pull.yml directly with force:'1' to bypass the count-window gate. REPOINTED
@@ -57,7 +61,7 @@ const WORKFLOWS: Record<string, { file: string; inputs: Record<string, string>; 
   // Dispatch #95 (Track B) -- lets Data Manager's Security Events row dispatch an on-demand
   // pull, same as every other auto-synced stream. Empty start_date/end_date -> the workflow's
   // own rolling-window default (DAYS_BACK/DAYS_RECENT), matching a manual click on any other row.
-  secevents: { file: 'qsrsoft-security-events-pull.yml', label: 'Security Events', inputs: { days_back: '14', days_recent: '2', start_date: '', end_date: '', debug: '0' } },
+  // secevents (qsrsoft-security-events-pull.yml): REMOVED 2026-12-17, owner go (QSRSoft login-pull off-switch, step a). QSRSoft credential-login pulls may not be started from the app.
   // dispatch #215 Task 4 — on-demand EOM roll-up digest send (Data Manager / EOM Dashboard's
   // "📧 Generate Report" -> Send action). force:'1' so a manual click sends regardless of the
   // count-window gate scripts/eom-digest-send.mjs's scheduled run otherwise respects, matching
@@ -82,7 +86,7 @@ const WORKFLOWS: Record<string, { file: string; inputs: Record<string, string>; 
   // title regex (workflow default: blank = pull every published form); forms_ids is left
   // available for a future exact-formId flow but unused by today's UI. Inputs must stay in
   // sync with .github/workflows/qsrsoft-forms-pull.yml's own `workflow_dispatch.inputs` block.
-  forms: { file: 'qsrsoft-forms-pull.yml', label: 'Printable Forms Library', inputs: { forms_ids: '', forms_match: '', debug: '0' } },
+  // forms (qsrsoft-forms-pull.yml): REMOVED 2026-12-17, owner go (QSRSoft login-pull off-switch, step a). QSRSoft credential-login pulls may not be started from the app.
 
   // ── Added for the Stream Health panel (src/views/stream-health.js, task #Wren-1, 2026-12-04) ──
   // src/engine/stream-freshness.js's STREAMS array covers 31 streams; before this only 9 of them
@@ -144,9 +148,10 @@ Deno.serve(async (req: Request) => {
   let body: Record<string, unknown> = {};
   try { body = (await req.json()) ?? {}; } catch { /* no body — defaults fine */ }
 
-  const key = String(body.workflow ?? 'dar');
+  const key = String(body.workflow ?? '');  // no default: the old default 'dar' was a QSRSoft login pull (removed 2026-12-17)
   const wf = WORKFLOWS[key];
   if (!wf) return json({ error: `Unknown workflow '${key}'` }, 400);
+  if (QSRSOFT_LOGIN_PULL_FILES.has(wf.file)) return json({ error: 'QSRSoft login pulls are turned off (owner decision 2026-12-17)' }, 403);
 
   // Build inputs from the workflow's declared defaults, overriding only with
   // caller-supplied values for keys that workflow actually accepts (nested

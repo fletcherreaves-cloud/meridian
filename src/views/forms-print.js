@@ -9,7 +9,6 @@ import * as React from 'react';
 import { normalizeForm, buildFormPrintHTML, sectionColor, CARD_COLOR, parseOptionBadge, formatOptionBadge } from '../engine/forms-model.js';
 import { printHtml } from '../utils/print-html.js';
 import { ModalShell } from '../components/ModalShell.js';
-import { triggerSync } from '../lib/supabase.js';
 import { InfoIcon } from '../engine/forecast.js';
 
 const h = React.createElement;
@@ -27,7 +26,6 @@ function asModel(json, meta) {
 }
 
 const slugOf = s => String(s || 'form').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'form';
-const escapeRegex = s => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // Open a print window → the browser print dialog also offers "Save as PDF".
 function openPrint(model, storeLabel, style) {
@@ -53,12 +51,8 @@ export function FormsPrintPanel({ onClose }) {
   const [model, setModel] = useState(null);     // normalized selected form
   const [loadingForm, setLoadingForm] = useState(false);
   const [query, setQuery] = useState('');       // form-title search/filter
-  // Self-serve "add form" (Task #59) -- dispatches scripts/qsrsoft-forms-pull.mjs via the
-  // trigger-dar-sync Edge Function's 'forms' workflow entry, scoped to a title match, instead
-  // of requiring someone to run the script locally with QSRSoft credentials and commit
-  // public/forms/*.json by hand. requestStatus: null | 'busy' | 'done' | 'error'.
-  const [requestStatus, setRequestStatus] = useState(null);
-  const [requestMsg, setRequestMsg] = useState('');
+  // The self-serve "Request pull" button (Task #59) is REMOVED (owner go 2026-12-17, QSRSoft login-pull
+  // off-switch step b): it dispatched qsrsoft-forms-pull.yml, a QSRSoft credential-login pull, for any user.
 
   // Load the manifest of captured forms.
   useEffect(() => {
@@ -99,35 +93,15 @@ export function FormsPrintPanel({ onClose }) {
     return g;
   }, [filtered]);
 
-  const requestPull = async () => {
-    const q = query.trim();
-    setRequestStatus('busy'); setRequestMsg('');
-    const res = await triggerSync('forms', q ? { forms_match: escapeRegex(q) } : {});
-    if (res.error) { setRequestStatus('error'); setRequestMsg(res.error); }
-    else { setRequestStatus('done'); setRequestMsg(res.message || 'Pull requested — check back in a few minutes and refresh.'); }
-  };
 
   const btn = { padding: '5px 10px', borderRadius: 6, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', cursor: 'pointer', fontSize: 12, fontWeight: 700 };
-  const gold = { ...btn, border: '1px solid var(--accent,#f5bc00)' };
   const hasIndex = index != null && index.length > 0;
   const noMatches = hasIndex && query.trim() && filtered.length === 0;
 
-  const requestRow = div({ style: { padding: '8px 12px', borderTop: '1px solid var(--bdr)', background: 'var(--surf)' } },
-    requestStatus === 'busy'
-      ? div({ style: { fontSize: 11, color: 'var(--text2)' } }, '⏳ Requesting pull…')
-      : requestStatus === 'done'
-        ? div({ style: { fontSize: 11, color: 'var(--ok,#10b981)', lineHeight: 1.5 } }, '✓ ' + requestMsg)
-        : div({ style: { fontSize: 11, color: 'var(--text2)', lineHeight: 1.5 } },
-            noMatches
-              ? `No captured form matches "${query.trim()}".`
-              : 'Don’t see a form, or a form changed in QSRSoft?',
-            ' ',
-            h('button', { onClick: requestPull, style: { ...gold, fontSize: 10.5, padding: '3px 9px', marginLeft: 4 } },
-              '🔄 Request pull' + (query.trim() ? ` for "${query.trim()}"` : ' (all forms)')),
-            requestStatus === 'error' ? div({ style: { marginTop: 4, color: 'var(--warn,#f59e0b)' } }, '⚠ ' + requestMsg) : null,
-            div({ style: { marginTop: 4, color: 'var(--text3,var(--text2))', fontSize: 10 } },
-              'Pulls fresh templates from QSRSoft in the background (~a few minutes), then refresh this page.'),
-          ));
+  const requestRow = noMatches
+    ? div({ style: { padding: '8px 12px', borderTop: '1px solid var(--bdr)', background: 'var(--surf)', fontSize: 11, color: 'var(--text2)', lineHeight: 1.5 } },
+        `No captured form matches "${query.trim()}".`)
+    : null;
 
   return h(ModalShell, {
     icon: '🖨', title: 'Printable Forms',
