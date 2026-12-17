@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.214', date:'2026-12-17', headline:'View as is now a read-only whole-app preview, open to area supervisors and up, limited to roles below yours and your own stores.', changes:[
+export default {version:'6.228', date:'2026-12-17', headline:'View as is now a read-only whole-app preview, open to area supervisors and up, limited to roles below yours and your own stores.', changes:[
   'View as now converts the whole app, not just the menu: the sidebar, Home, every screen\'s data and SAGE show only what the person or role you picked would see. Pick a real person (the default, so you see exactly what they see) or a role plus a store. A store or patch role always needs a store or patch, so a preview is never "every store".',
   'The previewed person\'s own panel restrictions now apply on top of their role, so previewing someone limited to Time Off shows only Time Off. The yellow Viewing as bar and Exit stay on screen there too, and the preview still ends on reload.',
   'Open to area supervisor, ops manager, district ops, VP, owner and admin. The picker lists only roles strictly below your own and only your own stores, and the same rule is re-checked where the preview is applied, so an equal or higher role cannot be reached with a crafted state.',

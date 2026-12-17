@@ -25,7 +25,7 @@ import { CORR_TARGETS, CORR_PREDICTORS, TARGET_METRIC_KEY, PREDICTOR_METRIC_KEY 
 import { pearson, spearman, pValueFromR, benjaminiHochberg, SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA } from '../engine/correlation-stats.js';
 import { printHtml } from '../utils/print-html.js';
 import { ModalShell } from '../components/ModalShell.js';
-import { LocationSelector } from '../components/PanelControls.js';
+import { LocationSelector, DayStepper } from '../components/PanelControls.js';
 import { canSeePipelineDetail } from '../engine/permissions.js';
 
 // Dispatch #143 -- ExportDropdown lives in store-dash.js, a 145 KB module signals.js would
@@ -873,6 +873,7 @@ export function aggregateByStore(rows) {
       // aggregateLifelenzDarDaily() already uses for the daily metric-source.js chains, so this
       // isn't a second way to average the same data.
       llOepeW: 0, llOepeWt: 0, llR2pW: 0, llR2pWt: 0, llKvsW: 0, llKvsWt: 0,
+      mdOepeW: 0, mdOepeWt: 0, mdR2pW: 0, mdR2pWt: 0, laborCostSlots: 0,
       slots: [],
     };
     const s = map[r.loc];
@@ -895,11 +896,22 @@ export function aggregateByStore(rows) {
     s.prodSalesScrubbed    += r.prod_sales_scrubbed    || 0;
     s.transScrubbed        += r.trans_scrubbed         || 0;
     s.actualPunchedDollars += r.actual_punched_dollars || 0;
+    if (r.actual_punched_dollars != null) s.laborCostSlots++;
     if (r._src === 'lifelenz') {
       const trans = r.trans_scrubbed || 0;
       if (r._llOepeSec != null && trans > 0) { s.llOepeW += r._llOepeSec * trans; s.llOepeWt += trans; }
       if (r._llR2pSec  != null && trans > 0) { s.llR2pW  += r._llR2pSec  * trans; s.llR2pWt  += trans; }
       if (r._llKvsSec  != null && trans > 0) { s.llKvsW  += r._llKvsSec  * trans; s.llKvsWt  += trans; }
+    }
+    // Manual DAR upload (dar_rows, _src 'manual'): per-hour OEPE (W/O Parked) and R2P seconds,
+    // same guest-weighting as the LifeLenz branch. Before 2026-12-17 these were never read, so a
+    // day covered only by the owner's manual upload showed OEPE/R2P as blank. The upload has no
+    // KVS or labor columns, so those stay blank for such a day (not zero).
+    if (r._src === 'manual') {
+      const trans = r.trans_scrubbed || 0;
+      const oe = r._mdOepeWoPkSec ?? r._mdOepeSec;
+      if (oe != null && oe > 0 && trans > 0) { s.mdOepeW += oe * trans; s.mdOepeWt += trans; }
+      if (r._mdR2pSec != null && r._mdR2pSec > 0 && trans > 0) { s.mdR2pW += r._mdR2pSec * trans; s.mdR2pWt += trans; }
     }
     s.slots.push(r);
   }
@@ -942,12 +954,12 @@ export function aggregateByStore(rows) {
       // of real QSRSoft hours and LifeLenz-fallback hours still prefers the real components.
       oepeSec: s.dtTransCnt > 0
         ? oepeSeconds({ dt_untilserve: s.dtUntilServe, dt_untilstore: s.dtUntilStore, dt_heldtime: s.dtHeldTime, dt_trans_cnt: s.dtTransCnt })
-        : (s.llOepeWt > 0 ? s.llOepeW / s.llOepeWt : null),
+        : (s.llOepeWt > 0 ? s.llOepeW / s.llOepeWt : (s.mdOepeWt > 0 ? s.mdOepeW / s.mdOepeWt : null)),
       // R2P (Receipt-to-Present, Front Counter) -- QSRSoft's own formula
       // (memory/project-qsrsoft-dar-columns.md): (fc_untilserve − fc_untilclosedrawer) ÷ fc_trans_cnt.
       r2pSec: s.fcTransCnt > 0
         ? ((s.fcUntilServe - s.fcUntilClosedDrawer) / s.fcTransCnt / 1000)
-        : (s.llR2pWt > 0 ? s.llR2pW / s.llR2pWt : null),
+        : (s.llR2pWt > 0 ? s.llR2pW / s.llR2pWt : (s.mdR2pWt > 0 ? s.mdR2pW / s.mdR2pWt : null)),
       // KVS Time Per GC (Kitchen/MFY) -- both prep-table sides summed, divided once; mirrors
       // dt-speedofservice.js's own (already-correct) Kitchen station.
       kvsSec: mfyCnt > 0 ? (mfyServe / mfyCnt / 1000) : (s.llKvsWt > 0 ? s.llKvsW / s.llKvsWt : null),
@@ -956,7 +968,8 @@ export function aggregateByStore(rows) {
       // Punch Labor % -- cost-based ($ labor ÷ product sales). Deliberately a SEPARATE field from
       // laborPct below (staffing-level: punched hrs ÷ needed hrs) -- owner directive: never
       // conflate the two.
-      laborCostPct: s.prodSalesScrubbed > 0 ? (s.actualPunchedDollars / s.prodSalesScrubbed * 100) : null,
+      // Blank, not 0.00%, when no slot carries labor dollars at all (a manual-DAR-only day).
+      laborCostPct: (s.prodSalesScrubbed > 0 && s.laborCostSlots > 0) ? (s.actualPunchedDollars / s.prodSalesScrubbed * 100) : null,
       // TPPH -- transactions (scrubbed) per punched hour.
       tpph: s.punched > 0 ? (s.transScrubbed / s.punched) : null,
       laborPct:  s.needed > 0  ? (s.punched / s.needed * 100)    : null,
@@ -1057,19 +1070,20 @@ function HourlyDetail({ slots, storeKey, date, userRole, isDeveloper }) {
       h('tbody', null,
         sorted.map(r => {
           const isLL = r._src === 'lifelenz';
+          const isMd = r._src === 'manual';
           const pace = r.mean_sales > 0 ? (r.product_sales / r.mean_sales * 100) : null;
           // LifeLenz DAR gives OEPE/R2P/KVS as already-finished per-hour averages, not the raw
           // station components (dt_untilserve/fc_trans_cnt/mfy*_untilserve) QSRSoft rows carry --
           // use them directly rather than fabricating components that would just reproduce the
           // same number (lib/supabase.js's lifelenzDarToDailyActivityShape).
-          const oepe = isLL ? (r._llOepeSec ?? null) : oepeSeconds(r);
-          const r2p  = isLL ? (r._llR2pSec ?? null) : (r.fc_trans_cnt > 0 ? ((r.fc_untilserve - r.fc_untilclosedrawer) / r.fc_trans_cnt / 1000) : null);
+          const oepe = isLL ? (r._llOepeSec ?? null) : isMd ? ((r._mdOepeWoPkSec ?? r._mdOepeSec) || null) : oepeSeconds(r);
+          const r2p  = isLL ? (r._llR2pSec ?? null) : isMd ? (r._mdR2pSec || null) : (r.fc_trans_cnt > 0 ? ((r.fc_untilserve - r.fc_untilclosedrawer) / r.fc_trans_cnt / 1000) : null);
           const mfyServe = (r.mfy1_untilserve || 0) + (r.mfy2_untilserve || 0);
           const mfyCnt   = (r.mfy1_trans_cnt   || 0) + (r.mfy2_trans_cnt   || 0);
           const kvs  = isLL ? (r._llKvsSec ?? null) : (mfyCnt > 0 ? (mfyServe / mfyCnt / 1000) : null);
           const park = r.dt_trans_cnt > 0 ? (r.dt_carsheld / r.dt_trans_cnt * 100) : null;
           const lab  = r.total_needed_hours > 0 ? (r.actual_punched_hours / r.total_needed_hours * 100) : null;
-          const laborCost = r.prod_sales_scrubbed > 0 ? (r.actual_punched_dollars / r.prod_sales_scrubbed * 100) : null;
+          const laborCost = (r.prod_sales_scrubbed > 0 && r.actual_punched_dollars != null) ? (r.actual_punched_dollars / r.prod_sales_scrubbed * 100) : null;
           const tpphH = r.actual_punched_hours > 0 ? (r.trans_scrubbed / r.actual_punched_hours) : null;
           const acc  = (r.healthy_count + r.unhealthy_count) > 0
                          ? (r.healthy_count / (r.healthy_count + r.unhealthy_count) * 100) : null;
@@ -1378,10 +1392,8 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady, 
   return h('div', null,
     // Toolbar
     h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: syncMsg ? 8 : 16, flexWrap: 'wrap' } },
-      h('input', { type: 'date', value: date, max: todayStr,
-        onChange: e => { skipNextFetchForRef.current = null; setDate(e.target.value); setSyncMsg(null); setFellBackFrom(null); },
-        style: { padding: '5px 10px', borderRadius: 6, background: '#1a1f2e', border: `1px solid ${bdr}`, color: '#e5e7eb', fontSize: 12, cursor: 'pointer' },
-      }),
+      h(DayStepper, { value: date, max: todayStr,
+        onChange: (d) => { skipNextFetchForRef.current = null; setDate(d); setSyncMsg(null); setFellBackFrom(null); } }),
       h('button', {
         onClick: handleSync, disabled: syncing || loading,
         style: { padding: '5px 12px', borderRadius: 6, border: `1px solid ${syncing ? bdr : 'rgba(245,158,11,.4)'}`, background: syncing ? 'transparent' : 'rgba(245,158,11,.08)', color: syncing ? muted : amber, fontSize: 12, fontWeight: 600, cursor: syncing ? 'default' : 'pointer' },

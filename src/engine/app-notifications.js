@@ -14,6 +14,8 @@
 // anomaly, a stale-stream alert, a forecast-accuracy drop, etc.) plugs into, demonstrated here and
 // in src/__tests__/app-notifications.test.js with a synthetic type so "general" isn't just a claim.
 
+import { dedupeNotifications } from './alert-quality.js';
+
 export const SEVERITIES = ['crit', 'warn', 'info'];
 
 // Same hex values at-a-glance.js's own sevColor() already uses for crit/warn, so a notification's
@@ -153,12 +155,15 @@ export function newlyOpenedKeys(stillOpenResolveKeys, priorRows) {
  * Rows already read, dismissed or cleared never count.
  */
 export function countVisibleUnread(rows, { forUserId = null, isVisible = null } = {}) {
-  let n = 0;
+  const shown = [];
   for (const r of rows || []) {
     if (!r || r.read_at || !isNotificationVisible(r)) continue;
     if (forUserId && !isNotificationForUser(r, forUserId)) continue;
     if (isVisible && !isVisible(r)) continue;
-    n++;
+    shown.push(r);
   }
-  return n;
+  // Card req-1797365100007: rows a producer re-fired for the same condition (same type, store and
+  // resolve_key) are one alert in the list, so they are one in the badge -- the SAME dedupe call the
+  // dropdown makes (alert-quality.js), not a second implementation.
+  return dedupeNotifications(shown).length;
 }

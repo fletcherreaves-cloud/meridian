@@ -41,6 +41,7 @@ import { tolStatusesDistrict, TOL_STATUS_COLOR } from '../engine/tolerance-statu
 import { computeManualPullTriggers } from '../engine/manual-pull-triggers.js';
 import { printHtml } from '../utils/print-html.js';
 import { useAttentionFeed } from './attention-now.js';
+import { topAlertsFor, MAX_CARDS_PER_USER } from '../engine/alert-quality.js';
 import { acknowledge, pruneAcks, partitionAcked, ATTENTION_ACK_SETTING_KEY } from '../engine/swing-feed.js';
 import { computeVisitReadiness } from '../engine/visit-readiness.js';
 import { intradayPace, periodPace } from '../engine/tracking-to-plan.js';
@@ -598,7 +599,9 @@ const NEEDS_TODAY_NAV_TAB = { fob: 'foodcost', 'forecast-audit': 'forecast' };
 // either (unlike a request row with a real submitted/decided date). Row separator already the
 // same thin `borderBottom:'.5px solid var(--bdr)'` idiom as every other front-door tile.
 function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
-  const feed = useAttentionFeed({ ds, stores, dateRange, max: 20 });
+  // max:Infinity -- the 5-card cap is applied below by topAlertsFor (alert-quality.js), AFTER dedupe and the
+  // dollars ranking, and the count behind it feeds the "see all" link; capping here would hide that count.
+  const feed = useAttentionFeed({ ds, stores, dateRange, max: Infinity });
   const [acks, setAcks] = React.useState({});
   React.useEffect(() => {
     let live = true;
@@ -606,7 +609,11 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
     return () => { live = false; };
   }, []);
   const feedKeyFn = React.useCallback(item => (item && item.id) || '', []);
-  const { pending } = React.useMemo(() => partitionAcked(feed, acks, feedKeyFn), [feed, acks, feedKeyFn]);
+  const { pending: pendingAll } = React.useMemo(() => partitionAcked(feed, acks, feedKeyFn), [feed, acks, feedKeyFn]);
+  // Card req-1797365100007: at most MAX_CARDS_PER_USER cards, ranked by dollars at stake, one per store per
+  // cause; `hidden` is what the "See all" link opens (the full Needs Attention list).
+  const { cards: pending, total: alertTotal, hidden: alertHidden } = React.useMemo(
+    () => topAlertsFor({ items: pendingAll }, MAX_CARDS_PER_USER), [pendingAll]);
 
   const dismiss = (item) => {
     (async () => {
@@ -623,7 +630,7 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
   const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
   const head = cardHead({ icon: '🔴', title: 'Needs You Today', subtitle: 'Fused across food cost, sales, speed, visit readiness & more · same list as Needs Attention' });
 
-  if (!pending.length) return card(head, div({ style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'Nothing is flagged right now — every store is clear.'));
+  if (!pendingAll.length) return card(head, div({ style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'Nothing is flagged right now — every store is clear.'));
 
   const sevColor = s => s === 'crit' ? '#ef4444' : s === 'warn' ? '#f59e0b' : 'var(--text3)';
   // Per-item click -> real supporting context, not the generic "Needs Attention" hotlink
@@ -648,7 +655,9 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
       h('span', { style: { fontSize: 14, width: 18, textAlign: 'center', flexShrink: 0 } }, item.icon || '•'),
       div({ style: { flex: 1, minWidth: 0 } },
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text,#e8eaed)' } }, item.title),
-        div({ style: { fontSize: 10, color: 'var(--text3,#9aa0aa)', marginTop: 2, lineHeight: 1.4 } }, item.detail)),
+        div({ style: { fontSize: 10, color: 'var(--text3,#9aa0aa)', marginTop: 2, lineHeight: 1.4 } }, item.what || item.detail),
+        item.action && div({ 'data-testid': 'alert-action', style: { fontSize: 10, color: 'var(--text2,#cbd5e1)', marginTop: 3, lineHeight: 1.4, fontWeight: 600 } }, 'Do today: ' + item.action),
+        item.mergedCount > 0 && div({ style: { fontSize: 9, color: 'var(--text3,#6b7280)', marginTop: 2 } }, '+' + item.mergedCount + ' related flag' + (item.mergedCount === 1 ? '' : 's') + ' for this store folded in')),
       // Item 1, UI/UX review 2026-12-15: state what the $ figure covers (a single graded
       // day's $ at stake for a `dollarBasis:'day'` item — the findings-driven Controls/
       // Labor/Speed/Scheduling categories — never shown as a bare, period-ambiguous number)
@@ -668,7 +677,7 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
     ))),
     div({ style: { padding: '8px 14px', textAlign: 'center', cursor: 'pointer', color: 'var(--amber,#f5bc00)', fontSize: 11, fontWeight: 700 },
         onClick: () => onNav && onNav('attention') },
-      'Open Needs Attention →')
+      alertHidden > 0 ? 'See all ' + alertTotal + ' alerts →' : 'Open Needs Attention →')
   );
 }
 
