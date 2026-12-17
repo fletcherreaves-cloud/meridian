@@ -506,7 +506,7 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 // already lazy themselves. See the _storeDash() lazyPanel group below for the real panels.
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { targetsDateNow, monthKeyForDate, mergeTargetsForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
-import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
+import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 const h = React.createElement;
@@ -1172,8 +1172,20 @@ export function maxUpdatedAt(rows, since) {
 // one-time startup race is lost does behavior change, and only to "retry," never to "wedge."
 // Startup-loader bounds + tier orchestration live in ./startup-tiers.js (testable without mounting App);
 // re-exported here so existing importers/tests keep one entry point.
-export { AAG_LOAD_WATCHDOG_MS, T2_BACKGROUND_STAGES, T2_BACKGROUND_STAGE_KEYS, DS_SEED_TIMEOUT_MS, qsrActCacheBehind } from './startup-tiers.js';
-export const _commitWatermark = (key, value) => { if (value) { try { localStorage.setItem(key, value); } catch {} } };
+export { AAG_LOAD_WATCHDOG_MS, T2_BACKGROUND_STAGES, T2_BACKGROUND_STAGE_KEYS, DS_SEED_TIMEOUT_MS, qsrActCacheBehind, snapshotBehindWatermark } from './startup-tiers.js';
+// Second half of the guard (2026-12-17 LifeLenz "26 days old" incident): `saved` is the promise opfsSaveSoon returned for the
+// snapshot that holds the merged rows. The watermark is a CLAIM about what that snapshot contains, so it commits only once the
+// snapshot write has actually completed (promise resolves true). Before this, the commit ran right after the save was QUEUED --
+// harmless while the write was near-immediate, but with the 2.5 s coalescing window (v6.234) a page killed by the white-screen
+// crash left a new watermark over an old snapshot, and every later delta (`updated_at > watermark`) returned nothing forever.
+// A killed page never resolves `saved`, so the watermark correctly stays behind; a failed write resolves false, same. Omitting
+// `saved` keeps the old immediate commit (only for callers with no snapshot to wait on).
+export const _commitWatermark = (key, value, saved) => {
+  if (!value) return;
+  const write = () => { try { localStorage.setItem(key, value); } catch {} };
+  if (saved && typeof saved.then === 'function') saved.then(ok => { if (ok) write(); }, () => {});
+  else write();
+};
 
 // ── Watermark delta-sync merge, Wave 1 pilot #1 (egress, 2026-11-22) ──────────────────────────
 // lifelenz_dar's real PK is (loc, start_time) (supabase/schema-lifelenz-dar.sql) — loadLifeLenzDar
@@ -3241,6 +3253,19 @@ function App() {
         const fns = _dsQueue; _dsQueue = [];
         _dsSetterReal(prev => fns.reduce((acc, fn) => (typeof fn === 'function' ? fn(acc) : acc), prev));
       };
+      // Snapshot-vs-watermark self-heal (2026-12-17): true when this device's cached rows for `field` trail the stored
+      // watermark `since` (OPFS snapshot older than the watermark, or the stream was never in the snapshot) -- a delta
+      // `updated_at > since` can then never refill the gap, so the caller refetches that stream in FULL. Awaits the ds
+      // seed (the flush waits for it anyway) and reads the last COMMITTED ds; an uncommitted ds is UNKNOWN -> false.
+      const _snapshotBehind = async (since, field, stampKey) => {
+        if (!since) return false;
+        await dsSeedRef.current.promise;
+        const d = dsLatestRef.current;
+        if (!d) return false;
+        const behind = snapshotBehindWatermark(d[field], since, stampKey);
+        if (behind) console.warn(`[Meridian] ${field}: cached rows are behind the stored watermark (${since}) -- redoing as a full load`);
+        return behind;
+      };
       const _stMonthlyTargets = async () => {
       try{
         const all = await loadAllMonthlyTargets();
@@ -3362,8 +3387,10 @@ function App() {
         // per-device bits (mf_beta_mode, mf_email_report_ids). Missing/null on a device's first
         // run (or before this pilot existed), which makes loadLifeLenzSchedule's `since` a no-op
         // and this behaves exactly like the old full fetch.
-        const since = localStorage.getItem(LIFELENZ_SCHED_WATERMARK_KEY) || null;
-        const rows = await loadLifeLenzSchedule({ since });
+        let since = localStorage.getItem(LIFELENZ_SCHED_WATERMARK_KEY) || null;
+        let rows = await loadLifeLenzSchedule({ since });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(since, 'schedRows', 'updatedAt')) { since = null; rows = await loadLifeLenzSchedule({ since: null }); }
         // `since && !rows.length` means a real prior sync found nothing new — cache is already
         // current, nothing to merge or re-save. A first-ever sync (`!since`) always proceeds,
         // even with 0 rows, so the window-prune in the merge still runs against a stale cache.
@@ -3379,8 +3406,8 @@ function App() {
           // schedule rows to the OPFS snapshot so the NEXT login renders them immediately
           // instead of blanking until this same live fetch runs again. Fire-and-forget —
           // a failed write just means next login falls back to today's behavior.
-          opfsSaveSoon(next);
-          _commitWatermark(LIFELENZ_SCHED_WATERMARK_KEY, newWatermark);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(LIFELENZ_SCHED_WATERMARK_KEY, newWatermark, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${rows.length} LifeLenz schedule rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3392,8 +3419,10 @@ function App() {
         // merge the delta into the cached array by (loc,weekStart,businessRoleId) instead of
         // replacing it. See mergeLifelenzJobHoursDelta's own comment /
         // memory/plan-egress-reduction-2026-11-20.md Section 19.
-        const since = localStorage.getItem(LIFELENZ_JOB_HOURS_WATERMARK_KEY) || null;
-        const jobRows = await loadLifeLenzJobHours({ since });
+        let since = localStorage.getItem(LIFELENZ_JOB_HOURS_WATERMARK_KEY) || null;
+        let jobRows = await loadLifeLenzJobHours({ since });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(since, 'jobHours', 'updatedAt')) { since = null; jobRows = await loadLifeLenzJobHours({ since: null }); }
         if (since && !jobRows.length) return;
         const newWatermark = maxUpdatedAt(jobRows, since);
         // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
@@ -3404,8 +3433,8 @@ function App() {
           const next = {...prev, jobHours: merged};
           // Cache-first pilot #4 / Phase 1.5 (egress, 2026-11-22) — see db/index.js's
           // opfsSave() v7 comment / memory/plan-egress-reduction-2026-11-20.md Section 15/16.
-          opfsSaveSoon(next);
-          _commitWatermark(LIFELENZ_JOB_HOURS_WATERMARK_KEY, newWatermark);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(LIFELENZ_JOB_HOURS_WATERMARK_KEY, newWatermark, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${jobRows.length} LifeLenz per-job rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3418,8 +3447,10 @@ function App() {
         // whose `pulled_at` moved since the last sync, merge the delta into the cached array
         // by (loc,periodEnd) — the table's real PK — instead of replacing it. See
         // mergeLifelenzAttendanceDelta's own comment / memory/plan-egress-reduction-2026-11-20.md.
-        const attSince = localStorage.getItem(LIFELENZ_ATTENDANCE_WATERMARK_KEY) || null;
-        const attDeltaRows = await loadLifeLenzAttendance({ since: attSince });
+        let attSince = localStorage.getItem(LIFELENZ_ATTENDANCE_WATERMARK_KEY) || null;
+        let attDeltaRows = await loadLifeLenzAttendance({ since: attSince });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(attSince, 'lifelenzAttendanceRows', 'pulledAt')) { attSince = null; attDeltaRows = await loadLifeLenzAttendance({ since: null }); }
         if (attSince && !attDeltaRows.length) return;
         // This table's watermark field is named `pulledAt`, not `updatedAt`, so the max is
         // computed inline here rather than reusing the shared maxUpdatedAt helper (which reads
@@ -3435,8 +3466,8 @@ function App() {
           if(!prev) return prev;
           const lifelenzAttendanceRows = mergeLifelenzAttendanceDelta(prev.lifelenzAttendanceRows, attDeltaRows, {});
           const next = {...prev, lifelenzAttendanceRows};
-          opfsSaveSoon(next);
-          _commitWatermark(LIFELENZ_ATTENDANCE_WATERMARK_KEY, attNewWatermark);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(LIFELENZ_ATTENDANCE_WATERMARK_KEY, attNewWatermark, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${attSince ? 'Delta-synced' : 'Loaded'} ${attDeltaRows.length} LifeLenz attendance rows from Supabase${attSince ? ' (watermark sync)' : ''}`);
@@ -3451,8 +3482,10 @@ function App() {
         // table's real PK — instead of replacing it. See
         // mergeLifelenzScheduleVarianceDelta's own comment /
         // memory/plan-egress-reduction-2026-11-20.md Section 20.
-        const since = localStorage.getItem(LIFELENZ_SCHEDULE_VARIANCE_WATERMARK_KEY) || null;
-        const svRows = await loadLifeLenzScheduleVariance({ since });
+        let since = localStorage.getItem(LIFELENZ_SCHEDULE_VARIANCE_WATERMARK_KEY) || null;
+        let svRows = await loadLifeLenzScheduleVariance({ since });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(since, 'scheduleVarianceRows', 'updatedAt')) { since = null; svRows = await loadLifeLenzScheduleVariance({ since: null }); }
         if (since && !svRows.length) return;
         const newWatermark = maxUpdatedAt(svRows, since);
         // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
@@ -3467,8 +3500,8 @@ function App() {
           // unchanged day from the daily rollup.
           const svDailyRows = dailyScheduleVariance(merged);
           const next = {...prev, scheduleVarianceRows: merged, scheduleVarianceDailyRows: svDailyRows};
-          opfsSaveSoon(next);
-          _commitWatermark(LIFELENZ_SCHEDULE_VARIANCE_WATERMARK_KEY, newWatermark);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(LIFELENZ_SCHEDULE_VARIANCE_WATERMARK_KEY, newWatermark, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${svRows.length} LifeLenz schedule-variance rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3482,8 +3515,10 @@ function App() {
         // delta into the cached array by (loc,complianceWarningId,seq) — the table's real PK —
         // instead of replacing it. See mergeLifelenzComplianceAuditDelta's own comment /
         // memory/plan-egress-reduction-2026-11-20.md Section 21.
-        const since = localStorage.getItem(LIFELENZ_COMPLIANCE_AUDIT_WATERMARK_KEY) || null;
-        const caRows = await loadLifeLenzComplianceAudit({ since });
+        let since = localStorage.getItem(LIFELENZ_COMPLIANCE_AUDIT_WATERMARK_KEY) || null;
+        let caRows = await loadLifeLenzComplianceAudit({ since });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(since, 'complianceAuditRows', 'updatedAt')) { since = null; caRows = await loadLifeLenzComplianceAudit({ since: null }); }
         if (since && !caRows.length) return;
         const newWatermark = maxUpdatedAt(caRows, since);
         // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
@@ -3497,8 +3532,8 @@ function App() {
           // breakdowns. Recomputed from the MERGED rows, not just the delta.
           const caDailyRows = dailyComplianceAudit(merged);
           const next = {...prev, complianceAuditRows: merged, complianceAuditDailyRows: caDailyRows};
-          opfsSaveSoon(next);
-          _commitWatermark(LIFELENZ_COMPLIANCE_AUDIT_WATERMARK_KEY, newWatermark);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(LIFELENZ_COMPLIANCE_AUDIT_WATERMARK_KEY, newWatermark, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${caRows.length} LifeLenz compliance-audit rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3516,8 +3551,10 @@ function App() {
         // delta into the cached array by (loc,geid,periodEnd) — the table's real PK — instead of
         // replacing it. See mergeLifelenzEmployeePerformanceDelta's own comment /
         // memory/plan-egress-reduction-2026-11-20.md Section 22.
-        const since = localStorage.getItem(LIFELENZ_EMPLOYEE_PERFORMANCE_WATERMARK_KEY) || null;
-        const epRows = await loadLifeLenzEmployeePerformance({ since });
+        let since = localStorage.getItem(LIFELENZ_EMPLOYEE_PERFORMANCE_WATERMARK_KEY) || null;
+        let epRows = await loadLifeLenzEmployeePerformance({ since });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(since, 'employeePerformanceRows', 'updatedAt')) { since = null; epRows = await loadLifeLenzEmployeePerformance({ since: null }); }
         if (since && !epRows.length) return;
         const newWatermark = maxUpdatedAt(epRows, since);
         // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
@@ -3526,8 +3563,8 @@ function App() {
           if(!prev) return prev;
           const merged = mergeLifelenzEmployeePerformanceDelta(prev.employeePerformanceRows, epRows, {});
           const next = {...prev, employeePerformanceRows: merged};
-          opfsSaveSoon(next);
-          _commitWatermark(LIFELENZ_EMPLOYEE_PERFORMANCE_WATERMARK_KEY, newWatermark);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(LIFELENZ_EMPLOYEE_PERFORMANCE_WATERMARK_KEY, newWatermark, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${epRows.length} LifeLenz employee-performance rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3543,8 +3580,10 @@ function App() {
         // delta into the cached array by (loc,payrollEntryId) — the table's real PK — instead of
         // replacing it. See mergeLifelenzPayrollReadinessDelta's own comment /
         // memory/plan-egress-reduction-2026-11-20.md Section 23.
-        const since = localStorage.getItem(LIFELENZ_PAYROLL_READINESS_WATERMARK_KEY) || null;
-        const prRows = await loadLifeLenzPayrollReadiness({ since });
+        let since = localStorage.getItem(LIFELENZ_PAYROLL_READINESS_WATERMARK_KEY) || null;
+        let prRows = await loadLifeLenzPayrollReadiness({ since });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(since, 'payrollReadinessRows', 'updatedAt')) { since = null; prRows = await loadLifeLenzPayrollReadiness({ since: null }); }
         if (since && !prRows.length) return;
         const newWatermark = maxUpdatedAt(prRows, since);
         // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
@@ -3553,8 +3592,8 @@ function App() {
           if(!prev) return prev;
           const merged = mergeLifelenzPayrollReadinessDelta(prev.payrollReadinessRows, prRows, {});
           const next = {...prev, payrollReadinessRows: merged};
-          opfsSaveSoon(next);
-          _commitWatermark(LIFELENZ_PAYROLL_READINESS_WATERMARK_KEY, newWatermark);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(LIFELENZ_PAYROLL_READINESS_WATERMARK_KEY, newWatermark, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${prRows.length} LifeLenz payroll-readiness rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3577,8 +3616,10 @@ function App() {
         // sync, merge the delta into the cached array by (loc,start_time) instead of replacing
         // it. See mergeLifelenzDarDelta's own comment / memory/plan-egress-reduction-2026-11-20.md
         // Section 17/18.
-        const since = localStorage.getItem(LIFELENZ_DAR_WATERMARK_KEY) || null;
-        const ldRows = await loadLifeLenzDar({ since });
+        let since = localStorage.getItem(LIFELENZ_DAR_WATERMARK_KEY) || null;
+        let ldRows = await loadLifeLenzDar({ since });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(since, 'lifelenzDarRows', 'updatedAt')) { since = null; ldRows = await loadLifeLenzDar({ since: null }); }
         // `since && !rows.length` means a real prior sync found nothing new — cache is already
         // current. A first-ever sync (`!since`) always proceeds, even with 0 rows, so the
         // window-prune in the merge still runs against a stale cache.
@@ -3591,8 +3632,8 @@ function App() {
           const merged = mergeLifelenzDarDelta(prev.lifelenzDarRows, ldRows, {});
           const ldDaily = aggregateLifelenzDarDaily(merged);
           const next={...prev, lifelenzDarRows: merged, lifelenzDarDailyRows: ldDaily};
-          opfsSaveSoon(next);
-          _commitWatermark(LIFELENZ_DAR_WATERMARK_KEY, newWatermark);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(LIFELENZ_DAR_WATERMARK_KEY, newWatermark, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${ldRows.length} LifeLenz DAR rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3606,8 +3647,10 @@ function App() {
         // delta into the cached array by (loc,date) — the table's real PK — instead of
         // replacing it. See mergeHmeDtDelta's own comment /
         // memory/plan-egress-reduction-2026-11-20.md Section 24.
-        const hmeSince = localStorage.getItem(HME_DT_WATERMARK_KEY) || null;
-        const hmeRows = await loadHmeDtRows({ since: hmeSince });
+        let hmeSince = localStorage.getItem(HME_DT_WATERMARK_KEY) || null;
+        let hmeRows = await loadHmeDtRows({ since: hmeSince });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(hmeSince, 'hmeDtRows', 'updatedAt')) { hmeSince = null; hmeRows = await loadHmeDtRows({ since: null }); }
         if (hmeSince && !hmeRows.length) return;
         const hmeNewWatermark = maxUpdatedAt(hmeRows, hmeSince);
         // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
@@ -3616,8 +3659,8 @@ function App() {
           if(!prev) return prev;
           const merged = mergeHmeDtDelta(prev.hmeDtRows, hmeRows, {});
           const next = {...prev, hmeDtRows: merged};
-          opfsSaveSoon(next);
-          _commitWatermark(HME_DT_WATERMARK_KEY, hmeNewWatermark);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(HME_DT_WATERMARK_KEY, hmeNewWatermark, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${hmeSince ? 'Delta-synced' : 'Loaded'} ${hmeRows.length} HME Cloud DT rows from Supabase${hmeSince ? ' (watermark sync)' : ''}`);
@@ -3629,8 +3672,10 @@ function App() {
         // Two reports, same watermark delta-sync shape as every other pilot above (mergeQsrMcpDelta).
         // ds.qsrMcpTimeSliceRows is the dsField stream-freshness.js's 'qsrMcp' STREAMS entry
         // already watches (added in #2087) — must keep that exact name.
-        const tsSince = localStorage.getItem(QSR_MCP_TIME_SLICE_WATERMARK_KEY) || null;
-        const tsRows = await loadQsrMcpTimeSliceSummary({ since: tsSince });
+        let tsSince = localStorage.getItem(QSR_MCP_TIME_SLICE_WATERMARK_KEY) || null;
+        let tsRows = await loadQsrMcpTimeSliceSummary({ since: tsSince });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(tsSince, 'qsrMcpTimeSliceRows', 'updatedAt')) { tsSince = null; tsRows = await loadQsrMcpTimeSliceSummary({ since: null }); }
         if (!(tsSince && !tsRows.length)) {
           const tsNewWatermark = maxUpdatedAt(tsRows, tsSince);
           // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance
@@ -3639,8 +3684,8 @@ function App() {
             if(!prev) return prev;
             const merged = mergeQsrMcpDelta(prev.qsrMcpTimeSliceRows, tsRows, {});
             const next = {...prev, qsrMcpTimeSliceRows: merged};
-            opfsSaveSoon(next);
-            _commitWatermark(QSR_MCP_TIME_SLICE_WATERMARK_KEY, tsNewWatermark);
+            const _saved = opfsSaveSoon(next);
+            _commitWatermark(QSR_MCP_TIME_SLICE_WATERMARK_KEY, tsNewWatermark, _saved);
             return next;
           });
           console.log(`[Meridian] ✓ ${tsSince ? 'Delta-synced' : 'Loaded'} ${tsRows.length} QSRSoft MCP Time Slice Summary rows from Supabase${tsSince ? ' (watermark sync)' : ''}`);
@@ -3650,16 +3695,18 @@ function App() {
         // watermark-before-commit bug let a stale cached window (e.g. a prior Nov 10-17 OPFS
         // snapshot) survive indefinitely even though this fetch was pulling real current-week
         // rows every load; the watermark just never let the merge happen. See _commitWatermark.
-        const stsSince = localStorage.getItem(QSR_MCP_SERVICE_TIME_STATS_WATERMARK_KEY) || null;
-        const stsRows = await loadQsrMcpServiceTimeStats({ since: stsSince });
+        let stsSince = localStorage.getItem(QSR_MCP_SERVICE_TIME_STATS_WATERMARK_KEY) || null;
+        let stsRows = await loadQsrMcpServiceTimeStats({ since: stsSince });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(stsSince, 'qsrMcpServiceTimeStatsRows', 'updatedAt')) { stsSince = null; stsRows = await loadQsrMcpServiceTimeStats({ since: null }); }
         if (!(stsSince && !stsRows.length)) {
           const stsNewWatermark = maxUpdatedAt(stsRows, stsSince);
           setDs(prev=>{
             if(!prev) return prev;
             const merged = mergeQsrMcpDelta(prev.qsrMcpServiceTimeStatsRows, stsRows, {});
             const next = {...prev, qsrMcpServiceTimeStatsRows: merged};
-            opfsSaveSoon(next);
-            _commitWatermark(QSR_MCP_SERVICE_TIME_STATS_WATERMARK_KEY, stsNewWatermark);
+            const _saved = opfsSaveSoon(next);
+            _commitWatermark(QSR_MCP_SERVICE_TIME_STATS_WATERMARK_KEY, stsNewWatermark, _saved);
             return next;
           });
           console.log(`[Meridian] ✓ ${stsSince ? 'Delta-synced' : 'Loaded'} ${stsRows.length} QSRSoft MCP Service Time Stats rows from Supabase${stsSince ? ' (watermark sync)' : ''}`);
@@ -3675,8 +3722,10 @@ function App() {
         // `updated_at` moved since the last sync, merge the delta into the cached array by
         // (squadleLocationId,date) — the table's real PK — instead of replacing it. See
         // mergeSquadleDelta's own comment / memory/plan-egress-reduction-2026-11-20.md Section 24.
-        const sqSince = localStorage.getItem(SQUADLE_WATERMARK_KEY) || null;
-        const sqRows = await loadSquadleChecklistRecords({ since: sqSince });
+        let sqSince = localStorage.getItem(SQUADLE_WATERMARK_KEY) || null;
+        let sqRows = await loadSquadleChecklistRecords({ since: sqSince });
+        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
+        if (await _snapshotBehind(sqSince, 'squadleChecklistRows', 'updatedAt')) { sqSince = null; sqRows = await loadSquadleChecklistRecords({ since: null }); }
         if (sqSince && !sqRows.length) return;
         const sqNewWatermark = maxUpdatedAt(sqRows, sqSince);
         // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
@@ -3685,8 +3734,8 @@ function App() {
           if(!prev) return prev;
           const merged = mergeSquadleDelta(prev.squadleChecklistRows, sqRows, {});
           const next = {...prev, squadleChecklistRows: merged};
-          opfsSaveSoon(next);
-          _commitWatermark(SQUADLE_WATERMARK_KEY, sqNewWatermark);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(SQUADLE_WATERMARK_KEY, sqNewWatermark, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${sqSince ? 'Delta-synced' : 'Loaded'} ${sqRows.length} Squadle checklist rows from Supabase${sqSince ? ' (watermark sync)' : ''}`);
@@ -3918,8 +3967,10 @@ function App() {
           // null (seed gate timed out, shell not committed yet) or carries no act-summary rows, the cache's
           // age is UNKNOWN -- qsrActCacheBehind returns false for "no usable dates", so we keep the cheap
           // delta path rather than forcing a full reload on every load.
-          const _cached = dsLatestRef.current?.qsrActSummaryRows;
-          if (_cached && _cached.length && qsrActCacheBehind(_cached, qsrActDeltaRows)) {
+          const _cachedDs = dsLatestRef.current;
+          const _cached = _cachedDs?.qsrActSummaryRows;
+          // Second trigger (2026-12-17): the cache trails the stored watermark itself (snapshot older than the watermark).
+          if ((_cached && _cached.length && qsrActCacheBehind(_cached, qsrActDeltaRows)) || (_cachedDs && snapshotBehindWatermark(_cached, qsrActSince, 'refreshedAt'))) {
             console.log('[Meridian] QSRSoft act summary cache is behind a frozen rollup — redoing as a full load (tail gap-fill)');
             qsrActDeltaRows = await loadQsrActSummary(_days, { since: null });
             qsrActSince = null;
@@ -3953,8 +4004,8 @@ function App() {
           // rollup rows to the OPFS snapshot so the NEXT login renders them immediately
           // instead of waiting on this same T1 fetch again. Fire-and-forget, same as
           // _stLifelenz's write-back.
-          opfsSaveSoon(next);
-          _commitWatermark(QSR_ACT_SUMMARY_WATERMARK_KEY, qsrActNewWatermark);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(QSR_ACT_SUMMARY_WATERMARK_KEY, qsrActNewWatermark, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${qsrActSince ? 'Delta-synced' : 'Loaded'} ${qsrActDeltaRows.length} QSRSoft act summary rows${qsrActSince ? ' (watermark sync)' : ''}`);
@@ -4074,14 +4125,23 @@ function App() {
         // moved since each stream's own last sync, merge the delta into the cached array by
         // (loc,date) instead of replacing it wholesale every login. See mergeEmailReportDelta's
         // own comment / memory/plan-egress-reduction-2026-11-20.md.
-        const glimpseSince = localStorage.getItem(GLIMPSE_WATERMARK_KEY) || null;
-        const cashSince = localStorage.getItem(CASH_WATERMARK_KEY) || null;
-        const ledgerSince = localStorage.getItem(SALES_LEDGER_WATERMARK_KEY) || null;
-        const [glimpse,cash,ledger]=await Promise.all([
+        let glimpseSince = localStorage.getItem(GLIMPSE_WATERMARK_KEY) || null;
+        let cashSince = localStorage.getItem(CASH_WATERMARK_KEY) || null;
+        let ledgerSince = localStorage.getItem(SALES_LEDGER_WATERMARK_KEY) || null;
+        let [glimpse,cash,ledger]=await Promise.all([
           loadGlimpse(60, { since: glimpseSince }),
           loadCash(60, { since: cashSince }),
           loadSalesLedger(60, { since: ledgerSince }),
         ]);
+        // Snapshot-vs-watermark self-heal (2026-12-17), per stream: see _snapshotBehind.
+        const [_gBehind,_cBehind,_lBehind] = await Promise.all([
+          _snapshotBehind(glimpseSince,'glimpseRows','updatedAt'),
+          _snapshotBehind(cashSince,'cashRows','updatedAt'),
+          _snapshotBehind(ledgerSince,'salesLedgerRows','updatedAt'),
+        ]);
+        if (_gBehind) { glimpseSince = null; glimpse = await loadGlimpse(60, { since: null }); }
+        if (_cBehind) { cashSince = null; cash = await loadCash(60, { since: null }); }
+        if (_lBehind) { ledgerSince = null; ledger = await loadSalesLedger(60, { since: null }); }
         // A real prior sync on EVERY stream that found nothing new anywhere — cache is already
         // current for all three. A first-ever sync on any one stream (`!since`) always proceeds,
         // even with 0 rows, so that stream's window-prune still runs against a stale cache.
@@ -4112,10 +4172,10 @@ function App() {
           // to it — only the manual-upload path did, so a user who never manually uploads has
           // had an effectively permanently-empty cache for all three. Fire-and-forget, same
           // pattern as _stLifelenz/_stQsrsoftActSummary.
-          opfsSaveSoon(next);
-          _commitWatermark(GLIMPSE_WATERMARK_KEY, glimpseNew);
-          _commitWatermark(CASH_WATERMARK_KEY, cashNew);
-          _commitWatermark(SALES_LEDGER_WATERMARK_KEY, ledgerNew);
+          const _saved = opfsSaveSoon(next);
+          _commitWatermark(GLIMPSE_WATERMARK_KEY, glimpseNew, _saved);
+          _commitWatermark(CASH_WATERMARK_KEY, cashNew, _saved);
+          _commitWatermark(SALES_LEDGER_WATERMARK_KEY, ledgerNew, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${(glimpseSince||cashSince||ledgerSince) ? 'Delta-synced' : 'Loaded'} cloud email reports — glimpse:${glimpse.length} cash:${cash.length} ledger:${ledger.length}`);

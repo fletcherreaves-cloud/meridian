@@ -296,11 +296,15 @@ let _soonDs = null, _soonTimer = null, _soonWaiters = [];
 function _flushSoon() {
   if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; }
   const ds = _soonDs, waiters = _soonWaiters; _soonDs = null; _soonWaiters = [];
-  if (!ds) { waiters.forEach(r => r()); return; }
-  opfsSave(ds).finally(() => waiters.forEach(r => r()));
+  if (!ds) { waiters.forEach(r => r(false)); return; }
+  _opfsWrite(ds).then(ok => waiters.forEach(r => r(ok)));
 }
+// The promise opfsSaveSoon returns resolves to TRUE only once the snapshot write has actually completed (closed) and to FALSE if it
+// failed or was never attempted.  Callers that persist a watermark describing what the snapshot holds (App.js _commitWatermark) MUST wait
+// for it: a watermark that outruns the snapshot is a permanent stale-device bug (2026-12-17 LifeLenz "26 days old" incident).  A page
+// killed before the flush never resolves it, which is exactly the case where the watermark must not advance.
 function opfsSaveSoon(ds) {
-  if (!ds) return Promise.resolve();
+  if (!ds) return Promise.resolve(false);
   _soonDs = ds;
   if (!_soonTimer) _soonTimer = setTimeout(_flushSoon, OPFS_SOON_MS);
   return new Promise(r => _soonWaiters.push(r));
@@ -311,8 +315,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 }
 
 async function opfsSave(ds) {
-  if (!ds) return;
-  if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; const w = _soonWaiters; _soonWaiters = []; _soonDs = null; w.forEach(r => r()); } // superseded by this newer save
+  if (!ds) return false;
+  // A pending soon-save is superseded by this newer one; its waiters settle with THIS write's outcome (not early), so a watermark
+  // waiting on them still only commits after a snapshot that includes their data is durable.
+  let inherited = [];
+  if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; inherited = _soonWaiters; _soonWaiters = []; _soonDs = null; }
+  const ok = await _opfsWrite(ds);
+  inherited.forEach(r => r(ok));
+  return ok;
+}
+
+async function _opfsWrite(ds) {
   try {
     const strip = r => {
       const { date, ...rest } = r;
@@ -406,7 +419,8 @@ async function opfsSave(ds) {
     const wr   = await fh.createWritable();
     await wr.write(json);
     await wr.close();
-  } catch(e) { console.warn('OPFS save failed:', e); }
+    return true;
+  } catch(e) { console.warn('OPFS save failed:', e); return false; }
 }
 
 function opfsLoad() {
