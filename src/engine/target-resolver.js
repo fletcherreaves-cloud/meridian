@@ -33,6 +33,8 @@
 import { ymdParts } from './targets-by-date.js';
 import { indexTargetOverrides, resolveOverrideWithSource, overrideInfo, isBonusTargetField } from './target-overrides.js';
 
+export const TEMPORARY_FALLBACK_NOTE = 'Temporary: shown until that month\'s monthly targets are loaded.';
+
 export const TARGET_LENSES = ['plan', 'bonus', 'peak', 'day', 'yearly'];
 
 const PEAK_KINDS = { oepe: 'Oepe', r2p: 'R2p', kvst: 'Kvst', kvsu: 'Kvsu', park: 'Park' };
@@ -41,7 +43,10 @@ const PEAK_KINDS = { oepe: 'Oepe', r2p: 'R2p', kvst: 'Kvst', kvsu: 'Kvsu', park:
 //   monthlyFallbackYearly: the SAME target at the yearly cadence, used only when the month has no monthly value.
 //   compareMonthly: monthly field the bonus lens checks for disagreement (flag only, never used).
 const METRICS = {
-  laborPct: { plan: { monthly: 'tCrewLabor' }, bonus: { yearly: 'tBonusLabor', compareMonthly: 'tBonusLabor' } },
+  // 'plan' = the MONTHLY crew-labor target (what the Monthly tab grades; the default). 'yearly' = the yearly sheet's
+  // 'labor' column (tLabor), a separate target; screens that offer the labor toggle read it on request. No fallback
+  // between the two (card req-1797474900003, owner: "a toggle to see it vs both ways").
+  laborPct: { plan: { monthly: 'tCrewLabor' }, yearly: { yearly: 'tLabor' }, bonus: { yearly: 'tBonusLabor', compareMonthly: 'tBonusLabor' } },
   fobPct:   { plan: { monthly: 'tFOBTarget', monthlyFallbackYearly: 'tFOBTarget' }, bonus: { yearly: 'tBonusFOB', compareMonthly: 'tFOBBonusBase' } },
   tpph:     { plan: { monthly: 'tTpph', monthlyFallbackYearly: 'tTpph' } },
   sales:    { plan: { monthly: 'tProdSales' }, yearly: { yearly: 'tYearSales' } },
@@ -129,7 +134,7 @@ export function resolveTarget(loc, date, metric, lens, data, opts = {}) {
   const L = normLoc(loc);
   const lensKey = String(lens || '').toLowerCase();
   const [metricId, peakKey] = String(metric || '').split('.');
-  const out = { loc: L, date, metric, lens: lensKey, value: null, field: null, source: null, flags: [], override: null, basis: { monthKey: null, year: null, monthlyRow: false, yearlyRow: false } };
+  const out = { loc: L, date, metric, lens: lensKey, value: null, field: null, source: null, temporary: false, temporaryNote: null, flags: [], override: null, basis: { monthKey: null, year: null, monthlyRow: false, yearlyRow: false } };
   const p = ymdParts(date);
   const spec = METRICS[metricId] && METRICS[metricId][lensKey];
   if (!p || !L || !spec) { out.flags.push({ code: 'unknown-metric-or-lens' }); return out; }
@@ -173,6 +178,11 @@ export function resolveTarget(loc, date, metric, lens, data, opts = {}) {
   }
   out.value = val;
   out.source = source;
+  // The UI reads this flag, never the label text. A value that came from the yearly fallback is temporary: it is shown
+  // only until that month's monthly targets are loaded, and the flag is false again the moment a monthly value exists.
+  // (A scoped override replaces the value and the source, so an overridden value is not marked temporary.)
+  out.temporary = source === 'yearly-fallback';
+  if (out.temporary) out.temporaryNote = TEMPORARY_FALLBACK_NOTE;
   return out;
 }
 

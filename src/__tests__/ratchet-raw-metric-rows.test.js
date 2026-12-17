@@ -134,7 +134,9 @@ const ROOT = 'src/views';
 // 138 -> 135 (SAGE server-built prompt, 2026-12-15): src/views/sage.js's client-side prompt builders (buildLaborSummary /
 // buildOpsSummary / buildControlsSummary / buildScheduleSummary, which read ds.laborRows/opsRows/ctrlRows) were deleted
 // with the client-side prompt -- 3 reads REMOVED, none added.
-const CEILING = 135;
+// 135 -> 134 (card 6, role front doors, 2026-12-17): at-a-glance.js's svcEffective layering moved to engine/service-effective.js
+// (shared with My Store Today) -- 1 read REMOVED here, 5 from the wide ratchet's at-a-glance.js ceiling (101 -> 96); none added.
+const CEILING = 134;
 
 const PATTERN = /\bds\??\.(laborRows|ctrlRows|opsRows)\b/g;
 
