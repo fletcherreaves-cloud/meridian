@@ -49,7 +49,7 @@ describe('the ops_report handler really applies the guard (reverting the wiring 
   const src = fs.readFileSync(path.resolve(__dirname, '../../scripts/qsrsoft-email-parse.mjs'), 'utf8');
   it('stamps the report date, drops stale rows, and batches per key set', () => {
     expect(src).toMatch(/newestReportWins: true/);
-    expect(src).toMatch(/dropStaleRows\(sideRows, await loadStoredAsof\(sb, sideRows\), asof\)/);
+    expect(src).toMatch(/newestReportRows\(sb, w\.table, sideRows, asof\)/);   // same shared call for every side-write table
     expect(src).toMatch(/for \(const group of groupByKeySet\(clean\)\)/);
     expect(src).toMatch(/report_asof_date: String\(asof\)\.slice\(0, 10\)/);
   });

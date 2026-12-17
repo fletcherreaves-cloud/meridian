@@ -175,3 +175,10 @@ stream-freshness surfaces are supposed to show the freeze honestly.
    `src/engine/report-asof.js`. A null in a newer report omits the key (never writes NULL), and bulk upserts are split per key set so a
    row without a column is not batched beside rows that carry it. Backfill re-run stamped 1,267 rows (Nov 1 - Dec 16); 15 older rows keep
    a NULL stamp. Not covered: the other tables the handler writes (`ops_rows`, `ops_sales_daily`) still overwrite plainly.
+8. **Newest report wins extended to `ops_rows` and `ops_sales_daily`.** Same `report_asof_date` column (DDL run live, verified in
+   `information_schema.columns`: date, nullable, no default, on all three tables), same shared helper (`newestReportRows` in
+   `src/engine/report-asof.js`), same rules, in the `ops_report` handler and in the client `saveOpsRows` / `saveOpsSalesRows`. Nulls are
+   omitted (never written) and bulk upserts are split per key set. Stamped from the stored workbooks with
+   `scripts/backfill-ops-report-asof.mjs` (service role; stamps only NULL rows that already exist, values untouched): `ops_rows` 1,228,
+   `ops_sales_daily` 1,257, `ctrl_rows` 0 more. Older `ops_rows` history (about 41,000 rows before Nov 1) stays NULL: no stored workbook
+   covers it, and a NULL never blocks a write.

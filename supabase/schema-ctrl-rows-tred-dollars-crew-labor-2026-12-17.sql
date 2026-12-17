@@ -10,3 +10,7 @@ alter table public.ctrl_rows add column if not exists crew_labor_dollars numeric
 -- uploads carry punch corrections; the email handler and client save skip an incoming row whose report date is OLDER than the
 -- stored one (same date overwrites). NULL = written before this column existed, so any incoming report may replace it.
 alter table public.ctrl_rows add column if not exists report_asof_date date;
+
+-- Same newest-report-wins stamp on the other two tables the ops_report handler writes (ops_rows = Service sheet, ops_sales_daily = Sales sheet).
+alter table public.ops_rows add column if not exists report_asof_date date;
+alter table public.ops_sales_daily add column if not exists report_asof_date date;

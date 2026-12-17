@@ -1308,6 +1308,7 @@ create table if not exists public.ops_rows (
   kvst       float,
   kvsu       float,
   r2p        float,
+  report_asof_date date,   -- 2026-12-17: date of the report the values came from (newest report wins)
   updated_at timestamptz default now(),
   primary key (loc, date)
 );

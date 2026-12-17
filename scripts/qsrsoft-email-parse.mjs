@@ -19,7 +19,7 @@ import * as XLSX from 'xlsx';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { dropStaleRows, loadStoredAsof, groupByKeySet } from '../src/engine/report-asof.js';
+import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '../src/engine/report-asof.js';
 import { opsSalesRowToDb } from '../src/lib/ops-sales-map.js';
 import { replaceDarStoreDays } from '../src/lib/dar-replace.js';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseOpsSalesData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
@@ -163,7 +163,7 @@ export function mapOpsRows(r) {
   };
 }
 // ops_sales_daily (the Operations Report SALES sheet) -- one shared mapping (src/lib/ops-sales-map.js).
-export function mapOpsSalesRows(r) { return opsSalesRowToDb(r, 'ops_report_email'); }
+export function mapOpsSalesRows(r, asof) { return { ...opsSalesRowToDb(r, 'ops_report_email'), ...(asof ? { report_asof_date: String(asof).slice(0, 10) } : {}) }; }
 export function mapCtrlRows(r, asof) {
   return {
     loc: normLoc(r.loc), date: ymd(r.date),
@@ -242,7 +242,7 @@ export const HANDLERS = {
   // ctrl_rows half is written by the special-case block in main() below (same pattern
   // labor-exceptions' detail write already uses), from the SAME downloaded workbook, no second
   // download. See memory/finding-ops-report-two-row-header-and-manual-bucket-2026-11-30.md.
-  'ops_report': { table: 'ops_rows', parse: (wb) => parseOpsData(wb), map: mapOpsRows },
+  'ops_report': { table: 'ops_rows', parse: (wb) => parseOpsData(wb), map: mapOpsRows, newestReportWins: true },
   // Added 2026-12-01 (manual-pull-folder expansion, memory/plan-manual-pull-schedule-2026-11-16.md)
   // -- qsrsoft-register-audit-pull.mjs's own automated cron is paused (compliance), leaving
   // `audit_rows` stale. parseRegisterAudit (src/parsers/index.js) was already built against the
@@ -493,7 +493,7 @@ export function mapPurchaseLedgerManual(r) {
 // parseOpsSalesData additionally returns [] for a sheet with no Date column.
 export const OPS_REPORT_SIDE_WRITES = [
   { table: 'ctrl_rows',       parse: (wb, fn) => parseCtrlData(wb, undefined, fn), map: (r, asof) => mapCtrlRows(r, asof), onConflict: 'loc,date', newestReportWins: true },
-  { table: 'ops_sales_daily', parse: (wb)     => parseOpsSalesData(wb),            map: (r) => mapOpsSalesRows(r), onConflict: 'tenant_id,loc,date' },
+  { table: 'ops_sales_daily', parse: (wb)     => parseOpsSalesData(wb),            map: (r, asof) => mapOpsSalesRows(r, asof), onConflict: 'tenant_id,loc,date', newestReportWins: true },
 ];
 
 async function upsertRows(table, rows, onConflict = 'loc,date', requireKeys = ['date']) {
@@ -609,6 +609,13 @@ async function main() {
       const parsed = h.parse(wb, p.filename) || [];
       let rows = parsed.map(h.map);
       if (h.enrich) rows = await h.enrich(rows);
+      // ops_report -> ops_rows (Service sheet): newest report wins, same guard as ctrl_rows / ops_sales_daily (src/engine/report-asof.js).
+      if (h.newestReportWins && rows.length) {
+        const asofO = String(p.uploaded_at || '').slice(0, 10) || null;
+        const { keep, skipped } = await newestReportRows(sb, h.table, rows, asofO);
+        if (skipped.length && DEBUG) console.log(`  · ${p.filename} → ${h.table}: ${skipped.length} row(s) skipped, a newer report is already stored`);
+        rows = keep;
+      }
       let darWrite = null;
       const n = p.report_type === 'dar-manual'
         ? (darWrite = await writeDarManual(sb, rows)).manual
@@ -636,7 +643,7 @@ async function main() {
           const asof = String(p.uploaded_at || '').slice(0, 10) || null;
           let sideRows = (w.parse(wb, p.filename) || []).map(r => w.map(r, asof));
           if (w.newestReportWins && sideRows.length) {
-            const { keep, skipped } = dropStaleRows(sideRows, await loadStoredAsof(sb, sideRows), asof);
+            const { keep, skipped } = await newestReportRows(sb, w.table, sideRows, asof);
             if (skipped.length && DEBUG) console.log(`  · ${p.filename} → ${w.table}: ${skipped.length} row(s) skipped, a newer report is already stored`);
             sideRows = keep;
           }

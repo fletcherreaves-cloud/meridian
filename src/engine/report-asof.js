@@ -18,14 +18,14 @@ export function dropStaleRows(rows, existing, asof) {
 }
 
 // Reads the stored report_asof_date for the (loc,date) keys of `rows` with ONE ranged, paged query. `sb` is a supabase client.
-export async function loadStoredAsof(sb, rows) {
+export async function loadStoredAsof(sb, rows, table = 'ctrl_rows') {
   const out = new Map();
   if (!rows || !rows.length) return out;
   const dates = rows.map(r => String(r.date).slice(0, 10)).sort();
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await sb.from('ctrl_rows').select('loc,date,report_asof_date')
+    const { data, error } = await sb.from(table).select('loc,date,report_asof_date')
       .gte('date', dates[0]).lte('date', dates[dates.length - 1]).order('date').order('loc').range(from, from + 999);
-    if (error) throw new Error('ctrl_rows asof read failed: ' + error.message);
+    if (error) throw new Error(table + ' asof read failed: ' + error.message);
     for (const r of data || []) out.set(rowKey(r.loc, r.date), r.report_asof_date);
     if (!data || data.length < 1000) break;
   }
@@ -42,4 +42,19 @@ export function groupByKeySet(rows) {
     groups.get(sig).push(r);
   }
   return [...groups.values()];
+}
+
+// A row without its null/undefined fields. A bulk upsert writes every key it is given, so a null sent for a column a report did not
+// carry would blank the stored value; omitting the key leaves it alone. (loc/date/report_asof_date are never null here.)
+export function omitNulls(row) {
+  const out = {};
+  for (const k in row) if (row[k] != null) out[k] = row[k];
+  return out;
+}
+
+// Everything a newest-report-wins write needs, in one place: stamp, drop stale, omit nulls. `sb` reads the stored dates from `table`.
+export async function newestReportRows(sb, table, rows, asof) {
+  const stamped = (rows || []).map(r => omitNulls({ ...r, report_asof_date: asof || null }));
+  if (!stamped.length) return { keep: [], skipped: [] };
+  return dropStaleRows(stamped, await loadStoredAsof(sb, stamped, table), asof);
 }

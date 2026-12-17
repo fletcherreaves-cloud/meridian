@@ -6,7 +6,7 @@ import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
 import { defaultVisibilityFor } from '../constants.js';
 import { replaceDarStoreDays, darRowsToManualPayload, isRealStoreLoc } from './dar-replace.js';
-import { dropStaleRows, loadStoredAsof, groupByKeySet } from '../engine/report-asof.js';
+import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '../engine/report-asof.js';
 import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { isBlankFobRow, fobAsOf, fobIso } from '../engine/fob-snapshots.js';
@@ -3463,7 +3463,8 @@ export async function loadQsrFob({ dates, daysBack = 500 } = {}) {
 export async function saveOpsRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
   const toDate = r => r.date instanceof Date ? r.date.toISOString().slice(0,10) : String(r.date).slice(0,10);
-  const upsert = rows.map(r => ({
+  const asof = new Date().toISOString().slice(0, 10);   // this upload's report date
+  let upsert = rows.map(r => ({
     loc:  String(r.loc),
     date: toDate(r),
     oepe: r.oepe ?? null,
@@ -3472,12 +3473,17 @@ export async function saveOpsRows(rows) {
     kvsu: r.kvsu ?? null,
     r2p:  r.r2p  ?? null,
   }));
+  // Newest report wins; nulls omitted so a column this report lacks cannot blank a stored value (src/engine/report-asof.js).
+  try { upsert = (await newestReportRows(supabase, 'ops_rows', upsert, asof)).keep; }
+  catch (e) { console.warn('[ops_rows] asof guard unavailable, writing all:', e?.message || e); }
   const CHUNK = 500;
   let saved = 0; const errors = [];
-  for (let i = 0; i < upsert.length; i += CHUNK) {
-    const { error } = await supabase.from('ops_rows').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,date' });
-    if (error) { console.warn('[ops_rows] save error:', error); errors.push(error.message); }
-    else saved += Math.min(CHUNK, upsert.length - i);
+  for (const group of groupByKeySet(upsert)) {
+    for (let i = 0; i < group.length; i += CHUNK) {
+      const { error } = await supabase.from('ops_rows').upsert(group.slice(i, i + CHUNK), { onConflict: 'loc,date' });
+      if (error) { console.warn('[ops_rows] save error:', error); errors.push(error.message); }
+      else saved += Math.min(CHUNK, group.length - i);
+    }
   }
   console.log(`[ops_rows] saved ${saved} rows`);
   return { saved, errors };
@@ -3517,13 +3523,19 @@ export async function loadOpsRows(daysBack = 400) {
 // uploads save here from the client (same shape ctrl_rows/fob_rows use).
 export async function saveOpsSalesRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
-  const upsert = rows.map(r => opsSalesRowToDb(r, 'manual_upload')).filter(r => r.loc && r.date);
+  const asof = new Date().toISOString().slice(0, 10);   // this upload's report date
+  let upsert = rows.map(r => opsSalesRowToDb(r, 'manual_upload')).filter(r => r.loc && r.date);
+  // Newest report wins; nulls omitted so a channel this report lacks cannot blank a stored value.
+  try { upsert = (await newestReportRows(supabase, 'ops_sales_daily', upsert, asof)).keep; }
+  catch (e) { console.warn('[ops_sales_daily] asof guard unavailable, writing all:', e?.message || e); }
   const CHUNK = 500;
   let saved = 0; const errors = [];
-  for (let i = 0; i < upsert.length; i += CHUNK) {
-    const { error } = await supabase.from('ops_sales_daily').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'tenant_id,loc,date' });
-    if (error) { console.warn('[ops_sales_daily] save error:', error); errors.push(error.message); }
-    else saved += Math.min(CHUNK, upsert.length - i);
+  for (const group of groupByKeySet(upsert)) {
+    for (let i = 0; i < group.length; i += CHUNK) {
+      const { error } = await supabase.from('ops_sales_daily').upsert(group.slice(i, i + CHUNK), { onConflict: 'tenant_id,loc,date' });
+      if (error) { console.warn('[ops_sales_daily] save error:', error); errors.push(error.message); }
+      else saved += Math.min(CHUNK, group.length - i);
+    }
   }
   console.log(`[ops_sales_daily] saved ${saved} rows`);
   return { saved, errors };
