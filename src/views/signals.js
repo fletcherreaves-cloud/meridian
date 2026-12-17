@@ -25,7 +25,7 @@ import { CORR_TARGETS, CORR_PREDICTORS, TARGET_METRIC_KEY, PREDICTOR_METRIC_KEY 
 import { pearson, spearman, pValueFromR, benjaminiHochberg, SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA } from '../engine/correlation-stats.js';
 import { printHtml } from '../utils/print-html.js';
 import { ModalShell } from '../components/ModalShell.js';
-import { LocationSelector } from '../components/PanelControls.js';
+import { LocationSelector, DayStepper } from '../components/PanelControls.js';
 import { canSeePipelineDetail } from '../engine/permissions.js';
 
 // Dispatch #143 -- ExportDropdown lives in store-dash.js, a 145 KB module signals.js would
@@ -1392,10 +1392,8 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady, 
   return h('div', null,
     // Toolbar
     h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: syncMsg ? 8 : 16, flexWrap: 'wrap' } },
-      h('input', { type: 'date', value: date, max: todayStr,
-        onChange: e => { skipNextFetchForRef.current = null; setDate(e.target.value); setSyncMsg(null); setFellBackFrom(null); },
-        style: { padding: '5px 10px', borderRadius: 6, background: '#1a1f2e', border: `1px solid ${bdr}`, color: '#e5e7eb', fontSize: 12, cursor: 'pointer' },
-      }),
+      h(DayStepper, { value: date, max: todayStr,
+        onChange: (d) => { skipNextFetchForRef.current = null; setDate(d); setSyncMsg(null); setFellBackFrom(null); } }),
       h('button', {
         onClick: handleSync, disabled: syncing || loading,
         style: { padding: '5px 12px', borderRadius: 6, border: `1px solid ${syncing ? bdr : 'rgba(245,158,11,.4)'}`, background: syncing ? 'transparent' : 'rgba(245,158,11,.08)', color: syncing ? muted : amber, fontSize: 12, fontWeight: 600, cursor: syncing ? 'default' : 'pointer' },

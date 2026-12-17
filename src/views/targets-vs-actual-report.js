@@ -98,6 +98,7 @@ function _yearlyRollupLabel(blend) {
 // Picks the right blend/rollup label for a metric row, whichever tab/path produced it.
 function _targetLabel(m) {
   if (m.targetSource === 'yearly-total-day') return 'From yearly targets (total day)';
+  if (m.targetSource === 'override') return 'From a saved target override (accepted Smart Target or Targets editor)';
   return m.targetSource === 'monthly-rollup' ? _yearlyRollupLabel(m.blend) : _blendLabel(m.blend);
 }
 // Flat text form of the Target cell for CSV/Excel/PDF, mirroring _actualText's pattern.

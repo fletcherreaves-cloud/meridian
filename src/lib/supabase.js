@@ -364,6 +364,43 @@ async function _pagedParallel({ table, select, gteCol, gteVal, inCol, inVals, ex
   return data;
 }
 
+// Date-WINDOW pagination (2026-12-17, card req-1797517740001 item 5).  _pagedParallel pages with a global
+// OFFSET (`order date desc` + range(p*1000, ...)), so page 29 makes Postgres sort/skip 29,000 rows before it returns
+// 1,000 -- measured as the owner on audit_rows, offset 29000 = 1.47 s alone (0.72 s as a GM), and at 13:22 UTC the
+// deep pages came back 24 x HTTP 500 under load.  Here every request is bounded by a DATE window instead
+// (`date >= a and date < b`, served by audit_rows_date_idx), and only pages WITHIN a window use an offset -- a
+// window holds a few thousand rows, so the deepest offset is a handful of thousand, never tens of thousands.
+// Rows inside a window are ordered by the table's full unique key so offset pages cannot overlap or skip (the old
+// `order by date` alone left ties in an undefined order across parallel pages).  Windows run concurrently under the
+// shared _limited() cap and each page gets the same timeout+retry as every other loader.  No count head query.
+async function _pagedByDateWindows({ table, select, dateCol, fromStr, windowDays = 10, pageSize = 1000, orderCols = [], label = '' }) {
+  if (!supabase) return [];
+  const DAY = 86400000;
+  const iso = ms => new Date(ms).toISOString().slice(0, 10);
+  const lo = Date.parse(fromStr + 'T00:00:00Z');
+  const now = new Date();
+  let hi = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) + 2 * DAY; // exclusive upper bound, clears tz skew
+  const windows = [];
+  while (hi > lo) { const a = Math.max(lo, hi - windowDays * DAY); windows.push([iso(a), iso(hi)]); hi = a; }
+  let failed = 0;
+  const results = await Promise.all(windows.map(async ([a, b]) => {
+    const rows = [];
+    for (let p = 0; ; p++) {
+      const res = await _limited(() => _fetchPageWithRetry(() => {
+        let q = supabase.from(table).select(select).gte(dateCol, a).lt(dateCol, b).order(dateCol, { ascending: false });
+        for (const c of orderCols) q = q.order(c);
+        return q.range(p * pageSize, p * pageSize + pageSize - 1);
+      }));
+      if (res.error || !res.data) { failed++; break; }
+      rows.push(...res.data);
+      if (res.data.length < pageSize) break;
+    }
+    return rows;
+  }));
+  if (failed) _recordDataError(label || table, failed, windows.length, 'egress throttle or server error -- a date window was skipped');
+  return results.flat();
+}
+
 function _sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 
 // Dispatch #218 — classify a single page-fetch error as worth retrying or not, before
@@ -1060,6 +1097,37 @@ export async function saveTargetOverride({ scope_type, scope_id, field, value, y
     return { error: error.message };
   }
   return { error: null };
+}
+
+// Upsert many overrides in one go (Smart Targets "accept", card req-1797474900003 follow-up A). Same gate and same per-row
+// validation as saveTargetOverride; any invalid row refuses the whole batch so a half-written set cannot happen from a bad
+// input. RLS (can_edit_official_targets) is still the real boundary.
+export async function saveTargetOverridesBatch(rows, actor = null) {
+  if (!actor || actor.canEdit !== true) return { error: OFFICIAL_TARGETS_REFUSAL, saved: 0 };
+  if (!Array.isArray(rows) || !rows.length) return { error: null, saved: 0 };
+  for (const r of rows) {
+    const v = validateOverrideInput(r);
+    if (!v.ok) return { error: v.error, saved: 0 };
+    if (r.value == null || isNaN(r.value)) return { error: 'value is required and must be numeric', saved: 0 };
+  }
+  if (!supabase) return { error: 'Supabase not configured', saved: 0 };
+  const uid = await getCachedUserId();
+  const now = new Date().toISOString();
+  const payload = rows.map(r => ({
+    scope_type: r.scope_type, scope_id: r.scope_type === 'company' ? 'ALL' : String(r.scope_id ?? ''),
+    field: r.field, value: Number(r.value), year: Number(r.year), month: Number(r.month), updated_at: now, updated_by: uid || null,
+  }));
+  let saved = 0;
+  for (let i = 0; i < payload.length; i += 500) {
+    const chunk = payload.slice(i, i + 500);
+    const { error } = await supabase.from('target_overrides').upsert(chunk, { onConflict: 'tenant_id,scope_type,scope_id,field,year,month' });
+    if (error) {
+      console.error('[target_overrides] batch save error:', error.message);
+      return { error: error.message, saved };
+    }
+    saved += chunk.length;
+  }
+  return { error: null, saved };
 }
 
 export async function deleteTargetOverride(id, actor = null) {
@@ -3162,7 +3230,9 @@ export async function loadAuditRows(daysBack = 400) {
   // the last 37 seconds, on its own. It runs in T3 so it never blocked usability, but it
   // was 37s of wall clock for no reason.
   // Item 3, UI/UX review 2026-12-15: plain-English label (was the raw table name).
-  const data = await _pagedParallel({ table: 'audit_rows', select: '*', gteCol: 'date', gteVal: _cutStr, orderCol: 'date', ascending: false, label: 'Register audit' });
+  // Date-window paging, not offset paging (see _pagedByDateWindows): the deep offset pages of the old fan-out were the
+  // 500s.  Unique-key tiebreak makes every window's pages deterministic.
+  const data = await _pagedByDateWindows({ table: 'audit_rows', select: '*', dateCol: 'date', fromStr: _cutStr, orderCols: ['loc', 'emp', 'register_type'], label: 'Register audit' });
   if (!data.length) return [];
   return data.map(r => ({
     // GH register-audit-pull endpoint migration (v5.779, 2026-11-14) writes `loc` NSN-zero-padded
@@ -6020,6 +6090,19 @@ export async function loadOrgConfig(key) {
   return data?.data ?? null;
 }
 
+// Gap-target rules (Smart Targets 2027 screen): one small org_config blob. Unlike saveOrgConfig this returns the error, because
+// org_config's write policy admits only some roles (see supabase/schema-org-config-gap-target-rules-2026-12-17.sql) and the screen
+// must say so rather than look saved. The editor gate is decided by the caller; RLS is the real boundary.
+export async function saveGapTargetRules(rules, actor = null) {
+  if (!actor || actor.canEdit !== true) return { error: 'Only the person in charge of targets, or an admin or owner, can change these rules' };
+  if (!supabase) return { error: 'Supabase not configured' };
+  const user = await getCachedUser();
+  const { error } = await supabase.from('org_config').upsert(
+    { key: 'gap_target_rules', data: rules, updated_by: user?.id || null, updated_at: new Date().toISOString() },
+    { onConflict: 'key,tenant_id' });
+  return { error: error ? error.message : null };
+}
+
 // ── Panel ownership grants (owner request 2026-11-07) ────────────────────────────────────────────
 // Named delegation on top of the 'projections.own' role baseline (DO/VP and above by default --
 // src/engine/permissions.js) -- lets an owner grant a specific other person the same standing
@@ -8832,6 +8915,37 @@ export async function saveReportSubs(subs) {
       .upsert({ user_id: uid, subs: clean, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
     return { ok: true, cloud: !error };
   } catch { return { ok: true, cloud: false }; }
+}
+
+// ── Scheduled report email (card req-1797366000009, v6.207) ──────────────────
+// The kill switch (report_email_settings.sending_enabled) and the dry-run log (report_email_runs).
+// supabase/schema-report-email-2026-12-17.sql. Every read fails soft to "OFF" / empty: a missing table
+// or a failed read must never read as "sending is on". Writes are RLS-limited to admin/owner.
+export async function loadReportEmailSwitch() {
+  if (!supabase) return { enabled: false, known: false };
+  try {
+    const { data, error } = await supabase.from('report_email_settings').select('sending_enabled').maybeSingle();
+    if (error) return { enabled: false, known: false };
+    return { enabled: data?.sending_enabled === true, known: true };
+  } catch { return { enabled: false, known: false }; }
+}
+export async function saveReportEmailSwitch(enabled) {
+  if (!supabase) return { saved: false, error: 'Supabase not configured' };
+  try {
+    const uid = await getCachedUserId();
+    const { error } = await supabase.from('report_email_settings')
+      .upsert({ sending_enabled: enabled === true, updated_by: uid, updated_at: new Date().toISOString() }, { onConflict: 'tenant_id' });
+    return error ? { saved: false, error: error.message } : { saved: true };
+  } catch (e) { return { saved: false, error: String(e?.message || e) }; }
+}
+export async function loadReportEmailRuns(limit = 100) {
+  if (!supabase) return [];
+  try {
+    const { data, error } = await supabase.from('report_email_runs')
+      .select('id,user_id,report_key,period,mode,status,format,attachment_name,attachment_bytes,detail,created_at')
+      .order('created_at', { ascending: false }).limit(limit);
+    return error ? [] : (data || []);
+  } catch { return []; }
 }
 
 // Per-store secondary-review status (day-2): owner marks a store reviewed/flagged with a note.
