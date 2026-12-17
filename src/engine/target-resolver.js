@@ -74,6 +74,17 @@ const METRICS = {
   mcdWait:      { yearly: { yearly: 'tMcdWait' } },
   mcdStars:     { yearly: { yearly: 'tMcdStars' } },
   headcount:    { yearly: { yearly: 'tHeadcount' } },
+  // Daily-tab metrics the yearly file has no column for (card req-1797474900003, follow-up A). 'day' lens, same as the
+  // total-day speeds, so the Daily tab reads them one way. The sheet value is null today; what serves is the store's
+  // accepted Smart Targets override for the month viewed (src/engine/gap-targets.js). A future yearly column would flow
+  // through here unchanged.
+  avgCheck:     { day: { yearly: 'tAvgCheck' } },
+  tRedAPct:     { day: { yearly: 'tRedAPct' } },
+  tRedBPct:     { day: { yearly: 'tRedBPct' } },
+  posOverPct:   { day: { yearly: 'tPosOverPct' } },
+  cashOSPct:    { day: { yearly: 'tCashOSPct' } },
+  drawerOpens:  { day: { yearly: 'tDrawer' } },
+  promoPct:     { day: { yearly: 'tPromoPct' } },
 };
 for (const [m, base] of Object.entries(PEAK_KINDS)) {
   METRICS[m] = METRICS[m] || {};
@@ -178,6 +189,9 @@ export function resolveTarget(loc, date, metric, lens, data, opts = {}) {
 // Daily tab (Targets vs Actual) switch, owner decision D8 (2026-12-17). From this date the Daily tab
 // grades against the yearly total-day targets; every earlier date keeps today's DEFAULT_TARGETS values.
 export const DAILY_YEARLY_TARGETS_FROM = '2027-01-01';
-// Daily-tab metric key -> resolver metric id (lens 'day'). Daily metrics absent here (avgCheck, T-Red A/B,
-// POS overring, Cash O/S, drawer opens, promo) have no yearly field and keep their DEFAULT_TARGETS value.
+// Daily-tab metric key -> resolver metric id (lens 'day'). The Daily metrics absent here (avgCheck, T-Red A/B,
+// POS overring, Cash O/S, drawer opens, promo) have no yearly field; see DAILY_TAB_GAP_METRICS below.
 export const DAILY_TAB_DAY_METRICS = { oepe: 'oepe', kvst: 'kvst', park: 'park' };
+// The Daily metrics that have NO yearly column (follow-up A). From DAILY_YEARLY_TARGETS_FROM they serve the store's accepted
+// Smart Targets override for the month viewed; with none accepted they keep today's built-in value. Daily key -> resolver id.
+export const DAILY_TAB_GAP_METRICS = { avgCheck: 'avgCheck', tRedAPct: 'tRedAPct', tRedBPct: 'tRedBPct', posOverPct: 'posOverPct', cashOSPct: 'cashOSPct', drawerOpens: 'drawerOpens', promoPct: 'promoPct' };

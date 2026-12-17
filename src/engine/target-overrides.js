@@ -66,7 +66,7 @@ export const BONUS_OVERRIDE_REFUSAL = 'Bonus targets come only from the yearly t
 // Only the fields the Targets editor registry lists (target-override-fields.js) can be overridden --
 // a row for any other field (a typo, a hand-written DB row) is ignored on read and refused on write, so
 // the screens that show the marker are exactly the screens that read those fields.
-export const OVERRIDABLE_FIELD_NAMES = ['tMcdWait', 'tDigAppGCRD', 'tMcdGCRD', 'tHeadcount', 'tShiftLeaders', 'tFOBTarget', 'tTotalProfitTarget', 'tComplaintsTarget', 'tEPB2BTarget', 'tFSAuditsTarget', 'tFSEcoSureTarget', 'tFSTabletTarget', 'tShiftVerifTarget', 'tRetentionTarget', 'tEAPTarget'];
+export const OVERRIDABLE_FIELD_NAMES = ['tMcdWait', 'tDigAppGCRD', 'tMcdGCRD', 'tHeadcount', 'tShiftLeaders', 'tFOBTarget', 'tTotalProfitTarget', 'tComplaintsTarget', 'tEPB2BTarget', 'tFSAuditsTarget', 'tFSEcoSureTarget', 'tFSTabletTarget', 'tShiftVerifTarget', 'tRetentionTarget', 'tEAPTarget', 'tAvgCheck', 'tRedAPct', 'tRedBPct', 'tPosOverPct', 'tCashOSPct', 'tDrawer', 'tPromoPct'];
 export const isOverridableField = (field) => !isBonusTargetField(field) && OVERRIDABLE_FIELD_NAMES.includes(field);
 
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

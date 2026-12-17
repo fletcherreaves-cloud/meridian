@@ -555,13 +555,13 @@ const PLANNING_TABS = [
   { id: 'smart',   label: 'Smart',       icon: '🧭' },
 ];
 export function PlanningHubPanel({ ds, stores, settings, customSignalDefs, initialTab, onUpdateSettings, onClose,
-  canOwnProjections, canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners }) {
+  canOwnProjections, canEditTargets, canEditGapRules, userId, userName, projOwnerGrants, onNotifyOwners }) {
   const [tab, setTab] = useState(initialTab && PLANNING_TABS.some(t => t.id === initialTab) ? initialTab : 'targets');
   // Projection/Targets ownership (owner request 2026-11-07) — Targets/Monthly/Yearly/Smart all
   // share the SAME ownership zone as Projections lock ("the same zone" per the owner), so one
   // prop set spreads into every tab via `common` rather than threading each separately.
   const common = { ds, stores, settings, onUpdateSettings, onClose, embedded: true,
-    canOwnProjections, canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners };
+    canOwnProjections, canEditTargets, canEditGapRules, userId, userName, projOwnerGrants, onNotifyOwners };
   const active =
     tab === 'targets' ? h(UnifiedTargetsPanel, common) :
     tab === 'monthly' ? h(MonthlyProjectionsPanel, { ...common, customSignalDefs }) :
@@ -5698,6 +5698,8 @@ function App() {
   // convention, so view-as previews the real answer for that role.
   const canEditTargets = canEditOfficialTargets(effectiveRole, targetEditGrants, userId);
   canEditTargetsRef.current = canEditTargets;
+  // Smart Targets "Gap target rules" (cash floor/cap, peer-flag %): the official-targets holder OR any level-1 role (admin/owner), so the owner is never locked out of tuning a threshold. Accepting a target still needs canEditTargets alone.
+  const canEditGapRules = canEditTargets || ((getRoleById(effectiveRole, orgRoles) || {}).level <= 1);
   // Owner request 2026-11-02: "role-based panel active/inactive toggles" — finer-grained than
   // perm() above (several panels share one perm key; this is one specific panel id per role).
   // isPanelGloballyEnabled checked FIRST and with no bypass -- a systemwide-disabled panel stays
@@ -6568,7 +6570,7 @@ function App() {
       routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds,stores:scopedStores,settings,perm,initialTab:schedTab,onClose:()=>goBack(),onPayEventSaved:refreshPayEvents,userRole:effectiveRole,isDeveloper}),
       // planning — Dispatch #207: moved to the routePanel gate in the main content area
       // (RoutePanelShell now lives inside PlanningHubPanel itself; see routePanel==='planning').
-      routePanel==='planning'&&h(PlanningHubPanel,{ds,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
+      routePanel==='planning'&&h(PlanningHubPanel,{canEditGapRules,ds,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
         canOwnProjections,canEditTargets,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
       routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores:scopedStores,ds,settings,userRole:effectiveRole,orgRoles,
         initialTab:perfReviewsEntry?.tab, initialCustomizeSection:perfReviewsEntry?.section,
