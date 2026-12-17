@@ -245,7 +245,7 @@ export function buildSmsBody(row, storeInfo) {
 
 // Exported (dispatch #215 Task 3) so scripts/lib/eom-digest-notify.mjs's roll-up digest send
 // reuses the exact same Resend POST implementation rather than a second copy.
-export async function postResend({ to, subject, html, text }) {
+export async function postResend({ to, subject, html, text, attachments }) {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
     console.warn('[resend-notify] RESEND_API_KEY not set — skipping send to', to);
@@ -253,6 +253,8 @@ export async function postResend({ to, subject, html, text }) {
   }
   const payload = { from: RESEND_FROM, to: [to], subject };
   if (html) payload.html = html; else payload.text = text;
+  // Report email (v6.207): [{ filename, content: <base64 string> }]. Absent for every pre-existing caller.
+  if (Array.isArray(attachments) && attachments.length) payload.attachments = attachments;
   try {
     const resp = await fetch(RESEND_URL, {
       method: 'POST',

@@ -420,6 +420,7 @@ import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
 import { freshDarRows, persistFreshDarFiles } from '../lib/dar-replace.js';
 import { checkDarUploadShape } from '../engine/dar-upload-check.js';
+import { onScoringCutoffs } from '../lib/scoring-cutoffs-events.js';
 import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveOpsSalesRows, loadOpsSalesDaily, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
@@ -1451,6 +1452,10 @@ function App() {
       return next ? annotateAutoFirstFlags(next) : next;
     });
   }, []);
+  // In-app edit of scoring cutoffs (Performance Review > Customize > Colors, card req-1797474900005): the editor
+  // announces the new cutoff map and it lands on ds.scoringCutoffs, the field the startup load fills, so tiles re-color
+  // without a reload.
+  React.useEffect(() => onScoringCutoffs(map => setDs(prev => prev ? { ...prev, scoringCutoffs: map } : prev)), [setDs]);
   // #191: wire metric-source.js's lazy-fill hook to the REAL setDs (not the tiered startup
   // loader's queueing shadow, further down — that shadow's queue only flushes at points tied to
   // the tiered loader's own lifetime, and a lazy-fill can resolve long after that effect has
@@ -6810,7 +6815,7 @@ function App() {
       // its own "My Reports" tab (see reports-hub.js). onOpenPanel just routes straight to a
       // direct-launch report panel's own existing route — no pre-scoping needed, those panels
       // already own their own LocationSelector/date controls.
-      routePanel==='my-reports'&&seesPanel(PANEL_BY_ID['my-reports'])&&h(ReportsHub,{sees:seesPanel,can:perm,onClose:()=>goBack(),
+      routePanel==='my-reports'&&seesPanel(PANEL_BY_ID['my-reports'])&&h(ReportsHub,{sees:seesPanel,can:perm,onClose:()=>goBack(),canManageReportEmail:effectiveRole==='admin'||effectiveRole==='owner',
         // Defensive double-check (Panel Readiness triage, 2026-12-13 — owner: "gate reports by
         // role"): reportsCatalog(can) already filters the direct-launch TILES shown by each
         // panel's own registry perm, so this mainly guards a future catalog entry that forgets
