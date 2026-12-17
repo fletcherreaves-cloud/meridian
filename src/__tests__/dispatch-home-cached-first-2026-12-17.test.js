@@ -109,6 +109,23 @@ describe('home-cache stamp -- per device, per user, per scope, bounded age', () 
     HC.writeHomeCacheStamp('u1', { role: 'admin', now });
     expect(HC.readHomeCacheStamp('u2', { role: 'admin', now })).toBeNull();
   });
+  it('shared machine: A settles, B settles, A reads -> null (the device stamp names the LAST user to settle)', () => {
+    HC.writeHomeCacheStamp('maria', { role: 'gm', accessibleLocs: ['3708'], now });
+    HC.writeHomeCacheStamp('admin', { role: 'admin', accessibleLocs: null, now: now + 1000 });
+    expect(HC.readHomeCacheStamp('maria', { role: 'gm', accessibleLocs: ['3708'], now: now + 2000 })).toBeNull();
+    expect(HC.readHomeCacheStamp('admin', { role: 'admin', accessibleLocs: null, now: now + 2000 })).not.toBeNull();
+  });
+  it('B signs in but never settles (snapshot changes owner without a stamp write): claiming drops A\'s stamp', () => {
+    HC.writeHomeCacheStamp('maria', { role: 'gm', accessibleLocs: ['3708'], now });
+    HC.claimHomeCache('admin');                       // B identified; B\'s partial load now overwrites the OPFS file
+    expect(localStorage.getItem(HC.HOME_CACHE_KEY)).toBeNull();
+    expect(HC.readHomeCacheStamp('maria', { role: 'gm', accessibleLocs: ['3708'], now })).toBeNull();
+  });
+  it('claiming as the SAME user keeps the stamp', () => {
+    HC.writeHomeCacheStamp('maria', { role: 'gm', accessibleLocs: ['3708'], now });
+    HC.claimHomeCache('maria');
+    expect(HC.readHomeCacheStamp('maria', { role: 'gm', accessibleLocs: ['3708'], now })).not.toBeNull();
+  });
   it('never shown when the viewer\'s role or store scope differs (padded and unpadded locs are the same scope)', () => {
     HC.writeHomeCacheStamp('u1', { role: 'gm', accessibleLocs: ['3708'], now });
     expect(HC.readHomeCacheStamp('u1', { role: 'gm', accessibleLocs: ['0003708'], now })).not.toBeNull();
@@ -120,7 +137,7 @@ describe('home-cache stamp -- per device, per user, per scope, bounded age', () 
     HC.writeHomeCacheStamp('u1', { role: 'admin', now });
     expect(HC.readHomeCacheStamp('u1', { role: 'admin', now: now + 37 * 3600e3 })).toBeNull();
     expect(HC.readHomeCacheStamp('u1', { role: 'admin', now: now - 1000 })).toBeNull();
-    localStorage.setItem(HC.HOME_CACHE_KEY_PREFIX + 'u1', '{nope');
+    localStorage.setItem(HC.HOME_CACHE_KEY, '{nope');
     expect(HC.readHomeCacheStamp('u1', { role: 'admin', now })).toBeNull();
   });
   it('formatAsOf: time for today, date + time otherwise', () => {
@@ -145,6 +162,7 @@ describe('outline + App wiring', () => {
     expect(GATE).toMatch(/if \(loading\) \{\s*return h\(HomeOutline, null\);/);
   });
   it('App reads the stamp for this user/scope, passes it to AtAGlance only until coreReady, and writes it when Home settles', () => {
+    expect(APP).toMatch(/claimHomeCache\(userId\)/);
     expect(APP).toMatch(/readHomeCacheStamp\(userId, \{ role: userRole, accessibleLocs \}\)/);
     expect(APP).toMatch(/cachedAsOf:aagGates\.coreReady\?null:homeCacheAsOf/);
     expect(APP).toMatch(/aagGates\.done && !aagLoadStalled && userId && identityResolved\) writeHomeCacheStamp/);

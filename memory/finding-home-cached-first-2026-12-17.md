@@ -1,7 +1,9 @@
 # Home cached-first + combined startup reads -- 2026-12-17 (Osei, PR 2 of the Home work)
 
 ## What shipped
-- engine/home-cache.js: per-device, per-user stamp (localStorage `mf_home_cache_v1:<userId>` = {asOf, scope}). Written when a Home load fully settles
+- engine/home-cache.js: ONE per-device stamp (localStorage `mf_home_cache_v2` = {userId, asOf, scope}) because the OPFS snapshot is one file per device, not per user. Honoured only when stamp.userId is the current user; a different user being identified (claimHomeCache) drops it at once, since opfsSave runs from every signed-in user's startup stages and the snapshot changes owner before that user settles. Chosen over writing the user id into the OPFS payload: one localStorage key vs. the worker file format + every restore path.
+  PRE-EXISTING, not fixed here: the shared OPFS file ('meridian-data.json') is never cleared on sign-out.
+  (older text:) Written when a Home load fully settles
   (done, not stalled). Read only for the SAME user + role + store-scope signature, <= 36 h old. Else: outline.
 - at-a-glance.js gateAagTile: for sales/labor/digital/controls (the tiles whose whole input is in the OPFS snapshot: qsrActSummaryRows, laborRows,
   salesLedgerRows, glimpseRows, ctrlRows, opsRows) paint from the restored ds with "As of <time>, updating" while the tile's own gate is closed; wrapper and

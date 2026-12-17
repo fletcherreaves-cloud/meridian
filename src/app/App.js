@@ -500,7 +500,7 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { targetsDateNow, monthKeyForDate, mergeTargetsForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
 import { takeGateHandoff } from '../lib/gate-handoff.js';
-import { readHomeCacheStamp, writeHomeCacheStamp, formatAsOf } from '../engine/home-cache.js';
+import { readHomeCacheStamp, writeHomeCacheStamp, claimHomeCache, formatAsOf } from '../engine/home-cache.js';
 import HomeOutline from '../components/HomeOutline.js';
 import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
 
@@ -2314,6 +2314,8 @@ function App() {
   // Cached-first Home (card req-1797517740001 items 1-3): the as-of stamp of this device's last FULLY settled Home load for
   // THIS user + role + store scope (engine/home-cache.js).  Read once identity is known; null (-> outline, no cached figures)
   // for a first-ever open, another user, a different scope, or a stamp older than 36 h.  Written when Home settles.
+  // A different user identified on this device drops the previous user's stamp (the shared OPFS snapshot is changing owner).
+  React.useEffect(()=>{ if(identityResolved && userId) claimHomeCache(userId); },[identityResolved,userId]);
   const homeCacheAsOf = React.useMemo(
     () => (identityResolved && userId) ? (readHomeCacheStamp(userId, { role: userRole, accessibleLocs })?.asOf || null) : null,
     [identityResolved, userId, userRole, accessibleLocs]);
