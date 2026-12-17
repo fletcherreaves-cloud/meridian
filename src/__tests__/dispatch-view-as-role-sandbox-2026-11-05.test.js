@@ -71,7 +71,8 @@ describe('Role-view sandbox (task #97) — perm()/panelEnabled() interception', 
     const { onChangeViewAsRole } = mount();
     const accountBtn = container.querySelector('button[title="Account"]');
     act(() => { accountBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(document.body.textContent).toContain('View as role');
+    // card req-1797516000001: the header reads "View as" now (person or role).
+    expect(document.body.textContent).toContain('View as');
     const select = document.querySelector('select');
     expect(select).toBeTruthy();
     act(() => {

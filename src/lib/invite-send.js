@@ -18,7 +18,10 @@
 // which is correct while sign-up is still open. Any OTHER failure (403 forbidden, 409 no staged invite, 5xx, network) is
 // returned as an error and nothing is sent: a guard that fails must never silently fall through to the unguarded path.
 
+import { blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from './preview-guard.js';
+
 export async function sendInviteLink(supabase, email, { redirectTo, name } = {}) {
+  if (blockedByPreview('sendInviteLink')) return { error: { message: PREVIEW_BLOCKED_MESSAGE } };
   const addr = String(email || '').trim();
   if (!supabase || !addr) return { error: { message: 'No email to invite' } };
 
