@@ -147,12 +147,22 @@ function namespaced(yearly, monthly) {
 // layered by the caller exactly as before.
 // Flat legacy fields stay monthly-over-yearly; the yearly and bonus values are ALSO always
 // readable from their own yearly* fields, which no monthly upload can write.
+// OEPE windows (card req-1797474900009, owner rule D7). The flat `tOepe` is graded by every legacy screen against a
+// TOTAL-DAY actual (p.oepe). From this date the yearly sheet's `tOepe` ("OEPE w/o Parked (3 peaks)") is a 3-peak
+// target, so the flat field is re-pointed at the yearly TOTAL-DAY target (`tOepeDay`) and the 3-peak value stays
+// readable as `tOepe3Peaks`. Per-peak fields (tOepePk1..3) are untouched. Earlier dates are byte-identical.
+export const OEPE_WINDOW_TARGETS_FROM = '2027-01-01';
+
 export function mergeTargetsForDate(ds, loc, ymd, defaults = {}) {
   const p = ymdParts(ymd);
   if (!p) return { ...defaults };
   const yearly = yearlyForLoc(ds, loc, p.year);
   const monthly = monthlyForLoc(ds, loc, p.year, p.month);
   const flat = { ...defaults, ...(yearly || {}), ...(monthly || {}) };
+  if (yearly && String(ymd) >= OEPE_WINDOW_TARGETS_FROM && 'tOepeDay' in yearly) {
+    flat.tOepe3Peaks = yearly.tOepe == null ? null : yearly.tOepe;
+    flat.tOepe = yearly.tOepeDay == null ? null : yearly.tOepeDay; // blank stays blank (never a default, never 0)
+  }
   return {
     ...flat,
     ...namespaced(yearly, monthly),
