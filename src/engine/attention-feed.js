@@ -12,6 +12,8 @@
 // the data-gathering. District comparisons are dollar-weighted (never average
 // averages), matching the app-wide standing rule.
 
+import { prepareAlerts, rankByDollars } from './alert-quality.js';
+
 export const SEV = { crit: 3, warn: 2, info: 1 };
 export const SEV_META = {
   crit: { word: 'Critical', color: 'var(--crit)' },
@@ -444,7 +446,7 @@ export function integrityFlags(flags = [], storeName = String) {
 // Coaching reviews due (#208) — items arrive PRE-BUILT in this exact shape from
 // engine/coaching-loop.js's dueForReview()+toAttentionItem() (a separate, freely-importable
 // module), so this stays a passthrough validator rather than duplicating that item-building
-// logic here — keeps this file's zero-import convention intact.
+// logic here — keeps this file's imports to the one dependency-free alert-quality.js.
 export function coachingReviewFeedItems(items = []) {
   return (items || []).filter(Boolean);
 }
@@ -467,6 +469,9 @@ export function findingsToFeedItems(findings = [], nav = 'analytics', storeName 
       // period total) and flag an input that looked implausible before any cap — see
       // finding-rules.js's attachFindingMeta.
       dollarBasis: f.dollarBasis || null, suspect: !!f.suspect,
+      // Root-cause + evidence carried through for alert-quality.js (one card per store per cause; no
+      // card on a thin/fallback/unverified number).
+      rule: f.rule || null, basis: f.basis || null,
     }));
 }
 
@@ -475,8 +480,9 @@ export function findingsToFeedItems(findings = [], nav = 'analytics', storeName 
 // flat top-N feels safe for a "top issues" list but would silently drop whole STORES from a
 // store-grouped consumer (e.g. AttentionPanel), which is why callers that need every item
 // pass an effectively unbounded max rather than relying on this to be forgiving.
-export function rankAttention(items = [], { max = 15, label = 'rankAttention' } = {}) {
-  const sorted = (items || []).filter(Boolean)
+export function rankAttention(items = [], { max = 15, label = 'rankAttention', preRanked = false } = {}) {
+  const base = (items || []).filter(Boolean);
+  const sorted = preRanked ? base : base
     .sort((a, b) => (SEV[b.severity] - SEV[a.severity]) || (Math.abs(b.dollars || 0) - Math.abs(a.dollars || 0)));
   if (sorted.length > max) {
     const dropped = sorted.slice(max);
@@ -538,7 +544,11 @@ export function buildAttentionFeed({ fobByStore, targetsByLoc, salesLY, dtRows, 
   // forecastCalibrationGap runs AFTER the rest of the feed, not folded into bySource above —
   // it needs to know what everything else already flagged per store (see its own header
   // comment), so it reads `items` rather than being independent like every detector before it.
-  const withCalibrationGap = items.concat(forecastCalibrationGap(mapeRows || [], items, storeName));
+  // Card req-1797365100007: the calibration-gap detector reads what the OTHER detectors flagged, so it
+  // runs on the raw list first; then ONE usable-filter + dedupe (alert-quality.js) covers every source
+  // before the cap, so no surface (Needs You Today, Needs Attention, the Brief's feed reads) sees two
+  // cards for one store and cause, or a card built on a thin/fallback number.
+  const withCalibrationGap = prepareAlerts(items.concat(forecastCalibrationGap(mapeRows || [], items, storeName)));
   // issue #143 — Insight Ledger step 0: measure real fire volume before building anything.
   // Optional, additive, off the critical path: every existing caller omits onFireVolume, so
   // it's undefined and this is a no-op — nothing about ranking/ordering/rendering changes.
@@ -547,5 +557,7 @@ export function buildAttentionFeed({ fobByStore, targetsByLoc, salesLY, dtRows, 
   // (attention-now.js's useAttentionFeed) supplies engine/insight-ledger-measure.js's
   // recordFireVolume as this callback.
   if (onFireVolume) { try { onFireVolume(bySource, max); } catch { /* scaffolding, never breaks the feed */ } }
-  return rankAttention(withCalibrationGap, { max, label: 'buildAttentionFeed' });
+  // (b) dollars at stake, largest first -- the one ranking every feed consumer reads. rankAttention()
+  // itself keeps its severity-first order for any caller that still wants it.
+  return rankAttention(rankByDollars(withCalibrationGap), { max, label: 'buildAttentionFeed', preRanked: true });
 }
