@@ -12,7 +12,7 @@
 //   3. HOW SAGE behaves   -> system-prompt.js / tool-policy.js, server-side. Any client system /
 //      systemPrompt / instructions / role / accessible_locs / scope / tools / model field is not read.
 
-import { deriveScope, businessDateChicago } from './scope.js';
+import { deriveScope, businessDateChicago, narrowScopeToPreview } from './scope.js';
 import { buildSystemPrompt } from './system-prompt.js';
 import { parseChatRequest, parseScheduledRequest } from './request-guard.js';
 import { RUNNER_HEADER, isRunnerPath, verifyRunnerToken } from './runner-auth.js';
@@ -70,12 +70,16 @@ export async function resolveRequest({ headers, url, readBody }, deps) {
   const parsed = parseChatRequest(rawBody);
   if (!parsed.ok) return fail(parsed.status, parsed.error);
 
+  // A "View as" preview narrows the verified scope (intersection only) and makes the request read-only.
+  const scoped = narrowScopeToPreview(derived, parsed.previewLocs);
   return {
-    ok: true, mode: parsed.mode, scope: derived, messages: parsed.messages,
+    ok: true, mode: parsed.mode, scope: scoped, messages: parsed.messages,
+    // Tool-policy mode: a preview runs read-only exactly like a scheduled run (no log_event, no save_finding).
+    toolMode: scoped.previewing ? 'preview' : parsed.mode,
     systemPrompt: buildSystemPrompt({
-      mode: parsed.mode, scope: derived, today: businessDateChicago(deps.now), context: parsed.context,
+      mode: parsed.mode, scope: scoped, today: businessDateChicago(deps.now), context: parsed.context,
       liveFieldDefs: parsed.mode === 'chat' ? await deps.liveFieldDefs() : null,
     }),
-    tools: toolsForMode(deps.tools, parsed.mode),
+    tools: toolsForMode(deps.tools, scoped.previewing ? 'preview' : parsed.mode),
   };
 }

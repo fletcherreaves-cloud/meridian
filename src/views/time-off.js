@@ -8206,7 +8206,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // was. `staffAssignments` is this panel's own already-loaded staff_assignments rows
   // (loadStaffAssignments(), same table/shape App.js's ds.assignmentRows reads) -- reused rather
   // than threading a second copy down from App.js.
-  const simState = viewAsSimState({ isAdmin, viewAsRole, viewAsScope, staffAssignments });
+  // A non-admin previewer (area supervisor and up, App.js's resolved preview) simulates too: App only passes a viewAsRole that
+  // engine/view-as.js validated as strictly below the real role, so `|| !!viewAsRole` can never simulate an equal or higher one.
+  const simState = viewAsSimState({ isAdmin: isAdmin || !!viewAsRole, viewAsRole, viewAsScope, staffAssignments });
   const { simulating, simAltitude } = simState;
   const simRequests = simulating ? requests.filter(r => inSimScope(r.loc, simState)) : requests;
   const simBalances = simulating ? balances.filter(b => inSimScope(b.loc, simState)) : balances;
@@ -8219,8 +8221,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // `myLevel = roleLevel(me?.role)` (and blackoutOverrideInfo's identical reuse of it) correctly
   // reflect the SIMULATED role's authority (e.g. "View as GM" can no longer see the OM/DO-only
   // balance-change decision section) with no changes needed inside ApprovalsTab itself.
-  const meView = simulating ? { ...me, role: viewAsRole, accessible_locs: simAltitude === 'store' ? [viewAsScope] : me?.accessible_locs } : me;
-  const simScopeLabel = simulating ? (simAltitude === 'store' ? sName(unpadLoc(viewAsScope)) : viewAsScope ? viewAsScope : null) : null;
+  const meView = simulating ? { ...me, role: viewAsRole, accessible_locs: simAltitude === 'store' ? (Array.isArray(viewAsScope) ? viewAsScope : [viewAsScope]) : me?.accessible_locs } : me;
+  const simScopeLabel = simulating ? (Array.isArray(viewAsScope) ? (viewAsScope.length === 1 ? sName(unpadLoc(viewAsScope[0])) : viewAsScope.length + ' stores') : simAltitude === 'store' ? sName(unpadLoc(viewAsScope)) : viewAsScope ? viewAsScope : null) : null;
 
   const iOversee = simRequests.some(r => r.personId !== meView?.id && r.status === 'pending');
   // Flat, peer-level tab structure (owner, 2026-12-06: "the tabs at top... really want the look

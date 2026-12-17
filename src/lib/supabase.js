@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { createClient } from '@supabase/supabase-js';
 import { adoptNullTenant } from './profile-tenant.js';
+import { wrapSupabaseClient, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from './preview-guard.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
 import { defaultVisibilityFor } from '../constants.js';
@@ -38,7 +39,9 @@ if (!URL || !KEY) {
 }
 
 // supabase is null in local-only mode; all callers must guard with `if (supabase)`
-export const supabase = (URL && KEY) ? createClient(URL, KEY) : null;
+// Wrapped so every write (insert/update/upsert/delete, storage write, mutating rpc) is refused while a "View as" preview
+// is active (lib/preview-guard.js) -- one choke point instead of ~200 call sites. Reads, auth and realtime pass through.
+export const supabase = (URL && KEY) ? wrapSupabaseClient(createClient(URL, KEY)) : null;
 
 // ── Cached current-user resolver (dispatch, 2026-12-09) ──────────────────────────────────────
 // A live browser trace showed 463 Supabase requests / 28.5s at startup. Root cause: this file
@@ -4200,6 +4203,7 @@ export async function getAuthToken() {
 // trigger-dar-sync Edge Function, which owns the workflow allowlist + defaults.
 export async function triggerSync(workflow = 'dar', inputs = {}) {
   if (!supabase) return { error: 'No Supabase client' };
+  if (blockedByPreview('triggerSync')) return { error: PREVIEW_BLOCKED_MESSAGE };
   const sbUrl = import.meta.env.VITE_SUPABASE_URL || '';
   if (!sbUrl) return { error: 'VITE_SUPABASE_URL not set' };
   const { data: { session } } = await supabase.auth.getSession();
@@ -8504,6 +8508,7 @@ export async function insertAppNotifications(rows) {
 // in-app-bell insert itself.
 export function sendPushForNotification(notificationId) {
   if (!supabase || !notificationId) return;
+  if (blockedByPreview('sendPush')) return;
   (async () => {
     try {
       const sbUrl = import.meta.env.VITE_SUPABASE_URL || '';

@@ -73,7 +73,9 @@ describe('View As Role sandbox — scope picker + "@" tag (owner request 2026-11
     const accountBtn = container.querySelector('button[title="Account"]');
     act(() => { accountBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(document.body.textContent).toContain('Krystiana Langford');
-    expect(document.body.textContent).toContain('which patch');
+    // card req-1797516000001: scope is REQUIRED -- no blank "optional" choice, every option is labelled with its kind.
+    expect(document.body.textContent).toContain('Patch: Krystiana Langford');
+    expect(document.body.textContent).not.toContain('(optional)');
   });
 
   it('no scope options (e.g. a district-altitude role) means no second select at all', () => {
