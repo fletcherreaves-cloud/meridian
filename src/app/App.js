@@ -425,6 +425,7 @@ const RoleExplainerPanel = lazyPanel(() => import('../views/role-explainer.js').
 const LegalPanel = lazyPanel(() => import('../views/legal.js').then(m => ({ default: m.LegalPanel })), 'legal');
 import { computeInsights } from '../engine/insights.js';
 import { configureLazyFill, ensureLazyFill, onLazyFillSettled, holdImplicitLazyFill } from '../engine/metric-source.js';
+import { emailIngestOrFilter, needsClientIngest } from '../engine/email-ingest-plan.js';
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
@@ -2965,13 +2966,16 @@ function App() {
         const cutoff=new Date(Date.now()-30*86400000).toISOString();
         const {data:pending,error}=await supabase
           .from('pending_reports')
-          .select('id,filename,storage_path,report_type')
+          .select('id,filename,storage_path,report_type,uploaded_at')
           .neq('source','manual')
           .gte('uploaded_at',cutoff)
+          // Server-parsed types older than the server's rolling window are already in their Supabase tables (engine/email-ingest-plan.js):
+          // not fetched, not parsed, not re-saved here.  Everything newer, and every type the server does not parse, is ingested as before.
+          .or(emailIngestOrFilter())
           .order('uploaded_at',{ascending:true})
           .limit(100);
         if(error||!pending?.length) return;
-        const toFetch=pending.filter(r=>!emailSynced.has(String(r.id)));
+        const toFetch=pending.filter(r=>!emailSynced.has(String(r.id))&&needsClientIngest(r));
         if(!toFetch.length) return;
         console.log(`[Meridian] ${toFetch.length} email report(s) not yet on this device`);
         const filesToProcess=[];
@@ -3143,15 +3147,18 @@ function App() {
         const cutoff=new Date(Date.now()-180*86400000).toISOString();
         const{data:manualFiles}=await supabase
           .from('pending_reports')
-          .select('id,filename,report_type,storage_path')
+          .select('id,filename,report_type,storage_path,uploaded_at')
           .eq('source','manual')
           .gte('uploaded_at',cutoff)
+          // Manual drag-drops are server-parsed too (qsrsoft-email-parse.mjs has no source filter): the same older-than-36h skip applies
+          // (engine/email-ingest-plan.js).  Applied in the query so the limit(50) is not spent on files that no longer need this device.
+          .or(emailIngestOrFilter())
           .order('uploaded_at',{ascending:true})
           .limit(50);
         if(!manualFiles?.length) return;
         let failedIds={};
         try{failedIds=JSON.parse(localStorage.getItem('mf_failed_report_ids')||'{}');}catch{}
-        const toProcess=manualFiles.filter(f=>!synced.has(f.id)&&(failedIds[f.id]||0)<2);
+        const toProcess=manualFiles.filter(f=>!synced.has(f.id)&&(failedIds[f.id]||0)<2&&needsClientIngest(f));
         if(!toProcess.length) return;
         console.log(`[Meridian] ${toProcess.length} manual report(s) to sync from cloud`);
         const filesToSync=[];
@@ -5133,6 +5140,8 @@ function App() {
     // Track rows parsed in this upload batch so we always upsert them to Supabase (overwrites stale data for corrected re-uploads)
     const _freshLaborRows=[],_freshFobRows=[],_freshOpsRows=[],_freshCtrlRows=[],_freshOpsSalesRows=[],_freshPeakSvcRows=[],_freshPeakSalesRows=[],_freshAuditRows=[],_freshOnHandRows=[],_freshVarianceRows=[];
     for(const file of fileArr){
+      // Background ingests (login sync of stored reports) yield to the main thread between files so one big workbook never starves rendering/GC.
+      if(isBackground) await new Promise(r=>setTimeout(r,0));
       try{
         setLoadMsg('⏳ Parsing '+file.name+'…');
         // Graded-visit HTML (CFV / RGR / Ecosure) — route to the graded-visit
