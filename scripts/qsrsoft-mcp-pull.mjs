@@ -53,6 +53,7 @@ import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
 import { getFreshAccessToken } from './lib/qsrsoft-mcp-auth.mjs';
 import { callTool } from './lib/qsrsoft-mcp-client.mjs';
 import { loadPullScheduleConfig, isDueToRun } from './lib/pull-schedule-config.mjs';
+import { centralBusinessDateISO, centralLastClosedBusinessDateISO } from './lib/count-window.mjs';
 
 const STORE_NSNS = [
   3708, 5183, 5985, 6178, 6838, 6972, 10034, 10422, 10915, 11657, 13113, 18213,
@@ -238,10 +239,29 @@ async function getLastRunAt() {
   return latest;
 }
 
-export async function shouldSkipRun(supabaseClient, lastRunAt) {
+// opts.yesterdayMissing (2026-12-16): when either table lacks the last closed Central business
+// day, the run is due whatever the 24h cadence says. Measured 2026-12-15/16: the cadence clock
+// starts at the last WRITE, and this workflow's GitHub cron fired 18 hours late (10:54 PM CT),
+// found the morning's write under 24h old and skipped, leaving Dec 15 out of the speed table
+// until a hand-run. A pause in pull_schedule_config still wins.
+export async function shouldSkipRun(supabaseClient, lastRunAt, { yesterdayMissing = false } = {}) {
   const schedConfig = (await loadPullScheduleConfig(supabaseClient))['qsrsoft-mcp-pull.yml'];
   const gate = isDueToRun(schedConfig, 1440, lastRunAt);
+  if (gate.reason !== 'paused' && yesterdayMissing) return { skip: false, reason: 'yesterday-missing', pausedReason: null };
   return { skip: !gate.due, reason: gate.reason, pausedReason: gate.pausedReason };
+}
+
+// Pure: true when either table's newest dt is missing or older than the last closed business
+// date (newestDts: { [table]: 'YYYY-MM-DD' | null }).
+export function yesterdayMissingPure(newestDts, lastClosedISO) {
+  return Object.values(newestDts).some(dt => !dt || dt < lastClosedISO);
+}
+
+// The trailing window of completed business days to pull: lastClosedISO and the days before it.
+export function pullDatesPure(lastClosedISO, daysBack) {
+  const out = [];
+  for (let i = 0; i < daysBack; i++) out.push(toISO(addDays(new Date(`${lastClosedISO}T00:00:00Z`), -i)));
+  return out;
 }
 
 // Pure staleness check, testable without a Supabase client: both reports are "completed days
@@ -258,13 +278,18 @@ export function checkStalenessPure(newestDts, todayISO) {
   return { stale: staleTables.length > 0, staleTables, thresholdISO };
 }
 
-async function checkStaleness(todayISO) {
+async function readNewestDts() {
   const newestDts = {};
   for (const table of ['qsr_mcp_time_slice_summary', 'qsr_mcp_service_time_stats']) {
     const { data, error } = await supabase.from(table).select('dt').order('dt', { ascending: false }).limit(1);
     if (error) { console.warn(`[staleness] could not read newest dt from ${table}:`, error.message); newestDts[table] = null; continue; }
     newestDts[table] = data?.[0]?.dt ?? null;
   }
+  return newestDts;
+}
+
+async function checkStaleness(todayISO) {
+  const newestDts = await readNewestDts();
   const result = checkStalenessPure(newestDts, todayISO);
   if (result.stale) {
     for (const { table, newestDt } of result.staleTables) {
@@ -276,7 +301,13 @@ async function checkStaleness(todayISO) {
 
 async function main() {
   const lastRunAt = await getLastRunAt();
-  const gate = await shouldSkipRun(supabase, lastRunAt);
+  // Business dates in Central time, not UTC (2026-12-16): a run late in the CT evening is past
+  // midnight UTC, and the UTC "yesterday" would then be today's still-open CT business day.
+  const now = new Date();
+  const todayISO = centralBusinessDateISO(now);
+  const lastClosedISO = centralLastClosedBusinessDateISO(now);
+  const yesterdayMissing = yesterdayMissingPure(await readNewestDts(), lastClosedISO);
+  const gate = await shouldSkipRun(supabase, lastRunAt, { yesterdayMissing });
   if (gate.skip) {
     console.log(`[qsrsoft-mcp-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
     return;
@@ -285,9 +316,8 @@ async function main() {
   const accessToken = await getFreshAccessToken();
   console.log('[qsrsoft-mcp-pull] obtained fresh access token');
 
-  const today = new Date();
-  const dates = [];
-  for (let i = 1; i <= DAYS_BACK; i++) dates.push(toISO(addDays(today, -i))); // yesterday back DAYS_BACK days — completed days only
+  if (gate.reason === 'yesterday-missing') console.log(`[qsrsoft-mcp-pull] running -- ${lastClosedISO} not in both tables yet`);
+  const dates = pullDatesPure(lastClosedISO, DAYS_BACK); // last closed CT business day back DAYS_BACK days — completed days only
 
   const tracker = makeOutcomeTracker('qsrsoft-mcp-pull');
   const requestedUnits = dates.map(d => `${d}`);
@@ -345,7 +375,7 @@ async function main() {
 
   console.log(`[qsrsoft-mcp-pull] ✓ time_slice_summary: ${totalTimeSliceSaved} row(s) saved; service_time_stats: ${totalServiceTimeSaved} row(s) saved, across ${coveredDates.size}/${dates.length} day(s)`);
 
-  const staleness = await checkStaleness(toISO(today));
+  const staleness = await checkStaleness(todayISO);
 
   const code = tracker.finalize({
     requestedUnits,
