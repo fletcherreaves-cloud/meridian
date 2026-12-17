@@ -1,4 +1,4 @@
-# FOB upload vs Purchase Ledger: who owns fob_rows.ops_supplies (2026-12-17, v6.194)
+# FOB upload vs Purchase Ledger: who owns fob_rows.ops_supplies (2026-12-17, v6.195)
 
 ## Hazard
 `fob_rows.ops_supplies` is fed by the Purchase Ledger pipeline (`HANDLERS['purchase-ledger']` in
