@@ -425,7 +425,7 @@ describe('route panels (Dispatch27 Workstream E)', () => {
     // carried its own ModalShell internally (shell-inside-component, same treatment as
     // revintel/pricing-engine) -- now RoutePanelShell inside the component (80 -> 81).
     expect(ROUTE_IDS.slice().sort()).toEqual([
-      'above-store', 'access-log', 'account-setup', 'attention', 'brief', 'cash-variance-pattern', 'channel-mix', 'checklist-fill', 'compare', 'composite-indices', 'controls-food-cost-link', 'conversion-efficiency', 'crew-schedule', 'curated-home', 'custom-reports', 'customer-complaints',
+      'above-store', 'access-log', 'account-setup', 'attention', 'bonus-scoreboard', 'brief', 'cash-variance-pattern', 'channel-mix', 'checklist-fill', 'compare', 'composite-indices', 'controls-food-cost-link', 'conversion-efficiency', 'crew-schedule', 'curated-home', 'custom-reports', 'customer-complaints',
       'daily-review', 'daypart-oepe-report', 'delivery-mix', 'delivery-reconciliation', 'dialedin', 'dicompare', 'dt-oepe-report', 'dt-sos', 'eom-dashboard', 'equipment-layout', 'equipment-results', 'events', 'fcst-ref', 'fob-analysis', 'fob-eom', 'fob-reference-table', 'forecast-exceptions', 'forecast-reports', 'forms-completion', 'graded-visits',
       'inventory', 'item-velocity', 'labor-opportunity-cost', 'launch-planner', 'legal', 'live-ops', 'loc-intel', 'location-dossier', 'loss-prevention', 'morning-brief', 'my-reports', 'news', 'oil-efficiency', 'one-pager',
       'operator-summary', 'opportunity-dollars', 'pay-rate-history', 'perf-reviews', 'planning', 'price-change-impact', 'pricing-engine', 'priority-brief', 'proj', 'promo-roi', 'pvsa', 'ranking',

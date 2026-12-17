@@ -40,8 +40,10 @@ describe('ZERO gained panels against the live saved roles (the migration script\
     expect(visibleCounts(LIVE, rolesNext)).toEqual({
       // +1 everywhere vs the 2026-12-16 numbers: the new perm:null Account Setup panel is visible in the legacy model to every role
       // (so it is never a "gain"); under bundles only admin/owner (bypass) and manager (bundle B24) see it.
-      admin: [136, 136], owner: [136, 136], area_supervisor: [88, 46], manager: [89, 1], vp: [114, 46], do: [130, 61], om: [123, 60],
-      gm: [85, 38], sm_am_dm: [89, 18], office_staff: [103, 12], maintenance: [103, 7], it_tech: [103, 6], people_training: [103, 12], store_support: [103, 6],
+      // +1 again 2026-12-17: Bonus Scoreboard (Test Kitchen, perm analytics.store) is visible in the legacy model to every role with that
+      // permission; under bundles only admin/owner (bypass) see it, since it is in OPEN_UNASSIGNED until the owner picks a bundle.
+      admin: [137, 137], owner: [137, 137], area_supervisor: [89, 46], manager: [90, 1], vp: [115, 46], do: [131, 61], om: [124, 60],
+      gm: [86, 38], sm_am_dm: [90, 18], office_staff: [104, 12], maintenance: [104, 7], it_tech: [104, 6], people_training: [104, 12], store_support: [104, 6],
     });
   });
   it('payroll: VP never sees pay-rate-history (live VP does not today); OM KEEPS it (B15 in its bundles, owner decision 2026-12-16 "they can keep the view"); DO keeps it', () => {

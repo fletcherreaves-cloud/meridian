@@ -3699,6 +3699,59 @@ export async function loadDarRows({ daysBack = 90 } = {}) {
   }));
 }
 
+// ── Bonus Scoreboard (card req-1797474900004) ────────────────────────────────
+// Narrow DAR read for the Open-to-11pm OEPE scoreboard: only the columns the engine uses, from
+// `fromDate` forward, in dar_rows' own unpadded loc convention. The scoreboard needs EVERY row of a
+// store-day (the 96-row completeness check), so no hour filter is applied here.
+export async function loadDarRowsForBonus(fromDate) {
+  if (!supabase) return [];
+  const data = await fetchAll((from, to) => supabase
+    .from('dar_rows').select('loc,date,hour,oepe,oepe_pk,gc')
+    .gte('date', fromDate)
+    .order('date', { ascending: true }).order('loc', { ascending: true }).order('hour', { ascending: true })
+    .range(from, to), 1000, 'dar_rows (bonus scoreboard)');
+  return data.map(r => ({ loc: r.loc, date: r.date, hour: r.hour, oepe: r.oepe, oepePk: r.oepe_pk, gc: r.gc }));
+}
+
+// store_dt_hours: the editable drive-thru hours list (supabase/schema-store-dt-hours-2026-12-17.sql).
+// Everyone in the tenant reads it; RLS lets only admin/owner write. A project that has not run the
+// migration yet returns [] and the engine falls back to its 05:00-23:00 default.
+export async function loadStoreDtHours() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('store_dt_hours').select('*').order('loc').order('dow', { nullsFirst: true });
+  if (error) { console.warn('[store_dt_hours] load error:', error.message); return []; }
+  return data || [];
+}
+// One rule per (loc, dow, on_date). The unique index is on expressions, which supabase-js cannot name as
+// an onConflict target, so look the rule up first and update by id, else insert.
+export async function saveStoreDtHour(rule) {
+  if (!supabase) return { error: 'offline' };
+  const loc = String(parseInt(rule.loc, 10));
+  const dow = rule.dow == null || rule.dow === '' ? null : +rule.dow;
+  const on_date = rule.on_date || null;
+  const body = { loc, dow, on_date, open_time: rule.open_time || null, close_time: rule.close_time || null,
+    is_24h: !!rule.is_24h, is_closed: !!rule.is_closed, note: rule.note || null, updated_at: new Date().toISOString() };
+  let q = supabase.from('store_dt_hours').select('id').eq('loc', loc);
+  q = dow == null ? q.is('dow', null) : q.eq('dow', dow);
+  q = on_date ? q.eq('on_date', on_date) : q.is('on_date', null);
+  const { data: hit, error: e1 } = await q.limit(1);
+  if (e1) return { error: e1.message };
+  const res = hit && hit.length
+    ? await supabase.from('store_dt_hours').update(body).eq('id', hit[0].id).select()
+    : await supabase.from('store_dt_hours').insert(body).select();
+  if (res.error) return { error: res.error.message };
+  // RLS refuses a non-admin write by returning zero rows rather than an error.
+  if (!res.data || !res.data.length) return { error: 'Not saved: only an admin or owner can change store hours.' };
+  return { row: res.data[0] };
+}
+export async function deleteStoreDtHour(id) {
+  if (!supabase) return { error: 'offline' };
+  const { data, error } = await supabase.from('store_dt_hours').delete().eq('id', id).select();
+  if (error) return { error: error.message };
+  if (!data || !data.length) return { error: 'Not deleted: only an admin or owner can change store hours.' };
+  return {};
+}
+
 // ── Feature Requests ──────────────────────────────────────────────────────────
 export async function loadFeatureRequests() {
   if (!supabase) return [];

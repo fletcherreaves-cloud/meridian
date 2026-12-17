@@ -152,8 +152,9 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
     const table = Object.fromEntries(['gm', 'om', 'area_supervisor', 'do', 'vp', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support']
       .map(r => [r, [before(r), after(r)]]));
     expect(table).toEqual({
-      gm: [82, 38], om: [127, 60], area_supervisor: [116, 46], do: [129, 61], vp: [126, 46], sm_am_dm: [83, 18],
-      manager: [83, 1], office_staff: [103, 12], maintenance: [103, 7], it_tech: [103, 6], people_training: [103, 12], store_support: [103, 6],
+      // +1 in the legacy column 2026-12-17 (Bonus Scoreboard, perm analytics.store); the bundle column is unchanged (OPEN_UNASSIGNED).
+      gm: [83, 38], om: [128, 60], area_supervisor: [117, 46], do: [130, 61], vp: [127, 46], sm_am_dm: [84, 18],
+      manager: [84, 1], office_staff: [104, 12], maintenance: [104, 7], it_tech: [104, 6], people_training: [104, 12], store_support: [104, 6],
     });
   });
 });
@@ -532,8 +533,8 @@ describe('owner decisions, 2026-12-15 follow-up', () => {
     for (const r of DEFAULT_ROLES.map(x => x.id).filter(x => !['admin', 'owner'].includes(x))) expect(sees(r, 'email-digests'), r).toBe(false);
     expect(sees('admin', 'email-digests') && sees('owner', 'email-digests')).toBe(true);
   });
-  it('1. the four still-undecided panels stay unassigned: admin/owner only, listed as open', () => {
-    expect(OPEN_UNASSIGNED).toEqual(['daily-review', 'dicompare', 'loc-intel', 'weather-impact']);
+  it('1. the five still-undecided panels stay unassigned: admin/owner only, listed as open', () => {
+    expect(OPEN_UNASSIGNED).toEqual(['daily-review', 'dicompare', 'loc-intel', 'weather-impact', 'bonus-scoreboard']);
     const unassigned = panelsInNoBundle(PANELS);
     for (const id of OPEN_UNASSIGNED) {
       expect(unassigned, id).toContain(id);
