@@ -314,6 +314,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && _soonDs) _flushSoon(); });
 }
 
+// Drop any pending coalesced save (sign-out / owner change): it would otherwise re-create the snapshot file right after it is deleted.
+function opfsSaveCancel() {
+  if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; }
+  const w = _soonWaiters; _soonWaiters = []; _soonDs = null; w.forEach(r => r());
+}
+
 async function opfsSave(ds) {
   if (!ds) return false;
   // A pending soon-save is superseded by this newer one; its waiters settle with THIS write's outcome (not early), so a watermark
@@ -635,5 +641,5 @@ async function opfsClear() {
 export {
   idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta,
   idbClearAll, idbGetCoverage, coverageFromLoadedRows,
-  idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsSaveSoon, opfsClear,
+  idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsSaveSoon, opfsSaveCancel, opfsClear,
 };

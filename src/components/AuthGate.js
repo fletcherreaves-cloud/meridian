@@ -4,6 +4,7 @@ import { supabase, logAppAccess, setNotificationConsent, loadPanelAccessOverride
 import { detectPushCapability, subscribeToPush } from '../lib/push-subscribe.js';
 import { TOUR_PENDING_FLAG_KEY } from './OnboardingTour.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
+import { clearDeviceDataCache, claimSnapshotOwner } from '../lib/device-cache.js';
 import { canSeePanel, getOrgRoles, getGloballyDisabledPanels } from '../engine/permissions.js';
 import { isRestrictedToTimeOffOnly } from '../app/panel-registry.js';
 
@@ -535,9 +536,11 @@ export function AuthGate({ children }) {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
       // Decided synchronously, before any await, so ordering of concurrent events cannot matter.
       const realLogin = isRealLogin(_event, s, authedUserId);
-      if (_event === 'SIGNED_OUT') authedUserId = null;
+      if (_event === 'SIGNED_OUT') { authedUserId = null; clearDeviceDataCache().catch(() => {}); } // shared device: the next person starts from nothing
       else if (s?.user?.id && (_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN' || _event === 'TOKEN_REFRESHED')) authedUserId = s.user.id;
       (async () => {
+        // BEFORE anything mounts App (which seeds ds from the OPFS snapshot): a snapshot that belongs to someone else is discarded.
+        if ((_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN') && s?.user?.id) await claimSnapshotOwner(s.user.id).catch(() => {});
         if (_event === 'INITIAL_SESSION' && s) {
           const gate = await resolveSessionSecurityGate(s.user.id);
           if (cancelled) return;
