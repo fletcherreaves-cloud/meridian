@@ -80,7 +80,7 @@ const DB_SCOPES = ['src/views'];
 // analytics.js's remaining reads are real.) Not enforced for order; enforced to exist, so the
 // list cannot rot into naming a file that was deleted or already paid off.
 export const BURN_DOWN = [
-  'src/views/at-a-glance.js',        // 101
+  'src/views/at-a-glance.js',        // 96
   'src/views/analytics.js',          // 35 (after the allowlisted Data Manager grid)
   'src/views/labor-tools.js',        // 30
   'src/features/morning-brief.js',   // 19
@@ -95,7 +95,7 @@ const ROW_SET_CEILINGS = {
   'src/features/projections.js': 4,
   'src/views/above-store-onepager.js': 3,
   'src/views/analytics.js': 35,
-  'src/views/at-a-glance.js': 101,
+  'src/views/at-a-glance.js': 96,
   'src/views/attention-now.js': 7,
   'src/views/delivery-mix.js': 1,
   'src/views/eom-dashboard.js': 1,
