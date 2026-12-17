@@ -928,7 +928,7 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
   const scopeTag = viewAsScope && (altitude === 'store' || altitude === 'patch') && span({
     style: { fontSize: 11, fontWeight: 700, color: 'var(--amber,#f5bc00)', background: 'var(--surf2,#f3f4f6)',
       border: '1px solid var(--amber,#f5bc00)', borderRadius: 999, padding: '3px 10px' },
-  }, '@ ' + (altitude === 'store' ? sName(viewAsScope) : viewAsScope));
+  }, '@ ' + (Array.isArray(viewAsScope) ? (viewAsScope.length === 1 ? sName(viewAsScope[0]) : viewAsScope.length + ' stores') : altitude === 'store' ? sName(viewAsScope) : viewAsScope));
 
   // The Huddle (owner request 2026-11-08, Phase 1) -- scope/date key for the cached AI
   // narrative; see src/engine/huddle-narrative.js. ✅ CORRECTED 2026-11-09 (owner bug report —

@@ -413,7 +413,7 @@ describe('the browser keeps ZERO prompt text and sends no system field', () => {
 
   it('index.ts takes the prompt, scope and tools from resolveRequest and never reads a prompt out of the body', () => {
     expect(INDEX_TS).toContain('resolveRequest(');
-    expect(INDEX_TS).toMatch(/const \{ messages, mode, scope, systemPrompt, tools \} = resolved;/);
+    expect(INDEX_TS).toMatch(/const \{ messages, mode, scope, systemPrompt, tools, toolMode \} = resolved;/);
     expect(INDEX_TS).not.toMatch(/systemPrompt\s*=\s*['"]{2}\s*\}\s*=\s*body/);
     expect(INDEX_TS).not.toContain('effectiveSystem');
     expect(INDEX_TS).not.toContain('rbacBlock');

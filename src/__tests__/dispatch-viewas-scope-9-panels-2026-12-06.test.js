@@ -192,11 +192,11 @@ describe('All 9 audited panels — App.js render sites use scopedStores', () => 
   const appJs = fs.readFileSync(path.resolve(__dirname, '../app/App.js'), 'utf8');
   const expectations = [
     ['district-lens', /showDistrictLens&&h\(DistrictLensPanel,\{stores:scopedStores,/],
-    ['composite-indices', /routePanel==='composite-indices'&&h\(CompositeIndicesPanel,\{ds,stores:scopedStores,/],
-    ['trend-report', /routePanel==='trend-report'&&h\(TrendReportPanel,\{ds,stores:scopedStores,/],
-    ['yoy-trends', /routePanel==='yoy-trends'&&h\(YoyTrendsPanel,\{ds,stores:scopedStores,/],
-    ['trends', /routePanel==='trends'&&h\(TrendExplorerPanel,\{ds,stores:scopedStores,/],
-    ['signals', /h\(SignalsPanel,\{ds,stores:scopedStores,/],
+    ['composite-indices', /routePanel==='composite-indices'&&h\(CompositeIndicesPanel,\{ds:dsView,stores:scopedStores,/],
+    ['trend-report', /routePanel==='trend-report'&&h\(TrendReportPanel,\{ds:dsView,stores:scopedStores,/],
+    ['yoy-trends', /routePanel==='yoy-trends'&&h\(YoyTrendsPanel,\{ds:dsView,stores:scopedStores,/],
+    ['trends', /routePanel==='trends'&&h\(TrendExplorerPanel,\{ds:dsView,stores:scopedStores,/],
+    ['signals', /h\(SignalsPanel,\{ds:dsView,stores:scopedStores,/],
     ['dar-daypart', /showDARDaypart&&h\(DARDaypartPanel,\{stores:scopedStores,/],
     ['aiscan', /h\(AIBacktestScanner,\{stores:scopedStores,/],
     ['news', /routePanel==='news'&&h\(NewsPanel,\{stores:scopedStores,/],

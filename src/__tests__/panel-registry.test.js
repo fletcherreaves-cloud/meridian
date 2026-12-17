@@ -173,7 +173,7 @@ describe('every showX has exactly one owner', () => {
     // fails loudly instead of quietly reintroducing the original bug.
     const mustGate = [
       /view===['"]command['"]\s*&&\s*!anyModalOpen\s*&&\s*!routePanel\s*&&\s*h\(AtAGlance/,
-      /view===['"]store['"]&&selStore&&!anyModalOpen&&!routePanel&&h\(StoreDash/,
+      /view===['"]store['"]&&selStore&&!anyModalOpen&&!routePanel&&(?:drillStoreView&&)?h\(StoreDash/, // drillStoreView: View-as preview may leave no store to drill into
       /view===['"]patch['"]&&!anyModalOpen&&!routePanel&&h\(OrgView/,
       /view===['"]org['"]&&!anyModalOpen&&!routePanel&&h\(OrgView/,
     ];
