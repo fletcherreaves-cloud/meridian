@@ -35,7 +35,7 @@ const roles = DEFAULT_ROLES.map(r => ({ ...r }));
 
 // Fixtures reused from the 2026-12-05 parity tests, re-asserted here so this file fails loudly
 // (not silently) if either baseline ever changes under it:
-//   'pricing-engine' (section:'inventory-food-cost', kind:'nav', perm:'analytics.store') is in
+//   'pricing-engine' (section:'tools' since v6.200, was 'inventory-food-cost'; kind:'nav', perm:'analytics.store') is in
 //     gm.disabledPanels — a GM has the 'analytics.store' perm key but is still excluded today.
 //   'pay-rate-history' (section:'people', kind:'nav', perm:'payroll.view') is excluded for
 //     sm_am_dm because sm_am_dm never holds 'payroll.view' at all (not a disabledPanels case).
@@ -45,7 +45,7 @@ const roles = DEFAULT_ROLES.map(r => ({ ...r }));
 //     Stage 2) put composite-indices OUT of the Store default -- swapped for a fixture §2 is
 //     silent about, so this file keeps testing override precedence, not the preset.
 it('fixtures still match the 2026-12-05 baseline this file builds on', () => {
-  expect(PANEL_BY_ID['pricing-engine'].section).toBe('inventory-food-cost');
+  expect(PANEL_BY_ID['pricing-engine'].section).toBe('tools'); // moved out of inventory-food-cost in v6.200 (Reports hub card); still a trimmed nav panel for gm
   expect((roles.find(r => r.id === 'gm').disabledPanels || [])).toContain('pricing-engine');
   expect(PANEL_BY_ID['pay-rate-history'].perm).toBe('payroll.view');
   expect(PANEL_BY_ID['daily-review'].kind).toBe('test-kitchen');
@@ -58,13 +58,13 @@ function seesFor(roleId, overrides) {
 
 describe('panelsForSection — ALLOW override reaches the pre-filter, not just a trailing check', () => {
   it('without an override, pricing-engine is absent for gm (today\'s disabledPanels trim)', () => {
-    const panels = panelsForSection('inventory-food-cost', seesFor('gm', []));
+    const panels = panelsForSection('tools', seesFor('gm', []));
     expect(panels.find(p => p.id === 'pricing-engine')).toBeUndefined();
   });
 
   it('a role-scoped ALLOW override makes pricing-engine present in panelsForSection\'s OWN result for gm', () => {
     const overrides = [{ scope_type: 'role', scope_id: 'gm', panel_id: 'pricing-engine', mode: 'allow' }];
-    const panels = panelsForSection('inventory-food-cost', seesFor('gm', overrides));
+    const panels = panelsForSection('tools', seesFor('gm', overrides));
     expect(panels.find(p => p.id === 'pricing-engine')).toBeTruthy();
   });
 
