@@ -363,6 +363,43 @@ async function _pagedParallel({ table, select, gteCol, gteVal, inCol, inVals, ex
   return data;
 }
 
+// Date-WINDOW pagination (2026-12-17, card req-1797517740001 item 5).  _pagedParallel pages with a global
+// OFFSET (`order date desc` + range(p*1000, ...)), so page 29 makes Postgres sort/skip 29,000 rows before it returns
+// 1,000 -- measured as the owner on audit_rows, offset 29000 = 1.47 s alone (0.72 s as a GM), and at 13:22 UTC the
+// deep pages came back 24 x HTTP 500 under load.  Here every request is bounded by a DATE window instead
+// (`date >= a and date < b`, served by audit_rows_date_idx), and only pages WITHIN a window use an offset -- a
+// window holds a few thousand rows, so the deepest offset is a handful of thousand, never tens of thousands.
+// Rows inside a window are ordered by the table's full unique key so offset pages cannot overlap or skip (the old
+// `order by date` alone left ties in an undefined order across parallel pages).  Windows run concurrently under the
+// shared _limited() cap and each page gets the same timeout+retry as every other loader.  No count head query.
+async function _pagedByDateWindows({ table, select, dateCol, fromStr, windowDays = 10, pageSize = 1000, orderCols = [], label = '' }) {
+  if (!supabase) return [];
+  const DAY = 86400000;
+  const iso = ms => new Date(ms).toISOString().slice(0, 10);
+  const lo = Date.parse(fromStr + 'T00:00:00Z');
+  const now = new Date();
+  let hi = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) + 2 * DAY; // exclusive upper bound, clears tz skew
+  const windows = [];
+  while (hi > lo) { const a = Math.max(lo, hi - windowDays * DAY); windows.push([iso(a), iso(hi)]); hi = a; }
+  let failed = 0;
+  const results = await Promise.all(windows.map(async ([a, b]) => {
+    const rows = [];
+    for (let p = 0; ; p++) {
+      const res = await _limited(() => _fetchPageWithRetry(() => {
+        let q = supabase.from(table).select(select).gte(dateCol, a).lt(dateCol, b).order(dateCol, { ascending: false });
+        for (const c of orderCols) q = q.order(c);
+        return q.range(p * pageSize, p * pageSize + pageSize - 1);
+      }));
+      if (res.error || !res.data) { failed++; break; }
+      rows.push(...res.data);
+      if (res.data.length < pageSize) break;
+    }
+    return rows;
+  }));
+  if (failed) _recordDataError(label || table, failed, windows.length, 'egress throttle or server error -- a date window was skipped');
+  return results.flat();
+}
+
 function _sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 
 // Dispatch #218 — classify a single page-fetch error as worth retrying or not, before
@@ -3132,7 +3169,9 @@ export async function loadAuditRows(daysBack = 400) {
   // the last 37 seconds, on its own. It runs in T3 so it never blocked usability, but it
   // was 37s of wall clock for no reason.
   // Item 3, UI/UX review 2026-12-15: plain-English label (was the raw table name).
-  const data = await _pagedParallel({ table: 'audit_rows', select: '*', gteCol: 'date', gteVal: _cutStr, orderCol: 'date', ascending: false, label: 'Register audit' });
+  // Date-window paging, not offset paging (see _pagedByDateWindows): the deep offset pages of the old fan-out were the
+  // 500s.  Unique-key tiebreak makes every window's pages deterministic.
+  const data = await _pagedByDateWindows({ table: 'audit_rows', select: '*', dateCol: 'date', fromStr: _cutStr, orderCols: ['loc', 'emp', 'register_type'], label: 'Register audit' });
   if (!data.length) return [];
   return data.map(r => ({
     // GH register-audit-pull endpoint migration (v5.779, 2026-11-14) writes `loc` NSN-zero-padded

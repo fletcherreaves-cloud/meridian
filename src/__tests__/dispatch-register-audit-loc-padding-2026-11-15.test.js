@@ -19,12 +19,15 @@ function mkBuilder(table) {
   const cfg = __fakeConfig[table] || { rows: [] };
   const builder = {
     select(_cols, opts) { builder._headMode = !!(opts && opts.head); return builder; },
-    gte() { return builder; },
+    gte(_c, v) { builder._gte = v; return builder; },
+    lt(_c, v) { builder._lt = v; return builder; },
     lte() { return builder; },
     in() { return builder; },
     order() { return builder; },
     range(from, to) {
-      return Promise.resolve({ data: cfg.rows.slice(from, to + 1), error: null });
+      // loadAuditRows pages by date window now (gte + lt): honour the window so a row is returned once, not once per window.
+      const inWin = cfg.rows.filter(r => (!builder._gte || String(r.date) >= builder._gte) && (!builder._lt || String(r.date) < builder._lt));
+      return Promise.resolve({ data: inWin.slice(from, to + 1), error: null });
     },
     then(resolve, reject) {
       return Promise.resolve({ count: cfg.rows.length, error: null, data: null }).then(resolve, reject);
