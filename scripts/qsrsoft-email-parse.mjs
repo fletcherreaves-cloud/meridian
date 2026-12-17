@@ -31,6 +31,8 @@ import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 // eom-digest-send.mjs, which already cross-import from this module. See the 'onhand' handler's
 // post-upsert block below for why.
 import { deriveSessionRows, deriveItemHistoryRows } from './lib/eom-count-shared.mjs';
+import { parseProductOutage, parseRfmPriceComparison } from '../src/parsers/outage-price-export-parse.js';
+import { mapProductOutage, mapRfmPrice, writeProductOutage, writeRfmPrice } from '../src/lib/outage-price-write.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const ROOT  = join(__dir, '..');
@@ -291,6 +293,10 @@ export const HANDLERS = {
   'waste-completed-manual': { table: 'qsr_waste_period_manual', parse: (wb, fn) => parseWasteDetail(wb, fn), map: r => r, write: (c, rows, p) => writeWastePeriodManual(c, rows.map(r => mapWastePeriodManual(r, p.filename))) },
   'raw-item-manual':     { table: 'qsr_raw_item_detail_manual', parse: (wb, fn) => parseRawItemDetail(wb, fn), map: r => r, write: (c, rows, p) => writeRawItemManual(c, rows, p.filename) },
   'purchase-ledger': { table: 'fob_rows', parse: (wb, fn) => parsePurchaseLedger(wb, fn), map: mapPurchaseLedgerManual, onConflict: 'loc,date', requireKeys: ['date'] },
+  // Added 2026-12-17 (card req-1797520000011) -- the owner's manual all-stores exports replacing two retired login pulls. They write the SAME
+  // tables and keys the pulls did (source='manual'), so the loaders and the Pricing Engine need no change.
+  'product-outage-manual': { table: 'qsr_product_outage',          parse: (wb) => parseProductOutage(wb),             map: r => r, write: (c, rows) => writeProductOutage(c, rows.map(mapProductOutage)) },
+  'rfm-price-manual':      { table: 'qsr_menu_price_comparison',   parse: (wb, fn) => parseRfmPriceComparison(wb, fn), map: r => r, write: (c, rows) => writeRfmPrice(c, rows.map(mapRfmPrice)) },
 };
 
 function mapSalesLedger(r) {

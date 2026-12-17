@@ -5277,7 +5277,7 @@ function App() {
               saveSmgFullscale(fsRows).catch(e=>console.warn('[smg_fullscale] save error:',e));
             }
             loaded.push({name:file.name,type});
-          } else if(type.type==='transfers-manual'||type.type==='waste-raw-manual'||type.type==='waste-completed-manual'||type.type==='raw-item-manual'){
+          } else if(type.type==='transfers-manual'||type.type==='waste-raw-manual'||type.type==='waste-completed-manual'||type.type==='raw-item-manual'||type.type==='product-outage-manual'||type.type==='rfm-price-manual'){
             // Month-end inventory detail manual exports (card req-1797520000001): no ds field and no client parse --
             // the file goes to pending_reports under its handler key and qsrsoft-email-parse writes the *_manual table.
             if(supabase&&!file._pendingId&&!file._manualSyncId)

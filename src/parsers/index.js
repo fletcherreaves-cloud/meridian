@@ -215,6 +215,8 @@ function detectType(filename, wb){
     if(f.includes('raw waste')&&f.includes('promo'))return{type:'waste-raw-manual',label:'Raw Waste & Promo Detail (manual export)',dr,confidence:'high'};
     if(f.includes('completed waste'))return{type:'waste-completed-manual',label:'Completed Waste Detail (manual export)',dr,confidence:'high'};
     if(/\braw item\b/.test(f))return{type:'raw-item-manual',label:'Raw Item event history (manual export)',dr,confidence:'high'};
+    if(f.includes('product outage'))return{type:'product-outage-manual',label:'Reported Product Outage (manual export)',dr,confidence:'high'};
+    if(f.includes('rfm price comparison'))return{type:'rfm-price-manual',label:'RFM Price Comparison (manual export)',dr,confidence:'high'};
   }
   // SMG VOICE Operator Performance Report — must come before the generic 'voice' check below
   if(ext==='pdf'&&/^mcdonalds_voice_operator_performance_\d+/i.test(fn))return{type:'voice-performance',label:'SMG VOICE Performance Report',dr,confidence:'high'};
