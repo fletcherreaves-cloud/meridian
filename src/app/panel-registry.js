@@ -363,7 +363,7 @@ export const PANELS = [
   { id:'squadle-checklist', label:'Food Safety Checklists', icon:'🍔', perm:'analytics.store', kind:'test-kitchen', section:'forms', tkOrder:21, route:true },
   // Promoted out of hiding 2026-12-13 (owner review, dec-panel-readiness-promotions): "review
   // and consider promoting, it is good."
-  { id:'gm-brief', label:'GM Letters', icon:'👨‍💼', perm:'analytics.store', kind:'nav', section:'reports' },
+  { id:'gm-brief', label:'GM Letters', icon:'👨‍💼', perm:'analytics.store', kind:'nav', section:'tools' },
   // Owner-answered 2026-08-21 (dispatch #54 Job B): "They would be more Operations" -- moved out
   // of People alongside visit-readiness below.
   { id:'graded-visits', label:'Graded Visits', icon:'📋', perm:'analytics.store', kind:'nav', section:'operations', route:true },
@@ -654,7 +654,7 @@ export const PANELS = [
   // panel-registry promotion rule -- flip kind: to ship it for real, nothing else.
   // Promoted out of Test Kitchen 2026-09-01 (owner: "We should make it a URL page for
   // starters") -- one-field flip per CLAUDE.md's promotion rule, section unchanged.
-  { id:'pricing-engine', label:'Pricing Engine', icon:'💲', perm:'analytics.store', kind:'nav', section:'inventory-food-cost', route:true },
+  { id:'pricing-engine', label:'Pricing Engine', icon:'💲', perm:'analytics.store', kind:'nav', section:'tools', route:true },
   // perm 'analytics.district' (RBAC audit §4.6, task #88, 2026-12-06) -- kept in sync with the
   // real App.js dispatch-site check (App.js, modal==='priority-brief'). Promoted out of hiding
   // 2026-12-13 (owner review, dec-panel-readiness-promotions) -- the constants.js OPTIONAL_PANELS
@@ -860,7 +860,7 @@ export const PANELS = [
   // section:'reports' set from day one, per the standing promotion rule (dispatch #61) -- it's
   // new and unproven (DoorDash not built yet, Uber Eats history still backfilling), not because
   // 'reports' is the wrong home for it.
-  { id:'delivery-reconciliation', label:'Delivery Reconciliation', icon:'🧾', perm:'analytics.store', kind:'test-kitchen', section:'reports', route:true, tkOrder:22 },
+  { id:'delivery-reconciliation', label:'Delivery Reconciliation', icon:'🧾', perm:'analytics.store', kind:'test-kitchen', section:'tools', route:true, tkOrder:22 },
   // Trend Explorer (owner-requested 2026-09-05, memory/project-trends-panel.md) -- pick any
   // registry metric + store, a date range and a daily/weekly/monthly/yearly frequency, see the
   // series as a sparkline + table, and get a day-of-week diagnostic read plus what else moves
@@ -959,6 +959,9 @@ export const SECTIONS = [
   // Dispatch #196: this section id existed since Job B (2026-08-21) but no panel ever set
   // section:'help' -- inert, exactly the pattern CLAUDE.md's kind/section rule warns about.
   // Now truthfully populated by 'workflow' and 'troubleshoot' (see PANELS above).
+  // 'tools' (v6.200, Reports hub card, owner-approved 2026-12-16): new home for Delivery Reconciliation,
+  // GM Letters and Pricing Engine, moved out of Reports / Inventory & Food Cost. No panel id changed.
+  { id:'tools',              label:'Tools' },
   { id:'help',               label:'Help' },
   { id:'admin',              label:'Admin' },
 ];

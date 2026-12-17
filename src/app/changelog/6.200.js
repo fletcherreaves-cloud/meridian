@@ -1,0 +1,10 @@
+// @ts-nocheck
+export default {version:'6.200', date:'2026-12-17', headline:'Reports is now one hub of seventeen reports grouped by question, showing only what your role can open, with favorites pinned on top.', changes:[
+  'The Reports Hub (src/views/reports-hub.js, src/app/reports-catalog.js) now lists exactly seventeen reports: Scorecard, Leaderboards, Drive-thru speed, Cash and controls, Food cost and inventory, Supplier efficiency, Performance trends, Sales channels, Item velocity, What moved sales, Labor opportunity cost, Pay rate history, Forecast accuracy, Guest experience, Form completions, Visit readiness and Custom reports.',
+  'The hub is grouped by the question being asked (Today, Sales, Speed, Cash and food cost, People, Guests, Leadership, Custom), replacing the seven old categories and the five subscription tiles. My Reports stays as its own tab.',
+  'A reader only sees reports their role can open. The list goes through the same panel gate the sidebar uses (bundles, per-person overrides and the systemwide hold), not a second permission list. A card opens the first screen the reader can open.',
+  'Star a report to pin it at the top (saved to your account through user_settings, so it follows you across devices). The last five reports you opened show under Recently run (this device only).',
+  'No old report was removed. Each card lists the report\'s other screens under Also in this report (for example Targets vs Actual, Org Summary and Location Dossier under Scorecard), and every old screen keeps its own sidebar entry and link for now.',
+  'Delivery Reconciliation, GM Letters and Pricing Engine moved to a new Tools section. Events Calendar stays in Planning and Performance Reviews stays in People and HR; neither is listed in the hub.',
+  'Not in this release: the same Print, PDF, CSV, Excel and Share menu on all seventeen, and emailing any report weekly from My Reports. See memory/finding-reports-hub-2026-12-17.md for what each report still needs. No schema change.',
+]};

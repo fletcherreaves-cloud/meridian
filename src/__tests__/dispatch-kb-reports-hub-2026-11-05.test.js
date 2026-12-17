@@ -38,16 +38,13 @@ describe('Knowledge Base — new reports_hub_guide article (task #75)', () => {
     expect(container.textContent).toContain('has no data sourcing of its own');
   });
 
-  it('names the 7 category tabs plus My Reports', () => {
+  it('names the 8 question groups plus My Reports, and the 17-report count', () => {
     mount();
     openArticle('The categorized index of every report-shaped panel');
-    expect(container.textContent).toContain('Daily & Operations');
-    expect(container.textContent).toContain('Sales & Forecasting');
-    expect(container.textContent).toContain('Guest Experience');
-    expect(container.textContent).toContain('Labor & Payroll');
-    expect(container.textContent).toContain('Financial & Promotions');
-    expect(container.textContent).toContain('Leadership & Above-Store');
-    expect(container.textContent).toContain('Custom Reports');
+    for (const g of ['Today', 'Sales', 'Speed', 'Cash and food cost', 'People', 'Guests', 'Leadership', 'Custom']) {
+      expect(container.textContent).toContain(g);
+    }
+    expect(container.textContent).toContain('exactly 17 reports');
   });
 });
 

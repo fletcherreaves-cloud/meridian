@@ -6768,7 +6768,7 @@ function App() {
       // its own "My Reports" tab (see reports-hub.js). onOpenPanel just routes straight to a
       // direct-launch report panel's own existing route — no pre-scoping needed, those panels
       // already own their own LocationSelector/date controls.
-      routePanel==='my-reports'&&seesPanel(PANEL_BY_ID['my-reports'])&&h(ReportsHub,{can:perm,onClose:()=>goBack(),
+      routePanel==='my-reports'&&seesPanel(PANEL_BY_ID['my-reports'])&&h(ReportsHub,{sees:seesPanel,can:perm,onClose:()=>goBack(),
         // Defensive double-check (Panel Readiness triage, 2026-12-13 — owner: "gate reports by
         // role"): reportsCatalog(can) already filters the direct-launch TILES shown by each
         // panel's own registry perm, so this mainly guards a future catalog entry that forgets
