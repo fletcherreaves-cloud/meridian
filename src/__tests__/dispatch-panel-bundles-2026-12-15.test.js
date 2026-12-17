@@ -55,8 +55,8 @@ describe('bundle data vs the real registry', () => {
     expect(KILL_SWITCH_IDS.filter(id => !PANEL_BY_ID[id])).toEqual([]);
     expect(KILL_SWITCH_IDS.length).toBe(KILL_SWITCH_PANELS.flatMap(g => g.ids).length);
   });
-  it('the 19 card-3 bundles exist; owner-assigned B20-B24 and the documented "keep as it is" splits are the only extras', () => {
-    expect(PANEL_BUNDLES.filter(b => !b.subsetOf).map(b => b.id)).toEqual(Array.from({ length: 24 }, (_, i) => 'B' + (i + 1)));
+  it('the 19 card-3 bundles exist; owner-assigned B20-B25 and the documented "keep as it is" splits are the only extras', () => {
+    expect(PANEL_BUNDLES.filter(b => !b.subsetOf).map(b => b.id)).toEqual(Array.from({ length: 25 }, (_, i) => 'B' + (i + 1)));
     expect(PANEL_BUNDLES.filter(b => b.subsetOf).map(b => b.id)).toEqual(['B11a', 'B17a', 'B5a', 'B6a', 'B7a', 'B8a', 'B12a', 'B5b', 'B6b', 'B6c', 'B8b', 'B8c', 'B11b', 'B12b', 'B12c']);
     // every split is a strict subset of its parent -- it can only ever narrow, never add a panel
     for (const b of PANEL_BUNDLES.filter(x => x.subsetOf)) for (const id of b.panels) expect(BUNDLE_BY_ID[b.subsetOf].panels, `${b.id}:${id}`).toContain(id);
@@ -105,10 +105,10 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
     manager: ['B24'],
     gm: ['B1', 'B2', 'B3', 'B4', 'B5a', 'B6a', 'B8a', 'B10', 'B11a', 'B16', 'B21', 'B22'],
     sm_am_dm: ['B1', 'B2', 'B3', 'B4', 'B5a', 'B16', 'B21'],
-    area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6b', 'B7', 'B8b', 'B10', 'B11b', 'B12b', 'B16', 'B21', 'B22', 'B23'],
-    om: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
-    do: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
-    vp: ['B1', 'B2', 'B3', 'B5', 'B6c', 'B7a', 'B8c', 'B11', 'B12c', 'B16', 'B20', 'B21', 'B22'],
+    area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6b', 'B7', 'B8b', 'B10', 'B11b', 'B12b', 'B16', 'B21', 'B22', 'B23', 'B25'],
+    om: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22', 'B25'],
+    do: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22', 'B25'],
+    vp: ['B1', 'B2', 'B3', 'B5', 'B6c', 'B7a', 'B8c', 'B11', 'B12c', 'B16', 'B20', 'B21', 'B22', 'B25'],
   };
 
   for (const [role, b] of Object.entries(expected)) {
@@ -123,9 +123,10 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
       'sched-retention-rollup', 'sched-summary', 'scheduling', 'store-kb', 'time-off',
     ]);
   });
-  it('starred (gated) bundles are NOT on yet: GM has no speed/FOB/Squadle/AI panels, OM no FOB/checklists/AI, no role has B14', () => {
+  it('starred (gated) bundles are NOT on yet: GM has no speed/FOB/Squadle/AI panels, OM no FOB/checklists/Signals (SAGE itself is the owner-granted B25 for AS/OM/DO/VP, 2026-12-17), no role has B14', () => {
     for (const id of ['dt-sos', 'fob-analysis', 'squadle-checklist', 'gm-brief', 'sage', 'signals']) expect(sees(GM, id)).toBe(false);
-    for (const id of ['fob-analysis', 'squadle-checklist', 'signals', 'sage']) expect(sees(OM, id)).toBe(false);
+    for (const id of ['fob-analysis', 'squadle-checklist', 'signals']) expect(sees(OM, id)).toBe(false);
+    expect(sees(OM, 'sage')).toBe(true);   // B25, not B14
     expect(sees('vp', 'fob-analysis')).toBe(false);
   });
   it('card 3 phrases: GM "events only" gets events (+ its own Impact/Calendar) but not Planning/News; Pay (B15) is DO and OM only (VP withheld: payroll-sensitive, and the live VP does not see it; OM keeps it by the 2026-12-16 owner decision)', () => {
@@ -153,7 +154,8 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
       .map(r => [r, [before(r), after(r)]]));
     expect(table).toEqual({
       // +1 in the legacy column 2026-12-17 (Bonus Scoreboard, perm analytics.store); the bundle column is unchanged (OPEN_UNASSIGNED).
-      gm: [83, 38], om: [128, 60], area_supervisor: [117, 46], do: [130, 61], vp: [127, 46], sm_am_dm: [84, 18],
+      // +1 in BOTH columns 2026-12-17 for om/area_supervisor/do/vp: SAGE (perm analytics.sageBeta + bundle B25), owner "supervisors and up".
+      gm: [83, 38], om: [129, 61], area_supervisor: [118, 47], do: [131, 62], vp: [128, 47], sm_am_dm: [84, 18],
       manager: [84, 1], office_staff: [104, 12], maintenance: [104, 7], it_tech: [104, 6], people_training: [104, 12], store_support: [104, 6],
     });
   });
@@ -627,9 +629,9 @@ describe('starred bundles B7/B9/B13/B14: pending, with the exact gate condition 
     }
     expect(BUNDLE_GATES.FOB).toBe('the FOB tile shows this month\'s FOB % on 3 fresh loads, never "No FOB data".');
   });
-  it('through the real visibility gate: a pending bundle\'s panels stay hidden (GM: dt-sos/fob-analysis/squadle; OM: signals/sage)', () => {
+  it('through the real visibility gate: a pending bundle\'s panels stay hidden (GM: dt-sos/fob-analysis/squadle; OM: signals/gm-brief; sage is B25, not B14)', () => {
     for (const id of ['dt-sos', 'fob-analysis', 'squadle-checklist']) expect(sees(GM, id), `gm/${id}`).toBe(false);
-    for (const id of ['signals', 'sage', 'gm-brief', 'fob-analysis', 'squadle-checklist']) expect(sees(OM, id), `om/${id}`).toBe(false);
+    for (const id of ['signals', 'gm-brief', 'fob-analysis', 'squadle-checklist']) expect(sees(OM, id), `om/${id}`).toBe(false);
   });
   it('daily-review, dicompare, loc-intel, weather-impact stay admin/owner only (owner 2026-12-15)', () => {
     for (const id of ['daily-review', 'dicompare', 'loc-intel', 'weather-impact']) {
