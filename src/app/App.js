@@ -3,6 +3,8 @@ import * as React from 'react'
 import { createRoot } from 'react-dom/client'
 import { loadXLSX } from '../lib/xlsx-lazy.js'
 import { usePanelViewSession } from '../lib/panel-tracking.js'
+import { setUsageContext, usageSurfaceFor } from '../lib/usage-context.js'
+import { enableUsageWriter } from '../lib/usage-writer.js'
 // #232 Finding 2: `Chart` from chart.js/auto was imported here and never referenced anywhere in
 // this file — a dead import, but chart.js/auto's side effects (registering every controller/scale)
 // still ran on every page load regardless of whether the binding was used. The other two paths
@@ -1619,7 +1621,9 @@ function App() {
   // full list of what is and isn't covered and why (the top-level view screens — command/
   // district/org/patch/store — are deliberately NOT tracked as panel sessions at all; they're an
   // always-on canvas, not something a user opens/closes the way a panel is).
-  usePanelViewSession(routePanel);
+  // (Phase 0, 2026-12-17: the single usePanelViewSession call that used to sit here moved down next to the
+  // identity gate as the `usageSurface` call — it now covers the Time Off-only shell, the modal panels
+  // and the command/district/store views too, and it needs identity + the Home-settled gate to exist.)
   React.useEffect(() => onRouteChange((id) => {
     // Same legacy-redirect check as the initializer above, for browser back/forward (or a
     // pasted URL while the app is already mounted) landing on the old param — onRouteChange's
@@ -6038,6 +6042,41 @@ function App() {
     routePanelLabel: routePanel ? (PANEL_BY_ID[routePanel]?.label||null) : null,
   };
 
+
+  // ── Usage logging, Phase 0 (2026-12-17) ────────────────────────────────────────────────────────
+  // ONE session hook for whatever the user is looking at, replacing the old routePanel-only call:
+  //   Time Off-only shell -> 'time-off'; open modal panels (SAGE/Data Manager/KB/GM brief/Why engine);
+  //   else the route panel; else the top-level view ('view:command'/'view:district'/...).
+  // Nothing starts until Home has settled (homeSettledGateRef, the same gate the background loaders
+  // await) — no tracker, no listeners, no writes before then — and all writes are queued + batched
+  // (src/lib/usage-writer.js). setUsageContext is a plain assignment of derived values (no I/O).
+  const [usageReady, setUsageReady] = React.useState(false);
+  const [isTestAccount, setIsTestAccount] = React.useState(false);
+  React.useEffect(() => {
+    if (!identityResolved || !userId) return undefined;
+    let done = false; let cancelled = false;
+    const go = async () => {
+      if (done) return; done = true;
+      enableUsageWriter();
+      try {
+        const { data } = supabase ? await supabase.from('profiles').select('is_test').eq('id', userId).maybeSingle() : { data: null };
+        if (!cancelled) setIsTestAccount(!!data?.is_test);
+      } catch { /* column missing / offline: treat as a real user */ }
+      if (!cancelled) setUsageReady(true);
+    };
+    homeSettledGateRef.current.promise.then(go, go);
+    const fallback = setTimeout(go, 60_000); // a shell that never settles Home (e.g. Time Off-only) still gets tracked
+    return () => { cancelled = true; clearTimeout(fallback); };
+  }, [identityResolved, userId]);
+  setUsageContext({
+    role: userRole,
+    viewAsRole: viewAsActive ? viewAsRole : null,
+    isDevOrTest: !!isDeveloper || isTestAccount,
+    scopeLevel: altitudeForRole(effectiveRole) === 'district' ? 'district' : altitudeForRole(effectiveRole) === 'patch' ? 'patch' : 'store',
+    storeCount: viewAsActive && viewAsState.locsArray ? viewAsState.locsArray.length : (accessibleLocs ? accessibleLocs.length : (stores ? stores.length : null)),
+  });
+  const usageSurface = usageSurfaceFor({ timeOffOnly: timeOffOnlyRestricted, sageOpen: showSage && !sageMin, dataManager: showDataManager, kb: showKB, gmBrief: showGMBrief, whyEngine: showWhyEngine, routePanel, view });
+  usePanelViewSession(usageSurface, { enabled: usageReady && identityResolved });
 
   // Identity gate (owner-reported 2026-12-06, "flashed entire site before rendering") — renders
   // neither real shell below until identityResolved (declared alongside userRole above) is true.

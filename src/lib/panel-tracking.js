@@ -44,6 +44,9 @@ export const IDLE_THRESHOLD_MS = 60_000;
 export const BOUNCE_THRESHOLD_MS = 5_000;
 
 // ── Write cadence ──────────────────────────────────────────────────────────────────────────────
+// (Phase 0, 2026-12-17: the interval is now 30 s, a visible-time heartbeat whose rows also carry
+// last_seen for the crash signal; writes are queued and sent as ONE batched request, see
+// usage-writer.js. The 90 s figure below is the original reasoning.)
 // One write per mousemove would be absurd (CLAUDE.md's own "keep write volume genuinely low"
 // guardrail). The chosen shape: accumulate active/idle/hidden locally in a ref for as long as the
 // panel stays mounted, write ONE row on close with the final totals (always), and ALSO flush
@@ -57,7 +60,9 @@ export const BOUNCE_THRESHOLD_MS = 5_000;
 // no-network HEARTBEAT_MS tick) so the active/idle split stays accurate across a long gap
 // between network flushes — only the WRITE is throttled to FLUSH_INTERVAL_MS, not the
 // classification.
-export const FLUSH_INTERVAL_MS = 90_000;
+export const FLUSH_INTERVAL_MS = 30_000;
+// A session hidden this long is ended; coming back starts a NEW one (Phase 0, 2026-12-17).
+export const HIDDEN_CAP_MS = 30 * 60_000;
 const HEARTBEAT_MS = 15_000;
 const ACTIVITY_THROTTLE_MS = 1_000;
 
@@ -135,7 +140,7 @@ export function isBounceSnapshot(snapshot) {
 // `actionTaken` is `null` (not `false`) when this panel never calls `markAction` at all, so a
 // panel session where the field was never wired reads as "not tracked here," never as a
 // measured "no action taken."
-export function snapshotToRow({ id, panelId, snapshot, actionTaken = null }) {
+export function snapshotToRow({ id, panelId, snapshot, actionTaken = null, extra = null }) {
   return {
     id,
     panel_id: panelId,
@@ -145,6 +150,7 @@ export function snapshotToRow({ id, panelId, snapshot, actionTaken = null }) {
     idle_seconds: Math.round(snapshot.idleMs / 1000),
     hidden_seconds: Math.round(snapshot.hiddenMs / 1000),
     action_taken: actionTaken,
+    ...(extra || {}),
   };
 }
 
@@ -156,7 +162,8 @@ function newSessionId() {
 }
 
 import * as React from 'react';
-import { writePanelSession } from './supabase.js';
+import { queuePanelSession, flushQueueKeepalive, maybeLogAppOpen } from './usage-writer.js';
+import { getUsageContext, usageContextKey, usageBuildId, currentDeviceClass, usageDeviceId, heapMb } from './usage-context.js';
 
 // ── React hook ────────────────────────────────────────────────────────────────────────────────
 // Call with the id of whatever is currently showing. Pass `null`/`''`/falsy for "nothing is
@@ -172,10 +179,12 @@ import { writePanelSession } from './supabase.js';
 // boolean; never calling it leaves `action_taken` honestly `null`, not a silent `false`. Most
 // panels never call it — that's expected, see memory/project-access-log.md for which of the
 // small, deliberately-scoped set of panels wire it in this pass.
-export function usePanelViewSession(panelId, { enabled = true, writeFn = writePanelSession } = {}) {
+export function usePanelViewSession(panelId, { enabled = true, writeFn = queuePanelSession } = {}) {
   const writeRef = React.useRef(writeFn);
   writeRef.current = writeFn;
   const actionTakenRef = React.useRef(null);
+  // Read at render so a role / View-as / scope change restarts the session with the new tags.
+  const ctxKey = usageContextKey();
 
   const markAction = React.useCallback(() => {
     actionTakenRef.current = true;
@@ -184,42 +193,102 @@ export function usePanelViewSession(panelId, { enabled = true, writeFn = writePa
   React.useEffect(() => {
     if (!enabled || !panelId || typeof document === 'undefined') return undefined;
 
-    const tracker = createPanelSessionTracker({ now: Date.now() });
-    const sessionId = newSessionId();
-    actionTakenRef.current = null;
+    const ctx = getUsageContext();
+    const tags = {
+      role: ctx.role || null, view_as_role: ctx.viewAsRole || null, is_dev_or_test: !!ctx.isDevOrTest,
+      scope_level: ctx.scopeLevel || null, store_count: Number.isFinite(ctx.storeCount) ? ctx.storeCount : null,
+      device_class: currentDeviceClass(), build_id: usageBuildId(), device_id: usageDeviceId(),
+    };
+
+    let cur = null;       // the live session: { tracker, id, heapPeak }
+    let hiddenAt = null;  // when the page last went hidden (for the 30 min cap)
+    let capTimer = null;
+
+    const startSession = (t) => {
+      cur = { tracker: createPanelSessionTracker({ now: t }), id: newSessionId(), heapPeak: heapMb() };
+      actionTakenRef.current = null;
+      if (document.hidden) cur.tracker.setHidden(true, t);
+    };
+    const rowFor = (t, final) => snapshotToRow({
+      id: cur.id, panelId, snapshot: cur.tracker.snapshot(t), actionTaken: actionTakenRef.current,
+      extra: {
+        ...tags, heap_peak_mb: cur.heapPeak, ended_cleanly: !!final,
+        last_seen: new Date(t).toISOString(), last_state: final ? 'ended' : (document.hidden ? 'hidden' : 'visible'),
+      },
+    });
+    const write = (row) => {
+      const fn = writeRef.current;
+      if (!fn) return;
+      try { Promise.resolve(fn(row)).catch(() => {}); } catch { /* best-effort, never throw into the panel */ }
+    };
+    const endSession = (t) => {
+      if (!cur) return;
+      write(rowFor(t, true));
+      cur = null;
+    };
+    const sampleHeap = () => {
+      const m = heapMb();
+      if (cur && m != null && (cur.heapPeak == null || m > cur.heapPeak)) cur.heapPeak = m;
+    };
+
+    startSession(Date.now());
 
     let lastActivityNote = 0;
     const onActivity = () => {
+      if (!cur) return;
       const t = Date.now();
       if (t - lastActivityNote < ACTIVITY_THROTTLE_MS) return;
       lastActivityNote = t;
-      tracker.recordActivity(t);
+      cur.tracker.recordActivity(t);
     };
-    const onVisibility = () => tracker.setHidden(!!document.hidden, Date.now());
+    const onVisibility = () => {
+      const t = Date.now();
+      if (document.hidden) {
+        hiddenAt = t;
+        if (cur) { cur.tracker.setHidden(true, t); sampleHeap(); write(rowFor(t, false)); }
+        clearTimeout(capTimer);
+        capTimer = setTimeout(() => { endSession(hiddenAt + HIDDEN_CAP_MS); }, HIDDEN_CAP_MS);
+      } else {
+        clearTimeout(capTimer);
+        if (cur && hiddenAt != null && t - hiddenAt >= HIDDEN_CAP_MS) endSession(hiddenAt + HIDDEN_CAP_MS);
+        hiddenAt = null;
+        if (!cur) startSession(t); else cur.tracker.setHidden(false, t);
+        maybeLogAppOpen().catch(() => {}); // a tab left open across 4am counts the new business day
+      }
+    };
+    const onPageHide = () => {
+      if (cur) { sampleHeap(); endSession(Date.now()); }
+      flushQueueKeepalive();
+    };
+    const onPageShow = (e) => {
+      // Restored from the back/forward cache: the session we ended on pagehide is over, begin a new one.
+      if (e && e.persisted && !cur && !document.hidden) startSession(Date.now());
+    };
     const ACTIVITY_EVENTS = ['mousemove', 'keydown', 'scroll', 'touchstart', 'click'];
     ACTIVITY_EVENTS.forEach(ev => document.addEventListener(ev, onActivity, { passive: true }));
     document.addEventListener('visibilitychange', onVisibility);
-    if (document.hidden) tracker.setHidden(true, Date.now());
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    if (document.hidden) onVisibility();
 
-    const write = (snapshot) => {
-      const fn = writeRef.current;
-      if (!fn) return;
-      const row = snapshotToRow({ id: sessionId, panelId, snapshot, actionTaken: actionTakenRef.current });
-      try { Promise.resolve(fn(row)).catch(() => {}); } catch { /* best-effort, never throw into the panel */ }
-    };
-
-    const heartbeat = setInterval(() => tracker.tick(Date.now()), HEARTBEAT_MS);
-    const flushTimer = setInterval(() => write(tracker.snapshot(Date.now())), FLUSH_INTERVAL_MS);
+    // Local classification ticks every HEARTBEAT_MS (no network); the visible-time flush below is the
+    // ~30 s last_seen heartbeat. Both are timers, never per render, and neither runs while hidden.
+    const heartbeat = setInterval(() => { if (cur && !document.hidden) { cur.tracker.tick(Date.now()); sampleHeap(); } }, HEARTBEAT_MS);
+    const flushTimer = setInterval(() => { if (cur && !document.hidden) write(rowFor(Date.now(), false)); }, FLUSH_INTERVAL_MS);
 
     return () => {
       ACTIVITY_EVENTS.forEach(ev => document.removeEventListener(ev, onActivity));
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
       clearInterval(heartbeat);
       clearInterval(flushTimer);
-      write(tracker.snapshot(Date.now()));
+      clearTimeout(capTimer);
+      sampleHeap();
+      endSession(Date.now());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [panelId, enabled]);
+  }, [panelId, enabled, ctxKey]);
 
   return markAction;
 }
