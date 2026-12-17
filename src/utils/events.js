@@ -35,68 +35,85 @@ function _withPriceEvents(ds, userEvents) {
   return out;
 }
 
-function computeEventFactors(ds, userEvents) {
-  if(!ds||!ds.laborRows||!userEvents) return {};
-  userEvents = _withPriceEvents(ds, userEvents);
-  const factors = {};
-
-  // Index laborRows by loc (all rows, order preserved) and by loc+dow (sales>0
-  // rows only, matching the baselines filter's own sales>0 requirement) ONCE
-  // per call, instead of re-scanning the full cross-store ds.laborRows array
-  // for every single event below. computeEventFactors itself already runs
-  // once per weekProjections pass (not 189x — see the call site comment in
-  // at-a-glance.js), but its own cost was still O(events x laborRows): two
-  // full-array passes (find + filter) per event. With userEvents growing
-  // ~15x (the #391 calendar-loss fix stops discarding real events), that
-  // per-event cost matters. byLoc preserves original array order so
-  // byLoc[loc].find(...) returns the identical first match .find() over the
-  // unfiltered array would have (loc-only filtering can't reorder same-loc
-  // elements relative to each other); byLocDow narrows further only by the
-  // exact same conditions (sales>0, dow) the original filter() already
-  // applied, so the resulting baseline set is unchanged.
+// ── Memory (2026-12-17, white-screen incident) ───────────────────────────────────────────────────────────────────────────
+// Profiled on owner-sized data (production build, CDP allocation sampling): the per-event `Date - Date` comparisons below
+// (valueOf -> a fresh heap number per subtraction) plus a filter/map/sort per event allocated ~1.2 GB of short-lived garbage
+// PER CALL, and the call ran again on every ds flush (At a Glance's weekProjections memo, Analytics, Projections).  V8 cannot
+// collect that fast enough on a phone: the JS heap peaked past 1.4 GB and the tab was killed (white screen / "Aw, Snap" code 5).
+// Two changes, output byte-identical (dispatch-event-factors-memory-2026-12-17.test.js compares against the original):
+//  1. numeric timestamps + typed-array baselines instead of Date subtraction and filter/map/sort chains (no per-comparison
+//     allocation);
+//  2. the naive (non-closure) factors are memoised on the INPUT REFERENCES (ds.laborRows, userEvents, ds.pmixRows): a ds flush
+//     that did not replace those arrays reuses them.  The closure pass (_applyClosureFactors) reads other ds streams, so it is
+//     NOT cached -- it still runs every call, on a copy.
+const _DAY = 86400000;
+let _naiveCache = null; // { labor, events, pmix, factors } -- last call only: one entry, no growth
+function _naiveEventFactors(ds, userEvents) {
+  const merged = _withPriceEvents(ds, userEvents);
   const byLoc = {}, byLocDow = {};
-  for(const r of ds.laborRows){
-    if(!r) continue;
-    (byLoc[r.loc]||(byLoc[r.loc]=[])).push(r);
-    if(r.sales>0){
-      const k=r.loc+'|'+r.date.getDay();
-      (byLocDow[k]||(byLocDow[k]=[])).push(r);
+  for (const r of ds.laborRows) {
+    if (!r) continue;
+    const t = r.date.getTime();
+    (byLoc[r.loc] || (byLoc[r.loc] = { t: [], s: [] })).t.push(t);
+    byLoc[r.loc].s.push(r.sales);
+    if (r.sales > 0) {
+      const k = r.loc + '|' + r.date.getDay();
+      (byLocDow[k] || (byLocDow[k] = { t: [], s: [] })).t.push(t);
+      byLocDow[k].s.push(r.sales);
     }
   }
-
-  for(const [loc, evMap] of Object.entries(userEvents||{})) {
-    if(!evMap) continue;
+  const factors = {};
+  for (const [loc, evMap] of Object.entries(merged || {})) {
+    if (!evMap) continue;
     const typeImpacts = {};
-    const locRows = byLoc[loc]||[];
-    for(const [dk, ev] of Object.entries(evMap)) {
-      const dateObj = new Date(dk+'T12:00:00Z');
-      const laborRow = locRows.find(r=>Math.abs(r.date-dateObj)<86400000*1.5);
-      if(!laborRow||!laborRow.sales||laborRow.sales<=0) continue;
+    const lr = byLoc[loc];
+    for (const [dk, ev] of Object.entries(evMap)) {
+      const dateObj = new Date(dk + 'T12:00:00Z');
+      const T = dateObj.getTime();
+      let sales = 0, found = false;
+      if (lr) for (let i = 0; i < lr.t.length; i++) { if (Math.abs(lr.t[i] - T) < _DAY * 1.5) { sales = lr.s[i]; found = true; break; } }
+      if (!found || !sales || sales <= 0) continue;
       const dow = dateObj.getDay();
-      const dowRows = byLocDow[loc+'|'+dow]||[];
-      const baselines = dowRows
-        .filter(r=>Math.abs(r.date-dateObj)>7*86400000)
-        .map(r=>r.sales).sort((a,b)=>a-b);
-      if(baselines.length<4) continue;
-      const trim=Math.max(1,Math.floor(baselines.length*.1));
-      const mean=baselines.slice(trim,baselines.length-trim).reduce((a,b)=>a+b,0)/(baselines.length-2*trim);
-      if(mean<=0) continue;
-      const impact=(laborRow.sales-mean)/mean;
-      const types=(ev.tags&&ev.tags.length)?ev.tags.map(t=>t.type):[ev.type||'other'];
-      for(const t of types){
-        if(!typeImpacts[t]) typeImpacts[t]=[];
+      const dr = byLocDow[loc + '|' + dow];
+      if (!dr) continue;
+      let n = 0;
+      for (let i = 0; i < dr.t.length; i++) if (Math.abs(dr.t[i] - T) > 7 * _DAY) n++;
+      if (n < 4) continue;
+      const base = new Float64Array(n); let j = 0;
+      for (let i = 0; i < dr.t.length; i++) if (Math.abs(dr.t[i] - T) > 7 * _DAY) base[j++] = dr.s[i];
+      base.sort(); // typed-array sort is numeric ascending -- the same order as sort((a,b)=>a-b)
+      const trim = Math.max(1, Math.floor(n * .1));
+      let sum = 0; for (let i = trim; i < n - trim; i++) sum += base[i];
+      const mean = sum / (n - 2 * trim);
+      if (mean <= 0) continue;
+      const impact = (sales - mean) / mean;
+      const types = (ev.tags && ev.tags.length) ? ev.tags.map(t => t.type) : [ev.type || 'other'];
+      for (const t of types) {
+        if (!typeImpacts[t]) typeImpacts[t] = [];
         typeImpacts[t].push(impact);
       }
     }
-    factors[loc]={};
-    for(const [t,impacts] of Object.entries(typeImpacts)){
-      if(impacts.length<2) continue;
-      const sorted=[...impacts].sort((a,b)=>a-b);
-      const mid=Math.floor(sorted.length/2);
-      factors[loc][t]=sorted.length%2===0?(sorted[mid-1]+sorted[mid])/2:sorted[mid];
+    factors[loc] = {};
+    for (const [t, impacts] of Object.entries(typeImpacts)) {
+      if (impacts.length < 2) continue;
+      const sorted = [...impacts].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      factors[loc][t] = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
     }
   }
-  _applyClosureFactors(ds, userEvents, factors);
+  return { factors, merged };
+}
+
+function computeEventFactors(ds, userEvents) {
+  if (!ds || !ds.laborRows || !userEvents) return {};
+  let hit = _naiveCache;
+  if (!(hit && hit.labor === ds.laborRows && hit.n === ds.laborRows.length && hit.events === userEvents && hit.pmix === ds.pmixRows)) {
+    const { factors, merged } = _naiveEventFactors(ds, userEvents);
+    hit = _naiveCache = { labor: ds.laborRows, n: ds.laborRows.length, events: userEvents, pmix: ds.pmixRows, factors, merged };
+  }
+  const factors = {};
+  for (const loc of Object.keys(hit.factors)) factors[loc] = { ...hit.factors[loc] }; // _applyClosureFactors mutates
+  _applyClosureFactors(ds, hit.merged, factors);
   return factors;
 }
 
