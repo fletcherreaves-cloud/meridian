@@ -507,7 +507,8 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 // — never referenced, only used by analytics.js/labor-tools.js/store-analytics.js, which are
 // already lazy themselves. See the _storeDash() lazyPanel group below for the real panels.
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
-import { targetsDateNow, monthKeyForDate, mergeTargetsForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
+import { officialTargetsForLoc } from '../engine/official-targets.js';
+import { targetsDateNow, monthKeyForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
 import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
@@ -4774,7 +4775,7 @@ function App() {
     const merged={};
     const locs = dsDeferred?dsDeferred.storeIds:Object.keys(DEFAULT_TARGETS);
     locs.forEach(loc=>{
-      merged[loc]=mergeTargetsForDate(dsDeferred,loc,_tgtYmd,DEFAULT_TARGETS[loc]||{});
+      merged[loc]=officialTargetsForLoc(dsDeferred,loc,_tgtYmd); // date-keyed merge + scoped target_overrides (never bonus), same lookup as every other screen
     });
     return merged;
   },[dsDeferred,_tgtYmd]);
