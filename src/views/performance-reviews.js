@@ -15,13 +15,14 @@ import {
   // selector (QUARTER_MONTHS/H1_MONTHS/H2_MONTHS + calendarMonthRange) and segmented-scoring
   // display (computeSegmentedReview, the Phase 5a engine dispatch #154 shipped with no UI yet).
   QUARTER_MONTHS, H1_MONTHS, H2_MONTHS, calendarMonthRange, computeSegmentedReview,
-  bonusEligibilityForPeriod, mergedTargetsForLocMonth,
+  bonusEligibilityForPeriod, mergedTargetsForLocMonth, REVIEW_METRIC_TARGET_FIELD,
   // backlog-open-2026-09-06.md §7 "Missing-targets UI in ReviewEditor" -- missingReviewTargets()
   // already existed (engine-tested, review-target-autofill.test.js) but had no consumer anywhere
   // in this file until now.
   missingReviewTargets,
 } from '../engine/review-engine.js';
 import { STORE_NAMES, sName, getStoreOrg } from '../constants.js';
+import { OverrideMarker } from '../components/OverrideMarker.js';
 import { printHtml } from '../utils/print-html.js';
 import { hasPermission, getOrgRoles, canOverrideLockedActual, canApproveDeparture, DEFAULT_ROLES, getRoleById } from '../engine/permissions.js';
 // Dispatch #162 (Performance Review continuity, build item #6) — departure/termination handling.
@@ -462,7 +463,7 @@ function LogosSection() {
 // ═══════════════════════════════════════════════════════════════════════════════
 // CUSTOMIZE PANEL
 // ═══════════════════════════════════════════════════════════════════════════════
-function CustomizePanel({cfg, onSave, onReset, ds, initialSection}) {
+function CustomizePanel({cfg, onSave, onReset, ds, initialSection, canEditTargets}) {
   const [local, setLocal] = useState(() => JSON.parse(JSON.stringify(cfg)));
   const [section, setSection] = useState(initialSection || 'weights');
   const [custRole, setCustRole] = useState('GM');
@@ -584,7 +585,7 @@ function CustomizePanel({cfg, onSave, onReset, ds, initialSection}) {
       section==='org'        && h(OrgSection, {}),
       section==='weights'   && h(WeightsSection, {local, set}),
       section==='thresholds'&& h(ThresholdsSection, {local, set}),
-      section==='targets' && h(TargetsEditorSection, {ds}),
+      section==='targets' && h(TargetsEditorSection, {ds, canEditTargets}),
       section==='competencies' && h(CompetenciesSection, {local, set, custRole, setCustRole, custCat, setCustCat}),
       section==='logos' && h(LogosSection, {}),
       section==='calculator' && h(PerformanceCalculatorSection, {ds}),
@@ -1265,6 +1266,16 @@ function KPITab({review, resolvedReview, cfg, mths, qKeys, kpiCat, setKpiCat, se
   const resolvedMonths = resolvedReview?.kpis?.months || months;
   const catMets = cfg.metrics[kpiCat] || [];
   const allCats = [...CAT_KEYS];
+  // Scoped target overrides (card req-1797474900011): per month, which target fields this store's
+  // review is graded against an override for -- so the grid can show the shared marker.
+  const tgtOverrides = React.useMemo(() => {
+    const out = {};
+    if (!ds || !ds.targetOverrides || !review.loc) return out;
+    for (const mn of mths) {
+      try { const o = mergedTargetsForLocMonth(ds, review.loc, review.year, mn)._overrides; if (o) out[mn] = o; } catch { /* no marker */ }
+    }
+    return out;
+  }, [ds, ds && ds.targetOverrides, review.loc, review.year, mths]);
 
   // Dispatch #159, extended (this session) — `ds.loaded` flips true off the local IDB restore
   // alone, well before the Supabase auto/cloud streams autoPopulateKPIs actually reads (App.js's
@@ -1308,7 +1319,7 @@ function KPITab({review, resolvedReview, cfg, mths, qKeys, kpiCat, setKpiCat, se
     // KPI grid for selected category
     div({style:{overflowX:'auto'}},
       h(KPIGrid, {metrics:catMets, months:resolvedMonths, rawMonths:months, mths, qKeys, setMonthKPI, cfg,
-        overrides, canOverride, onAddOverride, reviewYear:review.year})
+        overrides, canOverride, onAddOverride, reviewYear:review.year, tgtOverrides})
     ),
     // Dispatch #149 — audit trail for every override on this review, visible somewhere real
     // (owner's own bar: "just don't make the audit trail invisible/inaccessible"). Shows across
@@ -1321,7 +1332,7 @@ function KPITab({review, resolvedReview, cfg, mths, qKeys, kpiCat, setKpiCat, se
 // Exported for targeted testing (dispatch #149's verification bar) — the locked-actual /
 // override-affordance / resolved-value behavior is covered directly against this component
 // rather than only through the full PerformanceReviewsPanel shell.
-export function KPIGrid({metrics, months, rawMonths, mths, qKeys, setMonthKPI, cfg, overrides, canOverride, onAddOverride, reviewYear}) {
+export function KPIGrid({metrics, months, rawMonths, mths, qKeys, setMonthKPI, cfg, overrides, canOverride, onAddOverride, reviewYear, tgtOverrides}) {
   const COL_W = 86; // widened from 78 so the full rating word (e.g. "Needs Improvement") wraps to 2 lines without clipping
   const LABEL_W = 190;
   const [overrideDraft, setOverrideDraft] = useState(null); // {month, metricKey, metric, currentValue} | null
@@ -1428,6 +1439,9 @@ export function KPIGrid({metrics, months, rawMonths, mths, qKeys, setMonthKPI, c
               pct:!!m.pctInput, dollar:!!m.dollar,
               style:{width:COL_W-10,fontSize:10,color:TEXT3,background:'transparent',
                 border:`1px dashed ${BDR}`}}),
+            // Shared override marker: shown only while this month's target IS the override value.
+            (()=>{ const info = tgtOverrides && tgtOverrides[mn] && tgtOverrides[mn][REVIEW_METRIC_TARGET_FIELD[m.key]];
+              return info && target===info.value ? h(OverrideMarker,{info,short:true}) : null; })(),
             rating!=null&&span({title:RATING_LABELS[rating]||rating,style:{fontSize:8,lineHeight:1.15,
               color:ratingColor(rating),fontWeight:700,textAlign:'center',width:'100%',
               wordBreak:'break-word'}},
@@ -3320,7 +3334,7 @@ function NewReviewForm({stores, cfg, shiftManagerRows, onCancel, onCreate}) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // MAIN PANEL
 // ═══════════════════════════════════════════════════════════════════════════════
-export function PerformanceReviewsPanel({stores, ds, settings, onClose, userRole='admin', orgRoles, initialTab, initialCustomizeSection, dataReady=true, userId}) {
+export function PerformanceReviewsPanel({stores, ds, settings, onClose, userRole='admin', orgRoles, initialTab, initialCustomizeSection, dataReady=true, userId, canEditTargets=false}) {
   // 'recap' (GM Monthly Recap) is the PRIMARY tab now (owner ask, 2026-12-08: "make this primary,
   // with other in a library of options or similar") -- the pre-existing semi-annual Reviews/
   // Customize tabs are completely unchanged, just no longer the default landing tab.
@@ -3419,6 +3433,6 @@ export function PerformanceReviewsPanel({stores, ds, settings, onClose, userRole
             onDelete:refresh})
     ),
     tab==='customize' && div({style:{flex:1,overflow:'hidden',display:'flex',flexDirection:'column'}},
-      h(CustomizePanel,{cfg, onSave:handleSaveCfg, onReset:handleResetCfg, ds, initialSection:customizeEntrySection})),
+      h(CustomizePanel,{cfg, onSave:handleSaveCfg, onReset:handleResetCfg, ds, initialSection:customizeEntrySection, canEditTargets})),
   );
 }

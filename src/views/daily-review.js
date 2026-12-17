@@ -8,7 +8,7 @@
 // designed so a later patch/district rollup can reuse the same engine rather than a rewrite.
 import * as React from 'react';
 import { buildDailyReview, buildServiceDaypartBreakdown, findDailyWin, buildPatchDailyReview, buildPatchHotspots, buildTicketsCalendar, buildPatchTicketsCalendar } from '../engine/daily-review.js';
-import { getTargetsForDate } from './store-dash.js';
+import { mergeTargetsForDate } from '../engine/targets-by-date.js';
 import { DEFAULT_TARGETS, STORE_NAMES, supervisorGroups } from '../constants.js';
 import { lastClosedBusinessDay, addD, dFmt, dFmtShort, dFmtDow, dKey, weekStartOf } from '../utils/date.js';
 import { loadDtHistory } from '../lib/supabase.js';
@@ -243,9 +243,10 @@ function PatchDailyReview({ ds, locs, date, onPickStore }) {
 
   const targetsByLoc = React.useMemo(() => {
     const m = {};
-    for (const loc of locs) m[loc] = getTargetsForDate(date, loc, DEFAULT_TARGETS[loc]);
+    // Official targets of the day's own month (yearly < monthly), never the browser-saved personal ones.
+    for (const loc of locs) m[loc] = mergeTargetsForDate(ds, loc, dKey(date), DEFAULT_TARGETS[loc] || {});
     return m;
-  }, [locs, date]);
+  }, [ds, locs, date]);
 
   const review = React.useMemo(() => (ds?.loaded ? buildPatchDailyReview(ds, locs, range, targetsByLoc) : null), [ds, locs, range, targetsByLoc]);
   const hotspots = React.useMemo(() => (ds?.loaded ? buildPatchHotspots(ds, locs, date, targetsByLoc) : []), [ds, locs, date, targetsByLoc]);
@@ -301,7 +302,7 @@ export function DailyReviewPanel({ ds, stores, selStore, onClose }) {
     loadDtHistory({ s: dk, e: dk }).then(rows => setDtRows(rows || [])).catch(() => setDtRows([]));
   }, [date]);
 
-  const targets = React.useMemo(() => getTargetsForDate(date, loc, DEFAULT_TARGETS[loc]), [date, loc]);
+  const targets = React.useMemo(() => mergeTargetsForDate(ds, loc, dKey(date), DEFAULT_TARGETS[loc] || {}), [ds, date, loc]);
   const review = React.useMemo(() => (ds?.loaded && scope === 'store' ? buildDailyReview(ds, loc, date, targets) : null), [ds, loc, date, targets, scope]);
   const win = React.useMemo(() => (review ? findDailyWin(review) : null), [review]);
   const daypart = React.useMemo(() => buildServiceDaypartBreakdown(dtRows, loc, date), [dtRows, loc, date]);

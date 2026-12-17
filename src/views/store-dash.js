@@ -3575,6 +3575,8 @@ function MonthlyTargetManager({userTargets, mergedTargets, onUpdate, onClose, ds
         )
       ),
 
+      div({style:{padding:'6px 20px',fontSize:'9.5px',color:'var(--text2)',background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',lineHeight:1.4,flexShrink:0}},
+        'Targets saved here live in this browser only and no longer change any grade, bonus or official target. Official targets come from the uploaded files; a scoped override (Performance Reviews > Customize > Targets) is the only way to adjust one.'),
       // Mode toggle: Monthly vs Yearly
       // Import panel
       showImport&&div({style:{padding:'12px 20px',borderBottom:'.5px solid var(--bdr)',

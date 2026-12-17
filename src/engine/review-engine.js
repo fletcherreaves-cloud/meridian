@@ -1270,8 +1270,10 @@ export function mergedTargetsForLoc(ds, loc) {
   const L = String(loc);
   // Month/year of the CURRENT business day (4am cutover), via the shared date-keyed selection --
   // never the newest saved key (card req-1797474900006).
-  const base = mergeTargetsForDate(ds, L, targetsDateNow(), DEFAULT_TARGETS[L] || {});
-  return applyTargetOverrides(base, ds && ds.targetOverrides, L);
+  const _ymd = targetsDateNow();
+  const base = mergeTargetsForDate(ds, L, _ymd, DEFAULT_TARGETS[L] || {});
+  // Overrides are scoped to a store + year + month: only the one set for the month being graded applies.
+  return applyTargetOverrides(base, ds && ds.targetOverrides, L, _ymd);
 }
 
 // Month-aware official targets for a loc (dispatch #109 item #4). mergedTargetsForLoc above
@@ -1287,12 +1289,13 @@ export function mergedTargetsForLoc(ds, loc) {
 // _year/_month stamp, mirroring eom-supervisor.js's `mtOK` check) so a locally-parsed upload
 // not yet round-tripped through allMonthlyTargets still wins for ITS OWN month, but can never
 // leak into a different one — the exact cross-month contamination this fix exists to close.
-export function mergedTargetsForLocMonth(ds, loc, year, month) {
+export function mergedTargetsForLocMonth(ds, loc, year, month, opts) {
   const L = String(loc);
   const base = mergeTargetsForDate(ds, L, `${year}-${String(month).padStart(2, '0')}-01`, DEFAULT_TARGETS[L] || {});
   // Targets-editor override wins over this month's resolved workbook value too — same
   // precedence tier as mergedTargetsForLoc above (dispatch #132 item 3).
-  return applyTargetOverrides(base, ds && ds.targetOverrides, L);
+  if (opts && opts.overrides === false) return base; // official sheet values only (e.g. Smart Targets history)
+  return applyTargetOverrides(base, ds && ds.targetOverrides, L, { year, month });
 }
 
 // Scored metrics (across the review's config categories) that have NO resolvable target —
