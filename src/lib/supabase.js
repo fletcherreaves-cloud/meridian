@@ -580,6 +580,7 @@ export async function uploadReportFile(file, reportType) {
 // never in this list and is refused by name as well (owner card req-1797474900010, item 2).
 export const APPLY_OFFICIAL_COLS = ['sales_proj', 'crew_labor_pct', 'fob_target_pct', 'base_food_pct', 'paper_cost_pct', 'disc_coup_pct'];
 export const APPLY_OFFICIAL_SOURCE = 'smart_targets';
+export const APPLY_OFFICIAL_FOB_PART_COLS = { compWaste: 'comp_waste_pct', rawWaste: 'raw_waste_pct', condiment: 'condiment_pct', empFood: 'emp_food_pct', statLoss: 'stat_loss_pct', unex: 'unex_diff_pct' };
 
 // actor = { canEdit: true, userId, label } -- REQUIRED. The caller decides canEdit from the one
 // shared gate (src/engine/panel-ownership.js's canEditOfficialTargets); this function refuses
@@ -589,10 +590,17 @@ export async function applyOfficialTargets(entries, year, month, col = 'sales_pr
   if (!actor || actor.canEdit !== true) return { saved: 0, errors: ['Only the person an Admin has put in charge of targets can change official targets'] };
   if (!APPLY_OFFICIAL_COLS.includes(col) || /bonus/i.test(String(col))) return { saved: 0, errors: ['Apply as Official cannot write ' + col] };
   if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return { saved: 0, errors: ['Apply as Official needs one specific year and month'] };
-  if (!supabase) return { saved: 0, errors: ['Supabase not configured'] };
   const at = new Date().toISOString();
+  // An entry may carry `extra` {column: value}: the FOB parts that must move with the FOB total. Only the six FOB part
+  // columns are accepted, and only alongside fob_target_pct; anything else is refused, same as a bonus column.
+  const partCols = Object.values(APPLY_OFFICIAL_FOB_PART_COLS);
+  for (const e of (entries || [])) {
+    const keys = e && e.extra ? Object.keys(e.extra) : [];
+    if (keys.length && (col !== 'fob_target_pct' || keys.some(k => !partCols.includes(k)))) return { saved: 0, errors: ['Apply as Official cannot write ' + keys.join(', ')] };
+  }
+  if (!supabase) return { saved: 0, errors: ['Supabase not configured'] };
   const rows = (entries || []).filter(e => e && e.loc != null && e.val != null).map(e => ({
-    loc: String(e.loc), year, month, [col]: e.val, source: APPLY_OFFICIAL_SOURCE, updated_at: at,
+    loc: String(e.loc), year, month, [col]: e.val, ...(e.extra || {}), source: APPLY_OFFICIAL_SOURCE, updated_at: at,
   }));
   if (!rows.length) return { saved: 0, errors: [] };
   // Row-level audit lives in monthly_targets.source ('upload' | 'smart_targets', default 'upload'),
@@ -3714,6 +3722,20 @@ export async function loadDarRowsForBonus(fromDate) {
     .order('date', { ascending: true }).order('loc', { ascending: true }).order('hour', { ascending: true })
     .range(from, to), 1000, 'dar_rows (bonus scoreboard)');
   return data.map(r => ({ loc: r.loc, date: r.date, hour: r.hour, oepe: r.oepe, oepePk: r.oepe_pk, gc: r.gc }));
+}
+
+// Smart Targets OEPE (card req-1797474900012): the Daily Activity Report upload's OEPE W/O Parked, every slot, from `fromDate`
+// forward. An hourly upload and a quarter-hour upload of the same day overlay each other in this table, so the rows go through the
+// same repairDarHourlyOverlay the QSRSoft-basis fallback uses before anything is weighted. Whole-day weighting is darOepeDaily's.
+export async function loadDarOepeRows(fromDate) {
+  if (!supabase) return [];
+  const data = await fetchAll((from, to) => supabase
+    .from('dar_rows').select('loc,date,hour,oepe_pk,gc,sales')
+    .gte('date', fromDate)
+    .order('date', { ascending: true }).order('loc', { ascending: true }).order('hour', { ascending: true })
+    .range(from, to), 1000, 'dar_rows (smart targets oepe)');
+  const raw = (data || []).map(r => ({ loc: r.loc, date: String(r.date).slice(0, 10), hour: r.hour, oepePk: r.oepe_pk, gc: r.gc, sales: r.sales }));
+  return repairDarHourlyOverlay(raw);
 }
 
 // store_dt_hours: the editable drive-thru hours list (supabase/schema-store-dt-hours-2026-12-17.sql).

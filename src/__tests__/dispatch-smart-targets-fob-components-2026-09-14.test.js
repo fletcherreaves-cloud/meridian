@@ -68,7 +68,7 @@ describe('METRICS fob entry — components + officialComponent registry', () => 
 vi.mock('../lib/supabase.js', () => ({
   loadDailySales: vi.fn(),
   loadGlimpse: vi.fn(),
-  loadQsrFob: vi.fn(),
+  loadQsrFob: vi.fn(), loadFobRows: vi.fn().mockResolvedValue([]), loadDarOepeRows: vi.fn().mockResolvedValue([]),
   loadQsrActSummary: vi.fn(),
   loadSmartTargetAdjustments: vi.fn(),
   saveSmartTargetAdjustment: vi.fn(),

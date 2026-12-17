@@ -6,15 +6,16 @@
 // Current (recent run-rate) · vs Official · Confidence, plus excluded-anomaly days.
 // FL and OK are anchored SEPARATELY (peers are same-state, like-sized only).
 import * as React from 'react';
-import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, activeStoreLocs, lazyRoster } from '../constants.js';
+import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, activeStoreLocs, lazyRoster, isStoreActive } from '../constants.js';
 import { computeSmartTarget, robustBaseline, weightedRecencyProjection, weightedRecencyLevel, weightedLevel, windowRate, backtestProjectors, peerAnchor, blend, confidence, median, _isNum, allocateShares, periodTotal } from '../engine/smart-targets.js';
 import { forecastModels, InfoIcon } from '../engine/forecast.js';
 import { businessDate } from '../engine/swing-feed.js';
-import { loadDailySales, loadGlimpse, loadQsrFob, loadQsrActSummary, loadSmartTargetAdjustments, saveSmartTargetAdjustment, applyOfficialTargets, loadMonthlyTargets, loadProfileNames } from '../lib/supabase.js';
+import { loadDailySales, loadGlimpse, loadQsrFob, loadFobRows, loadDarOepeRows, loadQsrActSummary, loadSmartTargetAdjustments, saveSmartTargetAdjustment, applyOfficialTargets, loadMonthlyTargets, loadProfileNames } from '../lib/supabase.js';
 import { OFFICIAL_TARGETS_REFUSAL } from '../engine/panel-ownership.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { mergedTargetsForLocMonth } from '../engine/review-engine.js';
 import { printHtml } from '../utils/print-html.js';
+import { SMART_OFFICIAL, plannedMonth, smartOfficial, smartOfficialComponent, fobMonthlyCurrent, darOepeDaily, fobApplyParts, smartBasisNote } from '../engine/smart-target-inputs.js';
 
 // The three simple trailing projectors. A 2026-07 backtest across all 27 stores
 // found these beat every engineered model (Composite/Momentum/Regression/Ensemble)
@@ -59,6 +60,7 @@ const BT_DAYS = 400;
 const BT_PERIOD = 28;
 const BT_FOLDS = 6;
 
+const SMART_OFFICIAL_KEYS = Object.keys(SMART_OFFICIAL);
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
@@ -115,6 +117,7 @@ function fobLatestPerMonth(rows) {
   for (const r of rows || []) {
     if (!r || !r.date || r.loc == null) continue;
     const d = new Date(String(r.date).slice(0, 10) + 'T00:00:00'); if (Number.isNaN(+d)) continue;
+    if (!(r.prodSalesAmt > 0)) continue; // a row with no product sales (qsr_fob after 2026-11-17) is not a month-end reading
     const loc = locNum(r.loc);
     const k = loc + '|' + d.getFullYear() + '-' + (d.getMonth() + 1);
     const ex = byMonth.get(k);
@@ -204,11 +207,13 @@ export const METRICS = [
     // #177: sourced from the merged chain (mergedTarget), not DEFAULT_TARGETS directly.
     officialVal: (loc, settings) => { const lt = resolveLaborTarget(mergedTarget(loc, settings)); return _isNum(lt) ? lt : null; },
     fmt: pct1 },
-  // DT speed (OEPE w/o parked, seconds) — car-WEIGHTED, lower is better. From Daily
-  // Glimpse; weight = DT guest count (fallback total GC). Official = per-store OEPE.
+  // DT speed (OEPE w/o parked, seconds) — guest-count-WEIGHTED, lower is better. From the Daily Activity
+  // Report upload (dar_rows), whole day -- the figure the workbook reads. It used to read Glimpse's total-day
+  // time, which runs well below the DAR (card req-1797474900012: 125 vs 155 s, 130 vs 180 s, 201 vs 234 s).
+  // No `mem` fast path: nothing in memory carries this figure on the DAR basis, so it always fetches.
   { key: 'oepe', label: 'DT speed (OEPE, sec)', direction: 'lower', monthly: false, ratio: true,
-    mem: ds => (ds && ds.glimpseRows || []).map(r => ({ loc: r.loc, date: r.date, v: r.oepe, w: (r.dtGC > 0 ? r.dtGC : r.gc) })),
-    fetch: days => loadGlimpse(days).then(rows => (rows || []).map(r => ({ loc: r.loc, date: r.date, v: r.oepe, w: (r.dtGC > 0 ? r.dtGC : r.gc) }))),
+    mem: () => [],
+    fetch: days => loadDarOepeRows(isoOf(new Date(Date.now() - days * 86400000))).then(darOepeDaily),
     daily: r => r.v, weight: r => r.w,
     officialVal: (loc, settings) => { const t = mergedTarget(loc, settings); return _isNum(t.tOepe) ? t.tOepe : null; },
     fmt: secs },
@@ -217,7 +222,9 @@ export const METRICS = [
   // prod sales — matches the At-A-Glance FOB tile formula exactly. Official = tFOBTarget.
   { key: 'fob', label: 'FOB % (food cost)', direction: 'lower', monthly: false, ratio: true, officialCol: 'fob_target_pct',
     mem: () => [],
-    fetch: () => loadQsrFob().then(fobMonthly),
+    // Current source (card req-1797474900012): qsr_fob is frozen after 2026-11-17 with no product sales, so November and
+    // December dropped out. fob_rows (FOB workbook + Purchase Ledger snapshots) supplies them; qsr_fob still covers older months.
+    fetch: () => Promise.all([loadQsrFob(), loadFobRows()]).then(([q, f]) => fobMonthlyCurrent(q, f, { todayYmd: businessDate() })),
     daily: r => r.v, weight: r => r.w,
     officialVal: (loc, settings) => { const t = mergedTarget(loc, settings); return _isNum(t.tFOBTarget) ? t.tFOBTarget : null; },
     // Owner request (2026-09-14): break the Smart/Current FOB % numbers into their
@@ -459,6 +466,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   const [windowDays, setWindowDays] = useState(90);
   const [hist, setHist] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [salesSrc, setSalesSrc] = useState('ledger');  // which feed the Sales history came from, named on screen
   const [showModels, setShowModels] = useState(false); // fold forecast-engine models into the scoreboard
   const [modelBt, setModelBt] = useState({});           // {[loc]: {perMethod, winner, folds}} incl. forecast models
   const [modelBusy, setModelBusy] = useState(false);
@@ -480,7 +488,9 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   useEffect(() => { setSortKey(null); setSortDir('asc'); }, [metricKey]);
   const toggleSort = key => { if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc'); else { setSortKey(key); setSortDir('asc'); } };
   // The (year, month) this target is FOR — the upcoming month.
-  const targetYM = useMemo(() => { const d = new Date(); const t = new Date(d.getFullYear(), d.getMonth() + 1, 1); return { ty: t.getFullYear(), tm: t.getMonth() + 1 }; }, []);
+  // Set by the 4am business day (businessDate), never the calendar date: at 2am on the 1st the business day is still last month.
+  const planned = useMemo(() => plannedMonth(businessDate()), []);
+  const targetYM = planned;
   // Official-targets gate (owner decision 2026-12-16): Apply is shown ONLY to the person an Admin put in charge
   // (canEditOfficialTargets in src/engine/panel-ownership.js, decided in App.js).
   // Hidden, not just disabled -- and applyOfficial() below + applyOfficialTargets() refuse again.
@@ -526,8 +536,8 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
       return typeof v === 'number' && !isNaN(v) && v > 0 && isoOf(r.date) >= cutoff;
     });
     const memLocs = new Set(mem.map(r => locNum(r.loc))), memDays = new Set(mem.map(r => isoOf(r.date)));
-    if (mem.length && memLocs.size >= 8 && memDays.size >= 20) { setHist(mem); setLoading(false); return; }
-    Promise.resolve(metric.fetch(BT_DAYS + 5)).then(rows => { if (live) { setHist(rows || []); setLoading(false); } })
+    if (mem.length && memLocs.size >= 8 && memDays.size >= 20) { setSalesSrc('ledger'); setHist(mem); setLoading(false); return; }
+    Promise.resolve(metric.fetch(BT_DAYS + 5)).then(rows => { if (live) { setSalesSrc('dar'); setHist(rows || []); setLoading(false); } })
       .catch(() => { if (live) { setHist([]); setLoading(false); } });
     return () => { live = false; };
     // Depend on the ledger feed LENGTH, not the whole ds — ds changes many times at
@@ -536,7 +546,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
 
   // The upcoming month this target is FOR (e.g., next month). The lookback window
   // above is how far back we learn from — a separate thing.
-  const targetLabel = useMemo(() => { const d = new Date(); d.setMonth(d.getMonth() + 1, 1); return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }); }, []);
+  const targetLabel = planned.label;
 
   // Active locs for the scope filter (All → State → Patch → Store).
   const activeLocs = useMemo(() => {
@@ -583,6 +593,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
       const v = metric.daily(r);
       if (typeof v !== 'number' || isNaN(v) || v <= 0) continue;
       const loc = locNum(r.loc);
+      if (!isStoreActive(loc)) continue;
       const w = metric.weight ? metric.weight(r) : 1;
       (byLoc[loc] = byLoc[loc] || []).push({ d: isoOf(r.date), v, w });
     }
@@ -652,7 +663,10 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   const officialFor = loc => {
     const applied = appliedOff[locNum(loc)];
     if (applied != null) return applied;                       // just applied this session
-    if (metric.officialVal) return metric.officialVal(loc, settings);
+    // The uploaded target for the month being planned, through the shared resolver; null when none is uploaded
+    // (never the built-in defaults, which is what this column used to show).
+    if (SMART_OFFICIAL_KEYS.includes(metric.key)) { const o = smartOfficial(ds, metric.key, loc, planned).value; return _isNum(o) ? o : null; }
+    if (metric.officialVal) return null;
     return ((ds && ds.monthlyTargets && ds.monthlyTargets[locNum(loc)]) || (ds && ds.monthlyTargets && ds.monthlyTargets[loc]) || {})[metric.official];
   };
 
@@ -663,17 +677,32 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   const applyOfficial = async (entries) => {
     if (!metric.officialCol || applyBusy) return;
     if (canEditTargets !== true) { setApplyMsg('⚠ ' + OFFICIAL_TARGETS_REFUSAL); return; }
-    const rows = (entries || []).filter(r => r && r.smart != null);
-    if (!rows.length) return;
+    let rows = (entries || []).filter(r => r && r.smart != null);
+    // FOB is six parts that add up to the total. Writing only the total leaves last month's parts behind, so the parts are
+    // written with it, split by the same shares the screen shows; a store whose parts cannot be built is not written at all.
+    let payload = rows.map(r => ({ loc: r.loc, val: r.smart }));
+    let skipped = 0;
+    if (metric.officialCol === 'fob_target_pct') {
+      payload = [];
+      const kept = [];
+      for (const r of rows) {
+        const parts = r.components ? Object.fromEntries(Object.keys(r.components).map(k => [k, r.components[k].smart])) : null;
+        const f = fobApplyParts(r.smart, parts);
+        if (!f) { skipped++; continue; }
+        payload.push({ loc: r.loc, val: f.val, extra: f.extra }); kept.push({ ...r, smart: f.val });
+      }
+      rows = kept;
+    }
+    if (!rows.length) { if (skipped) setApplyMsg('⚠ ' + skipped + ' store(s) skipped: FOB parts could not be built'); return; }
     setApplyBusy(true); setApplyMsg('Applying ' + rows.length + '…');
-    const res = await applyOfficialTargets(rows.map(r => ({ loc: r.loc, val: r.smart })), targetYM.ty, targetYM.tm, metric.officialCol,
+    const res = await applyOfficialTargets(payload, targetYM.ty, targetYM.tm, metric.officialCol,
       { canEdit: true, userId, label: userName || null });
     setApplyBusy(false);
     if (res && res.errors && res.errors.length) { setApplyMsg('⚠ ' + res.errors[0]); return; }
     const _appliedAt = new Date().toISOString();
     setProvByLoc(p => { const n = { ...p }; rows.forEach(r => { n[locNum(r.loc)] = { source: 'smart_targets', by_label: userName || null, at: _appliedAt }; }); return n; });
     setAppliedOff(p => { const n = { ...p }; rows.forEach(r => { n[locNum(r.loc)] = r.smart; }); return n; });
-    setApplyMsg('✓ Applied ' + rows.length + ' to ' + targetLabel);
+    setApplyMsg('✓ Applied ' + rows.length + ' to ' + targetLabel + (skipped ? ' (' + skipped + ' skipped: FOB parts could not be built)' : ''));
     setTimeout(() => setApplyMsg(''), 3000);
     if (onNotifyOwners) {
       onNotifyOwners({ grants: projOwnerGrants, actorUserId: userId,
@@ -686,8 +715,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   const model = useMemo(() => {
     const now = new Date();
     // Target the UPCOMING month; convert daily → monthly using that month's day count.
-    const target = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    const daysInMonth = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+    const daysInMonth = planned.daysInMonth;
     const cutoff = isoOf(new Date(Date.now() - windowDays * 86400000));
     // The still-open business day (4am ABC cutover) is excluded from every learning/backtest
     // series below, not just clamped as an inclusive "today" boundary — a partial day would
@@ -714,6 +742,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
       const v = metric.daily(r);
       if (typeof v !== 'number' || isNaN(v) || v <= 0) continue;
       const loc = locNum(r.loc);
+      if (!isStoreActive(loc)) continue; // a closed store gets no target and is not a peer
       const w = metric.weight ? metric.weight(r) : 1;
       const comps = r.comps; // FOB's per-component ratios (fobMonthly), undefined for every other metric
       (btByLoc[loc] = btByLoc[loc] || []).push({ d, v, w, comps });
@@ -789,7 +818,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
           for (const c of metric.components) {
             components[c.key] = {
               label: c.label,
-              official: metric.officialComponent ? metric.officialComponent(c.key, loc, settings) : null,
+              official: (() => { const o = smartOfficialComponent(ds, c.key, loc, planned); return _isNum(o) ? o : null; })(),
               smart: _isNum(smart) ? smart * smartShares[c.key] : null,
               current: _isNum(current) ? current * curShares[c.key] : null,
             };
@@ -1036,6 +1065,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
           div({ style: { fontSize: 9, color: 'var(--text3)' } }, metric.ratio
             ? 'Recommended ' + metric.label.split(' ')[0].toLowerCase() + ' target = recency-weighted, ' + (metric.key === 'oepe' ? 'car' : 'sales') + '-weighted trailing level (Σ value·weight / Σ weight — never an average of daily ratios), nudged toward the best quartile of like-sized same-state peers. Lower is better. Hover a row for the build-up.'
             : 'Recommended monthly ' + (metric.label.split(' ')[0].toLowerCase()) + ' target for ' + targetLabel + ' = median of three simple trailing methods (T3M/T6W/T3W · recent 3-wk · 3-mo avg) — the family a 27-store backtest proved beats every engineered model. Hover a row for the peer-stretch build-up.')),
+        div({ 'data-smart-basis': '1', style: { flexBasis: '100%', fontSize: 9, color: 'var(--text3)', order: 9 } }, smartBasisNote(metricKey, planned, salesSrc)),
         h('select', { value: metricKey, onChange: e => setMetricKey(e.target.value), style: selStyle },
           ...METRICS.map(m => h('option', { key: m.key, value: m.key }, m.label))),
         h('select', { value: [60, 90, 180].includes(windowDays) ? windowDays : 'custom', onChange: e => setWindowDays(e.target.value === 'custom' ? 120 : +e.target.value), title: 'Lookback: how far back to learn from', style: selStyle },
@@ -1135,7 +1165,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
           ? div({ style: { fontSize: 8, color: 'var(--text3)', marginTop: 8, lineHeight: 1.5 } },
               'Backtest: for each completed calendar month this year, "Smart (as-of)" is what the SAME methodology shown on the live tab would have recommended if run on that month\'s first day — leak-free, using only data from before that date (never the month itself, never a later month). "Actual" is the real result for that month. "Official (as-loaded)" is the real target that was approved/loaded for that store and month at the time (monthly_targets history where it exists; the yearly workbook or DEFAULT_TARGETS constant where it doesn\'t — those metrics show the SAME Official value across every month, honestly, since no finer-grained history was ever recorded). A metric whose source stream has a hard start date (e.g. Daily Glimpse-sourced metrics only go back to 2026-07-01) will show fewer months than others, or none, for months before that floor — not a bug, a real data-availability limit.')
           : div({ style: { fontSize: 8, color: 'var(--text3)', marginTop: 8, lineHeight: 1.5 } },
-              'Official = QSRSoft monthly file (tProdSales). Smart = MEDIAN of the three simple trailing methods (T3M/T6W/T3W · recent 3-wk · 3-mo avg) — a 2026-07 backtest across all 27 stores found this family beats every engineered model (which won 0 stores) and that the three are statistically tied, so the median averages away the per-store coin-flip rather than chasing the lowest-MAPE single method. Peer-stretch target (robust baseline → capped trend → like-sized same-state peer quartile, ±' + '3·MAD anomalies dropped) is preserved on hover as a secondary figure. Current = last-28-day run rate. All monthly figures = daily × ' + model.daysInMonth + ' days. Best fit = lowest error over ' + BT_FOLDS + ' held-out ' + BT_PERIOD + '-day periods (backtest history decoupled from the learning window). ＋ Diagnostic models folds in Composite/Momentum/Regression/Ensemble — preserved intact for diagnosis / longer-range use even though they lose here. Adj = per-store known-event adjustment: exclude one-off days from learning, add a signed event ± to the target. Apply = write the Smart number to the official monthly_targets for ' + targetLabel + ' (feeds Projections; per-store or all-shown). Metrics: Sales (median-of-simple) · Labor % · DT speed (OEPE) · FOB % — ratio metrics are dollar/volume-weighted trailing levels (FOB from qsr_fob monthly, matching the At-A-Glance formula).'
+              'Official = QSRSoft monthly file (tProdSales). Smart = MEDIAN of the three simple trailing methods (T3M/T6W/T3W · recent 3-wk · 3-mo avg) — a 2026-07 backtest across all 27 stores found this family beats every engineered model (which won 0 stores) and that the three are statistically tied, so the median averages away the per-store coin-flip rather than chasing the lowest-MAPE single method. Peer-stretch target (robust baseline → capped trend → like-sized same-state peer quartile, ±' + '3·MAD anomalies dropped) is preserved on hover as a secondary figure. Current = last-28-day run rate. All monthly figures = daily × ' + model.daysInMonth + ' days. Best fit = lowest error over ' + BT_FOLDS + ' held-out ' + BT_PERIOD + '-day periods (backtest history decoupled from the learning window). ＋ Diagnostic models folds in Composite/Momentum/Regression/Ensemble — preserved intact for diagnosis / longer-range use even though they lose here. Adj = per-store known-event adjustment: exclude one-off days from learning, add a signed event ± to the target. Apply = write the Smart number to the official monthly_targets for ' + targetLabel + ' (feeds Projections; per-store or all-shown). Metrics: Sales (median-of-simple) · Labor % · DT speed (OEPE) · FOB % — ratio metrics are dollar/volume-weighted trailing levels (FOB from the latest FOB snapshot per month, qsr_fob only where it covers more of the month).'
               + (metric.components ? ' FOB % component columns (Comp Waste / Raw Waste / Condiments / Emp-Mgr Meals / Stat Variance / Unexplained) show each line item\'s own Smart target, allocated from each component\'s own trailing weighted-recency level as a share of the total — guaranteed to sum to the Smart FOB % shown, by construction (allocateShares, engine/smart-targets.js). Hover a component cell for its Official (direct read of the matching tXxx field — these 6 already sum to tFOBTarget in the source file) and Current (last-28-day) values.' : ''))
       )
     ),

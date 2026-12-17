@@ -111,7 +111,7 @@ const ROW_SET_CEILINGS = {
   'src/views/schedule-summary.js': 2,
   'src/views/scheduling.js': 9,
   'src/views/signals.js': 4,
-  'src/views/smart-targets.js': 11,
+  'src/views/smart-targets.js': 10,
   'src/views/store-analytics.js': 7,
   'src/views/store-cockpit.js': 2,
   'src/views/store-dash.js': 3,
