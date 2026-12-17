@@ -262,6 +262,21 @@ describe('engine contracts the surfaces share', () => {
     expect(mine.cards.map(c => c.loc)).toEqual(['4', '2']);
     expect(mine.hidden).toBe(0);
   });
+  it('owner 2026-12-17: a critical with no dollar figure always makes the top five, displacing the lowest non-critical', () => {
+    const warns = Array.from({ length: 6 }, (_, i) => it1({ id: 'finding-' + (i + 1) + '-overtime', loc: String(i + 1), severity: 'warn', dollars: (i + 1) * 100, title: 'S' + (i + 1), detail: 'Averaging 6 hrs/day of OT.' }));
+    const foodSafety = it1({ id: 'finding-20-foodsafety', loc: '20', severity: 'crit', title: 'Food safety miss', detail: 'Holding log missed.' });
+    // the full ranked list still puts it last (no invented dollars) ...
+    expect(rankByDollars([...warns, foodSafety]).at(-1).id).toBe('finding-20-foodsafety');
+    // ... but the five cards carry it, in place of the smallest-dollar warn
+    const top = topAlertsFor({ items: [...warns, foodSafety] }, 5);
+    expect(top.cards.map(c => c.loc)).toEqual(['6', '5', '4', '3', '20']);
+    expect(top.total).toBe(7); expect(top.hidden).toBe(2);
+    // when criticals already fill every slot, nothing non-critical is left to displace
+    const crits = Array.from({ length: 5 }, (_, i) => it1({ id: 'finding-' + (i + 31) + '-overtime', loc: String(i + 31), severity: 'crit', dollars: (i + 1) * 100, title: 'C' + i, detail: 'x.' }));
+    const full = topAlertsFor({ items: [...crits, foodSafety] }, 5);
+    expect(full.cards.every(c => c.dollars > 0)).toBe(true);
+    expect(full.hidden).toBe(1);
+  });
 });
 
 // ── the bell ────────────────────────────────────────────────────────────────────────────────────

@@ -20,7 +20,8 @@
 //   (b) rankByDollars  — dollars at stake, largest first. Severity only breaks a tie, and an alert
 //                        with no honest dollar figure sorts after every one that has one (it is
 //                        never given an invented number to climb the list).
-//   (c) topAlertsFor   — at most MAX_CARDS_PER_USER cards, plus the count behind a "see all" link.
+//   (c) topAlertsFor   — at most MAX_CARDS_PER_USER cards, plus the count behind a "see all" link. A
+//                        critical with no dollar figure always gets one of those slots (owner 2026-12-17).
 //   (d) actionFor      — every card carries ONE thing a GM can do today.
 
 export const MAX_CARDS_PER_USER = 5;
@@ -199,6 +200,27 @@ export function prepareAlerts(items = []) {
   return dedupeAlerts((items || []).filter(isUsableAlert));
 }
 
+// ── (c') critical floor ──────────────────────────────────────────────────────────────────────────
+// Owner 2026-12-17: a CRITICAL alert with no dollar figure (a food-safety miss, say) must never fall
+// behind the "see all" link just because it has no honest dollar number. rankByDollars still puts it
+// after every dollared alert in the full list; here, every undollared critical is guaranteed a slot in
+// the top `cap`, displacing the lowest-ranked NON-critical cards. Only if criticals alone outnumber
+// `cap` does one go behind the link (then the dollared criticals keep their rank order first).
+export function pickWithCriticalFloor(ranked = [], cap = MAX_CARDS_PER_USER) {
+  const top = ranked.slice(0, cap);
+  const missing = ranked.slice(cap).filter(i => i.severity === 'crit' && !(Math.abs(i.dollars || 0) > 0));
+  if (!missing.length) return top;
+  const out = top.slice();
+  for (const crit of missing) {
+    let j = -1;
+    for (let k = out.length - 1; k >= 0; k--) if (out[k].severity !== 'crit') { j = k; break; }
+    if (j < 0) break;               // every slot is already a critical
+    out.splice(j, 1);
+    out.push(crit);
+  }
+  return out;
+}
+
 // ── (c) the top-N card list every card surface reads ────────────────────────────────────────────
 /**
  * @param {{ items:Array, locs?:string[], isAcked?:(item)=>boolean }} scope
@@ -208,7 +230,7 @@ export function prepareAlerts(items = []) {
  *   isAcked — optional predicate for items the viewer already dismissed
  * @param {number} [n=MAX_CARDS_PER_USER]
  * @returns {{ cards:Array<{...item, what:string, action:string}>, total:number, hidden:number }}
- *   cards  — the top n by dollars at stake; total — how many alerts pass the rules; hidden — total - cards
+ *   cards  — the top n by dollars at stake, every undollared critical guaranteed a slot; total — how many alerts pass the rules; hidden — total - cards
  *            (what the "see all" link opens).
  */
 export function topAlertsFor(scope = {}, n = MAX_CARDS_PER_USER) {
@@ -218,7 +240,7 @@ export function topAlertsFor(scope = {}, n = MAX_CARDS_PER_USER) {
   if (scope.isAcked) items = items.filter(i => !scope.isAcked(i));
   const ranked = rankByDollars(items);
   const cap = Math.max(0, Number.isFinite(n) ? n : MAX_CARDS_PER_USER);
-  const cards = ranked.slice(0, cap).map(i => ({ ...i, what: shortWhat(i.detail), action: actionFor(i) }));
+  const cards = pickWithCriticalFloor(ranked, cap).map(i => ({ ...i, what: shortWhat(i.detail), action: actionFor(i) }));
   return { cards, total: ranked.length, hidden: Math.max(0, ranked.length - cards.length) };
 }
 
