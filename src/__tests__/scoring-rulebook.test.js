@@ -175,6 +175,41 @@ describe('Settings-tab reader (synthetic sheet)', () => {
   });
 });
 
+describe('Settings tab as the real workbook stores it (percent-formatted cells, instructions below the table)', () => {
+  it('reads a percent-formatted cell as points, a plain number as written, and stops at the first blank row', async () => {
+    await ensureParsersXLSXReady();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['Settings: yellow to red cutoffs'],
+      [null],
+      ['Metric (as shown on the sheets)', 'Better when', 'Yellow up to', 'Measured as'],
+      ['Actual Labor %', 'Lower', 0.004, 'points'],
+      ['TPPH', 'Higher', 0.3, 'number'],
+      ['Unexplained %', 'Lower', 0.0007, 'points'],
+      ['Ops Supplies', 'Lower', 0.04, 'percent over target dollars'],
+      [null],
+      ['How to weight the TPPH roll-ups later'],
+      ['1. On the FOB sheet, columns AE and AF are empty.'],
+    ]);
+    for (const a of ['C4', 'C6', 'C7']) { ws[a].z = '0.00%'; ws[a].w = XLSX.SSF.format('0.00%', ws[a].v); }
+    ws.C5.w = '0.30';
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Settings');
+    const r = parseScoringCutoffs(wb);
+    expect(r.found).toBe(true);
+    expect(r.byMetric.labor).toBeCloseTo(0.4, 9);      // 0.40% -> 0.4 points, not 0.004
+    expect(r.byMetric.tpph).toBe(0.3);
+    expect(r.byMetric.unex).toBeCloseTo(0.07, 9);
+    expect(r.byMetric.opsupply).toBeCloseTo(4, 9);
+    expect(Object.keys(r.byMetric).sort()).toEqual(['labor', 'opsupply', 'tpph', 'unex']); // instructions are not metrics
+    expect(r.unmatched).toEqual([]);
+    expect(normalizeCutoff('labor', r.byMetric.labor)).toBeCloseTo(0.004, 9);
+    expect(normalizeCutoff('unex', r.byMetric.unex)).toBeCloseTo(0.0007, 9);
+    expect(normalizeCutoff('opsupply', r.byMetric.opsupply)).toBeCloseTo(0.04, 9);
+    expect(scoreColor({ metric: 'labor', actual: 0.2339, target: 0.23, cutoffs: { labor: normalizeCutoff('labor', r.byMetric.labor) } })).toBe('yellow');
+    expect(scoreColor({ metric: 'labor', actual: 0.2341, target: 0.23, cutoffs: { labor: normalizeCutoff('labor', r.byMetric.labor) } })).toBe('red');
+  });
+});
+
 describe('parseScoringCutoffs on a real workbook object', () => {
   it('reads the Settings sheet; a workbook without one reports found:false', async () => {
     await ensureParsersXLSXReady();

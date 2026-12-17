@@ -51,7 +51,7 @@ export function cutoffKind(metric) {
   if (metric === 'opsupply' || metric === 'sales') return 'rel';
   const m = TOL_METRICS.find(x => x.id === metric);
   if (m && m.unit === '%') return 'pp';
-  if (metric === 'osat' || metric === 'osatB2B' || metric === 'kvsu') return 'pp';
+  if (metric === 'osat' || metric === 'osatB2B' || metric === 'kvsu' || metric === 'unex') return 'pp';
   return 'abs';
 }
 
