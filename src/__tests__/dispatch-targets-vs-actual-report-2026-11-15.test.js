@@ -688,6 +688,28 @@ describe('TargetsVsActualReportPanel', () => {
     expect(container.textContent).toMatch(/\$300,000/); // recomputed on its own, no re-click needed
   });
 
+  // Owner-reported 2026-12-17 ("ops supply still not showing"): Op Supply $ reads the Purchase Ledger month-to-date figure from
+  // ds.fobRows. App.js first restores a cached fobRows from this device, then replaces it with the cloud copy -- often the SAME row
+  // count, with the new ledger values. The refresh fingerprint watched lengths only, so a report run on the cached copy stayed blank.
+  it('Op Supply $ refreshes when fresh fob_rows replace a cached copy of the same length', async () => {
+    const base = { ...buildDs(), ebosRows: [] };              // eBOS is paused; the ledger is the only Op Supply source
+    const stamp = new Date('2026-09-15T00:00:00');            // ledger file "2026-09-01_to_2026-09-15", stamped with its end date
+    const cached = [{ loc: LOC, date: stamp, sales: null, opsSupplies: null }];
+    const fresh  = [{ loc: LOC, date: stamp, sales: null, opsSupplies: 2761.783 }];
+    const opSupplyRow = () => [...container.querySelectorAll('tr')].find(tr => /Op Supply \$/.test(tr.textContent));
+    ({ container, root } = mount({ ds: { ...base, fobRows: cached }, stores: STORES, onClose: () => {} }));
+    await setCustomRange(container, '2026-09-01', '2026-09-14');
+    const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
+    await act(async () => { runBtn.click(); await Promise.resolve(); });
+    expect(opSupplyRow()?.textContent || '').not.toMatch(/2,76[12]/);
+
+    await act(async () => {
+      root.render(React.createElement(TargetsVsActualReportPanel, { ds: { ...base, fobRows: fresh }, stores: STORES, onClose: () => {} }));
+      await Promise.resolve();
+    });
+    expect(opSupplyRow()?.textContent || '').toMatch(/2,76[12]/);
+  });
+
   it('Sales $ shows a "Pace:" line alongside the real MTD actual on a partial-month window', async () => {
     ({ container, root } = mount({ ds: buildDs(), stores: STORES, onClose: () => {} }));
     await setCustomRange(container, '2026-09-01', '2026-09-05');

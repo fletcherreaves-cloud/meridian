@@ -12,7 +12,13 @@ import { PANELS, PANEL_BY_ID } from '../app/panel-registry.js';
 import { PANEL_BUNDLES, BUNDLE_BY_ID, ROLE_DEFAULT_BUNDLES, KILL_SWITCH_IDS } from '../engine/panel-bundles.js';
 import { computeTargets, visibleGains, visibleCounts } from '../../scripts/migrate-org-roles-bundles.mjs';
 
-const LIVE = JSON.parse(fs.readFileSync('src/__tests__/fixtures/live-role-shapes-2026-12-15.json', 'utf8'));
+const FROZEN = JSON.parse(fs.readFileSync('src/__tests__/fixtures/live-role-shapes-2026-12-15.json', 'utf8'));
+// Owner 2026-12-17 ("Sage let's go for supervisors and up"): SAGE is a DELIBERATE grant to area_supervisor, om, do and vp. The frozen
+// 2026-12-15 shapes predate it, so the "what the role sees today" baseline carries analytics.sageBeta=true for those four (this is
+// what scripts/migrate-org-roles-sage.mjs writes). Everything else in the fixture is untouched, so every OTHER panel is still
+// held to the zero-gain rule.
+const SAGE_ROLES = ['area_supervisor', 'om', 'do', 'vp'];
+const LIVE = FROZEN.map(r => SAGE_ROLES.includes(r.id) ? { ...r, permissions: { ...r.permissions, 'analytics.sageBeta': true } } : r);
 const { rolesNext } = computeTargets(LIVE, []);
 const next = normalizeOrgRoles(rolesNext);
 const legacy = normalizeOrgRoles(LIVE).map(({ enabledBundles, ...r }) => r);
@@ -38,12 +44,14 @@ describe('ZERO gained panels against the live saved roles (the migration script\
   });
   it('before -> after counts (what the offline dry run prints)', () => {
     expect(visibleCounts(LIVE, rolesNext)).toEqual({
+      // (2026-12-17: SAGE is +1 in both columns for om/do/vp; the frozen live AS already carried analytics.sageBeta=true, so only its after column moves, 46 -> 47.)
       // +1 everywhere vs the 2026-12-16 numbers: the new perm:null Account Setup panel is visible in the legacy model to every role
       // (so it is never a "gain"); under bundles only admin/owner (bypass) and manager (bundle B24) see it.
       // +1 again 2026-12-17: Bonus Scoreboard (Test Kitchen, perm analytics.store) is visible in the legacy model to every role with that
       // permission; under bundles only admin/owner (bypass) see it, since it is in OPEN_UNASSIGNED until the owner picks a bundle.
       // +2 in both columns 2026-12-17 (card 6, role front doors: 'my-store-today' + 'patch-front-door', bundle B1, perm analytics.brief).
-      admin: [139, 139], owner: [139, 139], area_supervisor: [91, 48], manager: [92, 1], vp: [117, 48], do: [133, 63], om: [126, 62],
+      // +1 for om/area_supervisor/do/vp 2026-12-17: SAGE (perm analytics.sageBeta + bundle B25), owner "supervisors and up".
+      admin: [139, 139], owner: [139, 139], area_supervisor: [91, 49], manager: [92, 1], vp: [118, 49], do: [134, 64], om: [127, 63],
       gm: [88, 40], sm_am_dm: [92, 20], office_staff: [106, 12], maintenance: [106, 7], it_tech: [106, 6], people_training: [106, 12], store_support: [106, 6],
     });
   });
@@ -91,7 +99,7 @@ describe('ZERO gained panels against the live saved roles (the migration script\
       expect([...previous].filter(id => !before.has(id)).sort(), `${role}: the previous composition's gains`).toEqual([...GAINED[role]].sort());
       expect([...previous].filter(id => !now.has(id)).sort(), `${role}: what the fix removed`).toEqual([...GAINED[role]].sort());
       // The fix adds nothing, except OM's pay-rate-history: B15 was put back on OM (owner, 2026-12-16) -- it sees that panel today, so it is not a gain.
-      const ADDED = { om: ['pay-rate-history'] };
+      const ADDED = { om: ['pay-rate-history', 'sage'], area_supervisor: ['sage'], vp: ['sage'] };   // sage: B25, the owner's 2026-12-17 grant (already on in the baseline above)
       const added = [...now].filter(id => !previous.has(id));
       expect(added, `${role}: the fix must add nothing (beyond the named OM Pay exception)`).toEqual(ADDED[role] || []);
       for (const id of added) expect(before.has(id), `${role}/${id} must already be visible today`).toBe(true);

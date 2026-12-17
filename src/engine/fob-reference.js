@@ -307,7 +307,7 @@ function _settledSnapshotValue(ds, loc, field, range, opts) {
   const L = _normLoc(loc);
   const eDay = new Date(e.getFullYear(), e.getMonth(), e.getDate());
   const fullMonth = eDay.getDate() === new Date(eDay.getFullYear(), eDay.getMonth() + 1, 0).getDate();
-  let best = null; // closest coverage to E wins; ties go to the later upload
+  let best = null; // % legs: latest report in range; ledger $: closest coverage to E (ties to the later upload)
   for (const r of (ds?.fobRows || [])) {
     if (_normLoc(r.loc) !== L) continue;
     const d = _asDate(r.date);
@@ -324,7 +324,14 @@ function _settledSnapshotValue(ds, loc, field, range, opts) {
     const v = r[field];
     if (v == null || isNaN(v)) continue;
     if (!v && _districtWideZeroGap(ds, field, d)) continue; // a template/column gap's 0, not a measured 0
-    if (!best || gap < best.gap || (gap === best.gap && d > best.d)) best = { gap, d, v };
+    // A % leg takes the LATEST report in the E..E+2 range, not the closest (owner, 2026-12-17, store 5985 Dec 1-14: stat loss should
+    // read 1.17%, the Dec 17 report, not 0.51% from the Dec 16 one). Stat variance only posts when the inventory count is entered, so
+    // the report before the count understates it; every other leg moved by under 0.02 point between the two. A ledger $ total
+    // (stampedIsCoverage) keeps the closest date, since a later one adds days of spend the window does not cover.
+    const better = stamped
+      ? (!best || gap < best.gap || (gap === best.gap && d > best.d))
+      : (!best || d > best.d);
+    if (better) best = { gap, d, v };
   }
   return best ? best.v : null;
 }

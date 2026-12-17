@@ -61,10 +61,10 @@ function setNativeValue(el, value) {
 }
 
 // ── Item 1: SAGE gating ──────────────────────────────────────────────────────────────────────
-describe('SAGE gating (perm "analytics.sageBeta", admin/owner only)', () => {
-  it('admin and owner have the new permission; every other built-in role does not', () => {
+describe('SAGE gating (perm "analytics.sageBeta", supervisors and up -- owner 2026-12-17)', () => {
+  it('admin, owner, area_supervisor, om, do and vp have the permission; every other built-in role does not', () => {
     for (const role of DEFAULT_ROLES) {
-      const expected = role.id === 'admin' || role.id === 'owner';
+      const expected = ['admin', 'owner', 'area_supervisor', 'om', 'do', 'vp'].includes(role.id);
       expect(hasPermission(role.id, 'analytics.sageBeta', DEFAULT_ROLES), role.id).toBe(expected);
     }
   });

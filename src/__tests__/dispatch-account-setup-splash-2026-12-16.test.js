@@ -72,7 +72,9 @@ describe('manager = the splash and NOTHING else (owner: no Time Off until grante
       expect(canSeePanel(PANEL_BY_ID['account-setup'], { roleId: r.id, roles: legacyRoles }), r.id).toBe(true);
     }
     // and the migration check against the LIVE role shapes still reports zero gains with the splash in the registry
-    const live = JSON.parse(fs.readFileSync('src/__tests__/fixtures/live-role-shapes-2026-12-15.json', 'utf8'));
+    // (baseline carries the owner's 2026-12-17 SAGE grant for the four supervisor-and-up roles; the frozen shapes predate it)
+    const live = JSON.parse(fs.readFileSync('src/__tests__/fixtures/live-role-shapes-2026-12-15.json', 'utf8'))
+      .map(r => ['area_supervisor', 'om', 'do', 'vp'].includes(r.id) ? { ...r, permissions: { ...r.permissions, 'analytics.sageBeta': true } } : r);
     expect(visibleGains(live, computeTargets(live, []).rolesNext)).toEqual({});
   });
 });
