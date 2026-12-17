@@ -230,7 +230,9 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
 
   // Shared Export menu data (v6.201): the change table on screen (current location filter + crew window),
   // raw numbers rather than formatted strings so CSV / Excel stay sortable.
-  const getPayExport = () => ({
+  // Wage data leaving the app is logged like the view is (app_access_log only allows 'login'/'panel_view',
+  // so an export is recorded as a panel_view of 'pay-rate-history:export' -- no schema change).
+  const getPayExport = () => { logAppAccess('panel_view', 'pay-rate-history:export').catch(() => {}); return {
     title: 'Pay Rate History', subtitle: `${locSelLabel || 'All stores'} · crew window ${range.s} to ${range.e}`,
     headers: ['Store', 'Employee', 'Role', 'Effective', 'From rate', 'To rate', 'Change', 'Weekly $', 'Annualized $', 'Hours basis', 'Rate basis'],
     rows: filteredChanges.map(c => [
@@ -238,7 +240,7 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
       c.fromRate ?? '', c.toRate ?? '', c.delta ?? '', c.weeklyImpact ?? '', c.annualizedImpact ?? '',
       c.hoursBasis === 'measured' ? 'measured' : (c.hoursBasis === 'assumed' ? 'assumed 40h/wk' : ''), c.rateBasis || '',
     ]),
-  });
+  }; };
 
   return h(RoutePanelShell, {
     title: 'Pay Rate History', icon: '💰', onBack: onClose,

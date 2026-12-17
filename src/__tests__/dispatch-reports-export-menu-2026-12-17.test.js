@@ -15,7 +15,7 @@ import { act } from 'react';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const spy = {
-  csv: vi.fn(), xlsx: vi.fn(), pdf: vi.fn(), pdfHtml: vi.fn(), printFlat: vi.fn(), printHtml: vi.fn(),
+  csv: vi.fn(), xlsx: vi.fn(), pdf: vi.fn(), pdfHtml: vi.fn(), printFlat: vi.fn(), printHtml: vi.fn(), access: vi.fn(),
 };
 vi.mock('../utils/report-export.js', async (orig) => {
   const actual = await orig();
@@ -40,7 +40,7 @@ vi.mock('../lib/supabase.js', async (orig) => {
     loadQsrFormsCompletion: async () => _forms,
     loadLifeLenzShiftPay: async () => _shiftPay,
     loadLifeLenzShiftAssignments: async () => [],
-    logAppAccess: async () => ({ error: null }),
+    logAppAccess: async (...a) => { spy.access(...a); return { error: null }; },
   };
 });
 
@@ -158,6 +158,8 @@ describe('real panels carry the menu and export what they show', () => {
     expect(arg.rows).toHaveLength(1);
     expect(arg.rows[0][1]).toBe('J Mgr');
     expect(arg.rows[0].slice(4, 7)).toEqual([18, 19, 1]);
+    // wage data leaving the app is logged, like the view
+    expect(spy.access.mock.calls.map(c => c[1])).toContain('pay-rate-history:export');
   });
 
   it('Leaderboards (Top and Bottom mode): every ranked store, thin stores flagged, in the shared menu', async () => {
