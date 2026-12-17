@@ -2154,6 +2154,7 @@ create table if not exists public.qsr_inventory_summary (
   usage_per_day numeric,
   days_supply   numeric,
   rng           text,                        -- 'range' flag from the report
+  source        text default 'auto',         -- 'auto' = retired QSRSoft pull, 'manual' = uploaded file
   updated_at    timestamptz default now(),
   primary key (loc, period, wrin)
 );

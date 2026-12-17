@@ -3,6 +3,7 @@ import * as React from 'react';
 import { INV_ORG_COORDS, STORE_NAMES, sName, whoRan } from '../constants.js';
 import { INV_MASTER, classifyInvArea, parseInvUOM } from '../parsers/inventory-parse.js';
 import { loadQsrInventorySummary } from '../lib/supabase.js';
+import { inventorySummaryAsOf } from '../lib/inventory-summary-map.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -288,6 +289,9 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
     return allowed.size?merged.filter(r=>allowed.has(unpad(r.loc))):merged;
   },[cloudInvRows,ds?.inventoryRows,stores]);
   const hasCloud=cloudInvRows.length>0;
+  // As-of: the stored rows are a frozen snapshot until the next Inventory Summary upload lands, so say
+  // which period/write they are from instead of letting 'cloud auto' read as live.
+  const invAsOf=React.useMemo(()=>inventorySummaryAsOf(cloudRows),[cloudRows]);
   const manualFillCount=effRows.length-cloudInvRows.length;
 
   const locs=React.useMemo(()=>[...new Set(effRows.map(r=>r.loc).filter(Boolean))],[effRows]);
@@ -430,6 +434,11 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
         :span({title:'qsr_inventory_summary returned 0 rows — showing manual upload only',
             style:{fontSize:'8px',padding:'2px 6px',borderRadius:3,fontWeight:700,
             color:'#f59e0b',background:'rgba(245,158,11,.1)',border:'.5px solid rgba(245,158,11,.35)'}},'☁ no cloud data yet'),
+      hasCloud&&invAsOf.period&&span({
+        title:'Newest period in qsr_inventory_summary is '+invAsOf.period+(invAsOf.updated?', last written '+invAsOf.updated:'')+'. The automated QSRSoft pull is retired, so this only advances when an Inventory Summary and Usage file is uploaded.',
+        style:{fontSize:'8px',padding:'2px 6px',borderRadius:3,fontWeight:700,cursor:'help',
+          color:'var(--text2)',border:'.5px solid var(--bdr)'}},
+        'as of '+invAsOf.period+(invAsOf.updated?' · saved '+invAsOf.updated:'')),
       unrecognizedClasses.length>0&&span({
         title:'cls values not matching the expected vocabulary: '+unrecognizedClasses.join(', ')+' — these items only appear under "All Classes", not their specific filter',
         style:{fontSize:'8px',padding:'2px 6px',borderRadius:3,fontWeight:700,color:'#f59e0b',
