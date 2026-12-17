@@ -1,4 +1,4 @@
-# Scoped target overrides (card req-1797474900011, 2026-12-17, v6.196)
+# Scoped target overrides (card req-1797474900011, 2026-12-17, v6.197)
 
 ## What was true before (measured)
 - Three layers could quietly beat an official or bonus target:

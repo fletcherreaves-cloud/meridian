@@ -1,4 +1,4 @@
--- Scoped target overrides (card req-1797474900011, 2026-12-17). NOT YET APPLIED -- owner reviews and applies.
+-- Scoped target overrides (card req-1797474900011, 2026-12-17). APPLIED live 2026-12-17 by Mise via the Management API (verified: columns, constraints, policies; bonus and no-period inserts refused with 23514).
 --
 -- What this changes on public.target_overrides (measured 2026-12-17 with the service role: 0 rows):
 --   1. Adds year (int) and month (int 1-12). Every override is tied to one scope (store/patch/state/
