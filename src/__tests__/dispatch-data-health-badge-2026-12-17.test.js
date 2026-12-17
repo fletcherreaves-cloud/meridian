@@ -83,6 +83,10 @@ const popover = () => document.querySelector('[data-data-health-popover]');
 async function openPopover() {
   await act(async () => { badge().querySelector('button').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
   await flush();
+  // The popover is React.lazy (DataHealthBadge.js): its chunk can take longer than flush()'s ~100 ms on a loaded CI
+  // runner (verify (22) on PR #2563 saw popover() === null). Wait for it to actually mount, up to 5 s, instead of
+  // assuming a fixed delay is enough.
+  for (let i = 0; i < 100 && !popover(); i++) await act(async () => { await new Promise(r => setTimeout(r, 50)); });
 }
 
 describe('badge colour: worse of the Claude row and the app\'s own freshness check', () => {

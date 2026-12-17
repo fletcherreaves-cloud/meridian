@@ -1808,7 +1808,7 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
     // (hamburger, title, bell, settings, account -- always pinned, always fully visible); row 2 is
     // the working controls (SAGE, Log, scope pills, date range), which wrap further rather than
     // scroll. Desktop/tablet (>=768px) is byte-identical to before: one 44px row.
-    div({'data-app-topbar':true,style:{...(isMb?{minHeight:'calc(44px + env(safe-area-inset-top,0px))',flexWrap:'wrap',rowGap:2,padding:'calc(3px + env(safe-area-inset-top,0px)) 8px 3px'}:{height:'calc(44px + env(safe-area-inset-top,0px))',padding:'env(safe-area-inset-top,0px) 8px 0'}),
+    div({'data-app-topbar':true,style:{...(isMb?{minHeight:'calc(44px + env(safe-area-inset-top,0px))',flexWrap:'wrap',rowGap:2,padding:'calc(3px + env(safe-area-inset-top,0px)) 8px 3px'}:{height:44,boxSizing:'content-box',padding:'env(safe-area-inset-top,0px) 8px 0'}),
     // iOS 26+ Home Screen app: the system blurs the strip under the clock unless the first thing at top-centre is a
     // full-width, opaque, fixed/sticky bar (WebKit's scroll-edge rules). So this bar is sticky, solid, and owns the
     // safe-area inset itself (viewport-fit=cover + status-bar-style default in index.html). Owner report 2026-12-17.
