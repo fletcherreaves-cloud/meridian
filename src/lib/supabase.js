@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { createClient } from '@supabase/supabase-js';
 import { adoptNullTenant } from './profile-tenant.js';
+import { getUsageContext, usageBuildId, currentDeviceClass } from './usage-context.js';
 import { wrapSupabaseClient, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from './preview-guard.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
@@ -6259,13 +6260,25 @@ export async function logOrgAssignmentChange(assignmentType, loc, action, oldVal
 // the-UI pattern as logOrgAssignmentChange just above — a failed audit write must never prevent
 // sign-in or block a panel from opening. See supabase/schema-app-access-log.sql for the table +
 // RLS (admin/owner read only, no update/delete policy at all, by design).
-export async function logAppAccess(eventType, panelId) {
+export async function logAppAccess(eventType, panelId, extra) {
   if (!supabase) return { error: 'Supabase not configured' };
   const uid = await getCachedUserId();
   if (!uid) return { error: 'Not signed in' };
-  const row = { actor_id: uid, event_type: eventType, panel_id: panelId ?? null };
+  // Usage-logging Phase 0 (2026-12-17): every row carries the same tags as a panel session so
+  // reports can exclude developer/test/View-as rows. Pure reads of in-memory state, no I/O.
+  const c = getUsageContext();
+  const row = {
+    actor_id: uid, event_type: eventType, panel_id: panelId ?? null,
+    role: c.role, view_as_role: c.viewAsRole, is_dev_or_test: !!c.isDevOrTest,
+    build_id: usageBuildId(), device_class: currentDeviceClass(),
+    ...(extra || {}),
+  };
   const { error } = await supabase.from('app_access_log').insert(row);
-  if (error) { console.warn('[app_access_log] insert error (non-fatal):', error.message); return { error: error.message }; }
+  if (error) {
+    // 23505 on the app_open unique index = already counted for this business day; not an error.
+    if (error.code === '23505') return { error: null, duplicate: true };
+    console.warn('[app_access_log] insert error (non-fatal):', error.message); return { error: error.message };
+  }
   return { error: null };
 }
 
@@ -6275,7 +6288,7 @@ export async function logAppAccess(eventType, panelId) {
 export async function loadAppAccessLog(limit = 500) {
   if (!supabase) return [];
   const { data, error } = await supabase.from('app_access_log')
-    .select('id, actor_id, event_type, panel_id, created_at')
+    .select('id, actor_id, event_type, panel_id, created_at, role, view_as_role, is_dev_or_test, business_date')
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) { console.warn('[app_access_log] load error:', error.message); return []; }
@@ -6299,6 +6312,38 @@ export async function writePanelSession(row) {
   return { error: null };
 }
 
+// Batched upsert (usage-logging Phase 0): one request carries every queued session row. Same
+// RLS as writePanelSession (self-insert/self-update only), same best-effort contract.
+export async function writePanelSessionsBatch(rows) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  if (!rows || !rows.length) return { error: null };
+  const uid = await getCachedUserId();
+  if (!uid) return { error: 'Not signed in' };
+  try { const { data } = await supabase.auth.getSession(); _usageToken = data?.session?.access_token || _usageToken; } catch { /* keep last */ }
+  const payload = rows.map(r => ({ ...r, actor_id: uid }));
+  const { error } = await supabase.from('app_panel_sessions').upsert(payload, { onConflict: 'id' });
+  if (error) { console.warn('[app_panel_sessions] batch upsert error (non-fatal):', error.message); return { error: error.message }; }
+  return { error: null };
+}
+
+// pagehide path: a normal supabase-js call can be cancelled as the page unloads, so this sends
+// the same upsert as a keepalive fetch (the sendBeacon equivalent that can carry auth headers).
+// Uses the access token cached by the last batch write; with no token it silently does nothing
+// (the last 30 s heartbeat is already in the table).
+let _usageToken = null;
+export function flushPanelSessionsKeepalive(rows) {
+  try {
+    if (!supabase || !rows || !rows.length || !_usageToken || !_cachedUser?.id) return false;
+    const payload = rows.map(r => ({ ...r, actor_id: _cachedUser.id }));
+    fetch(`${URL}/rest/v1/app_panel_sessions?on_conflict=id`, {
+      method: 'POST', keepalive: true,
+      headers: { apikey: KEY, Authorization: `Bearer ${_usageToken}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+    return true;
+  } catch { return false; }
+}
+
 // Admin/owner-only read, enforced by RLS (same relationship as loadAppAccessLog above). `limit`
 // caps how many of the most recent sessions come back — Access Log's aggregation views (per-
 // panel totals, repeat-view cadence, role breakdown) all work off this one load, so the default
@@ -6307,7 +6352,7 @@ export async function writePanelSession(row) {
 export async function loadAppPanelSessions(limit = 5000) {
   if (!supabase) return [];
   const { data, error } = await supabase.from('app_panel_sessions')
-    .select('id, actor_id, panel_id, started_at, ended_at, active_seconds, idle_seconds, hidden_seconds, action_taken')
+    .select('id, actor_id, panel_id, started_at, ended_at, active_seconds, idle_seconds, hidden_seconds, action_taken, role, view_as_role, is_dev_or_test, scope_level, store_count, device_class, build_id, heap_peak_mb, ended_cleanly, last_seen')
     .order('started_at', { ascending: false })
     .limit(limit);
   if (error) { console.warn('[app_panel_sessions] load error:', error.message); return []; }
