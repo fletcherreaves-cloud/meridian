@@ -177,12 +177,21 @@ describe('DONE WHEN 5 -- a 24-row upload is flagged and not loaded', () => {
     expect(chk.ok.every((r) => r.loc === '3708')).toBe(true);
     expect(chk.flagged).toHaveLength(1);
   });
-  it('a partial quarter-hour day (a same-morning export) still loads; a clean file has no message', () => {
+  it('a partial quarter-hour day (a same-morning export) is held back as partial; a clean file has no message', () => {
     const part = checkDarUploadShape(quarterDay('3708').slice(0, 20));
-    expect(part.ok).toHaveLength(20);
-    expect(part.flagged).toHaveLength(0);
-    expect(part.message).toBeNull();
-    expect(checkDarUploadShape(quarterDay('3708')).message).toBeNull();
+    expect(part.ok).toHaveLength(0);
+    expect(part.flagged[0]).toMatchObject({ loc: '3708', count: 20, shape: 'partial' });
+    expect(part.message).toMatch(/20 rows per store-day, expected 96/);
+    expect(part.message).toMatch(/exported before it closed/);
+    const full = checkDarUploadShape(quarterDay('3708'));
+    expect(full.ok).toHaveLength(96);
+    expect(full.message).toBeNull();
+  });
+  it('a complete day loads beside a partial one in the same file', () => {
+    const chk = checkDarUploadShape([...quarterDay('3708'), ...quarterDay('5183').slice(0, 95)]);
+    expect(chk.ok).toHaveLength(96);
+    expect(chk.ok.every((r) => r.loc === '3708')).toBe(true);
+    expect(chk.flagged.map((f) => f.loc + ':' + f.shape)).toEqual(['5183:partial']);
   });
   it('a store-day with more than 96 rows (duplicates) is held back as other', () => {
     const dup = checkDarUploadShape([...quarterDay('3708'), ...quarterDay('3708').slice(0, 4)]);
