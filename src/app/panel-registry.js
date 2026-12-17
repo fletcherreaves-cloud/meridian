@@ -229,6 +229,10 @@ export const PANELS = [
   // kind:'test-kitchen' with its real eventual section:'operations' set from day one (same
   // tier as Visit Readiness, which this sits beside) -- standing promotion rule (dispatch #61).
   { id:'daily-review', label:'Daily Review', icon:'🧭', perm:'analytics.store', kind:'test-kitchen', section:'operations', route:true, tkOrder:20 },
+  // Bonus Scoreboard (card req-1797474900004, 2026-12-17): Open-to-11pm OEPE (the bonus metric) per
+  // store and patch, YTD, vs each store's yearly bonus OEPE target. kind:'test-kitchen' with its real
+  // section:'operations' set from day one. Engine src/engine/bonus-oepe.js; hours list store_dt_hours.
+  { id:'bonus-scoreboard', label:'Bonus Scoreboard', icon:'🏅', perm:'analytics.store', kind:'test-kitchen', section:'operations', route:true, tkOrder:25 },
   { id:'dar-daypart', label:'DAR Analysis', icon:'⏱', perm:'analytics.store', kind:'optional', section:'analytics', aliases:['DAR'] },
   // perm 'data.opsVisibility', not 'data.upload' (RBAC audit §4.4, task #88, 2026-12-06) -- this
   // panel's real content is cross-stream pull health + org-wide GitHub Actions sync triggers,

@@ -353,7 +353,8 @@ export const RETIRED_KILL_IDS = [];
 export const EXPLICITLY_ADMIN_ONLY = ['email-digests'];
 // Still unassigned and NOT decided -- admin/owner only until the owner answers. Pinned by test so a panel
 // cannot slip into a bundle (or out of this list) without a deliberate edit.
-export const OPEN_UNASSIGNED = ['daily-review', 'dicompare', 'loc-intel', 'weather-impact'];
+// bonus-scoreboard added 2026-12-17 (new Test Kitchen panel, card req-1797474900004): no bundle decided yet.
+export const OPEN_UNASSIGNED = ['daily-review', 'dicompare', 'loc-intel', 'weather-impact', 'bonus-scoreboard'];
 
 // ── Hold copy helpers (user-facing: Panel Manager, "What You Can Do") ─────────────────────────────────
 // The hold groups that currently apply, given the saved list: each group's panels that are on the list, plus the

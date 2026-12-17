@@ -386,6 +386,7 @@ const YearlyProjectionsPanel = lazyPanel(() => import('../views/yearly-projectio
 // this fully removes the module from the entry chunk, unlike morning-brief.js below).
 const PromoRoiPanel = lazyPanel(() => import('../views/promo-roi.js').then(m => ({ default: m.PromoRoiPanel })), 'promo-roi');
 const VisitReadinessPanel = lazyPanel(() => import('../views/visit-readiness.js').then(m => ({ default: m.VisitReadinessPanel })), 'visit-readiness');
+const BonusScoreboardPanel = lazyPanel(() => import('../views/bonus-scoreboard.js').then(m => ({ default: m.BonusScoreboardPanel })), 'bonus-scoreboard');
 const DailyReviewPanel = lazyPanel(() => import('../views/daily-review.js').then(m => ({ default: m.DailyReviewPanel })), 'daily-review');
 const WeeklyCountStatusPanel = lazyPanel(() => import('../views/weekly-count-status-report.js').then(m => ({ default: m.WeeklyCountStatusPanel })), 'weekly-count-status');
 const LaborAllocationPanel = lazyPanel(() => import('../views/labor-allocation.js').then(m => ({ default: m.LaborAllocationPanel })), 'labor-allocation');
@@ -417,6 +418,7 @@ import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
 import { freshDarRows, persistFreshDarFiles } from '../lib/dar-replace.js';
+import { checkDarUploadShape } from '../engine/dar-upload-check.js';
 import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveOpsSalesRows, loadOpsSalesDaily, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
@@ -860,7 +862,7 @@ function DataPolicyBanner() {
 // errored so same-name collisions (browser delivered fewer files than dropped)
 // are obvious.
 function UploadSummaryModal({ report, onClose }) {
-  const { received, loaded, errored, skipped, lines, saveErrs, retentionImport } = report;
+  const { received, loaded, errored, skipped, lines, saveErrs, retentionImport, darHeld } = report;
   const collision = received > loaded + (errored?.length || 0) + (skipped?.length || 0);
   const row = { display: 'flex', justifyContent: 'space-between', gap: 12, padding: '7px 0', borderBottom: '1px solid var(--bdr)', fontSize: 12 };
   return h('div', { onClick: e => { if (e.target === e.currentTarget) onClose(); },
@@ -878,6 +880,9 @@ function UploadSummaryModal({ report, onClose }) {
         h('div', { style: { fontWeight: 700, marginBottom: 2 } }, '⚠ Parsed, but NOT saved to the cloud'),
         `These will vanish on reload / other devices. Cause: ${saveErrs.join('; ')}. `,
         /relation|does not exist|schema cache|find the table/i.test(saveErrs.join(' ')) ? 'Run the smg_voice_daypart SQL block in Supabase, then re-upload.' : '') : null,
+      darHeld && darHeld.length ? h('div', { 'data-testid': 'dar-held-banner', style: { fontSize: 11, color: '#f59e0b', background: 'rgba(245,158,11,.1)', border: '1px solid rgba(245,158,11,.3)', borderRadius: 8, padding: '8px 10px', marginBottom: 12, lineHeight: 1.5 } },
+        h('div', { style: { fontWeight: 700, marginBottom: 2 } }, 'Daily Activity Report held back, not loaded'),
+        darHeld.map((d, i) => h('div', { key: i, style: { marginTop: 3 } }, d.name + ': ' + d.message))) : null,
       retentionImport && h('div', { style: { fontSize: 11, color: 'var(--text2)', background: 'var(--surf2)', border: '1px solid var(--bdr)', borderRadius: 8, padding: '10px 12px', marginBottom: 12, lineHeight: 1.6 } },
         h('div', { style: { fontWeight: 700, marginBottom: 4, color: 'var(--text)' } }, '📋 Retention Rollup — workshop weeks pre-populated from Organization Structure'),
         h('div', null, `✓ ${retentionImport.marked} store${retentionImport.marked === 1 ? '' : 's'} marked`),
@@ -4899,6 +4904,7 @@ function App() {
     // key diff against what is already loaded -- a fuller re-upload of an already-saved day has the SAME
     // keys and a diff would save nothing. One entry per file so each file replaces its own store-days.
     const _freshDarFiles=[];
+    const _darHeld=[]; // DAR store-days held back for a row count other than 96 (checkDarUploadShape)
     // Product Mix save-on-upload (task #52, 2026-12-03) — ds.pmixData is keyed by FILENAME
     // (holding {rows,byFamily} per file), not a flat accumulating array like onHandRows/
     // varianceRows, so it needs its own diff: track which filenames already existed before this
@@ -5290,7 +5296,18 @@ function App() {
             // nothing. Root-cause incident: 994 (store,day) rows across all 27 stores had
             // labor_pct=0 with sales>0 (2025-01-22..2026-07-23) before this + the parser fix
             // (labor fields defaulted 0 instead of null) — see memory/project-labor-pct-tail-236.md.
-            _freshDarFiles.push(freshDarRows(_bD,currentDS));
+            // Card req-1797474900004 item 3: a DAR store-day is 96 quarter-hour rows. Any other count (the
+            // 24-row hourly export) is held back -- not saved, not kept in this session -- and named in the
+            // upload summary instead of being loaded.
+            const _darChk=checkDarUploadShape(freshDarRows(_bD,currentDS));
+            if(_darChk.flagged.length){
+              _darHeld.push({name:file.name,message:_darChk.message});
+              console.warn('[dar_rows] held back, not loaded:',file.name,_darChk.flagged.length,'store-day(s)');
+              const _held=new Set(_darChk.flagged.map(f=>f.loc+'|'+f.date));
+              const _dk=r=>String(r.loc)+'|'+(r.date instanceof Date?r.date.toISOString().slice(0,10):String(r.date).slice(0,10));
+              currentDS={...currentDS,darRows:currentDS.darRows.filter((r,i)=>i<_bD||!_held.has(_dk(r)))};
+            }
+            _freshDarFiles.push(_darChk.ok);
             _freshLaborRows.push(...currentDS.laborRows.slice(_bL).filter(r=>!r._salesLedgerSupplement));
             _freshFobRows.push(...(currentDS.fobRows||[]).slice(_bF));
             _freshOpsRows.push(...currentDS.opsRows.slice(_bO));
@@ -5461,7 +5478,7 @@ function App() {
       // Cloud-save problems (e.g. a missing Supabase table) — parsing succeeds
       // but the data never persists, so the panel only shows the current session.
       const saveErrs=[...new Set(loaded.filter(f=>f.saveErr).map(f=>f.saveErr))];
-      const _report={ received:fileArr.length, loaded:loaded.length, errored:_errored.slice(), skipped:_skipped.slice(), lines, saveErrs, retentionImport:_retentionImport };
+      const _report={ received:fileArr.length, loaded:loaded.length, errored:_errored.slice(), skipped:_skipped.slice(), lines, saveErrs, retentionImport:_retentionImport, darHeld:_darHeld.slice() };
       if(shouldShowUploadSummary({ background:isBackground, report:_report })) setUploadReport(_report);
       else console.info('[upload-summary] background sync parsed '+_report.loaded+'/'+_report.received+' file(s) -- not shown (nobody started an upload)');
     }catch(e){ console.warn('[upload-summary]',e); }
@@ -6054,6 +6071,7 @@ function App() {
         if(modal==='yoy-trends')     perm('analytics.district')&&goRoute('yoy-trends');
         if(modal==='delivery-reconciliation') perm('analytics.store')&&goRoute('delivery-reconciliation');
         if(modal==='daily-review')   perm('analytics.store')&&goRoute('daily-review');
+        if(modal==='bonus-scoreboard') perm('analytics.store')&&goRoute('bonus-scoreboard');
         if(modal==='security')       perm('security.view')&&goRoute('security');
         if(modal==='access-log')     perm('security.auditLog')&&goRoute('access-log');
         // No perm gate -- Time Off is for every logged-in role; the panel itself shows only
@@ -6696,6 +6714,7 @@ function App() {
         // NeedsYouTodayTile already use to leave a route panel and land on view==='store'.
         onOpenStore:perm('analytics.store')?((loc)=>{goRoute(null);const st=(stores||[]).find(x=>String(x.loc)===String(loc));if(st)goStore(st,'forecast');}):undefined}),
       routePanel==='daily-review'&&h(DailyReviewPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='bonus-scoreboard'&&h(BonusScoreboardPanel,{userRole:effectiveRole,onClose:()=>goBack()}),
       routePanel==='weekly-count-status'&&h(WeeklyCountStatusPanel,{stores:scopedStores,ds,settings,initialScope:weeklyCountStatusInit,onClose:()=>{setWeeklyCountStatusInit(null);goBack();}}),
       routePanel==='graded-visits'&&h(GradedVisitsPanel,{ds,onClose:()=>goBack()}),
       routePanel==='squadle-checklist'&&h(SquadleChecklistPanel,{ds,onClose:()=>goBack()}),
