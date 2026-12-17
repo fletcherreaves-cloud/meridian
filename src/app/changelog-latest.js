@@ -11,4 +11,4 @@
 // `node scripts/gen-changelog-latest.mjs --write` after adding a new src/app/changelog/<version>.js
 // file; src/__tests__/changelog-latest-sync.test.js fails the suite if this drifts from the real
 // max version, so a forgotten regen is caught before it ships, not after (R6, dispatch16).
-export const LATEST_CHANGELOG_ENTRY = {version:'6.226', date:'2026-12-17', headline:'Sync Now on the Daily Activity Feed reloads the data for real, and the date picker follows the business day.'};
+export const LATEST_CHANGELOG_ENTRY = {version:'6.230', date:'2026-12-17', headline:'The frosted strip at the top of the iPhone Home Screen app is gone: the top bar now stays solid up to the clock.'};

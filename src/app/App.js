@@ -844,7 +844,7 @@ function DataPolicyBanner() {
     style: {
       position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 600,
       background: 'rgba(15,17,23,.97)', borderTop: '1px solid var(--bdr2)',
-      padding: '10px 20px', display: 'flex', alignItems: 'center', gap: 16,
+      padding: '10px 20px calc(10px + env(safe-area-inset-bottom,0px))', display: 'flex', alignItems: 'center', gap: 16,
       backdropFilter: 'blur(6px)',
     }
   },
@@ -6005,7 +6005,7 @@ function App() {
   // and whether this viewer is admin/owner (the only people who still see a held panel).
   const holdCtx = holdContextForApp({ globalDisabledPanels, effectiveRole, orgRoles, routePanel, showQuickCapture, showFormsReviews });
 
-  return div({className:'mf-app-root',style:{height:'100vh',display:'flex',background:'var(--bg)',color:'var(--text)',fontFamily:'var(--sans)',overflow:'hidden'}},
+  return div({className:'mf-app-root',style:{height:'100vh',paddingBottom:'env(safe-area-inset-bottom,0px)',display:'flex',background:'var(--bg)',color:'var(--text)',fontFamily:'var(--sans)',overflow:'hidden'}},
   h(PanelHoldContext.Provider, { value: holdCtx },
 
     // ── Drag-drop overlay ─────────────────────────────────────────

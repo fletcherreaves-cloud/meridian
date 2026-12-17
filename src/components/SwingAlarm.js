@@ -250,7 +250,7 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
         context: contextFor ? contextFor(crits[0]) : [],
         metricContext: metricContextFor ? metricContextFor(crits[0]) : [] }),
       crits.length > 1
-        ? div({ style: { position: 'fixed', bottom: 18, left: '50%', transform: 'translateX(-50%)',
+        ? div({ style: { position: 'fixed', bottom: 'calc(18px + env(safe-area-inset-bottom,0px))', left: '50%', transform: 'translateX(-50%)',
                          zIndex: 9001, fontSize: 11, color: '#fca5a5', fontFamily: 'var(--mono)' } },
             `${crits.length - 1} more store${crits.length > 2 ? 's' : ''} awaiting acknowledgement`)
         : null);

@@ -233,6 +233,7 @@ export function DrawerShell({
     {
       style: {
         position: 'fixed', top: 0, right: 0, bottom: 0,
+        paddingTop: 'env(safe-area-inset-top,0px)', paddingBottom: 'env(safe-area-inset-bottom,0px)',
         width: `min(${width}px, 100vw)`,
         background: 'var(--surf)', borderLeft: '.5px solid var(--bdr2)',
         boxShadow: '-12px 0 40px rgba(0,0,0,.45)', zIndex: Z.drawer,
