@@ -153,8 +153,9 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
       .map(r => [r, [before(r), after(r)]]));
     expect(table).toEqual({
       // +1 in the legacy column 2026-12-17 (Bonus Scoreboard, perm analytics.store); the bundle column is unchanged (OPEN_UNASSIGNED).
-      gm: [83, 38], om: [128, 60], area_supervisor: [117, 46], do: [130, 61], vp: [127, 46], sm_am_dm: [84, 18],
-      manager: [84, 1], office_staff: [104, 12], maintenance: [104, 7], it_tech: [104, 6], people_training: [104, 12], store_support: [104, 6],
+      // +2 in both columns 2026-12-17 (card 6, role front doors: 'my-store-today' + 'patch-front-door', bundle B1, perm analytics.brief).
+      gm: [85, 40], om: [130, 62], area_supervisor: [119, 48], do: [132, 63], vp: [129, 48], sm_am_dm: [86, 20],
+      manager: [86, 1], office_staff: [106, 12], maintenance: [106, 7], it_tech: [106, 6], people_training: [106, 12], store_support: [106, 6],
     });
   });
 });
