@@ -11,7 +11,7 @@ import { metricAvg, metricRate, rollupCapableMetricKeys } from './metric-source.
 import { autoFirstTotal } from './vs-ly.js';
 import { resolveMetricForRange, FOB_REFERENCE_METRICS } from './fob-reference.js';
 import { resolveLaborTarget } from './labor-basis.js';
-import { resolveTarget, DAILY_YEARLY_TARGETS_FROM, DAILY_TAB_DAY_METRICS } from './target-resolver.js';
+import { resolveTarget, DAILY_YEARLY_TARGETS_FROM, DAILY_TAB_DAY_METRICS, DAILY_TAB_GAP_METRICS } from './target-resolver.js';
 
 const _normLoc = l => String(parseInt(String(l || '').replace(/\D/g, ''), 10) || '');
 
@@ -638,6 +638,13 @@ export function computeTargetsVsActual(ds, locs, { which, range, allMonthlyTarge
           const r = resolveTarget(loc, dailyYmd, rid, 'day', { yearly: allYearlyTargets, overrides: ds && ds.targetOverrides });
           // A store with no yearly row at all keeps today's value; a blank cell on a real row stays null (never 0).
           if (r.basis.yearlyRow) { target = r.value; targetSource = 'yearly-total-day'; }
+        }
+        // Follow-up A: the seven Daily metrics with no yearly column serve the store's ACCEPTED Smart Targets override for
+        // the month of the date viewed (target_overrides, any scope, store first). None accepted => the built-in value stays.
+        const gid = DAILY_TAB_GAP_METRICS[def.key];
+        if (gid && dailyYmd && dailyYmd >= DAILY_YEARLY_TARGETS_FROM && ds && ds.targetOverrides) {
+          const r = resolveTarget(loc, dailyYmd, gid, 'day', { yearly: allYearlyTargets || {}, overrides: ds.targetOverrides });
+          if (r.value != null) { target = r.value; targetSource = r.override ? 'override' : 'yearly-total-day'; }
         }
       }
       const actual = def.actual(ds, loc, actualRange);

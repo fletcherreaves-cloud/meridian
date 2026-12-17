@@ -128,13 +128,13 @@ describe('TARGET_OVERRIDE_FIELDS registry stays in sync with review-engine.js', 
     // metric-definition fix (owner-approved, perf-review-excel-audit.md) made foodOB score
     // in FOB% too, the same scale as tFOBTarget, so it now follows the same rule as every
     // other metric here — no more exception.
-    for (const f of TARGET_OVERRIDE_FIELDS) {
+    for (const f of TARGET_OVERRIDE_FIELDS.filter(x => x.reviewKey)) { // reviewKey null = a Daily-tab-only target no review reads
       expect(REVIEW_METRIC_TARGET_FIELD[f.reviewKey], `${f.reviewKey} missing from REVIEW_METRIC_TARGET_FIELD`).toBe(f.field);
     }
   });
   it('every reviewKey is a real, scored metric key somewhere in DEFAULT_REVIEW_CONFIG', () => {
     const allKeys = Object.values(DEFAULT_REVIEW_CONFIG.metrics).flat().map(m => m.key);
-    for (const f of TARGET_OVERRIDE_FIELDS) {
+    for (const f of TARGET_OVERRIDE_FIELDS.filter(x => x.reviewKey)) {
       expect(allKeys, `${f.reviewKey} not a real review metric key`).toContain(f.reviewKey);
     }
   });
@@ -178,7 +178,7 @@ describe('the 6 dispatch #135 fields are present and resolve through the real ca
       'tEPB2BTarget', 'tFSAuditsTarget', 'tFSEcoSureTarget',
       'tFSTabletTarget', 'tShiftVerifTarget', 'tRetentionTarget',
     ]));
-    expect(TARGET_OVERRIDE_FIELDS.length).toBe(15); // 8 (dispatch #132) + 6 (dispatch #135 item 1) + 1 (dispatch #145: eap)
+    expect(TARGET_OVERRIDE_FIELDS.filter(f => f.reviewKey).length).toBe(15); // review-linked fields only (the 7 Daily-tab-only fields have reviewKey null); 8 (dispatch #132) + 6 (dispatch #135 item 1) + 1 (dispatch #145: eap)
   });
   it('a company-wide EPB2B override resolves through mergedTargetsForLoc with no other source', () => {
     const ds = { targetOverrides: indexTargetOverrides([{ scope_type: 'company', scope_id: 'ALL', field: 'tEPB2BTarget', value: 0.02 }]) };
