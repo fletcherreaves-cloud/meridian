@@ -8351,7 +8351,7 @@ export async function countUnreadAppNotifications(forUserId = null, { isVisible 
   // in the tenant (a blind head-count read "99+" over a nearly-empty list). Only the columns the
   // two filters read are selected, so this stays a light 60s poll.
   const { data, error } = await supabase.from('app_notifications')
-    .select('id,type,link,target_user_ids')
+    .select('id,type,link,target_user_ids,loc,resolve_key,created_at')
     .is('read_at', null).is('dismissed_at', null).is('cleared_at', null)
     .limit(1000);
   if (error) { console.warn('[app_notifications] unread-count error:', error.message); return 0; }

@@ -64,8 +64,10 @@ describe('Needs You Today home-screen tile', () => {
     act(() => { root.render(React.createElement(AtAGlance, { ...baseProps, ds, stores, dateRange, onNav: NOOP })); });
     expect(container.textContent).toContain('traffic falling');
 
-    // This fixture fires two items (traffic divergence + guest-counts-down) for the same store —
-    // dismiss only the first: the ✕ whose row ancestor carries that item's own title text.
+    // This fixture's two detectors (traffic divergence + guest-counts-down) describe ONE root cause for
+    // ONE store, so since card req-1797365100007 they are a single card, not two. Dismissing that card
+    // acks it through the same store the full panel reads, and the tile is clear.
+    expect(container.textContent).not.toContain('guest counts down');
     const dismissBtn = [...container.querySelectorAll('button[title="Dismiss for now"]')]
       .find(b => b.parentElement?.textContent.includes('sales holding, traffic falling'));
     expect(dismissBtn).toBeTruthy();
@@ -73,7 +75,7 @@ describe('Needs You Today home-screen tile', () => {
     await act(async () => { dismissBtn.click(); await Promise.resolve(); await Promise.resolve(); });
 
     expect(container.textContent).not.toContain('traffic falling');
-    expect(container.textContent).toContain('guest counts down'); // the OTHER item is untouched
+    expect(container.textContent).toContain('Nothing is flagged right now');
   });
 
   it('the footer link still opens the full Needs Attention panel via onNav, unchanged (owner: "that link... is fine")', () => {
