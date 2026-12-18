@@ -126,3 +126,28 @@ export function summarizeWasteEntries(entries) {
     bySource: Object.values(sources).sort((a, b) => b.entries - a.entries),
   };
 }
+
+// Rows for the District Waste Scan (scanWaste, eom-waste-scan.js) and its drill-in, from the two event-level sources:
+//   * `entries`  = qsr_waste_entries_manual (loadQsrWasteEntries shape; the owner's manual Waste export, by time) -- WINS;
+//   * `frozen`   = qsr_waste (loadQsrWaste shape; the retired pull, frozen at 2026-11-14) -- kept ONLY for a store-day the entries do not cover.
+// "Covered" means the store has an export whose own date range [periodStart, periodEnd] contains that business day, so a day the export spans
+// with no entries (a zero-waste day) still counts as covered and the frozen table can never add rows on top of it (no double counting).
+// Entry mapping: busn_dt -> dt (the 4am business day, which the session rule and the daily-spike rule key on), time of day of entered_at -> tm,
+// wtype -> type, submitted_by -> manager (the export's "Name - eid" string), edited false (the export carries no edited flag).
+// Raw Promo is not waste for these rules (it is promotional product, not tossed food) and is left out.
+const _unpad = l => String(parseInt(l, 10));
+export function mergeWasteForScan(entries, frozen) {
+  const spans = {};
+  for (const e of (entries || [])) {
+    if (!e.periodStart || !e.periodEnd) continue;
+    const k = _unpad(e.loc); const a = (spans[k] || (spans[k] = []));
+    if (!a.some(s => s[0] === e.periodStart && s[1] === e.periodEnd)) a.push([e.periodStart, e.periodEnd]);
+  }
+  const covered = (loc, dt) => { const d = String(dt || '').slice(0, 10); return (spans[_unpad(loc)] || []).some(s => d >= s[0] && d <= s[1]); };
+  const fresh = (entries || []).filter(e => e.type !== 'promo').map(e => ({
+    loc: _unpad(e.loc), dt: String(e.dt).slice(0, 10), tm: String(e.enteredAt || '').slice(11, 19) || null,
+    type: e.type === 'completed' ? 'completed' : 'raw', amount: Number(e.amount) || 0, manager: e.submittedBy || null, source: e.source || null, edited: false,
+  }));
+  const kept = (frozen || []).filter(w => !covered(w.loc, w.dt)).map(w => ({ ...w, loc: _unpad(w.loc) }));
+  return fresh.concat(kept);
+}
