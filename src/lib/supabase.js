@@ -9,6 +9,7 @@ import { defaultVisibilityFor } from '../constants.js';
 import { replaceDarStoreDays, darRowsToManualPayload, isRealStoreLoc } from './dar-replace.js';
 import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
+import { findPartialStoreDays } from '../engine/dar-completeness.js';
 import { isBlankFobRow, fobAsOf, fobIso } from '../engine/fob-snapshots.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
 import { buildAppNotification, isNotificationForUser, countVisibleUnread } from '../engine/app-notifications.js';
@@ -2394,6 +2395,26 @@ function _inDarDateWindow(dateVal, startDt, endDt) {
   return true;
 }
 
+// ── Partial closed-day guard (v6.245) -- see src/engine/dar-completeness.js for the rule and why.
+// A CLOSED business day whose DAR rows are a zero-filled mid-day snapshot (last non-zero sales slot
+// >= 2h before that store's own normal close) is dropped HERE, at the one choke point every manual /
+// LifeLenz DAR-shaped read passes through, so the next source in the chain answers for that
+// store-day (or nothing does, and every consumer shows "no data" instead of a fabricated tiny day).
+// Stored rows are never touched: the owner's next upload overwrites the day and it reads whole again.
+// `_closeBaselines` remembers each store's median normal-close slot from the widest read seen so a
+// later NARROW read (a single date has no prior days to learn the pattern from) can still judge.
+const _closeBaselines = new Map();
+export function _dropPartialDarDays(rows, { dayField = 'dt', slotField = 'hour_slot', salesField = 'product_sales', closedBefore } = {}) {
+  if (!rows || !rows.length) return rows || [];
+  const { partial, baselines } = findPartialStoreDays(rows, { dayField, slotField, salesField, closedBefore, fallbackBaseline: _closeBaselines });
+  for (const [loc, v] of baselines) _closeBaselines.set(loc, v);
+  if (!partial.size) return rows;
+  console.info('[Meridian] DAR partial closed day(s) skipped (zero-filled tail): '
+    + [...partial.values()].slice(0, 5).map(p => p.loc + ' ' + p.dt + ' through ' + p.through).join('; ')
+    + (partial.size > 5 ? ' +' + (partial.size - 5) + ' more' : ''));
+  return rows.filter(r => !partial.has(_unpadLocStr(r.loc) + '|' + String(r[dayField]).slice(0, 10)));
+}
+
 // loadDarRows() only takes a `daysBack` cutoff (no explicit end), so size it off the real
 // requested start date with a small safety margin -- never less than 90 (this table's own
 // pre-existing default) so a near-today startDt still gets a sane window.
@@ -2478,7 +2499,7 @@ export async function withDarAutoFallback(tier1Rows, { startDt, endDt, locs, hou
   const spanCovered = !!(startDt && endDt && llByDate.size
     && [...llByDate.keys()].sort()[0] <= startDt && [...llByDate.keys()].sort().slice(-1)[0] >= endDt);
   if (llByDate.size && completeDates.size === llByDate.size && spanCovered) {
-    return llAll.filter(r => slotOk(r.hour_slot));
+    return _dropPartialDarDays(llAll).filter(r => slotOk(r.hour_slot));
   }
 
   // Manual tier: only dates LifeLenz does NOT fully cover (bounded read; dar_rows carries up to 96
@@ -2496,7 +2517,7 @@ export async function withDarAutoFallback(tier1Rows, { startDt, endDt, locs, hou
   for (const [dt, rows] of manualByDate) {
     if (!completeDates.has(dt)) out.push(...rows);
   }
-  return out.filter(r => slotOk(r.hour_slot));
+  return _dropPartialDarDays(out).filter(r => slotOk(r.hour_slot));
 }
 
 // ── QSRSoft-basis Sales/GC for the post-pause tail (2026-12-15) ─────────────────────────────────
@@ -2527,7 +2548,11 @@ async function _qsrBasisFallback({ startDt, endDt, locs, locSet, slotOk }) {
 export const QSR_BASIS_MIN_MANUAL_SLOTS = 20;      // of 24 hourly slots (rows are collapsed to hourly before this runs)
 export const QSR_BASIS_MANUAL_SHORT_TOLERANCE = 0.98; // manual sales must be >= 98% of LifeLenz's to win
 
-export function _pickQsrBasisByStoreDay(manualRows, lifelenzRows) {
+export function _pickQsrBasisByStoreDay(manualRowsIn, lifelenzRowsIn) {
+  // A zero-filled in-progress snapshot of a CLOSED day is not a day (v6.245): drop it from either
+  // source so the other leg (or nothing) answers, rather than the 98%-of-LifeLenz test below letting
+  // a 10%-of-a-day manual upload win when LifeLenz has no row at all for that store-day.
+  const manualRows = _dropPartialDarDays(manualRowsIn), lifelenzRows = _dropPartialDarDays(lifelenzRowsIn);
   const group = (rows) => {
     const m = new Map();
     for (const r of rows || []) {
@@ -2614,8 +2639,10 @@ async function _loadManualDarShaped({ startDt, endDt, locSet, skipDates }) {
   }));
   const filtered = repairDarHourlyOverlay(raw.filter(r => _inDarDateWindow(r.date, startDt, endDt)
     && (!locSet || locSet.has(_unpadLocStr(r.loc)))));
-  const shaped = darRowsToDailyActivityShape(filtered).filter(r => !(skipDates && skipDates.has(r.dt)));
-  return _collapseManualToHourly(shaped);
+  const shaped = darRowsToDailyActivityShape(filtered);
+  // Partial-closed-day guard runs on the hourly-collapsed rows BEFORE the skipDates trim, so a
+  // store's prior days are still there to learn its normal close from.
+  return _dropPartialDarDays(_collapseManualToHourly(shaped)).filter(r => !(skipDates && skipDates.has(r.dt)));
 }
 
 function _hourEndSlot(slot) {
