@@ -103,7 +103,7 @@ describe('resolveSessionSecurityGate — the boot-time check for a RESTORED sess
   it('true, reason admin_force_relogin, when force_relogin_at is set — wins outright, no overrides needed', async () => {
     mockProfileRow({ role: 'admin', force_relogin_at: '2026-12-08T10:00:00Z' });
     const res = await resolveSessionSecurityGate('u1');
-    expect(res).toEqual({ mustReauth: true, reason: 'admin_force_relogin' });
+    expect(res).toMatchObject({ mustReauth: true, reason: 'admin_force_relogin' });
     // Never even has to look at panel_access_overrides for this profile — the admin flag wins
     // before the Time-Off-only check runs at all.
     expect(loadPanelAccessOverridesMock).not.toHaveBeenCalled();
@@ -113,7 +113,7 @@ describe('resolveSessionSecurityGate — the boot-time check for a RESTORED sess
     mockProfileRow({ role: 'manager', force_relogin_at: null });
     loadPanelAccessOverridesMock.mockResolvedValue(buildTimeOffOnlyOverrideRows('u1'));
     const res = await resolveSessionSecurityGate('u1');
-    expect(res).toEqual({ mustReauth: true, reason: 'timeoff_only' });
+    expect(res).toMatchObject({ mustReauth: true, reason: 'timeoff_only' });
   });
 
   it('false for the SAME Time-Off-only lockdown once a fresh-login proof for this exact user exists', async () => {
@@ -135,7 +135,7 @@ describe('resolveSessionSecurityGate — the boot-time check for a RESTORED sess
   it('never throws — a query error resolves to {mustReauth:false}, never locks someone out of a session they already have', async () => {
     fromMock.mockImplementation(() => { throw new Error('network blip'); });
     const res = await resolveSessionSecurityGate('u1');
-    expect(res).toEqual({ mustReauth: false });
+    expect(res).toMatchObject({ mustReauth: false });
   });
 
   it('no profile row at all (deleted account) resolves to false, not a crash', async () => {
@@ -148,7 +148,7 @@ describe('resolveSessionSecurityGate — the boot-time check for a RESTORED sess
   it('true, reason merged, when merged_into is set — wins outright, no overrides needed', async () => {
     mockProfileRow({ role: 'manager', force_relogin_at: null, merged_into: 'canonical-1', disabled_at: '2026-12-12T00:00:00Z' });
     const res = await resolveSessionSecurityGate('u1');
-    expect(res).toEqual({ mustReauth: true, reason: 'merged' });
+    expect(res).toMatchObject({ mustReauth: true, reason: 'merged' });
     expect(loadPanelAccessOverridesMock).not.toHaveBeenCalled();
   });
 

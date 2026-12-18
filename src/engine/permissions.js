@@ -26,6 +26,7 @@ import { PANELS, PANEL_BY_ID, UNASSIGNED_SIGNUP_ROLE } from '../app/panel-regist
 // code defaults and an org's persisted Settings -> Roles list (admin.js's "Apply 5-tier preset")
 // resolve through the exact same formula. That module imports only panel-registry.js, never this
 // file, so there is no import cycle.
+import { orgConfigRead } from '../lib/org-config-batch.js';
 import { applyTierPreset } from './rbac-tier-preset.js';
 // Panel bundles (Claude role and panel plan, 2026-12-15, cards 2-4): panels are OFF by default; a role
 // sees a panel only when one of its `enabledBundles` holds it. Imports nothing -- no cycle.
@@ -765,7 +766,7 @@ export function saveOrgRoles(roles) {
 export async function syncOrgRolesFromSupabase(sb) {
   if (!sb) return null;
   try {
-    const { data } = await sb.from('org_config').select('data').eq('key', 'org_roles').maybeSingle();
+    const { data } = await orgConfigRead(sb, 'org_roles');
     if (data?.data && Array.isArray(data.data) && data.data.length) {
       const merged = normalizeOrgRoles(data.data);
       saveOrgRoles(merged);
@@ -938,7 +939,7 @@ export function saveGloballyDisabledPanels(ids) {
 export async function syncGloballyDisabledPanelsFromSupabase(sb) {
   if (!sb) return null;
   try {
-    const { data } = await sb.from('org_config').select('data').eq('key', 'globally_disabled_panels').maybeSingle();
+    const { data } = await orgConfigRead(sb, 'globally_disabled_panels');
     if (data?.data && Array.isArray(data.data)) {
       saveGloballyDisabledPanels(data.data);
       return data.data;

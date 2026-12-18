@@ -8,6 +8,7 @@
 // `cloudStreamsReady`'s meaning and timing unchanged.  What it adds is BOUNDS -- every wait that used to be
 // unbounded (the ds seed, the watchdog) now has a deadline, and says so visibly instead of silently.
 import * as React from 'react';
+import { businessDate, dKey } from '../utils/date.js';
 
 // How long the startup loader waits for performFullIDBRestore to seed `ds` before proceeding with an
 // empty shell.  Chosen against the two failure modes: too short discards a slow-but-healthy OPFS restore
@@ -213,4 +214,12 @@ export async function runStartupTiers({ t1, t2, t3, backgroundStages = T2_BACKGR
   });
   await Promise.allSettled([t2p, t3p]);
   flush(); // final sweep: anything queued after the last flush
+}
+
+// Cached-first Home (2026-12-18): the SAME open-day rule, for summed qsrActSummaryRows restored from an OPFS snapshot.  Summed rows no longer
+// carry `_src`, and a snapshot written before v6.246/#2586 can hold a partial open-day row; cached-first now paints the restored ds
+// before any live fetch, and the Movers strip anchors on max(date).  Live loads re-add whatever is legitimate for the open day.
+export function dropOpenDaySummaryRows(rows, now = new Date()) {
+  const open = businessDate(now);
+  return (rows || []).filter(r => !(r && r.date && dKey(r.date) >= open));
 }

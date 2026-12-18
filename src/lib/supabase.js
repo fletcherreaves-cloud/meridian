@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { createClient } from '@supabase/supabase-js';
 import { adoptNullTenant } from './profile-tenant.js';
+import { orgConfigRead } from './org-config-batch.js';
 import { getUsageContext, usageBuildId, currentDeviceClass } from './usage-context.js';
 import { wrapSupabaseClient, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from './preview-guard.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
@@ -45,6 +46,7 @@ if (!URL || !KEY) {
 // supabase is null in local-only mode; all callers must guard with `if (supabase)`
 // Wrapped so every write (insert/update/upsert/delete, storage write, mutating rpc) is refused while a "View as" preview
 // is active (lib/preview-guard.js) -- one choke point instead of ~200 call sites. Reads, auth and realtime pass through.
+// The provisional-identity switch (lib/preview-guard.js's setProvisionalMode) rides the same wrapper: either switch refuses writes.
 export const supabase = (URL && KEY) ? wrapSupabaseClient(createClient(URL, KEY)) : null;
 
 // ── Cached current-user resolver (dispatch, 2026-12-09) ──────────────────────────────────────
@@ -6222,8 +6224,7 @@ export async function saveOrgConfig(key, data) {
 
 export async function loadOrgConfig(key) {
   if (!supabase) return null;
-  const { data, error } = await supabase.from('org_config')
-    .select('data').eq('key', key).maybeSingle();
+  const { data, error } = await orgConfigRead(supabase, key);   // coalesced with every other startup org_config read
   if (error) return null;
   return data?.data ?? null;
 }

@@ -19,6 +19,7 @@ import { todaySoFar, lyDayFor, MIN_THROUGH_HOUR } from '../engine/movers-today.j
 import { dKey, addD, mwStart, spanTagInfo, businessDate, lastClosedBusinessDay } from '../utils/date.js';
 import { forecastDay, modelHealthScore, getStoreOrg, computeMAPEDrift, computeStoreSigma, locRows, fetchRecentActual, InfoIcon } from '../engine/forecast.js';
 import { computeEventFactors } from '../utils/events.js';
+import { formatAsOf } from '../engine/home-cache.js';
 import { f$, fP, fmtCompact$, fmtMoney } from '../utils/fmt.js';
 import { districtOpportunity, mtdRange } from '../engine/opportunity-district.js';
 import { reconcile as _recon } from '../lib/accuracy.js';
@@ -246,6 +247,17 @@ const FULL_WIDTH_SEC_IDS=new Set(['patch-heatmap','bullseye']);
 export const AAG_CORE_TILE_IDS=new Set(['sales','labor','digital']);
 export const AAG_CONTROLS_TILE_IDS=new Set(['controls']);
 export const AAG_ALWAYS_LIVE_TILE_IDS=new Set(['sage']);
+// Cached-first Home (2026-12-17): the tiles whose ENTIRE input is in the OPFS snapshot performFullIDBRestore seeds
+// (qsrActSummaryRows / laborRows / salesLedgerRows / glimpseRows / ctrlRows / opsRows).  Everything else reads T2
+// streams that are NOT in the snapshot (targets, FOB, graded visits, forecast...), so a cached paint of it would be a
+// half-built verdict -- those keep their outline.  A tile whose own slice is empty shows the outline too.
+export const AAG_CACHE_TILE_IDS=new Set(['sales','labor','digital','controls']);
+export function aagCachedTileOk(id, ds){
+  if(!ds||!AAG_CACHE_TILE_IDS.has(id)) return false;
+  const n=k=>(ds[k]&&ds[k].length)||0;
+  if(id==='controls') return n('ctrlRows')>0||n('glimpseRows')>0||n('opsRows')>0;
+  return n('qsrActSummaryRows')>0||n('laborRows')>0||n('salesLedgerRows')>0;
+}
 
 // Re-sequence the grid's already-computed children to match `secsArr`'s current order, by id.
 // `nodes` is passed in UNCHANGED, computed in the exact original fixed order -- zero change to
@@ -1407,7 +1419,7 @@ function MetricDrillModal({ drill, onClose }) {
   );
 }
 
-function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm, userRole, isDeveloper, coreReady=true, controlsReady=true, homeReady=true, allStreamsReady=true, loadStalled=false}) {
+function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm, userRole, isDeveloper, coreReady=true, controlsReady=true, homeReady=true, allStreamsReady=true, loadStalled=false, cachedAsOf=null}) {
   // #189: extends App.js/shell.js's App-tree/AppSidebar span pattern one level deeper — this is
   // the default landing view, prime suspect for the block neither of those alone could name.
   // Reasoning + how the numbers combine: memory/project-instrument-fix-189.md.
@@ -1738,13 +1750,21 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // `loadStalled` (the 150 s watchdog): stop hiding tiles -- show what ds holds, under the banner below.
     const needs = loadStalled || (AAG_CORE_TILE_IDS.has(id) ? coreReady : AAG_CONTROLS_TILE_IDS.has(id) ? (coreReady&&controlsReady) : (AAG_ALWAYS_LIVE_TILE_IDS.has(id) ? true : homeReady));
     if (needs) return node;
+    // Cached-first: paint the tile from the restored ds, ALWAYS with its as-of label (never a cached number styled as
+    // live); the label and wrapper vanish when the tile's own gate opens and `needs` turns true above.
+    if (cachedAsOf && (stores||[]).length>0 && aagCachedTileOk(id, ds)) {
+      return div({key:id,'data-aag-cached':id,style:{display:'flex',flexDirection:'column',gap:4,minWidth:0}},
+        div({'data-aag-cached-label':id,style:{fontSize:'9px',fontWeight:700,color:'var(--text3)',letterSpacing:'.3px',
+          padding:'0 4px'}},'As of '+formatAsOf(cachedAsOf)+', updating'),
+        node);
+    }
     const info = secs.find(s=>s.id===id);
-    return div({key:id,'data-aag-loading':id,style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,
-      padding:'14px 16px',display:'flex',alignItems:'center',gap:8,color:'var(--text3)',fontSize:'11px',
+    // Calm placeholder: greyed tile with its title, no per-tile "Loading…" text (one status line says it once).
+    return div({key:id,'data-aag-loading':id,'aria-busy':'true',style:{background:'var(--surf2)',border:'.5px solid var(--bdr)',borderRadius:RC,
+      padding:'14px 16px',display:'flex',alignItems:'center',gap:8,color:'var(--text3)',fontSize:'11px',minHeight:64,opacity:.7,
       gridColumn:FULL_WIDTH_SEC_IDS.has(id)?'1 / -1':undefined}},
       span(null,(info&&info.icon)||'⏳'),
-      span({style:{fontWeight:700,color:'var(--text2)'}},(info&&info.label)||id),
-      span(null,'· Loading…'));
+      span({style:{fontWeight:700,color:'var(--text2)'}},(info&&info.label)||id));
   };
   const dragWrapTile = node => {
     if (!node) return node;

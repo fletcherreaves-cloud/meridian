@@ -509,7 +509,13 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { officialTargetsForLoc } from '../engine/official-targets.js';
 import { targetsDateNow, monthKeyForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
-import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
+import { takeGateHandoff } from '../lib/gate-handoff.js';
+import { waitForGateHandoff } from '../lib/gate-handoff.js';
+import { getProvisionalIdentity } from '../lib/provisional-identity.js';
+import { isProvisionalMode } from '../lib/preview-guard.js';
+import { readHomeCacheStamp, writeHomeCacheStamp, claimHomeCache, formatAsOf } from '../engine/home-cache.js';
+import HomeOutline from '../components/HomeOutline.js';
+import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, dropOpenDaySummaryRows, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 const h = React.createElement;
@@ -1865,7 +1871,12 @@ function App() {
   // hold have, and RLS is a tenant-wide read anyway, so there's nothing stale to fall back
   // to between logins. Fed into seesPanel() below (effectiveRole's own permission composition),
   // not plain userRole -- so "view as role" previewing also previews that role's overrides.
-  const [panelAccessOverrides, setPanelAccessOverrides] = useState([]);
+  // Provisional identity (AuthGate began it from the device stamp + stored session): the role/scope/overrides this user's last CONFIRMED
+  // session had.  Seeds the identity states below so a second open paints the role's Home without waiting for the server round trips;
+  // AuthGate reconciles against its own profile + overrides read and reloads on any mismatch.  All writes are blocked until it agrees.
+  const _provRef = useRef(null);
+  if (_provRef.current === null) _provRef.current = getProvisionalIdentity() || false;
+  const [panelAccessOverrides, setPanelAccessOverrides] = useState(_provRef.current ? _provRef.current.overrides : []);
   const toggleGlobalDisabled = (id) => setGlobalDisabledPanels(prev => {
     const next = prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id];
     saveGloballyDisabledPanels(next);
@@ -2075,7 +2086,7 @@ function App() {
   const [showAdminPanel,      setShowAdminPanel]      = useState(false);
   // showDeliveryMix — dispatch #205: replaced by routePanel==='delivery-mix' (see routePanel above).
   const [showScheduling,      setShowScheduling]      = useState(false);
-  const [userRole,            setUserRole]            = useState('admin');
+  const [userRole,            setUserRole]            = useState(_provRef.current ? _provRef.current.role : 'admin');
   // isDeveloper (RBAC dispatch, 2026-12-09) -- profiles.is_developer, additive and independent of
   // `role`: whether this login holds genuine engineering/developer-only capability, never a
   // disguised role check. Defaults false (fail-closed, same posture as every other permission
@@ -2083,7 +2094,7 @@ function App() {
   // AuthGate-bypassed dev sessions -- this is NOT userRole's 'admin' convenience default; a local
   // dev session that needs the Dev tab/hold sets its profile row's is_developer like any
   // other account would.
-  const [isDeveloper,         setIsDeveloper]         = useState(false);
+  const [isDeveloper,         setIsDeveloper]         = useState(_provRef.current ? !!_provRef.current.isDeveloper : false);
   // identityResolved (owner-reported 2026-12-06, "flashed entire site before rendering" on a
   // Time-Off-only locked account) -- userRole defaults to 'admin' above so local dev (AuthGate
   // bypasses auth on localhost, no real session to read a role from) isn't stuck with a null
@@ -2098,7 +2109,7 @@ function App() {
   // profile+overrides fetch settling) and flips it. While false, render the lightweight gate
   // below instead of either real shell -- neither 'admin' nor the final resolved role's chrome
   // ever paints before the real answer is known.
-  const [identityResolved,    setIdentityResolved]    = useState(!supabase);
+  const [identityResolved,    setIdentityResolved]    = useState(!supabase || !!_provRef.current);
   const [userName,            setUserName]            = useState('');
   const [userEmail,           setUserEmail]           = useState('');   // same profile fetch as userName (no new read) -- for the Account Setup splash
   // The signed-in profile's own store-scope list (RLS `accessible_locs`, single source per
@@ -2106,14 +2117,14 @@ function App() {
   // to resolve "the current user's own store(s)" client-side (e.g. eom-dashboard.js's GM default
   // view, dispatch 2026-09-27). null = unrestricted (every profile that has ever existed in
   // production, per CLAUDE.md — this is the first client-side consumer of the field).
-  const [accessibleLocs,      setAccessibleLocs]      = useState(null);
+  const [accessibleLocs,      setAccessibleLocs]      = useState(_provRef.current ? _provRef.current.accessibleLocs : null);
   const [orgRoles,            setOrgRoles]            = useState(() => getOrgRoles());
   // Projection/Targets ownership (owner request 2026-11-07) — the signed-in profile's own id
   // (needed to check/attribute a named panel_owner_grants row, not derivable from role/name) and
   // the zone's active grant list, fetched once at startup alongside role/name below. See
   // src/engine/panel-ownership.js's canOwnPanel()/ownerNotificationTargets() for how these two
   // combine with the 'projections.own' role baseline.
-  const [userId,               setUserId]              = useState(null);
+  const [userId,               setUserId]              = useState(_provRef.current ? _provRef.current.userId : null);
   // Time Off forced-announcement splash (owner ask, live, 2026-12-12) -- every announcement
   // targeted at THIS signed-in user that they have not yet acknowledged. Fetched once userId is
   // known (a fresh effect below, not folded into the identity-resolution .then() chain above,
@@ -2398,6 +2409,29 @@ function App() {
   // touches cloudStreamsReady / t3Settled / curatedHomeReady, and the hook clears its timer on completion/unmount.
   const aagGates = computeAagGates({ rosterReady, homeCoreSettled, laborMergeSettled, standaloneSettled, t3Settled, homeT2Settled, cloudStreamsReady });
   const aagLoadStalled = useLoadWatchdog(aagGates.done, AAG_LOAD_WATCHDOG_MS);
+  // Cached-first Home (card req-1797517740001 items 1-3): the as-of stamp of this device's last FULLY settled Home load for
+  // THIS user + role + store scope (engine/home-cache.js).  Read once identity is known; null (-> outline, no cached figures)
+  // for a first-ever open, another user, a different scope, or a stamp older than 36 h.  Written when Home settles.
+  // A different user identified on this device drops the previous user's stamp (the shared OPFS snapshot is changing owner).
+  React.useEffect(()=>{ if(identityResolved && userId) claimHomeCache(userId); },[identityResolved,userId]);
+  const homeCacheAsOf = React.useMemo(
+    () => (identityResolved && userId) ? (readHomeCacheStamp(userId, { role: userRole, accessibleLocs })?.asOf || null) : null,
+    [identityResolved, userId, userRole, accessibleLocs]);
+  // Role front doors (My Store Today / My Patch) read `ds` directly with no gates, so a GM/AS/OM/DO used to see whatever subset
+  // of ds existed at that instant, unlabeled.  Until core is ready: cached figures WITH the as-of label when this device has a
+  // valid stamp and the restored ds actually holds the slice, otherwise the plain outline.  Live once coreReady.
+  const frontDoorGate = (panelEl) => {
+    if (aagGates.coreReady || aagLoadStalled) return panelEl;
+    const haveSlice = !!(ds && ((ds.qsrActSummaryRows&&ds.qsrActSummaryRows.length)||(ds.laborRows&&ds.laborRows.length)));
+    if (homeCacheAsOf && haveSlice && scopedStores.length>0) {
+      return h(React.Fragment,null,
+        h('div',{'data-aag-cached-label':'front-door',style:{fontSize:'10px',fontWeight:700,color:'var(--text3)',padding:'4px 12px'}},'As of '+formatAsOf(homeCacheAsOf)+', updating'),
+        panelEl);
+    }
+    return h(HomeOutline,{message:'Loading your data…',embedded:true});
+  };
+  // timeOffOnlyRestricted is declared further down; read at effect time (after render), so it is initialised by then.
+  React.useEffect(()=>{ if(aagGates.done && !aagLoadStalled && userId && identityResolved && !isProvisionalMode()) writeHomeCacheStamp(userId, { role: userRole, accessibleLocs, isDeveloper, timeOffOnly: !!timeOffOnlyRestricted, overrides: panelAccessOverrides }); },[aagGates.done,aagLoadStalled,userId,identityResolved,userRole,accessibleLocs,isDeveloper,panelAccessOverrides]);
   // Home-settled gate (2026-12-17, card req-1797517740001 item 7): the five background ingest paths in the mount
   // effect (email-report auto-ingest, VOICE / Conversion / Oil PDFs, cross-device manual sync) fired their
   // pending_reports queries and Storage downloads inside the Home load -- 27 of the 188 requests in one measured
@@ -2469,7 +2503,7 @@ function App() {
           // the T1-tier stream behind At-A-Glance's Sales/vs-LY/Guest-Count/TPPH tiles. This is
           // the stream actually on the "app usable" critical path; _stQsrsoftActSummary's T1
           // fetch still runs and wins once it lands. See plan Section 3/4/10.
-          qsrActSummaryRows:qsrAct||[],
+          qsrActSummaryRows:dropOpenDaySummaryRows(qsrAct||[]),
           pmixData:pmix||{}, weatherRows:weather||[], trendsRows:[], inventoryRows:[], onHandRows:[], varianceRows:[], records:records||{},
           // salesLedgerRows joins glimpse/cash here (egress Phase 1 pilot #3, 2026-11-21) — the
           // third of _stCloudEmailReport's T1 streams, same cloud-first cache treatment its two
@@ -2715,6 +2749,15 @@ function App() {
     // forever in dev/offline — same reasoning as setCloudStreamsReady(true) on the same line.
     if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); setHomeCoreSettled(true); setHomeT2Settled(true); setT3Settled(true); setStandaloneSettled(true); dispatchRoster({type:'noSupabase'}); return; }
     setSupabaseClient(supabase);
+    if (_provRef.current) {
+      // Land on the remembered role's front door NOW (the real profile callback below skips its own landing when provisional).
+      try {
+        const _pr = _provRef.current;
+        const _pl = landingPanelFor({ routePanel, view, roleId: _pr.role,
+          canSee: id => canSeePanel(PANEL_BY_ID[id], { roleId: _pr.role, roles: getOrgRoles(), globalList: getGloballyDisabledPanels() }) });
+        if (_pl) goRoute(_pl);
+      } catch {}
+    }
     homeSettledGateRef.current.start(()=>{}, HOME_INGEST_MAX_WAIT_MS);
     holdImplicitLazyFill(true); // no implicit audit_rows demand during the Home load; released when it settles (effect below)
     // Merge labor rows from Supabase so DI calibration history persists across cache clears and devices
@@ -2879,7 +2922,7 @@ function App() {
     // real host, a signed-in user whose profile read errors or throws must not be left on it.
     const _isLocalhost = typeof window !== 'undefined' && window.location.hostname === 'localhost';
     let _roleResolved = false;
-    supabase.auth.getUser().then(({ data: { user } }) => {
+    supabase.auth.getUser().then(async ({ data: { user } }) => {
       // supabase-js getUser() does NOT throw for an AuthError (session missing, revoked/invalid JWT, a retryable network error): it
       // resolves { user: null, error }. Leaving userRole on its local-dev 'admin' default here painted the full admin shell + Home
       // for a signed-in session (an uninvited sign-up included) on a network blip. A real host fails closed to the sign-up role;
@@ -2888,7 +2931,11 @@ function App() {
       setUserId(user.id);
       loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
       loadPanelOwnerGrants(OFFICIAL_TARGETS_PANEL).then(setTargetEditGrants).catch(()=>{});
-      supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
+      // AuthGate already read this profile + the overrides for its session-security check; reuse them (one-shot, same user,
+      // <30 s old, same role-id set) instead of asking again.  Falls back to the reads below whenever there is no handoff.
+      if (_provRef.current) await waitForGateHandoff(); // AuthGate is still reading profile + overrides: use its handoff, do not ask twice
+      const _gateH = takeGateHandoff(user.id, getOrgRoles().map(r => r.id));
+      (_gateH?.profile ? Promise.resolve({ data: _gateH.profile, error: null }) : supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle())
         .then(({ data, error: profErr }) => {
           setUserName(data?.name || data?.email || user.email || '');
           setUserEmail(data?.email || user.email || '');
@@ -2910,7 +2957,7 @@ function App() {
           // resolving identity before they arrive would reopen the exact race this gate exists
           // to close (flash of the full shell under a role that, overrides aside, looks
           // unrestricted).
-          const overridesLoaded = loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) })
+          const overridesLoaded = (_gateH && _gateH.overrides !== undefined ? Promise.resolve(_gateH.overrides) : loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) }))
             .then(setPanelAccessOverrides).catch(()=>{});
           // A signed-in user whose profile read succeeded but found NO row fails closed to the sign-up role (splash), not the
           // local-dev 'admin' default; an errored read (outage) fails closed to the sign-up role too, except on localhost. See roleAfterProfileRead.
@@ -2941,7 +2988,7 @@ function App() {
             // falls back to the old Curated Home landing when the front door is not visible to it.
             const _landing = landingPanelFor({ routePanel, view, roleId: data.role,
               canSee: id => canSeePanel(PANEL_BY_ID[id], { roleId: data.role, roles: getOrgRoles(), globalList: getGloballyDisabledPanels() }) });
-            if (_landing) goRoute(_landing);
+            if (_landing && !_provRef.current) goRoute(_landing); // provisional paint already landed on the same panel
             // Non-top-tier roles default to release mode (Test Kitchen hidden) unless the user
             // has already stored an explicit preference. ⚠️ CORRECTED (RBAC audit, 2026-09-16):
             // checked 'developer', which is not a real profiles.role value (dispatch #148's real
@@ -6105,10 +6152,7 @@ function App() {
   // could itself leak under the wrong role for the same instant this gate exists to close. Checked
   // after every hook above, same hook-safety placement as timeOffOnlyRestricted just below it.
   if (!identityResolved) {
-    return div({style:{height:'100vh',display:'flex',alignItems:'center',justifyContent:'center',
-      background:'var(--bg)',color:'var(--text3)',fontFamily:'var(--sans)',fontSize:13}},
-      'Loading Meridian…'
-    );
+    return h(HomeOutline,null);
   }
 
   // Time Off forced-announcement splash (owner ask, live, 2026-12-12) — checked right after
@@ -6638,7 +6682,7 @@ function App() {
           await performFullIDBRestore();
         }
       }),
-      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,closedLocs:aagClosedLocs,viewAsAltitude,ds:dsView,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,coreReady:aagGates.coreReady,controlsReady:aagGates.controlsReady,homeReady:aagGates.homeReady,allStreamsReady:aagGates.allStreamsReady,loadStalled:aagLoadStalled,
+      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,closedLocs:aagClosedLocs,viewAsAltitude,ds:dsView,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,coreReady:aagGates.coreReady,controlsReady:aagGates.controlsReady,homeReady:aagGates.homeReady,allStreamsReady:aagGates.allStreamsReady,loadStalled:aagLoadStalled,cachedAsOf:aagGates.coreReady?null:homeCacheAsOf,
         onOpenStore:(s,tab)=>{goStore(s,tab);},
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,
@@ -6942,16 +6986,16 @@ function App() {
       routePanel==='my-store-today'&&h(RoutePanelShell,{
         icon:'🏪',title:'My Store Today',subtitle:'One store, one screen · same numbers as Home',
         onBack:()=>goBack(),
-      }, h(MyStoreTodayPanel,{ds:dsView,stores:scopedStores,settings,darRows,accessibleLocs,dateRange,
+      }, frontDoorGate(h(MyStoreTodayPanel,{ds:dsView,stores:scopedStores,settings,darRows,accessibleLocs,dateRange,
         onOpenStore:(loc,tab)=>{goRoute(null);goStore(loc,tab);},
-        onHome:()=>{setView('command');goRoute(null);}})),
+        onHome:()=>{setView('command');goRoute(null);}}))),
       routePanel==='patch-front-door'&&h(RoutePanelShell,{
         icon:'📍',title:'My Patch',subtitle:'Your stores and what needs you · same heatmap as Home',
         onBack:()=>goBack(),
-      }, h(PatchFrontDoorPanel,{ds:dsView,stores:scopedStores,accessibleLocs,dateRange,
+      }, frontDoorGate(h(PatchFrontDoorPanel,{ds:dsView,stores:scopedStores,accessibleLocs,dateRange,
         onOpenStore:(loc,tab)=>{goRoute(null);goStore(loc,tab);},
         onCoachingSaved:refreshCoachingCycles,onPayEventSaved:refreshPayEvents,
-        onHome:()=>{setView('command');goRoute(null);}})),
+        onHome:()=>{setView('command');goRoute(null);}}))),
       routePanel==='curated-home'&&h(RoutePanelShell,{
         icon:'🧭',
         title:'Curated Home',

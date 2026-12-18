@@ -10,6 +10,12 @@
 export const PREVIEW_BLOCKED_MESSAGE = 'Preview mode: nothing was saved';
 
 let previewing = false;
+// Provisional-identity paint (lib/provisional-identity.js): a second, independent switch on the SAME choke point.  While it is on the UI shows
+// the role the device REMEMBERS, so nothing may be written until the server-confirmed identity agrees.  Own flag so it can never switch
+// the View-as preview off (or be switched off by it).
+let provisional = false;
+export function setProvisionalMode(on) { provisional = !!on; }
+export function isProvisionalMode() { return provisional; }
 let notifier = null;
 let lastNotify = 0;
 
@@ -26,7 +32,7 @@ export function notifyPreviewBlocked(what) {
 // Explicit check for code paths that write without going through the wrapped client. Returns true when
 // the write must NOT proceed (and has already told the user).
 export function blockedByPreview(what) {
-  if (!previewing) return false;
+  if (!previewing && !provisional) return false;
   notifyPreviewBlocked(what);
   return true;
 }
@@ -68,7 +74,10 @@ function wrapBuilder(builder, table) {
       const v = t[prop];
       if (typeof prop === 'string' && WRITE_METHODS.has(prop) && typeof v === 'function') {
         return (...args) => {
-          if (previewing && !PREVIEW_TELEMETRY_TABLES.has(table)) { notifyPreviewBlocked(`${table}.${prop}`); return blockedBuilder(); }
+          // Provisional (unconfirmed remembered-role) paint blocks EVERY write, usage telemetry included: nothing may be recorded under an identity the
+          // server has not confirmed yet.  Telemetry is blocked silently (the viewer did nothing a toast could explain); a real write still toasts.
+          if (provisional && PREVIEW_TELEMETRY_TABLES.has(table)) return blockedBuilder();
+          if ((previewing && !PREVIEW_TELEMETRY_TABLES.has(table)) || provisional) { notifyPreviewBlocked(`${table}.${prop}`); return blockedBuilder(); }
           return v.apply(t, args);
         };
       }
@@ -89,7 +98,7 @@ function wrapStorage(storage) {
               const bv = bt[bp];
               if (typeof bp === 'string' && WRITE_STORAGE_METHODS.has(bp) && typeof bv === 'function') {
                 return (...args) => {
-                  if (previewing) { notifyPreviewBlocked(`storage.${bp}`); return Promise.resolve({ data: null, error: { message: PREVIEW_BLOCKED_MESSAGE, code: 'PREVIEW_READONLY' } }); }
+                  if (previewing || provisional) { notifyPreviewBlocked(`storage.${bp}`); return Promise.resolve({ data: null, error: { message: PREVIEW_BLOCKED_MESSAGE, code: 'PREVIEW_READONLY' } }); }
                   return bv.apply(bt, args);
                 };
               }
@@ -114,7 +123,7 @@ export function wrapSupabaseClient(client) {
       }
       if (prop === 'rpc' && typeof v === 'function') {
         return (name, ...rest) => {
-          if (previewing && !READ_ONLY_RPCS.has(name)) { notifyPreviewBlocked(`rpc ${name}`); return blockedBuilder(); }
+          if ((previewing || provisional) && !READ_ONLY_RPCS.has(name)) { notifyPreviewBlocked(`rpc ${name}`); return blockedBuilder(); }
           return v.call(t, name, ...rest);
         };
       }

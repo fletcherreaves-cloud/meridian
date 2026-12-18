@@ -4,6 +4,10 @@ import { supabase, logAppAccess, setNotificationConsent, loadPanelAccessOverride
 import { detectPushCapability, subscribeToPush } from '../lib/push-subscribe.js';
 import { TOUR_PENDING_FLAG_KEY } from './OnboardingTour.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
+import HomeOutline from './HomeOutline.js';
+import { parkGateHandoff } from '../lib/gate-handoff.js';
+import { provisionalIdentityFromStamp } from '../engine/home-cache.js';
+import { beginProvisional, resolveProvisional, abandonProvisional, getProvisionalIdentity } from '../lib/provisional-identity.js';
 import { canSeePanel, getOrgRoles, getGloballyDisabledPanels } from '../engine/permissions.js';
 import { isRestrictedToTimeOffOnly } from '../app/panel-registry.js';
 
@@ -167,7 +171,7 @@ export function hasFreshLoginProof(userId) {
 export async function resolveSessionSecurityGate(userId) {
   if (!supabase || !userId) return { mustReauth: false };
   try {
-    const { data: prof } = await supabase.from('profiles').select('role, force_relogin_at, merged_into, disabled_at').eq('id', userId).maybeSingle();
+    const { data: prof } = await supabase.from('profiles').select('role, force_relogin_at, merged_into, disabled_at, name, email, accessible_locs, is_developer').eq('id', userId).maybeSingle();
     if (!prof) return { mustReauth: false };
 
     // #0 — profile merge/dedup (2026-12-12): this profile was the DUPLICATE side of a merge, or
@@ -178,12 +182,12 @@ export async function resolveSessionSecurityGate(userId) {
     // the fresh login they exist to require. `mustReauth: true` here is a convenience for a
     // caller that only checks mustReauth (it still correctly signs the session out either way),
     // but the real signal to act on is `reason`.
-    if (prof.merged_into || prof.disabled_at) return { mustReauth: true, reason: 'merged' };
+    if (prof.merged_into || prof.disabled_at) return { mustReauth: true, reason: 'merged', real: { disabledOrMerged: true } };
 
     // #2 — one-shot admin flag always wins outright; it's cleared the instant a fresh sign-in
     // happens (onFreshSignIn below), so by definition reaching here with it still set means no
     // fresh sign-in has occurred since the admin requested one.
-    if (prof.force_relogin_at) return { mustReauth: true, reason: 'admin_force_relogin' };
+    if (prof.force_relogin_at) return { mustReauth: true, reason: 'admin_force_relogin', real: { forceRelogin: true } };
 
     // #1 — Time-Off-only lockdown, same canSeePanel/panel_access_overrides pipeline App.js's
     // own timeOffOnlyRestricted uses (roles/overrides/globalList — see that pipeline's own
@@ -191,12 +195,16 @@ export async function resolveSessionSecurityGate(userId) {
     const roles = getOrgRoles();
     const roleIds = roles.map(r => r.id);
     const overrides = await loadPanelAccessOverrides(supabase, { userId, roleIds });
+    parkGateHandoff({ userId, profile: { role: prof.role, name: prof.name, email: prof.email, accessible_locs: prof.accessible_locs, is_developer: prof.is_developer }, overrides, roleIds });
     const globalList = getGloballyDisabledPanels();
     const sees = (panel) => canSeePanel(panel, { roleId: prof.role, userId, roles, overrides, globalList });
-    if (isRestrictedToTimeOffOnly(sees) && !hasFreshLoginProof(userId)) {
-      return { mustReauth: true, reason: 'timeoff_only' };
+    const timeOffOnly = isRestrictedToTimeOffOnly(sees);
+    // `real` = what the server just confirmed, for lib/provisional-identity.js's reconcile (a remembered-role paint is only kept when it agrees).
+    const real = { role: prof.role, accessibleLocs: Array.isArray(prof.accessible_locs) && prof.accessible_locs.length ? prof.accessible_locs : null, isDeveloper: !!prof.is_developer, timeOffOnly };
+    if (timeOffOnly && !hasFreshLoginProof(userId)) {
+      return { mustReauth: true, reason: 'timeoff_only', real };
     }
-    return { mustReauth: false };
+    return { mustReauth: false, real };
   } catch (e) {
     console.warn('[session-security] gate check failed, allowing through:', e?.message || e);
     return { mustReauth: false };
@@ -494,6 +502,14 @@ function LoginCard({ children, showOrgName }) {
 export function AuthGate({ children }) {
   const [session,           setSession]      = useState(null);
   const [loading,           setLoading]      = useState(true);
+  // Provisional paint (2026-12-17): a stored session whose user id matches a fresh device stamp may show the remembered role's Home
+  // from the cached ds while the profile + overrides reads below are still in flight.  Writes are blocked until they agree.
+  const [provisionalActive] = useState(() => {
+    if (!supabase || window.location.hostname === 'localhost' && !window.__MF_PROVISIONAL_LOCALHOST) { return false; }
+    const p = provisionalIdentityFromStamp();
+    if (p) beginProvisional(p);
+    return !!p;
+  });
   const [screen,            setScreen]       = useState('login'); // login | forgot-email | forgot-otp | set-password
   const [forgotEmail,       setForgotEmail]  = useState('');
   // pendingPasswordSet: true while user has just verified OTP and still needs to set a password.
@@ -541,6 +557,13 @@ export function AuthGate({ children }) {
         if (_event === 'INITIAL_SESSION' && s) {
           const gate = await resolveSessionSecurityGate(s.user.id);
           if (cancelled) return;
+          if (gate.reason === 'merged' || gate.mustReauth) abandonProvisional(); // existing blocked / re-auth screens take over
+          else if (getProvisionalIdentity()) {
+            // The server read is back: keep the remembered-role paint only if it agrees; otherwise the stamp is cleared and the page
+            // reloads to render the REAL identity (resolveProvisional does both).  Agreement lifts the write guard.
+            const r = resolveProvisional(gate.real || {});
+            if (!r.ok) return;
+          }
           if (gate.reason === 'merged') {
             await supabase.auth.signOut().catch(() => {});
             if (cancelled) return;
@@ -579,7 +602,7 @@ export function AuthGate({ children }) {
         setSession(s);
         setLoading(false);
         // If sign-out happens while pendingPwSet/pendingConsent, clear those too
-        if (!s) { setPendingPwSet(false); setPendingConsent(false); setScreen('login'); }
+        if (!s) { abandonProvisional(); setPendingPwSet(false); setPendingConsent(false); setScreen('login'); }
         // Owner request 2026-10-17 (app_access_log) — log only a REAL credential-based sign-in,
         // never INITIAL_SESSION (an already-persisted session restored on page load/refresh) or
         // TOKEN_REFRESHED (a silent background renewal). Best-effort, never blocks auth.
@@ -595,10 +618,8 @@ export function AuthGate({ children }) {
 
   // Loading session from storage
   if (loading) {
-    return div({
-      style: { display: 'flex', alignItems: 'center', justifyContent: 'center',
-        height: '100vh', background: 'var(--bg,#090e18)', color: TEXT3, fontSize: 12 }
-    }, 'Loading Meridian…');
+    if (provisionalActive && getProvisionalIdentity()) return children;
+    return h(HomeOutline, null);
   }
 
   // Merged/disabled account (2026-12-12) — a permanent block, shown instead of silently bouncing
