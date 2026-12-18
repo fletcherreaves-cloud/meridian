@@ -512,7 +512,7 @@ import { targetsDateNow, monthKeyForDate, applyLoadedMonthlyTargets, applyLoaded
 import { takeGateHandoff } from '../lib/gate-handoff.js';
 import { readHomeCacheStamp, writeHomeCacheStamp, claimHomeCache, formatAsOf } from '../engine/home-cache.js';
 import HomeOutline from '../components/HomeOutline.js';
-import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
+import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, dropOpenDaySummaryRows, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 const h = React.createElement;
@@ -2494,7 +2494,7 @@ function App() {
           // the T1-tier stream behind At-A-Glance's Sales/vs-LY/Guest-Count/TPPH tiles. This is
           // the stream actually on the "app usable" critical path; _stQsrsoftActSummary's T1
           // fetch still runs and wins once it lands. See plan Section 3/4/10.
-          qsrActSummaryRows:qsrAct||[],
+          qsrActSummaryRows:dropOpenDaySummaryRows(qsrAct||[]),
           pmixData:pmix||{}, weatherRows:weather||[], trendsRows:[], inventoryRows:[], onHandRows:[], varianceRows:[], records:records||{},
           // salesLedgerRows joins glimpse/cash here (egress Phase 1 pilot #3, 2026-11-21) — the
           // third of _stCloudEmailReport's T1 streams, same cloud-first cache treatment its two
