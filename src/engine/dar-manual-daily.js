@@ -26,8 +26,13 @@
 //     best available per-hour volume proxy to weight by, same "best available, not exact"
 //     tradeoff aggregateLifelenzDarDaily's own header comment already documents for its three
 //     service-time fields.
-export function aggregateDarManualDaily(hourlyRows) {
+import { dropPartialClosedDays } from './dar-completeness.js';
+export function aggregateDarManualDaily(hourlyRowsIn) {
   const byKey = new Map();
+  // v6.245: a CLOSED day that is only a zero-filled mid-day snapshot (an in-progress upload read after
+  // the 4am rollover) must not become that day's total -- drop it so the chain falls to the next leg.
+  // Stored rows are untouched; the next upload overwrites the day. See dar-completeness.js.
+  const hourlyRows = dropPartialClosedDays(hourlyRowsIn, { dayField: 'date', slotField: 'hour', salesField: 'sales' });
   for (const r of (hourlyRows || [])) {
     if (!r || !r.loc || !r.date) continue;
     const key = `${r.loc}|${r.date}`;
