@@ -17,7 +17,7 @@ import { EOMDataRefreshButton } from '../components/EOMDataRefreshButton.js';
 import { LocationSelector, ActionMenus, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import {
   loadQsrOnHand, loadQsrFob, loadEomCountStatus, saveEomCountStatus, loadEomPeriods,
-  loadQsrVarianceStat, loadQsrVarianceHistory, loadQsrVarianceHistoryAll, loadQsrWaste, loadQsrTransfers, loadQsrRawItemDetail, loadQsrRawItemInfo, loadPmixSalesByItems,
+  loadQsrVarianceStat, loadQsrVarianceHistory, loadQsrVarianceHistoryAll, loadQsrWaste, loadQsrWastePeriods, loadQsrTransfers, loadQsrRawItemDetail, loadQsrRawItemInfo, loadPmixSalesByItems,
   loadEomDiagConfig, saveEomDiagConfig, triggerSync,
   loadEomDigestConfig, saveEomDigestConfig,
   saveEomItemDisposition, loadEomItemDisposition, loadSelfServeTowerLocs,
@@ -34,6 +34,7 @@ import { buildFobReport } from '../engine/fob-report.js';
 import { fountainShortTotal, fountainBaseline } from '../engine/fountain-yield.js';
 import { latestVarianceByWrin } from '../engine/eom-variance-raw.js';
 import { scanWaste } from '../engine/eom-waste-scan.js';
+import { WASTE_PERIOD_CHECK } from '../engine/manual-inventory-detail.js';
 import { classifyItemPattern, buildItemSeries, scanChronicOffenders, scanCountReliability, scanRubberBand, PATTERN_META } from '../engine/eom-item-pattern.js';
 import {
   computeCountProgress, periodKey, daysInPeriod, countWindowStart, lastDayOfPeriod, BELIEVES_DONE_PCT, CLASS_DONE_PCT,
@@ -1809,6 +1810,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   const [variance, setVariance] = useState([]);
   const [prevVariance, setPrevVariance] = useState([]);   // prior period's variance stat → "vs Last EOM" baseline
   const [waste, setWaste] = useState([]);
+  const [wastePeriods, setWastePeriods] = useState([]); // manual Waste exports: period totals, never events
   const [transfers, setTransfers] = useState([]);
   const [rawDetail, setRawDetail] = useState([]);
   // qsr_raw_item_info (dispatch #184) — point-in-time recipe/BOM + case-size snapshot, no `period`
@@ -2043,7 +2045,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     setLoading(true);
     try {
       const prevP = lastPeriods(p, 2)[0];   // previous month → "vs Last EOM" baseline
-      const [oh, st, vr, wa, tr, rd, pvr, poh] = await Promise.all([
+      const [oh, st, vr, wa, tr, rd, pvr, poh, wp] = await Promise.all([
         loadQsrOnHand({ period: p }),
         loadEomCountStatus({ period: p }).catch(() => []),
         loadQsrVarianceStat({ period: p }).catch(() => []),
@@ -2067,6 +2069,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
       setVariance(mergeManualGapFill(vr || [], manualVr));
       setPrevVariance(mergeManualGapFill(pvr || [], manualPvr));
       setWaste(wa || []);
+      setWastePeriods(wp || []);
       setTransfers(tr || []);
       setRawDetail(rd || []);
       const m = {}; (st || []).forEach(r => { m[String(r.loc)] = r; });
@@ -2097,6 +2100,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   const varByLoc = useMemo(() => groupByLoc(variance), [variance]);
   const prevVarByLoc = useMemo(() => groupByLoc(prevVariance), [prevVariance]);
   const wasteByLoc = useMemo(() => groupByLoc(waste), [waste]);
+  const wastePeriodsByLoc = useMemo(() => groupByLoc(wastePeriods), [wastePeriods]);
   const xferByLoc = useMemo(() => groupByLoc(transfers), [transfers]);
   // Unmatched-transfer set (integrity #47) — computed district-wide over ALL loaded transfers (the
   // mirror side lives at another store), keyed by `${normLoc}|${transferId}`. Fed to every store's
@@ -2197,9 +2201,9 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
 
   // Which stores have any diagnosis input beyond on-hand (variance/waste/transfers).
   const hasDiagData = useMemo(() => {
-    const s = new Set([...Object.keys(varByLoc), ...Object.keys(wasteByLoc), ...Object.keys(xferByLoc)]);
+    const s = new Set([...Object.keys(varByLoc), ...Object.keys(wasteByLoc), ...Object.keys(wastePeriodsByLoc), ...Object.keys(xferByLoc)]);
     return s;
-  }, [varByLoc, wasteByLoc, xferByLoc]);
+  }, [varByLoc, wasteByLoc, wastePeriodsByLoc, xferByLoc]);
 
   // Compute progress + FOB per store. Build the store universe from EVERY loaded
   // stream (on-hand ∪ variance ∪ waste ∪ transfers ∪ FOB) so stores show up even
@@ -2993,7 +2997,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   const buildDiagResult = useCallback((loc, name, components) => {
     const c = components || {};
     return runDiagnosis({
-      store: loc, storeName: name, period, asOf: new Date(), checks: activeChecks,
+      store: loc, storeName: name, period, asOf: new Date(), checks: [...activeChecks, WASTE_PERIOD_CHECK],
       data: {
         fob: c.sales ? { sales: c.sales, compWaste: c.comp, rawWaste: c.raw, condiments: c.cond, empMgrMeals: c.emp, statVariance: c.statv, unexplained: c.unex } : null,
         // dispatch #176's key-name-sync fix made the fob-components CHECK correct, but never
@@ -3007,12 +3011,12 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
           lastCounted: r.last_counted ? new Date(r.last_counted + 'T00:00:00') : (r.lastCounted || null),
           lastSubmitted: r.last_submitted ? new Date(r.last_submitted + 'T00:00:00') : (r.lastSubmitted || null),
         })),
-        variance: varByLoc[loc] || [], waste: wasteByLoc[loc] || [], transfers: xferByLoc[loc] || [],
+        variance: varByLoc[loc] || [], waste: wasteByLoc[loc] || [], wastePeriods: wastePeriodsByLoc[loc] || [], transfers: xferByLoc[loc] || [],
         unmatchedTransfers: unmatchedXfer, selfServeTower: selfServeTowers.has(unpad(loc)), rawItems: rawByLoc[loc] || [],
         fountainBaseline: fountainBaselineByLoc[unpad(loc)] || null,
       },
     });
-  }, [byLoc, varByLoc, wasteByLoc, xferByLoc, rawByLoc, unmatchedXfer, selfServeTowers, activeChecks, period, fountainBaselineByLoc, monthlyOverrideFor]);
+  }, [byLoc, varByLoc, wasteByLoc, wastePeriodsByLoc, xferByLoc, rawByLoc, unmatchedXfer, selfServeTowers, activeChecks, period, fountainBaselineByLoc, monthlyOverrideFor]);
 
   // Cash Controls — EOM/FOB linkage (2026-08-31, owner req): "at some point we have to link cash
   // controls to food cost and report that as well." Generalized at the STORE level, never a

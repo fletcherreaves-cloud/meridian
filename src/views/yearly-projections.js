@@ -23,7 +23,8 @@ import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '
 import { loadDailySales, saveYearlyTargets, loadCustomMetricTargets, saveCustomMetricTarget } from '../lib/supabase.js';
 import { printHtml } from '../utils/print-html.js';
 import { applyCategoryConfig } from '../engine/target-field-config.js';
-import { secFmt, pct2Fmt, numFmt } from '../engine/target-format.js';
+import { secFmt, pct2Fmt, numFmt, yearlyFieldKind } from '../engine/target-format.js';
+import { YEARLY_FIELD_LABELS } from '../parsers/yearly-targets-2027.js';
 import { TargetFieldConfigEditor } from '../components/TargetFieldConfigEditor.js';
 import { PERFORMER_METRICS } from '../engine/top-bottom-performers.js';
 import { fmtMoney } from '../utils/fmt.js';
@@ -186,6 +187,12 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 // editor should let someone type "28" (percent), same convention monthly_targets fields already
 // use elsewhere in the app. 'sec'/'num' fields are stored and typed in the same unit, no
 // conversion needed.
+// One 2027-workbook field as a grid column: label from the reader, display and edit unit from the shared format kind.
+function yearlyField(k, agg) {
+  const kind = yearlyFieldKind(k);
+  const fmt = kind === 'pct' ? pct2Fmt : kind === 'sec' ? secFmt : kind === 'dec2' ? numFmt(2) : (kind === 'money' && k !== 'tYearGuests') ? (v => v == null ? '—' : fmtMoney(v, { cents: 'never' })) : k === 'tYearGuests' ? (v => v == null ? '—' : Math.round(v).toLocaleString('en-US')) : numFmt(0);
+  return { k, l: YEARLY_FIELD_LABELS[k] || k, fmt, agg: agg || 'avg', kind: kind === 'pct' || kind === 'sec' ? kind : 'num' };
+}
 const YEARLY_CATS = [
   { key: 'ops', label: 'Service & Ops', icon: '⚡', fields: [
     { k: 'tOepe', l: 'OEPE PACE', fmt: secFmt, agg: 'avg', kind: 'sec' },
@@ -211,11 +218,23 @@ const YEARLY_CATS = [
     { k: 'tCrewStaffing', l: 'Crew Staffing', fmt: numFmt(0), agg: 'sum', kind: 'num' },
     { k: 'tShiftLeaders', l: 'Shift Leaders', fmt: numFmt(0), agg: 'sum', kind: 'num' },
     { k: 'tManagers', l: 'GM/DM/Swing Mgr', fmt: numFmt(0), agg: 'sum', kind: 'num' },
+    { k: 'tCrewTrainers', l: 'Crew Trainers', fmt: numFmt(0), agg: 'sum', kind: 'num' },
     { k: 'tHeadcount', l: 'Total Headcount', fmt: numFmt(0), agg: 'sum', kind: 'num' },
     { k: 'tToShiftLeader', l: 'Shift Leader T/O (TTM)', fmt: pct2Fmt, agg: 'avg', kind: 'pct' },
     { k: 'tToCrew090', l: '0-90 Crew T/O', fmt: pct2Fmt, agg: 'avg', kind: 'pct' },
     { k: 'tToCrewYTD', l: 'YTD Crew T/O', fmt: pct2Fmt, agg: 'avg', kind: 'pct' },
   ]},
+  // 2027 workbook fields (owner ask 2026-12-17: every 2027 target field in the app). Each is its own yearly_targets column,
+  // never folded into a 3-peak field above. Labels come from the reader's own list so the grid, the upload preview and
+  // the reader can never name one field two ways; formatting and the edit conversion come from yearlyFieldKind.
+  { key: 'peaks', label: 'Per-peak speed', icon: '🕒', fields: [
+    ...['Oepe', 'R2p', 'Kvst', 'Kvsu', 'Park'].flatMap(b => [1, 2, 3].map(n => yearlyField('t' + b + 'Pk' + n))),
+  ]},
+  { key: 'totalday', label: 'Total-day speed', icon: '📅', fields: [
+    'tOepeDay', 'tR2pDay', 'tKvstDay', 'tKvsuDay', 'tParkDay',
+  ].map(k => yearlyField(k)) },
+  { key: 'bonus', label: 'Bonus', icon: '🏅', fields: ['tBonusLabor', 'tBonusFOB', 'tBonusOepe'].map(k => yearlyField(k)) },
+  { key: 'yeargoals', label: 'Year goals', icon: '🎯', fields: [yearlyField('tYearSales', 'sum'), yearlyField('tYearGuests', 'sum')] },
   { key: 'labor', label: 'Labor & FOB', icon: '💰', fields: [
     { k: 'tTpph', l: 'TPPH', fmt: numFmt(2), agg: 'avg', kind: 'num' },
     { k: 'tLabor', l: 'Labor %', fmt: pct2Fmt, agg: 'avg', kind: 'pct' },

@@ -1,0 +1,72 @@
+// @ts-nocheck
+// InfoIcon + KnowledgeBasePanel shells (v6.243). These used to live in engine/forecast.js next to the
+// ~120 KB-gz KB_ARTICLES text, which put the whole Knowledge Base in the eager startup payload. The
+// shells here are tiny: they know each article's key and title (engine/kb-index.js, generated) and
+// load engine/knowledge-base.js only on the first click / panel open. After that load, every render
+// is synchronous again. Rendering can never throw while the chunk is in flight: until it lands the
+// icon shows a small "Loading..." card (and the panel a bare backdrop), and a failed load just closes.
+import * as React from 'react';
+import { KB_INDEX } from '../engine/kb-index.js';
+
+const h = React.createElement;
+
+let _loading = null;
+export function loadKnowledgeBase() {
+  if (globalThis.__mfKB) return Promise.resolve(globalThis.__mfKB);
+  if (!_loading) {
+    _loading = import('../engine/knowledge-base.js')
+      .then(() => globalThis.__mfKB)
+      .catch(e => { _loading = null; throw e; });
+  }
+  return _loading;
+}
+
+// Re-render once the KB chunk resolves. `failed` lets the caller show nothing instead of spinning.
+function useKnowledgeBase(active) {
+  const [, setTick] = React.useState(0);
+  const [failed, setFailed] = React.useState(false);
+  React.useEffect(() => {
+    if (!active || globalThis.__mfKB) return undefined;
+    let live = true;
+    loadKnowledgeBase().then(() => { if (live) setTick(t => t + 1); }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [active]);
+  return { kb: globalThis.__mfKB || null, failed };
+}
+
+const LOADING_CARD_STYLE = {position:'fixed',zIndex:500,top:'50%',left:'50%',transform:'translate(-50%,-50%)',
+  padding:'14px 20px',background:'var(--surf)',border:'.5px solid var(--bdr2)',borderRadius:'var(--rl)',
+  fontSize:'10px',color:'var(--text3)'};
+
+export function KnowledgeBasePanel({onClose}) {
+  const { kb, failed } = useKnowledgeBase(true);
+  React.useEffect(() => { if (failed && onClose) onClose(); }, [failed]);
+  if (kb) return h(kb.KnowledgeBasePanel, {onClose});
+  return h('div', {style:{position:'fixed',inset:0,background:'rgba(0,0,0,.6)',zIndex:400},onClick:onClose},
+    h('div', {style:LOADING_CARD_STYLE}, 'Loading Knowledge Base...'));
+}
+
+export function InfoIcon({articleKey, inline}) {
+  const [open, setOpen] = React.useState(false);
+  const { kb, failed } = useKnowledgeBase(open);
+  const title = Object.prototype.hasOwnProperty.call(KB_INDEX, articleKey) ? KB_INDEX[articleKey] : null;
+  if (title == null) return null;
+  const article = kb && kb.KB_ARTICLES[articleKey];
+
+  return h('div', {style:{display:inline?'inline':'inline-flex',alignItems:'center',gap:2,
+    verticalAlign:'middle',marginLeft:4}},
+    h('span', {
+      onClick:(e)=>{e.stopPropagation();setOpen(o=>!o);},
+      title:'Click for details: '+title,
+      style:{width:14,height:14,borderRadius:'50%',background:'var(--surf3)',
+        color:'var(--text3)',fontSize:'8px',fontWeight:700,cursor:'pointer',
+        display:'inline-flex',alignItems:'center',justifyContent:'center',
+        userSelect:'none',flexShrink:0,transition:'background .1s',lineHeight:1},
+      onMouseEnter:e=>{e.currentTarget.style.background='rgba(255,188,13,.25)';e.currentTarget.style.color='var(--amber)';},
+      onMouseLeave:e=>{e.currentTarget.style.background='var(--surf3)';e.currentTarget.style.color='var(--text3)';}
+    },'?'),
+    open && !failed && (article
+      ? h(kb.InfoCard, {article, onClose:()=>setOpen(false)})
+      : h('div', {style:LOADING_CARD_STYLE, onClick:e=>{e.stopPropagation();setOpen(false);}}, 'Loading...'))
+  );
+}

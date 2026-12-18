@@ -1,0 +1,8 @@
+// @ts-nocheck
+export default {version:'6.247', date:'2026-12-18', headline:'A business day that is still in progress no longer counts as the latest day on Home, so the lead strip stops showing every store far behind.', changes:[
+  'Found right after 6.246: Today\'s Movers read "as of" the current, still-open business day with every store near minus 99 percent vs last year, and the sales-sources badge showed a large gap.',
+  'Cause: the LifeLenz fallback carries rows for the open business day (measured: 56 slots and a few thousand dollars for the open day against 672 slots and a full day for the day before). 6.246 re-reads the last 8 days of the fallback chain, so those rows reached the Home summary, and the Movers strip and the badge anchor on the newest date. The same open-day rows were also reachable on a fresh load; the old cache had been hiding it.',
+  'Fix: the daily summary (qsrActSummaryRows) never takes a fallback-tier row (LifeLenz or the manual DAR upload) for a day at or after the current 4am business date, on any path (fresh load, tail re-check, rollup tail). A daily row for an unfinished day is partial by definition. QSRSoft\'s own rows are not touched. The 4am rule is used, so at 2 AM yesterday is still the open day.',
+  'Phones that cached an open-day row under 6.246 are healed on their next load: the tail watermark key was bumped so every device re-checks once and the window replaces the cached rows.',
+  'Tests: a lifelenz open day (2 early slots) through the loader (fresh and re-check), the 2 AM and 4:01 AM cases, and the real At a Glance render; they fail without the change.',
+]};

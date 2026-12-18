@@ -205,6 +205,19 @@ function detectType(filename, wb){
   const ext=filename.split('.').pop().toLowerCase();
   const dm=filename.match(/(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})/i);
   const dr=dm?{from:dm[1],to:dm[2]}:null;
+  // Month-end inventory detail manual exports (card req-1797520000001): Transfer Report, Raw Waste & Promo Detail,
+  // Completed Waste Detail, Raw Item. Filename-only (the QSRSoft names are distinctive, and the server-side router is
+  // filename-only too); first, so no fuzzy needle below can claim them. The type names ARE the handler keys in
+  // scripts/qsrsoft-email-parse.mjs, so the generic cloud-sync upload routes them with no client parse.
+  if(ext==='xlsx'){
+    const f=fn.replace(/_/g,' ');
+    if(f.includes('transfer report'))return{type:'transfers-manual',label:'Transfer Report (manual export)',dr,confidence:'high'};
+    if(f.includes('raw waste')&&f.includes('promo'))return{type:'waste-raw-manual',label:'Raw Waste & Promo Detail (manual export)',dr,confidence:'high'};
+    if(f.includes('completed waste'))return{type:'waste-completed-manual',label:'Completed Waste Detail (manual export)',dr,confidence:'high'};
+    if(/\braw item\b/.test(f))return{type:'raw-item-manual',label:'Raw Item event history (manual export)',dr,confidence:'high'};
+    if(f.includes('product outage'))return{type:'product-outage-manual',label:'Reported Product Outage (manual export)',dr,confidence:'high'};
+    if(f.includes('rfm price comparison'))return{type:'rfm-price-manual',label:'RFM Price Comparison (manual export)',dr,confidence:'high'};
+  }
   // SMG VOICE Operator Performance Report — must come before the generic 'voice' check below
   if(ext==='pdf'&&/^mcdonalds_voice_operator_performance_\d+/i.test(fn))return{type:'voice-performance',label:'SMG VOICE Performance Report',dr,confidence:'high'};
   // SMG VOICE reports share the eu###### filename prefix — the Customer Comment
@@ -566,6 +579,11 @@ function parseCtrlData(wb,sheet,defaultDateOverride){
     tRedACnt:fc(h,'T-Red After Cnt','T-Red After Count'),
     tRedBPct:fc(h,'T-Red Before Pct','T-Red Before %'),
     tRedBCnt:fc(h,'T-Red Before Cnt','T-Red Before Count'),
+    // T-Red dollars (2026-12-17): the Controls sheet carries "T-Red Before Amt" / "T-Red After Amt"; they were never read.
+    tRedAAmt:fc(h,'T-Red After Amt','T-Red After $'),
+    tRedBAmt:fc(h,'T-Red Before Amt','T-Red Before $'),
+    // Crew (punched) labor dollars (2026-12-17): "Punched Labor $" -- replaces qsr_labor_summary.crew_labor_dollars.
+    crewLaborDollar:fc(h,'Punched Labor $','Punched Labor Amt','Crew Labor $'),
     // POS / Refunds
     posCnt:fc(h,'POS Overrings Cnt','POS Overrings'),
     posAmt:fc(h,'POS Overrings Amt','POS Overrings $'),
@@ -631,6 +649,9 @@ function parseCtrlData(wb,sheet,defaultDateOverride){
       empMealAmt:parseFloat(r[C.empMeal])||0,mgrMealAmt:parseFloat(r[C.mgrMeal])||0,
       actHrs:parseFloat(r[C.actHrs])||0,crewHrs:parseFloat(r[C.crewHrs])||0,
       salaryMgrHrs:parseFloat(r[C.salMgr])||0,
+      // null (not 0) when the sheet has no such column, so an older-format file never writes a fake zero over real data.
+      tRedAAmt:C.tRedAAmt>=0?(parseFloat(r[C.tRedAAmt])||0):null,tRedBAmt:C.tRedBAmt>=0?(parseFloat(r[C.tRedBAmt])||0):null,
+      crewLaborDollar:C.crewLaborDollar>=0?(parseFloat(r[C.crewLaborDollar])||0):null,
       pettyAmt,hasPettyCash:pettyAmt>0,depositAmt:parseFloat(r[C.deposit])||0});
   }
   return rows;
@@ -1151,6 +1172,10 @@ function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
     const locRaw=opsLocCell(row[C.loc])||String(row[C.loc]||'').trim().split('-')[0].trim().replace(/[^0-9]/g,'');
     if(!locRaw||isNaN(+locRaw))continue;
     const loc=String(+locRaw);
+    // A store line with no FOB figure at all (blank Prod Net Sales / Base Food % / FOB % / P&L Food Cost %) is not a snapshot: the
+    // `parseFloat(..)||0` coercion below would store it as a row of literal zeros that looks like a measured result.
+    const _blankC=ci=>ci<0||row[ci]==null||String(row[ci]).trim()==='';
+    if(_blankC(C.sales)&&_blankC(C.baseFoodPct)&&_blankC(C.fobPct)&&_blankC(C.pLFoodPct))continue;
     const _rawDt=C.date>=0?parseXLDate(row[C.date]):_summaryDate;
     const dt=C.date>=0?_endOfMonth(_rawDt):_rawDt;
     rows.push({
@@ -1178,6 +1203,11 @@ function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
       fobWOUnexpDollar: parseFloat(row[C.fobWOUnexpDollar])||0,
       pLFoodCostDollar: parseFloat(row[C.pLFoodCostDollar])||0,
       pLPaperCostDollar:parseFloat(row[C.pLPaperCostDollar])||0,
+      // Snapshot-history provenance (fob_rows.report_from/report_to/source): the report's OWN picked range, which the FOB sheet itself
+      // ignores (it is month-to-date through the day before it was generated). Null when the caller did not know the range.
+      reportFrom: fromDate instanceof Date&&!isNaN(fromDate)?fromDate:null,
+      reportTo:   defaultDateOverride instanceof Date&&!isNaN(defaultDateOverride)?defaultDateOverride:null,
+      source:     'manual',
     });
   }
   return rows;

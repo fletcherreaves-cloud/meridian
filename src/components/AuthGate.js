@@ -139,6 +139,15 @@ export { friendlyAuthError };
 // directly against a mocked '../lib/supabase.js', the house style for this file
 // (src/__tests__/dispatch-session-security-2026-12-08.test.js) — not meant to be imported for
 // any other reason.
+// A 'login' is logged once per real credential check: SIGNED_IN for a user this tab did NOT
+// already hold a session for. SIGNED_IN re-fired on tab wake for the same user (measured
+// 2026-12-17: 235 of 863 logins within 2 min of the previous one) is not a login.
+export function isRealLogin(event, session, authedUserId) {
+  if (event !== 'SIGNED_IN') return false;
+  const id = session?.user?.id || null;
+  return !(id && authedUserId && id === authedUserId);
+}
+
 export const FRESH_LOGIN_KEY = 'mf_fresh_login_v1'; // sessionStorage — per-tab, clears on tab/browser close
 
 export function writeFreshLoginProof(userId) {
@@ -511,6 +520,9 @@ export function AuthGate({ children }) {
     if (window.location.hostname === 'localhost') { setLoading(false); return; }
 
     let cancelled = false;
+    // Who this tab already has a live session for (usage-logging Phase 0, 2026-12-17). Supabase
+    // re-fires SIGNED_IN on tab wake/focus for the SAME user — that is not a credential check.
+    let authedUserId = null;
 
     // Supabase default client already uses localStorage with persistSession:true and
     // autoRefreshToken:true — sessions survive app relaunches and token refreshes happen
@@ -524,6 +536,10 @@ export function AuthGate({ children }) {
     // this page load) runs onFreshSignIn's bookkeeping instead and is never itself gated — it IS
     // the fresh sign-in the gate exists to require.
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
+      // Decided synchronously, before any await, so ordering of concurrent events cannot matter.
+      const realLogin = isRealLogin(_event, s, authedUserId);
+      if (_event === 'SIGNED_OUT') authedUserId = null;
+      else if (s?.user?.id && (_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN' || _event === 'TOKEN_REFRESHED')) authedUserId = s.user.id;
       (async () => {
         if (_event === 'INITIAL_SESSION' && s) {
           const gate = await resolveSessionSecurityGate(s.user.id);
@@ -570,7 +586,7 @@ export function AuthGate({ children }) {
         // Owner request 2026-10-17 (app_access_log) — log only a REAL credential-based sign-in,
         // never INITIAL_SESSION (an already-persisted session restored on page load/refresh) or
         // TOKEN_REFRESHED (a silent background renewal). Best-effort, never blocks auth.
-        if (_event === 'SIGNED_IN') logAppAccess('login').catch(() => {});
+        if (realLogin) logAppAccess('login').catch(() => {});
       })();
     });
 

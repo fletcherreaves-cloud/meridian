@@ -24,8 +24,17 @@ export function foldInstructionsIntoMessages(messages, systemPrompt) {
   return out;
 }
 
+// "View as" preview (card req-1797516000001): while a preview is active App.js sets the stores it is showing, and every SAGE
+// request carries them as `previewLocs`. The edge function (sage-chat/scope.js narrowScopeToPreview) intersects them with the
+// caller's REAL accessible stores and makes the request read-only -- the client value can only ever narrow, never widen.
+// null = no preview; an array (possibly empty = no stores) = narrow to it.
+let _previewLocs = null;
+export function setSagePreviewScope(locs) { _previewLocs = Array.isArray(locs) ? locs.slice() : null; }
+export function getSagePreviewScope() { return _previewLocs; }
+
 export function buildSageRequestBody(messages, systemPrompt, opts = {}) {
   const body = { messages: foldInstructionsIntoMessages(messages, systemPrompt) };
+  if (_previewLocs) body.previewLocs = _previewLocs;
   if (opts.mode === 'chat') {
     body.mode = 'chat';
     if (opts.context) body.context = opts.context;

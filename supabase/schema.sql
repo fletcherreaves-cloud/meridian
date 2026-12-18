@@ -91,6 +91,9 @@ create table if not exists public.profiles (
   -- client UI).
   merged_into      uuid references public.profiles(id),
   disabled_at      timestamptz,
+  -- is_test: usage-logging Phase 0 (2026-12-17) -- marks demo/test logins so usage reports exclude them
+  -- by default. The live ALTER is in schema-usage-logging-phase0.sql (declared here for the drift test).
+  is_test          boolean not null default false,
   created_at       timestamptz default now()
 );
 
@@ -1281,6 +1284,11 @@ create table if not exists public.fob_rows (
   fob_wo_unexp_dollar  float,
   pl_food_cost_dollar  float,
   pl_paper_cost_dollar float,
+  as_of_date           date,
+  report_from          date,
+  report_to            date,
+  source               text,
+  uploaded_at          timestamptz,
   updated_at           timestamptz default now(),
   primary key (loc, date)
 );
@@ -1303,6 +1311,7 @@ create table if not exists public.ops_rows (
   kvst       float,
   kvsu       float,
   r2p        float,
+  report_asof_date date,   -- 2026-12-17: date of the report the values came from (newest report wins)
   updated_at timestamptz default now(),
   primary key (loc, date)
 );
@@ -1354,6 +1363,10 @@ create table if not exists public.ctrl_rows (
   salary_mgr_hrs   float,
   petty_amt        float,
   deposit_amt      float,
+  t_red_a_amt      numeric,   -- 2026-12-17: Controls sheet 'T-Red After Amt'
+  t_red_b_amt      numeric,   -- 'T-Red Before Amt'
+  crew_labor_dollars numeric, -- 'Punched Labor $'
+  report_asof_date date,      -- date of the report the values came from; an older report never overwrites a newer one
   updated_at       timestamptz default now(),
   primary key (loc, date)
 );

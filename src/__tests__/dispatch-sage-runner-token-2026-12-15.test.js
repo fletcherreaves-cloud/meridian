@@ -162,7 +162,7 @@ describe('tool-policy (shared with index.ts runTool)', () => {
   it('index.ts runTool applies both gates before doing anything', () => {
     const src = read('supabase/functions/sage-chat/index.ts');
     expect(src).toMatch(/const refusal = refuseToolInMode\(name, mode\);\s*if \(refusal\) return refusal;\s*const input = sanitizeToolInput\(name, rawInput, mode\);/);
-    expect(src).toMatch(/mode === 'scheduled' \? null : scope\.userId, mode\)/);
+    expect(src).toMatch(/mode === 'scheduled' \? null : scope\.userId, toolMode \|\| mode\)/);
   });
 });
 

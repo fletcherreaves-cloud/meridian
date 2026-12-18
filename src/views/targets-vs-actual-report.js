@@ -13,6 +13,7 @@ import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC, activeStoreLocs, lazyRoster
 import { computeTargetsVsActual, targetPeriodForRange, YEARLY_TARGET_METRICS, FOB_COMPONENT_KEYS, FOB_SUMMARY_KEYS } from '../engine/targets-vs-actual.js';
 import { fP, f$, fN } from '../utils/fmt.js';
 import { loadQsrActSummary, loadGlimpse, loadOpsLaborSummary, loadOpsServiceStats } from '../lib/supabase.js';
+import { fobWindowSummary, fobWindowNoteText } from '../engine/fob-snapshots.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -41,6 +42,7 @@ function _fmtVal(v, unit) {
   if (unit === 'dollar') return f$(v);
   if (unit === 'pct') return fP(v, 2);
   if (unit === 'sec') return fN(v, 0) + 's';
+  if (unit === 'whole') return Math.round(v).toLocaleString('en-US');
   return fN(v, unit === 'count' ? 1 : 2);
 }
 function _fmtDiff(diff, unit) {
@@ -49,6 +51,7 @@ function _fmtDiff(diff, unit) {
   if (unit === 'dollar') return sign + f$(diff);
   if (unit === 'pct') return sign + fP(diff, 2);
   if (unit === 'sec') return sign + fN(diff, 0) + 's';
+  if (unit === 'whole') return sign + Math.round(diff).toLocaleString('en-US');
   return sign + fN(diff, unit === 'count' ? 1 : 2);
 }
 // Flat text form of the Actual cell for CSV/Excel/PDF/print, where a paced metric's real MTD
@@ -97,6 +100,8 @@ function _yearlyRollupLabel(blend) {
 // Picks the right blend/rollup label for a metric row, whichever tab/path produced it.
 function _targetLabel(m) {
   if (m.targetSource === 'yearly-total-day') return 'From yearly targets (total day)';
+  if (m.targetSource === 'yearly-fallback') return 'Temporary: from the yearly targets until the monthly targets are loaded';
+  if (m.targetSource === 'yearly-goal') return 'From the yearly targets file (year goal)';
   if (m.targetSource === 'override') return 'From a saved target override (accepted Smart Target or Targets editor)';
   return m.targetSource === 'monthly-rollup' ? _yearlyRollupLabel(m.blend) : _blendLabel(m.blend);
 }
@@ -322,7 +327,7 @@ export function TargetsVsActualReportPanel({ ds, stores, onClose }) {
     const yearly = d => computeTargetsVsActual(d, locs, { which: 'yearly', range, allMonthlyTargets, allYearlyTargets, targetYear });
     const wide = wideRef.current && wideRef.current.year === targetYear ? wideRef.current.slice : null;
     setResult({
-      monthly: computeTargetsVsActual(dsNow, locs, { which: 'monthly', range, allMonthlyTargets, targetMonthYm }),
+      monthly: computeTargetsVsActual(dsNow, locs, { which: 'monthly', range, allMonthlyTargets, targetMonthYm, allYearlyTargets }),
       daily: computeTargetsVsActual(dsNow, locs, { which: 'daily', range, allYearlyTargets }),
       // Until the full-year slice lands this is the loaded-window figure, flagged by the loading banner on the Yearly tab.
       yearly: yearly(wide ? { ...dsNow, ...wide } : dsNow),
@@ -374,6 +379,9 @@ export function TargetsVsActualReportPanel({ ds, stores, onClose }) {
   });
 
   const getPrintHTML = () => buildPrintHTML({ title: _title, subtitle: _subtitle, rows: activeRows || [] });
+  // Say so on screen when a store's FOB legs come from a report taken before its inventory count posted (Monthly tab only: the one tab whose
+  // FOB legs read the Operations Report snapshots). fob-snapshots.js owns the rule and the wording.
+  const fobNote = tab === 'monthly' && activeRows && runInfo?.range ? fobWindowNoteText(fobWindowSummary(ds, activeRows.map(r => r.loc), runInfo.range)) : null;
 
   return h(ReportShell, {
     title: 'Targets vs Actual', icon: '🎯', onBack: onClose,
@@ -398,6 +406,9 @@ export function TargetsVsActualReportPanel({ ds, stores, onClose }) {
           yearlyLoad === 'error'
             ? 'The full-year data could not be loaded, so these Yearly figures cover only the recent window the app already holds and understate the year.'
             : 'Loading the full year of data. Yearly figures below cover only the recent window until this finishes.')
+      : null,
+    fobNote
+      ? div({ 'data-testid': 'fob-count-note', style: { fontSize: '10.5px', color: 'var(--text3)', margin: '0 0 10px', padding: '6px 10px', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', background: 'var(--surf2)' } }, fobNote)
       : null,
     activeRows == null
       ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'Choose a date range and location, then Run Report.')

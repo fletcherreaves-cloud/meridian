@@ -15,6 +15,7 @@
 // by the time ds/stores are ready (T1 alone can take several seconds) — see App.js.
 import * as React from 'react';
 import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, unpadLoc, locsForWindow } from '../constants.js';
+import { todaySoFar, lyDayFor, MIN_THROUGH_HOUR } from '../engine/movers-today.js';
 import { dKey, addD, mwStart, spanTagInfo, businessDate, lastClosedBusinessDay } from '../utils/date.js';
 import { forecastDay, modelHealthScore, getStoreOrg, computeMAPEDrift, computeStoreSigma, locRows, fetchRecentActual, InfoIcon } from '../engine/forecast.js';
 import { computeEventFactors } from '../utils/events.js';
@@ -22,13 +23,14 @@ import { formatAsOf } from '../engine/home-cache.js';
 import { f$, fP, fmtCompact$, fmtMoney } from '../utils/fmt.js';
 import { districtOpportunity, mtdRange } from '../engine/opportunity-district.js';
 import { reconcile as _recon } from '../lib/accuracy.js';
-import { supabase, loadSagePromptRuns, loadEomCountStatus, loadQsrRawItemDetail, loadQsrVarianceStat, saveUserSetting, loadUserSetting, loadGradedVisits, loadQsrOnHand } from '../lib/supabase.js';
+import { supabase, loadDailyActivityRange, loadSagePromptRuns, loadEomCountStatus, loadQsrRawItemDetail, loadQsrVarianceStat, saveUserSetting, loadUserSetting, loadGradedVisits, loadQsrOnHand } from '../lib/supabase.js';
 import { cycleCompliance, diffNewWrins, WEEKLY_DUE_DAYS } from '../engine/count-cycle.js';
 import { computeCountProgress } from '../engine/eom-inventory.js';
 import { fobDailyTrace } from '../engine/variance-trace.js';
 import { ledgerScopeDiff } from '../engine/eom-ledger-baseline.js';
 import { metricSeries, metricAvg, metricRate, metricDaily, metricSumCoverage } from '../engine/metric-source.js';
 import { matchedVsLY } from '../engine/vs-ly.js';
+import { opsSalesChannelRows } from '../engine/ops-sales-channel.js';
 import { layerServiceRows } from '../engine/service-effective.js';
 import { PageTitle } from '../components/PersonBadge.js';
 import { PatchHeatmap } from './patch-heatmap.js';
@@ -38,7 +40,7 @@ import { scoreColor, rollupValue, SCORE_CSS, SCORE_FILL } from '../engine/scorin
 import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS, staleAgeText, staleSentence } from '../engine/stream-freshness.js';
 import { evaluateCashIntegrityDistrict, formatCashWindow } from '../engine/cash-integrity.js';
 import { reportRender as _traceRender, mark as _mark, count as _count } from '../utils/click-trace.js';
-import { tolStatusesDistrict, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
+import { tolStatusesDistrict, tolMergedTarget, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
 import { computeManualPullTriggers } from '../engine/manual-pull-triggers.js';
 import { printHtml } from '../utils/print-html.js';
 import { useAttentionFeed } from './attention-now.js';
@@ -60,6 +62,7 @@ import { ModalShell, Z } from '../components/ModalShell.js';
 // restyle (the one front-door tile whose content is a genuine single-dominant-stat "balance
 // card" shape, per the mockup's own VACATION/"12.5 days left" card).
 import { StatusPill, Eyebrow, CapsuleToggle } from '../components/PersonBadge.js';
+import { isBlankFobRow } from '../engine/fob-snapshots.js';
 
 // Dispatch #143 -- ExportDropdown lives in store-dash.js, a 145 KB module (+ the chart.js/auto
 // runtime it pulls in) that AtAGlance -- App.js's default landing view, statically imported via
@@ -121,7 +124,7 @@ function leaderboardExportSpec(lbData, scopeStr, rangeStr) {
 export function moversBehindLabel(m) {
   if (!m) return '';
   const ex = m.excluded || [];
-  const base = m.behind + ' of ' + m.total + ' comparable stores behind LY';
+  const base = (m.mode === 'today' ? 'Yesterday: ' : '') + m.behind + ' of ' + m.total + ' comparable stores behind LY';
   if (!ex.length) return base;
   return base + ' (' + (m.activeCount != null ? m.activeCount : m.total + ex.length) + ' active; left out: '
     + ex.map(x => (STORE_NAMES[x.loc] || x.loc) + ' — ' + x.reason).join(', ') + ')';
@@ -1469,7 +1472,10 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   const [pulse,setPulse] = React.useState(null); // scannerPulseContent() result, or null
   const pulseRanRef = React.useRef(false);
   React.useEffect(()=>{
-    if(!ds?.loaded||pulseRanRef.current) return;
+    // Held until Home has settled (2026-12-17 white-screen incident): scanAllPairs allocates ~600 MB of short-lived arrays and used to run
+    // the moment ds.loaded flipped -- on partial data, on top of every stream still landing -- which is what pushed the JS heap past what
+    // an iPhone tab survives.  It reads every stream, so waiting for allStreamsReady also makes the baseline it diffs against complete.
+    if(!ds?.loaded||!allStreamsReady||pulseRanRef.current) return;
     pulseRanRef.current = true;
     let cancelled = false;
     (async () => {
@@ -1483,13 +1489,18 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       if(cancelled) return;
       const prevBlob = (remote && (remote.savedAt||0) > (local?.savedAt||0)) ? remote : local;
       const prev = prevBlob?.data || null;
-      await new Promise(r=>setTimeout(r,50)); // let the rest of the home screen paint first
+      // Let the home screen paint AND the load's garbage be collected first (2026-12-17: was 50 ms), then run in an idle slot -- the sweep is
+      // a pure "push" nicety, never worth competing with the load or the first interactions.
+      await new Promise(r=>setTimeout(r,(typeof window!=='undefined'&&window.__MF_SCANNER_PULSE_DELAY_MS!=null)?window.__MF_SCANNER_PULSE_DELAY_MS:12000));
+      if(typeof requestIdleCallback==='function') await new Promise(r=>requestIdleCallback(()=>r(),{timeout:10000}));
       if(cancelled) return;
       try {
-        const [{ scanAllPairs }, { SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA }, { buildScannerPulseSnapshot, diffScannerPulse, scannerPulseContent }] =
+        const [{ scanAllPairsAsync }, { SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA }, { buildScannerPulseSnapshot, diffScannerPulse, scannerPulseContent }] =
           await Promise.all([import('../engine/signal-registry.js'), import('../engine/correlation-stats.js'), import('../engine/scanner-alert.js')]);
-        const scan = scanAllPairs(ds, { granularity:'daily', minAbsR:SCANNER_DEFAULT_MIN_ABS_R, alpha:SCANNER_DEFAULT_ALPHA });
-        if(cancelled) return;
+        // Cooperative (2026-12-18, Home white-on-scroll): ~12 ms slices with a macrotask hand-back between them instead of one 2-4 s task
+        // (10x that on a phone) landing exactly when the owner scrolls; same results as the synchronous sweep.
+        const scan = await scanAllPairsAsync(ds, { granularity:'daily', minAbsR:SCANNER_DEFAULT_MIN_ABS_R, alpha:SCANNER_DEFAULT_ALPHA }, { isCancelled:()=>cancelled });
+        if(cancelled||!scan) return;
         const diff = diffScannerPulse(scan.results, prev);
         setPulse(scannerPulseContent(diff));
         // Re-baseline at most once per calendar day — re-running the diff against the SAME
@@ -1503,7 +1514,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       } catch(e) { /* non-fatal — a Scanner Pulse failure never blocks the home screen */ }
     })();
     return () => { cancelled = true; };
-  },[ds?.loaded]);
+  },[ds?.loaded,allStreamsReady]);
 
   // ── Section config ───────────────────────────────────────────
   const DEF_SECS=[
@@ -2002,7 +2013,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // FOB is monthly data (dated the 1st of each month).
   // Always show the most recent available month — don't filter by the weekly dateRange.
   const fobRecent = React.useMemo(()=>_mark('compute:fobRecent',()=>{
-    const rows=ds?.fobRows||[];
+    const rows=(ds?.fobRows||[]).filter(r=>!isBlankFobRow(r));
     if(!rows.length)return [];
     const dates=rows.map(r=>r.date).filter(Boolean);
     if(!dates.length)return [];
@@ -2212,7 +2223,15 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       // ctrlRows win that day in full, T-Red included.
       if(!byKey.has(key))continue;
       const ex=byKey.get(key);
-      byKey.set(key,{...ex,
+      // Every OTHER ctrlRows field, gap-only (2026-12-17, QSRSoft re-wire 2/3). The whole-row mergeFresh
+      // below drops the ctrlRows row for any day ctrlAuto covers, and ctrlAuto covers every day that has a
+      // DAR or Glimpse row -- so OT hours/$, Act vs Need, drawer opens, discount %, meals, act hours, promo
+      // count, manual refunds (the fields the frozen opsLaborRows/opsCashRows used to supply) all read as
+      // missing, and OT showed a confident 0.0h. Measured live Dec 1-16: ctrl_rows held 1,804.5 OT hours /
+      // $36,541 on 147 store-days, all under a day with a Glimpse/Cash row. ex wins on any field it carries.
+      const _rest={};
+      for(const f in c2){ if(f!=='loc'&&f!=='date'&&ex[f]==null&&c2[f]!=null) _rest[f]=c2[f]; }
+      byKey.set(key,{...ex,..._rest,
         tRedAPct:ex.tRedAPct??c2.tRedAPct,tRedACnt:ex.tRedACnt??c2.tRedACnt,
         tRedBPct:ex.tRedBPct??c2.tRedBPct,tRedBCnt:ex.tRedBCnt??c2.tRedBCnt,
         // Cash O/S (Duet third-check card 2): the Operations Report's Controls sheet is the SETTLED
@@ -2274,13 +2293,17 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // fill only (dispatch #223 / issue #362 — was inverted: manual used to win same-day over
   // fresh auto) — the auto-combined layer wins on any day it covers; manual only fills a
   // day neither auto source reaches yet.
+  const opsChan = React.useMemo(()=>opsSalesChannelRows(ds),[ds]);
   const channelRows = React.useMemo(()=>_mark('compute:channelRows',()=>{
     const lab=(ds?.laborRows||[]).filter(r=>r.dtSales||r.bfSales||r.mopSales||r.kioskSales);
     const led=(ds?.salesLedgerRows||[]);
     const mix=(ds?.opsSalesMixRows||[]).map(mixToChannelShape);
-    const merged=mergeFresh(mergeFresh(led,mix),lab).filter(r=>inRange(r.date,effectiveDateRange));
-    return {rows:merged,auto:lab.length===0&&(led.length>0||mix.length>0)};
-  }),[ds?.laborRows?.length,ds?.salesLedgerRows?.length,ds?.opsSalesMixRows?.length,effectiveDateRange]);
+    // ops_sales_daily (Operations Report Sales sheet, settled) layered AFTER the Ledger and the frozen Sales Mix, BEFORE manual
+    // labor rows (2026-12-17 re-wire; mapping + measurement in engine/ops-sales-channel.js).
+    const ops=opsChan;
+    const merged=mergeFresh(mergeFresh(mergeFresh(led,mix),ops),lab).filter(r=>inRange(r.date,effectiveDateRange));
+    return {rows:merged,auto:lab.length===0&&(led.length>0||mix.length>0||ops.length>0)};
+  }),[ds?.laborRows?.length,ds?.salesLedgerRows?.length,ds?.opsSalesMixRows?.length,opsChan,effectiveDateRange]);
 
   // anyMode=true keeps 0 (and negative) values — for SIGNED/zero-legitimate fields (Cash O/S %,
   // T-Reds %, Discount %, Promo %: a real 0% is good news, not "no data"), matching
@@ -2365,16 +2388,25 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // since that also kept `count` from ever reaching 2, the "✓ Sales reconciled" / "⚠ Sales
   // sources differ" indicator itself has never once rendered. See
   // memory/finding-sales-ledger-prodsales-phantom-field-2026-12-02.md.
+  // v6.248: reconcile ONLY over the (store, day) pairs BOTH sources cover. The ledger is an emailed report
+  // that lags the DAR by a day or more; summing each source over the whole window made "2 days vs 1 day"
+  // read as a ~52% disagreement (measured 2026-12-18). Intersect first, then sum; an empty intersection
+  // leaves count<2, so the pill and the print card show "insufficient sources" rather than "differs".
   const salesRecon = React.useMemo(()=>_mark('compute:salesRecon',()=>{
     const inScope = r => r && r.loc && r.date && sumLocs.includes(String(r.loc)) && inRange(r.date, effectiveDateRange); // window sum -> sumLocs (closed store's traded days)
-    const darTot = sumOf((ds?.qsrActSummaryRows||[]).filter(inScope), 'sales');
-    const ledTot = sumOf((ds?.salesLedgerRows||[]).filter(inScope), 'allNetSales');
-    const labTot = sumOf((ds?.laborRows||[]).filter(inScope), 'sales');
+    const keyOf = r => String(r.loc)+'|'+dKey(r.date);
+    const byKey = (rows,field) => { const m=new Map(); for(const r of rows){ const v=r[field]||0; if(v>0) m.set(keyOf(r),(m.get(keyOf(r))||0)+v); } return m; };
+    const dar = byKey((ds?.qsrActSummaryRows||[]).filter(inScope),'sales');
+    const led = byKey((ds?.salesLedgerRows||[]).filter(inScope),'allNetSales');
+    let darTot=0, ledTot=0, labTot=0, pairs=0, lo=null, hi=null;
+    const both=new Set();
+    for(const [k,v] of dar){ if(led.has(k)){ both.add(k); darTot+=v; ledTot+=led.get(k); pairs++; const d=k.slice(k.indexOf('|')+1); if(lo==null||d<lo)lo=d; if(hi==null||d>hi)hi=d; } }
+    for(const r of (ds?.laborRows||[]).filter(inScope)) if(both.has(keyOf(r))) labTot+=(r.sales||0);
     const src = {};
     if(darTot>0) src.DAR = darTot;
     if(ledTot>0) src.Ledger = ledTot;
-    return { r:_recon(src, {tolerance:0.02}), count:Object.keys(src).length, darTot, ledTot, labTot };
-  }),[ds?.qsrActSummaryRows?.length, ds?.salesLedgerRows?.length, ds?.laborRows?.length, effectiveDateRange, stores, sumLocs]);
+    return { r:_recon(src, {tolerance:0.02}), count:Object.keys(src).length, darTot, ledTot, labTot, pairs, span:lo?{from:lo,to:hi}:null };
+  }),[ds?.qsrActSummaryRows, ds?.salesLedgerRows, ds?.laborRows, effectiveDateRange, stores, sumLocs]);
 
   // ── Today's movers (auto-first: DAR, else Sales Ledger + LifeLenz DAR) ─────────
   // Surfaces what changed since you last looked, straight from the freshest
@@ -2397,7 +2429,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // "frozen" state: this strip now degrades the same way every other auto-first metric in the
   // app does, one source quietly covering for another, and says which source actually
   // answered instead of implying a single, uninterrupted feed.
-  const moversStrip=React.useMemo(()=>_mark('compute:moversStrip',()=>{
+  const moversClosed=React.useMemo(()=>_mark('compute:moversStrip',()=>{
     const ms=d=>d instanceof Date?d.getTime():new Date(d).getTime();
     const darRows=(ds?.qsrActSummaryRows||[]).filter(r=>allLocs.includes(String(r.loc))&&r.date);
     const ledRows=(ds?.salesLedgerRows||[]).filter(r=>allLocs.includes(String(r.loc))&&r.date);
@@ -2428,6 +2460,42 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     return {date:dayDate,refreshedAt:refreshedMs>0?new Date(refreshedMs):null,up,down,slowDT:dt.slice(0,2),
       behind:ly.filter(r=>r.salesVsLYPct<0).length,total:ly.length,activeCount:allLocs.length,excluded:perStore.filter(r=>!ly.includes(r)).map(r=>({loc:r.loc,reason:r.salesVsLYPct==null?'no last-year match':!(r.lySales>=1000)?'last-year sales under $1,000':'swing over 200% (comp guard)'})),source:darDay.length>0?'dar':'ledger'};
   }),[ds?.qsrActSummaryRows?.length,ds?.salesLedgerRows?.length,ds?.lifelenzDarDailyRows?.length,ds?.qsrActLyRows?.length,allLocs]);
+
+  // ── Movers: TODAY SO FAR (v6.249) ────────────────────────────────────────────────────────────
+  // Owner ask 2026-12-18: Movers was designed as a current-day snapshot. Once enough of the current 4am business day
+  // has landed in LifeLenz DAR (>= MIN_THROUGH_HOUR complete hours; see engine/movers-today.js for the exact definition
+  // of a complete hour), each store's sales through the last complete hour are compared with the same weekday last
+  // year (364 days back) through the SAME hour. Earlier than that it falls back to the last closed day, labeled
+  // Yesterday. The "N of M behind LY" count stays on closed days (moversClosed) -- unchanged.
+  const [lyHourly,setLyHourly]=React.useState({date:null,rows:[]});
+  const todayBiz=businessDate();
+  const hasTodayLL=React.useMemo(()=>(ds?.lifelenzDarRows||[]).some(r=>r&&String(r.dt).slice(0,10)===todayBiz),[ds?.lifelenzDarRows,todayBiz]);
+  React.useEffect(()=>{
+    if(!hasTodayLL) return;
+    const lyDate=lyDayFor(todayBiz); if(!lyDate||lyHourly.date===lyDate) return;
+    let live=true;
+    loadDailyActivityRange(lyDate,lyDate).then(rows=>{ if(live) setLyHourly({date:lyDate,rows:rows||[]}); }).catch(()=>{});
+    return ()=>{live=false;};
+  },[hasTodayLL,todayBiz]);
+  const todaySnap=React.useMemo(()=>_mark('compute:moversToday',()=>{
+    if(!hasTodayLL||!lyHourly.rows.length) return null;
+    try{ return todaySoFar({llRows:ds.lifelenzDarRows,lyRows:lyHourly.rows,locs:allLocs,now:new Date()}); }catch(e){ return null; }
+  }),[hasTodayLL,lyHourly,ds?.lifelenzDarRows,allLocs]);
+  const moversStrip=React.useMemo(()=>{
+    if(todaySnap&&todaySnap.mode==='today'){
+      const rows=todaySnap.perStore;
+      const ly=rows.filter(r=>r.salesVsLYPct!=null).sort((a,b)=>b.salesVsLYPct-a.salesVsLYPct);
+      const dtr=rows.filter(r=>r.dt!=null&&r.dt>0&&r.dt<1200).sort((a,b)=>b.dt-a.dt);
+      const llToday=(ds?.lifelenzDarRows||[]).filter(r=>String(r.dt).slice(0,10)===todaySnap.dt&&r.updatedAt).map(r=>new Date(r.updatedAt).getTime());
+      const lyD=new Date(todaySnap.lyDate+'T00:00:00');
+      const base=moversClosed||{behind:0,total:0,activeCount:allLocs.length,excluded:[]};
+      return {...base,mode:'today',date:new Date(todaySnap.dt+'T00:00:00'),through:todaySnap.through,asOfLabel:todaySnap.asOfLabel,
+        caption:'Today through '+todaySnap.asOfLabel+' vs '+lyD.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric'})+' through '+todaySnap.asOfLabel,
+        refreshedAt:llToday.length?new Date(Math.max(...llToday)):null,source:'lifelenz',
+        up:ly.slice(0,3).filter(r=>r.salesVsLYPct>0),down:ly.slice(-3).reverse().filter(r=>r.salesVsLYPct<0),slowDT:dtr.slice(0,2)};
+    }
+    return moversClosed?{...moversClosed,mode:'yesterday'}:null;
+  },[todaySnap,moversClosed,ds?.lifelenzDarRows,allLocs]);
 
   // ── Model health ───────────────────────────────────────────────
   const hlth=React.useMemo(()=>_mark('compute:hlth',()=>{
@@ -2702,11 +2770,11 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     })).filter(x=>x.laborPct!=null).sort((a,b)=>a.laborPct-b.laborPct);
     // Labor target for the tile's color (scoring rulebook): each store's own resolved target, sales-weighted by
     // the store's matched-period sales (equal weights if any store has no sales figure yet), never a plain mean.
-    const _lbRows=[...sumLocs].map(loc=>{const t=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};const st=(stores||[]).find(s=>String(unpadLoc(s.loc))===String(unpadLoc(loc)));return{value:resolveLaborTarget(t),sales:st&&st.pSales>0?st.pSales:0};}).filter(r=>r.value>0);
+    const _lbRows=[...sumLocs].map(loc=>{const t=tolMergedTarget(ds,loc,settings);const st=(stores||[]).find(s=>String(unpadLoc(s.loc))===String(unpadLoc(loc)));return{value:resolveLaborTarget(t),sales:st&&st.pSales>0?st.pSales:0};}).filter(r=>r.value>0);
     const _lbEq=_lbRows.some(r=>!(r.sales>0));
     const laborTgt=rollupValue('labor',_lbRows.map(r=>({value:r.value,sales:_lbEq?1:r.sales})));
     return{laborPct,laborTgt,tpph,avn,otHrs,actHrs,crewHrs,avgRate,okLaborAvg,flLaborAvg,okTpphAvg,flTpphAvg,ranked};
-  }),[labInRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,ds,effectiveDateRange,stores,settings&&settings.targets]);
+  }),[labInRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,ds,effectiveDateRange,stores,settings]);
 
   // ── Service section ───────────────────────────────────────────
   const serviceSec=React.useMemo(()=>_mark('compute:serviceSec',()=>{
@@ -2923,12 +2991,12 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     if(!stores.length) return null;
     // Weighted district targets (sales-weighted where possible, else simple avg)
     const getTgt=(tKey,dflt)=>{
-      const vals=allLocs.map(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};return t[tKey]??dflt;});
+      const vals=allLocs.map(l=>{const t=tolMergedTarget(ds,l,settings);return t[tKey]??dflt;});
       return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:dflt;
     };
     // #164: laborTgt routes through resolveLaborTarget (tCrewLabor), not the generic
     // getTgt('tLabor', ...) — same field the score/findings/other panels now all cite.
-    const laborTgt=(()=>{const vals=allLocs.map(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};return resolveLaborTarget(t)??0.22;});return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0.22;})();
+    const laborTgt=(()=>{const vals=allLocs.map(l=>{const t=tolMergedTarget(ds,l,settings);return resolveLaborTarget(t)??0.22;});return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0.22;})();
     const fobTgt=getTgt('tFOBTotal',0.279);
     const oepeTgt=getTgt('tOepe',140);
     const tpphTgt=getTgt('tTpph',5.5);
@@ -2943,7 +3011,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // Per-store alert analysis
     const diMap=settings.dialedIn||{};
     const storeAlerts=allLocs.map(loc=>{
-      const t=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};
+      const t=tolMergedTarget(ds,loc,settings);
       const locLabor=laborSec?.ranked?.find(r=>r.loc===String(loc))?.laborPct;
       const locMape=diMap[loc]?.mape6w??diMap[loc]?.mape4w??diMap[loc]?.mape;
       const s=stores.find(st=>st.loc===String(loc));
@@ -2960,13 +3028,13 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // Which of the three Intelligence-Summary targets are REAL (>=1 store has one set) vs the hardcoded
     // 22% / 27.9% / 140s fallback getTgt/laborTgt fall to when NO store does. The status badges name the
     // target they graded against, so a fallback must say "default", never pose as a store's own target.
-    const _real=(fn)=>allLocs.some(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};const v=fn(t);return v!=null&&v>0;});
+    const _real=(fn)=>allLocs.some(l=>{const t=tolMergedTarget(ds,l,settings);const v=fn(t);return v!=null&&v>0;});
     // NOTE: `real` = at least ONE in-scope store has an owner-set target for the field (the shown number is then the
     // district average of the real ones, with the hardcoded default only filling stores that lack one). `false` =
     // NO store has one, so the number shown is purely the hardcoded fallback.
     const tgtReal={labor:_real(t=>resolveLaborTarget(t)),fob:_real(t=>t.tFOBTotal),oepe:_real(t=>t.tOepe),tred:_real(t=>t.tRedAPct),fobBase:_real(t=>t.tFOBBase)};
     return{laborTgt,fobTgt,oepeTgt,tpphTgt,parkTgt,tRedTgt,fobBaseTgt,tgtReal,storeAlerts,declineSt,laborSt,mapeSt};
-  }),[allLocs,stores,settings,laborSec]);
+  }),[allLocs,stores,settings,laborSec,ds]);
 
   // ── Existing district projection (reuse existing data) ────────
   const [deepStore,setDeepStore]=React.useState(null);
@@ -3185,7 +3253,8 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // unchanged and still runs on every day regardless of which path produced the forecast —
   // it exists specifically because actuals move faster than a once-daily cache should.
   const weekProjections=React.useMemo(()=>_mark('compute:weekProjections',()=>{
-    if(!ds||!ds.loaded||!stores||!stores.length)return null;
+    // Only rendered once homeReady (the tile is gated on it): computing before that ran 189 forecastDay calls for every partial flush.
+    if(!homeReady||!ds||!ds.loaded||!stores||!stores.length)return null;
     const _today=new Date();
     const wsd=settings.weekStartDay!=null?settings.weekStartDay:3;
     const ws=new Date(_today);while(ws.getDay()!==wsd)ws.setDate(ws.getDate()-1);
@@ -3268,7 +3337,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       return{loc,name:STORE_NAMES[String(loc)]||loc,wkTotal,lyTotal,actualTotal,vsLY,org:orgOf(loc),rowDays};
     }).sort((a,b)=>b.wkTotal-a.wkTotal);
     return{storeProjs,weekDays,wsKey};
-  }),[ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.forecastWeekCache?.length,stores,settings,userEvents]);
+  }),[homeReady,ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.forecastWeekCache?.length,stores,settings,userEvents]);
 
   // ── Print / Export (dispatch #143) ──────────────────────────────
   // Design call: see the module-level comment above leaderboardExportSpec/buildAtAGlancePrintHtml
@@ -3462,6 +3531,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
             tone:salesRecon.r.ok?'good':'warn',
             label:salesRecon.r.ok?'✓ Sales reconciled':'⚠ Sales sources differ '+((salesRecon.r.relative||0)*100).toFixed(2)+'%',
             title:(salesRecon.r.ok?'Sales sources agree within 2%':'Sales sources disagree by '+((salesRecon.r.relative||0)*100).toFixed(2)+'% (>2%)')
+              +'\nCompared over '+salesRecon.pairs+' store-days both sources cover'+(salesRecon.span?' ('+salesRecon.span.from+(salesRecon.span.to!==salesRecon.span.from?' to '+salesRecon.span.to:'')+')':'')+' -- a day only one source has is not counted'
               +'\nDAR (Σ product sales): $'+Math.round(salesRecon.darTot).toLocaleString()
               +'\nSales Ledger (all net sales — no product-sales column on this report): $'+Math.round(salesRecon.ledTot).toLocaleString()
               +(salesRecon.labTot>0?'\nLabor (net basis — reference only, not reconciled): $'+Math.round(salesRecon.labTot).toLocaleString():'')})
@@ -3536,9 +3606,10 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       viewAsAltitude!=='store'&&secs.find(s=>s.id==='todays-movers'&&s.on)&&(homeReady||loadStalled)&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
         style:{background:'var(--surf2)',borderLeft:'3px solid var(--amber)',
           borderBottom:'.5px solid var(--bdr)',padding:'7px 24px',
-          display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px'}},
-        span({style:{fontWeight:700,whiteSpace:'nowrap',color:'var(--amber)'}},'📊 Today’s Movers'),
-        span({style:{fontSize:'8px',whiteSpace:'nowrap',color:'var(--text3)'},
+          display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px',minWidth:0,maxWidth:'100%',boxSizing:'border-box'}},
+        span({style:{fontWeight:700,whiteSpace:'nowrap',color:'var(--amber)'}},moversStrip.mode==='today'?'📊 Today so far':(dKey(moversStrip.date)===dKey(lastClosedBusinessDay())?'📊 Yesterday’s Movers':'📊 Latest-day Movers')),
+        span({style:{fontSize:'8px',whiteSpace:'normal',minWidth:0,maxWidth:'100%',overflowWrap:'anywhere',color:'var(--text3)'},
+            // v6.250: the caption may wrap -- with nowrap the "Today through 11 AM vs Fri, Dec 19, 2025 ..." caption ran off a phone screen.
             // End-user-facing gate (owner report, live, 2026-12-13): the "which backend system
             // is sourcing this, and why" half of this tooltip is internal pipeline commentary --
             // admin/developer-only, same canSeePipelineDetail gate as signals.js/
@@ -3549,21 +3620,21 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
                   'QSRSoft DAR has been paused for compliance since 2026-11-16 -- sourced instead from the Sales Ledger email + LifeLenz DAR pull, neither of which is affected by that pause.')
                   +(moversStrip.refreshedAt?' Data pulled/sent '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):' Pull/send time unavailable for this data path')
               : (moversStrip.refreshedAt?'As of '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Update time unavailable'))},
-          'sales vs LY & DT speed · as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})
-            +(moversStrip.source==='dar'?'':' · via Sales Ledger + LifeLenz DAR')
+          (moversStrip.mode==='today'?moversStrip.caption+' · LifeLenz DAR, complete hours only':'sales vs LY & DT speed · as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})
+            +(moversStrip.source==='dar'?'':' · via Sales Ledger + LifeLenz DAR'))
             +(moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'')),
         (moversStrip.up.length>0||moversStrip.down.length>0)&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},'Sales vs LY'),
         ...moversStrip.up.map((r,i)=>span({key:'u'+i,style:{color:'#10b981',whiteSpace:'nowrap',fontWeight:600},title:'Net sales vs last year'},
           '▲ '+(STORE_NAMES[r.loc]||r.loc)+' '+(r.salesVsLYPct>=0?'+':'')+r.salesVsLYPct.toFixed(2)+'%')),
         ...moversStrip.down.map((r,i)=>span({key:'d'+i,style:{color:'var(--crit)',whiteSpace:'nowrap',fontWeight:600},title:'Net sales vs last year'},
           '▼ '+(STORE_NAMES[r.loc]||r.loc)+' '+r.salesVsLYPct.toFixed(2)+'%')),
-        moversStrip.slowDT.length>0&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},'Slowest DT · '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' only'),
+        moversStrip.slowDT.length>0&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},(moversStrip.mode==='today'?'Slowest DT · today so far':'Slowest DT · '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' only')),
         // Card 4 (Duet third-check): Lindsay read 211s here vs 245s on the Bullseye. Diffed: this is ONE business day
         // (the strip's own as-of date, metricDaily oepe); the Bullseye is each store's trailing ~6-wk average
         // (store.p.oepe). Both are right -- the caption now names this one's window so they can't be read as the same thing.
         ...moversStrip.slowDT.map((r,i)=>span({key:'dt'+i,style:{color:'var(--text2)',whiteSpace:'nowrap'},title:'Drive-thru OEPE for that single business day only. The Bullseye and store pages show a trailing ~6-week average, which can differ a lot.'},
           '🚗 '+(STORE_NAMES[r.loc]||r.loc)+' '+Math.round(r.dt)+'s')),
-        moversStrip.total>0&&span({style:{color:'var(--text3)',whiteSpace:'nowrap',marginLeft:'auto'},title:'Stores with net sales below last year today. Only stores with a real last-year baseline (>= $1,000 that day) are compared; any store left out is named here.'},
+        moversStrip.total>0&&span({style:{color:'var(--text3)',whiteSpace:'normal',overflowWrap:'anywhere',minWidth:0,flex:'1 1 240px',textAlign:'right',marginLeft:'auto'},title:'Stores with net sales below last year today. Only stores with a real last-year baseline (>= $1,000 that day) are compared; any store left out is named here.'},
           moversBehindLabel(moversStrip))
       ),
 

@@ -8,6 +8,8 @@ import { mergeTargetsForDate, targetsDateNow } from './targets-by-date.js';
 // the SAME canonical qsr_fob dollar-aggregator every other FOB view in the app already uses
 // (both One-Pagers, fixed v5.203) — not a hand-rolled sum over the manual ds.fobRows array.
 import { fobByRange } from './one-pager-data.js';
+import { effectiveOsatTarget } from './osat-bonus-target.js';
+import { officialTargetsForLoc } from './official-targets.js';
 // Dispatch #154 (Performance Review continuity, Phase 5a) — promotion/transfer segmented
 // scoring. assignment-graph.js owns ALL reports-to-graph resolution logic (dispatch #150's own
 // "keep resolution logic in ONE place" rule); this file only turns that resolved data into
@@ -1268,13 +1270,9 @@ export const REVIEW_METRIC_TARGET_FIELD = {
 // yearly. ds.targetOverrides is the pre-indexed shape indexTargetOverrides() produces (App.js
 // builds it once at startup from loadTargetOverrides()), not raw rows.
 export function mergedTargetsForLoc(ds, loc) {
-  const L = String(loc);
   // Month/year of the CURRENT business day (4am cutover), via the shared date-keyed selection --
-  // never the newest saved key (card req-1797474900006).
-  const _ymd = targetsDateNow();
-  const base = mergeTargetsForDate(ds, L, _ymd, DEFAULT_TARGETS[L] || {});
-  // Overrides are scoped to a store + year + month: only the one set for the month being graded applies.
-  return applyTargetOverrides(base, ds && ds.targetOverrides, L, _ymd);
+  // never the newest saved key (card req-1797474900006). Overrides are scoped to store + year + month.
+  return officialTargetsForLoc(ds, String(loc));
 }
 
 // Month-aware official targets for a loc (dispatch #109 item #4). mergedTargetsForLoc above
@@ -1481,6 +1479,10 @@ export function computeSegmentScores(review, cfg, segment, ds) {
     const patched = { ...mo };
     for (const [mk, tf] of Object.entries(REVIEW_METRIC_TARGET_FIELD)) {
       if (tgts[tf] != null) patched[mk + 'Tgt'] = tgts[tf];
+    }
+    if (tgts.tOsat != null) {
+      const eo = effectiveOsatTarget({ year: review.year, month: m, yearlyBar: tgts.tOsat, smgRows: ds.smgFullscale });
+      if (eo.basis.rule === 'max-of-bar-and-bu') patched.osatTgt = eo.value;
     }
     return patched;
   }).filter(Boolean);
@@ -1915,9 +1917,17 @@ export function autoPopulateKPIs(review, ds) {
     // Target auto-fill from the official targets (Notes 32 A) — fill each mapped metric's
     // target slot from DEFAULT < yearly < monthly (monthly wins) when the row-based fill
     // above didn't already set it. Never overrides an existing target.
+    const _osatPrevTgt = mo.osatTgt, _osatPrevBasis = mo.osatTgtBasis;
     for (const [mk, tf] of Object.entries(REVIEW_METRIC_TARGET_FIELD)) {
       const slot = mk + 'Tgt';
       if (mo[slot] == null && officialTgts[tf] != null) mo[slot] = officialTgts[tf];
+    }
+    // Voice OSAT target from 2027 is two-part (card req-1797480000001): max(the file's 82% bar, the business-unit
+    // average OSAT for this month). Filled when empty, and refreshed while the stored value is still the one this
+    // step wrote (a target the reviewer typed over is never touched). osatTgtBasis records how it was built.
+    if (officialTgts.tOsat != null && (_osatPrevTgt == null || (_osatPrevBasis && _osatPrevTgt === _osatPrevBasis.value))) {
+      const eo = effectiveOsatTarget({ year: _ry, month: m, yearlyBar: officialTgts.tOsat, smgRows: ds.smgFullscale });
+      if (eo.basis.rule === 'max-of-bar-and-bu') { mo.osatTgt = eo.value; mo.osatTgtBasis = eo.basis; }
     }
 
     // Dispatch #142 items 1-3 — legacy manual-upload fallback for Sales/Labor targets,

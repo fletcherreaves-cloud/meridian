@@ -87,6 +87,18 @@ export function deriveScope(profile, userId = null) {
   return { ok: true, restricted: true, allowed, role, roleKnown, name, tenantId, userId };
 }
 
+// "View as" preview (card req-1797516000001): narrow a VERIFIED scope to the stores the caller is previewing. The result is
+// ALWAYS the intersection of the previewed stores and the caller's real stores -- never wider, whatever the client sends.
+// previewLocs null -> no preview, scope unchanged. An unrestricted caller (allowed null) becomes restricted to exactly the
+// previewed stores; a restricted caller keeps only the previewed stores they really have. `previewing` marks the request
+// read-only (tool-policy.js). Role and tenant stay the caller's own (a preview never grants anything).
+export function narrowScopeToPreview(scope, previewLocs) {
+  if (!scope || !scope.ok || previewLocs == null) return scope;
+  const want = new Set((previewLocs || []).filter(isRealLoc).map(normLoc));
+  const allowed = scope.allowed == null ? want : new Set([...want].filter(l => scope.allowed.has(l)));
+  return { ...scope, restricted: true, allowed, previewing: true };
+}
+
 // 4am-business-day "today" for the district, which is entirely one timezone (query_staffing_presence
 // documents America/Chicago for every store). Pinned hourCycle:'h23' per CLAUDE.md's Intl rule.
 // The old server helper (businessDateUtc) shifted by 4h in UTC, which flips the business day at

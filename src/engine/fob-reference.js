@@ -35,6 +35,7 @@
 import { metricRate, metricSeries } from './metric-source.js';
 import { matchedVsLY, autoFirstTotal } from './vs-ly.js';
 import { pLFoodCostFromRow, pLPaperCostFromRow } from './eom-inventory.js';
+import { selectFobSnapshot } from './fob-snapshots.js';
 
 // Relocated from the now-retired src/features/smart-targets.js (2026-12-04 strategic review --
 // that file's SmartTargetPanel/computeSmartTargets had no reachable nav entry or in-app link,
@@ -304,6 +305,17 @@ function _settledSnapshotValue(ds, loc, field, range, opts) {
   const s = range?.s, e = range?.e;
   if (!(s instanceof Date) || !(e instanceof Date)) return null;
   if (s.getDate() !== 1 || s.getFullYear() !== e.getFullYear() || s.getMonth() !== e.getMonth()) return null;
+  // % legs (Operations Report FOB sheet): the shared snapshot lookup (fob-snapshots.js) -- month-close for a full month, else the first
+  // report taken after the inventory count posted, else the closest one (owner, 2026-12-17: "return the result that matches the day or as
+  // close to the day"). A blank / ledger-only row is never a candidate. Ledger $ (stampedIsCoverage) keeps its own closest-coverage rule below.
+  if (!stamped) {
+    const sel = selectFobSnapshot(ds, loc, { s, e });
+    if (!sel) return null;
+    const v = sel.row[field];
+    if (v == null || isNaN(v)) return null;
+    if (!v && _districtWideZeroGap(ds, field, _asDate(sel.row.date))) return null;
+    return v;
+  }
   const L = _normLoc(loc);
   const eDay = new Date(e.getFullYear(), e.getMonth(), e.getDate());
   const fullMonth = eDay.getDate() === new Date(eDay.getFullYear(), eDay.getMonth() + 1, 0).getDate();

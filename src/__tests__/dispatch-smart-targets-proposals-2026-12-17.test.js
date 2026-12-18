@@ -58,8 +58,8 @@ describe('smartOfficial (Official = the uploaded monthly target for the planned 
     expect(smartOfficialComponent(ds, 'compWaste', '3708', planned)).toBe(0.002);
     expect(smartOfficialComponent(ds, 'rawWaste', '3708', planned)).toBeNull();
   });
-  it('metrics with no target field at all stay blank', () => {
-    expect(SMART_OFFICIAL.avgcheck).toBeUndefined();
+  it('metrics with no target field at all stay blank until a proposal is accepted for the planned month', () => {
+    expect(SMART_OFFICIAL.avgcheck.lens).toBe('day');
     expect(smartOfficial(ds, 'avgcheck', '3708', planned).value).toBeNull();
   });
 });

@@ -2,12 +2,18 @@
 import { createClient } from '@supabase/supabase-js';
 import { adoptNullTenant } from './profile-tenant.js';
 import { orgConfigRead } from './org-config-batch.js';
+import { getUsageContext, usageBuildId, currentDeviceClass } from './usage-context.js';
+import { wrapSupabaseClient, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from './preview-guard.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
 import { defaultVisibilityFor } from '../constants.js';
 import { replaceDarStoreDays, darRowsToManualPayload, isRealStoreLoc } from './dar-replace.js';
+import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '../engine/report-asof.js';
 import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
+import { findPartialStoreDays } from '../engine/dar-completeness.js';
+import { businessDate } from '../utils/date.js';
+import { isBlankFobRow, fobAsOf, fobIso } from '../engine/fob-snapshots.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
 import { buildAppNotification, isNotificationForUser, countVisibleUnread } from '../engine/app-notifications.js';
 import { ownerNotificationTargets, OFFICIAL_TARGETS_REFUSAL } from '../engine/panel-ownership.js';
@@ -38,7 +44,9 @@ if (!URL || !KEY) {
 }
 
 // supabase is null in local-only mode; all callers must guard with `if (supabase)`
-export const supabase = (URL && KEY) ? createClient(URL, KEY) : null;
+// Wrapped so every write (insert/update/upsert/delete, storage write, mutating rpc) is refused while a "View as" preview
+// is active (lib/preview-guard.js) -- one choke point instead of ~200 call sites. Reads, auth and realtime pass through.
+export const supabase = (URL && KEY) ? wrapSupabaseClient(createClient(URL, KEY)) : null;
 
 // ── Cached current-user resolver (dispatch, 2026-12-09) ──────────────────────────────────────
 // A live browser trace showed 463 Supabase requests / 28.5s at startup. Root cause: this file
@@ -2390,6 +2398,26 @@ function _inDarDateWindow(dateVal, startDt, endDt) {
   return true;
 }
 
+// ── Partial closed-day guard (v6.245) -- see src/engine/dar-completeness.js for the rule and why.
+// A CLOSED business day whose DAR rows are a zero-filled mid-day snapshot (last non-zero sales slot
+// >= 2h before that store's own normal close) is dropped HERE, at the one choke point every manual /
+// LifeLenz DAR-shaped read passes through, so the next source in the chain answers for that
+// store-day (or nothing does, and every consumer shows "no data" instead of a fabricated tiny day).
+// Stored rows are never touched: the owner's next upload overwrites the day and it reads whole again.
+// `_closeBaselines` remembers each store's median normal-close slot from the widest read seen so a
+// later NARROW read (a single date has no prior days to learn the pattern from) can still judge.
+const _closeBaselines = new Map();
+export function _dropPartialDarDays(rows, { dayField = 'dt', slotField = 'hour_slot', salesField = 'product_sales', closedBefore } = {}) {
+  if (!rows || !rows.length) return rows || [];
+  const { partial, baselines } = findPartialStoreDays(rows, { dayField, slotField, salesField, closedBefore, fallbackBaseline: _closeBaselines });
+  for (const [loc, v] of baselines) _closeBaselines.set(loc, v);
+  if (!partial.size) return rows;
+  console.info('[Meridian] DAR partial closed day(s) skipped (zero-filled tail): '
+    + [...partial.values()].slice(0, 5).map(p => p.loc + ' ' + p.dt + ' through ' + p.through).join('; ')
+    + (partial.size > 5 ? ' +' + (partial.size - 5) + ' more' : ''));
+  return rows.filter(r => !partial.has(_unpadLocStr(r.loc) + '|' + String(r[dayField]).slice(0, 10)));
+}
+
 // loadDarRows() only takes a `daysBack` cutoff (no explicit end), so size it off the real
 // requested start date with a small safety margin -- never less than 90 (this table's own
 // pre-existing default) so a near-today startDt still gets a sane window.
@@ -2474,7 +2502,7 @@ export async function withDarAutoFallback(tier1Rows, { startDt, endDt, locs, hou
   const spanCovered = !!(startDt && endDt && llByDate.size
     && [...llByDate.keys()].sort()[0] <= startDt && [...llByDate.keys()].sort().slice(-1)[0] >= endDt);
   if (llByDate.size && completeDates.size === llByDate.size && spanCovered) {
-    return llAll.filter(r => slotOk(r.hour_slot));
+    return _dropPartialDarDays(llAll).filter(r => slotOk(r.hour_slot));
   }
 
   // Manual tier: only dates LifeLenz does NOT fully cover (bounded read; dar_rows carries up to 96
@@ -2492,7 +2520,7 @@ export async function withDarAutoFallback(tier1Rows, { startDt, endDt, locs, hou
   for (const [dt, rows] of manualByDate) {
     if (!completeDates.has(dt)) out.push(...rows);
   }
-  return out.filter(r => slotOk(r.hour_slot));
+  return _dropPartialDarDays(out).filter(r => slotOk(r.hour_slot));
 }
 
 // ── QSRSoft-basis Sales/GC for the post-pause tail (2026-12-15) ─────────────────────────────────
@@ -2523,7 +2551,11 @@ async function _qsrBasisFallback({ startDt, endDt, locs, locSet, slotOk }) {
 export const QSR_BASIS_MIN_MANUAL_SLOTS = 20;      // of 24 hourly slots (rows are collapsed to hourly before this runs)
 export const QSR_BASIS_MANUAL_SHORT_TOLERANCE = 0.98; // manual sales must be >= 98% of LifeLenz's to win
 
-export function _pickQsrBasisByStoreDay(manualRows, lifelenzRows) {
+export function _pickQsrBasisByStoreDay(manualRowsIn, lifelenzRowsIn) {
+  // A zero-filled in-progress snapshot of a CLOSED day is not a day (v6.245): drop it from either
+  // source so the other leg (or nothing) answers, rather than the 98%-of-LifeLenz test below letting
+  // a 10%-of-a-day manual upload win when LifeLenz has no row at all for that store-day.
+  const manualRows = _dropPartialDarDays(manualRowsIn), lifelenzRows = _dropPartialDarDays(lifelenzRowsIn);
   const group = (rows) => {
     const m = new Map();
     for (const r of rows || []) {
@@ -2610,8 +2642,10 @@ async function _loadManualDarShaped({ startDt, endDt, locSet, skipDates }) {
   }));
   const filtered = repairDarHourlyOverlay(raw.filter(r => _inDarDateWindow(r.date, startDt, endDt)
     && (!locSet || locSet.has(_unpadLocStr(r.loc)))));
-  const shaped = darRowsToDailyActivityShape(filtered).filter(r => !(skipDates && skipDates.has(r.dt)));
-  return _collapseManualToHourly(shaped);
+  const shaped = darRowsToDailyActivityShape(filtered);
+  // Partial-closed-day guard runs on the hourly-collapsed rows BEFORE the skipDates trim, so a
+  // store's prior days are still there to learn its normal close from.
+  return _dropPartialDarDays(_collapseManualToHourly(shaped)).filter(r => !(skipDates && skipDates.has(r.dt)));
 }
 
 function _hourEndSlot(slot) {
@@ -2959,6 +2993,9 @@ export function mergeFreshRowsByLocDate(existingRows, freshRows) {
 // ── FOB / Food Over Base rows ────────────────────────────────────────────────
 export async function saveFobRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  // An all-blank row (no sales, base food, FOB or P&L food figure) is not a snapshot -- never written (2026-12-17).
+  rows = rows.filter(r => !isBlankFobRow(r));
+  if (!rows.length) return { saved: 0, errors: [] };
   const toDate = r => r.date instanceof Date ? r.date.toISOString().slice(0,10) : String(r.date).slice(0,10);
   const upsert = rows.map(r => ({
     loc:                  String(r.loc),
@@ -2989,11 +3026,25 @@ export async function saveFobRows(rows) {
     fob_wo_unexp_dollar:  r.fobWOUnexpDollar    ?? null,
     pl_food_cost_dollar:  r.pLFoodCostDollar    ?? null,
     pl_paper_cost_dollar: r.pLPaperCostDollar   ?? null,
+    // Snapshot history (schema-fob-snapshot-history.sql): as-of (through) date, the report's own picked range, upload time, source.
+    as_of_date:           fobIso(fobAsOf(r)),
+    report_from:          r.reportFrom ? fobIso(r.reportFrom) : null,
+    report_to:            r.reportTo   ? fobIso(r.reportTo)   : null,
+    source:               r.source || 'manual',
+    uploaded_at:          new Date().toISOString(),
   }));
+  const _historyCols = ['as_of_date', 'report_from', 'report_to', 'source', 'uploaded_at'];
   const CHUNK = 500;
   let saved = 0; const errors = [];
   for (let i = 0; i < upsert.length; i += CHUNK) {
-    const { error } = await supabase.from('fob_rows').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,date' });
+    let chunk = upsert.slice(i, i + CHUNK);
+    let { error } = await supabase.from('fob_rows').upsert(chunk, { onConflict: 'loc,date' });
+    // Until schema-fob-snapshot-history.sql is applied the five history columns do not exist: retry without them so a save never fails
+    // for lack of DDL (PostgREST PGRST204 / Postgres 42703 = unknown column).
+    if (error && (error.code === 'PGRST204' || error.code === '42703' || /column/i.test(error.message || '')) && /as_of_date|report_from|report_to|source|uploaded_at/.test(error.message || '')) {
+      chunk = chunk.map(o => { const c = { ...o }; for (const k of _historyCols) delete c[k]; return c; });
+      ({ error } = await supabase.from('fob_rows').upsert(chunk, { onConflict: 'loc,date' }));
+    }
     if (error) { console.warn('[fob_rows] save error:', error); errors.push(error.message); }
     else saved += Math.min(CHUNK, upsert.length - i);
   }
@@ -3035,6 +3086,13 @@ export async function loadFobRows() {
     fobWOUnexpDollar:   r.fob_wo_unexp_dollar,
     pLFoodCostDollar:   r.pl_food_cost_dollar,
     pLPaperCostDollar:  r.pl_paper_cost_dollar,
+    // Snapshot history (null on a row saved before schema-fob-snapshot-history.sql ran).
+    asOfDate:           r.as_of_date || null,
+    reportFrom:         r.report_from || null,
+    reportTo:           r.report_to || null,
+    source:             r.source || null,
+    uploadedAt:         r.uploaded_at || null,
+    updatedAt:          r.updated_at || null,
   }));
 }
 
@@ -3435,7 +3493,8 @@ export async function loadQsrFob({ dates, daysBack = 500 } = {}) {
 export async function saveOpsRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
   const toDate = r => r.date instanceof Date ? r.date.toISOString().slice(0,10) : String(r.date).slice(0,10);
-  const upsert = rows.map(r => ({
+  const asof = new Date().toISOString().slice(0, 10);   // this upload's report date
+  let upsert = rows.map(r => ({
     loc:  String(r.loc),
     date: toDate(r),
     oepe: r.oepe ?? null,
@@ -3444,12 +3503,17 @@ export async function saveOpsRows(rows) {
     kvsu: r.kvsu ?? null,
     r2p:  r.r2p  ?? null,
   }));
+  // Newest report wins; nulls omitted so a column this report lacks cannot blank a stored value (src/engine/report-asof.js).
+  try { upsert = (await newestReportRows(supabase, 'ops_rows', upsert, asof)).keep; }
+  catch (e) { console.warn('[ops_rows] asof guard unavailable, writing all:', e?.message || e); }
   const CHUNK = 500;
   let saved = 0; const errors = [];
-  for (let i = 0; i < upsert.length; i += CHUNK) {
-    const { error } = await supabase.from('ops_rows').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,date' });
-    if (error) { console.warn('[ops_rows] save error:', error); errors.push(error.message); }
-    else saved += Math.min(CHUNK, upsert.length - i);
+  for (const group of groupByKeySet(upsert)) {
+    for (let i = 0; i < group.length; i += CHUNK) {
+      const { error } = await supabase.from('ops_rows').upsert(group.slice(i, i + CHUNK), { onConflict: 'loc,date' });
+      if (error) { console.warn('[ops_rows] save error:', error); errors.push(error.message); }
+      else saved += Math.min(CHUNK, group.length - i);
+    }
   }
   console.log(`[ops_rows] saved ${saved} rows`);
   return { saved, errors };
@@ -3489,13 +3553,19 @@ export async function loadOpsRows(daysBack = 400) {
 // uploads save here from the client (same shape ctrl_rows/fob_rows use).
 export async function saveOpsSalesRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
-  const upsert = rows.map(r => opsSalesRowToDb(r, 'manual_upload')).filter(r => r.loc && r.date);
+  const asof = new Date().toISOString().slice(0, 10);   // this upload's report date
+  let upsert = rows.map(r => opsSalesRowToDb(r, 'manual_upload')).filter(r => r.loc && r.date);
+  // Newest report wins; nulls omitted so a channel this report lacks cannot blank a stored value.
+  try { upsert = (await newestReportRows(supabase, 'ops_sales_daily', upsert, asof)).keep; }
+  catch (e) { console.warn('[ops_sales_daily] asof guard unavailable, writing all:', e?.message || e); }
   const CHUNK = 500;
   let saved = 0; const errors = [];
-  for (let i = 0; i < upsert.length; i += CHUNK) {
-    const { error } = await supabase.from('ops_sales_daily').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'tenant_id,loc,date' });
-    if (error) { console.warn('[ops_sales_daily] save error:', error); errors.push(error.message); }
-    else saved += Math.min(CHUNK, upsert.length - i);
+  for (const group of groupByKeySet(upsert)) {
+    for (let i = 0; i < group.length; i += CHUNK) {
+      const { error } = await supabase.from('ops_sales_daily').upsert(group.slice(i, i + CHUNK), { onConflict: 'tenant_id,loc,date' });
+      if (error) { console.warn('[ops_sales_daily] save error:', error); errors.push(error.message); }
+      else saved += Math.min(CHUNK, group.length - i);
+    }
   }
   console.log(`[ops_sales_daily] saved ${saved} rows`);
   return { saved, errors };
@@ -3539,7 +3609,8 @@ export const SETTLED_MIX_SELECT = 'loc,dt,ps:metrics->>product_sales_amt,lps:met
 export async function saveCtrlRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
   const toDate = r => r.date instanceof Date ? r.date.toISOString().slice(0,10) : String(r.date).slice(0,10);
-  const upsert = rows.map(r => ({
+  const asof = new Date().toISOString().slice(0, 10);   // this upload's report date
+  const upsertAll = rows.map(r => ({
     loc:              String(r.loc),
     date:             toDate(r),
     cash_os_pct:      r.cashOSPct      ?? null,
@@ -3576,13 +3647,23 @@ export async function saveCtrlRows(rows) {
     salary_mgr_hrs:   r.salaryMgrHrs   ?? null,
     petty_amt:        r.pettyAmt       ?? null,
     deposit_amt:      r.depositAmt     ?? null,
+    // 2026-12-17: only when the sheet carried the column, so an older-format upload cannot null a stored value.
+    ...(r.tRedAAmt != null ? { t_red_a_amt: r.tRedAAmt } : {}),
+    ...(r.tRedBAmt != null ? { t_red_b_amt: r.tRedBAmt } : {}),
+    ...(r.crewLaborDollar != null ? { crew_labor_dollars: r.crewLaborDollar } : {}),
+    report_asof_date: asof,
   }));
+  // Newest report wins: an upload whose report date is older than the stored row's is skipped (same date overwrites).
+  let upsert = upsertAll;
+  try { upsert = dropStaleRows(upsertAll, await loadStoredAsof(supabase, upsertAll), asof).keep; } catch (e) { console.warn('[ctrl_rows] asof guard unavailable, writing all:', e?.message || e); }
   const CHUNK = 500;
   let saved = 0; const errors = [];
-  for (let i = 0; i < upsert.length; i += CHUNK) {
-    const { error } = await supabase.from('ctrl_rows').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,date' });
-    if (error) { console.warn('[ctrl_rows] save error:', error); errors.push(error.message); }
-    else saved += Math.min(CHUNK, upsert.length - i);
+  for (const group of groupByKeySet(upsert)) {      // one bulk upsert per key set (a row omitting a column must not NULL it)
+    for (let i = 0; i < group.length; i += CHUNK) {
+      const { error } = await supabase.from('ctrl_rows').upsert(group.slice(i, i + CHUNK), { onConflict: 'loc,date' });
+      if (error) { console.warn('[ctrl_rows] save error:', error); errors.push(error.message); }
+      else saved += Math.min(CHUNK, group.length - i);
+    }
   }
   console.log(`[ctrl_rows] saved ${saved} rows`);
   return { saved, errors };
@@ -3641,6 +3722,9 @@ export async function loadCtrlRows(daysBack = 400) {
     salaryMgrHrs:   r.salary_mgr_hrs,
     pettyAmt:       r.petty_amt,
     depositAmt:     r.deposit_amt,
+    tRedAAmt:       r.t_red_a_amt,
+    tRedBAmt:       r.t_red_b_amt,
+    crewLaborDollar: r.crew_labor_dollars,
   }));
 }
 
@@ -4176,6 +4260,7 @@ export async function getAuthToken() {
 // trigger-dar-sync Edge Function, which owns the workflow allowlist + defaults.
 export async function triggerSync(workflow = 'dar', inputs = {}) {
   if (!supabase) return { error: 'No Supabase client' };
+  if (blockedByPreview('triggerSync')) return { error: PREVIEW_BLOCKED_MESSAGE };
   const sbUrl = import.meta.env.VITE_SUPABASE_URL || '';
   if (!sbUrl) return { error: 'VITE_SUPABASE_URL not set' };
   const { data: { session } } = await supabase.auth.getSession();
@@ -4984,7 +5069,62 @@ function _qsrActFromSummed(loc, dt, v) {
 //
 // Falls back to the hourly path automatically when the table is unreachable, so the app works
 // identically before and after the SQL is run — deploying first is safe.
-export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
+// ── Frozen-rollup TAIL re-check (v6.246) ─────────────────────────────────────────────────────────
+// The watermark delta path reads qsr_daily_activity_rollup.refreshed_at. That table is frozen since
+// 2026-11-17, so every delta comes back empty and the caller keeps its CACHED rows forever -- but
+// every post-freeze day is served by the dar_rows / LifeLenz fallback tiers, which carry no
+// refreshed_at and which the owner re-uploads/overwrites. Measured 2026-12-18: a phone's cached
+// Dec 16 was the 7pm snapshot of that day (about 81% of it, every store through ~19:00), while
+// dar_rows had held the full day since the 6:01 PM upload the next evening -> every store "far
+// behind LY", "Sales sources differ", and 25 of 25 behind. The fresh computation matched the
+// Operations Report to the cent; only the cache was stale.
+// Fix: when the delta is empty AND the rollup's newest day is before today, compare a cheap stamp
+// (max updated_at of dar_rows + lifelenz_dar) with the one the caller last committed (`tailSeen`).
+// Changed (or never seen, e.g. the first load after this ships) -> re-read the last
+// QSR_ACT_TAIL_RECHECK_DAYS days of the fallback chain and return them with `replaceFrom`, so the
+// caller REPLACES that window instead of merging over it (a day now judged partial must vanish too).
+export const QSR_ACT_TAIL_RECHECK_DAYS = 8;
+
+// v6.247: ds.qsrActSummaryRows is a DAILY summary -- a row for the still-open 4am business day is a
+// partial by definition. The LifeLenz / manual fallback tiers carry such rows (measured 2026-12-18
+// 9:01 AM CT: lifelenz_dar had 56 slots / ~$5.8K for the open day vs 672 slots / ~$328K for the day
+// before), and every "latest day" consumer (Today's Movers, the sales-sources badge) anchors on
+// max(date), so the open day became "as of" with every store ~-99% vs LY. Fallback-tier rows
+// (`_src` set) for dt >= the current business date are dropped here, at the one place all tail
+// paths funnel through; QSRSoft's own rows (no `_src`) are left alone in case its intraday pull
+// is ever resumed. #2583's partial-day guard deliberately judges CLOSED days only; this is its
+// open-day counterpart.
+export function _dropOpenDayFallbackRows(rows, now = new Date()) {
+  const open = businessDate(now);
+  return (rows || []).filter(r => !(r && r._src && String(r.dt).slice(0, 10) >= open));
+}
+async function _qsrActTailRecheck({ cutoffStr, tailSeen }) {
+  const newest = await _limited(() => supabase.from('qsr_daily_activity_rollup').select('dt').order('dt', { ascending: false }).limit(1));
+  const maxDt = newest && !newest.error && newest.data && newest.data[0] && newest.data[0].dt;
+  if (!maxDt) return null;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const tailStart = new Date(new Date(maxDt + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10);
+  if (tailStart >= todayStr) return null;                      // healthy stream: the rollup delta already covers it
+  const stampOf = async (t) => {
+    const r = await _limited(() => supabase.from(t).select('updated_at').order('updated_at', { ascending: false }).limit(1));
+    return (r && !r.error && r.data && r.data[0] && r.data[0].updated_at) || '';
+  };
+  const stamp = (await stampOf('dar_rows')) + '|' + (await stampOf('lifelenz_dar'));
+  if (tailSeen && stamp === tailSeen) return null;
+  const recheckFrom = new Date(Date.now() - QSR_ACT_TAIL_RECHECK_DAYS * 86400000).toISOString().slice(0, 10);
+  const startDt = [tailStart, recheckFrom, cutoffStr].reduce((m, x) => (x > m ? x : m), '');
+  const tailRaw = await fetchAll((from, to) => supabase
+    .from('qsr_daily_activity').select(_QSR_ACT_HOURLY_SELECT).gte('dt', startDt)
+    .order('dt').order('loc').order('hour_slot')
+    .range(from, to), 1000, 'qsr act summary (tail recheck)');
+  const tailRows = _dropOpenDayFallbackRows(await withDarAutoFallback(tailRaw, { startDt, qsrBasis: true }));
+  const out = _finalizeQsrAct(await _reconcileQsrActRows(_accumulateQsrActHourlyRows(tailRows)));
+  out.replaceFrom = startDt;
+  out.tailStamp = stamp;
+  return out;
+}
+
+export async function loadQsrActSummary(daysBack = 35, { since, tailSeen } = {}) {
   if (!supabase) return [];
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - daysBack);
@@ -5057,7 +5197,7 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
           .from('qsr_daily_activity').select(_QSR_ACT_HOURLY_SELECT).gte('dt', tailStart)
           .order('dt').order('loc').order('hour_slot')
           .range(from, to), 1000, 'qsr act summary (tail fallback)');
-        const tailRows = await withDarAutoFallback(tailRaw, { startDt: tailStart, qsrBasis: true });
+        const tailRows = _dropOpenDayFallbackRows(await withDarAutoFallback(tailRaw, { startDt: tailStart, qsrBasis: true }));
         out.push(..._accumulateQsrActHourlyRows(tailRows));
       }
       console.log(`[Meridian] qsr act summary via rollup TABLE — ${out.length} rows, ${Math.ceil(rows.length / PAGE)} request(s)`);
@@ -5073,6 +5213,8 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
     // through below, since that really can indicate the table has nothing for this range.
     if (since) {
       console.log('[Meridian] qsr act summary via rollup TABLE — 0 new rows since last sync (normal)');
+      const tail = await _qsrActTailRecheck({ cutoffStr, tailSeen });
+      if (tail) { console.log(`[Meridian] qsr act summary tail re-check: ${tail.length} rows from ${tail.replaceFrom}`); return tail; }
       return _finalizeQsrAct([]);
     }
     // Table exists but empty for this window — fall through rather than report an
@@ -5136,7 +5278,7 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
   // uploading real data into dar_rows (Data Manager's manual DAR Excel upload) every single day
   // this whole time (confirmed live: dar_rows max date = today, every day since the pause). Wired
   // in the same way every other reader already is.
-  data = await withDarAutoFallback(data, { startDt: cutoffStr, qsrBasis: true });
+  data = _dropOpenDayFallbackRows(await withDarAutoFallback(data, { startDt: cutoffStr, qsrBasis: true }));
   return _finalizeQsrAct(await _reconcileQsrActRows(_accumulateQsrActHourlyRows(data)));
 }
 
@@ -5695,6 +5837,22 @@ export async function loadRuntimeErrorReports({ limit = 200 } = {}) {
   return data || [];
 }
 
+// Days after the newest tier-1 (qsr_daily_activity) day in `rows`, through endDate, for one store, from
+// withDarAutoFallback's LifeLenz DAR -> dar_rows chain. Returns rows shaped {dt, hour_slot, product_sales}.
+async function _darTailAfter(rows, loc, endDate) {
+  const newest = rows.reduce((m, r) => (r.dt > m ? r.dt : m), '');
+  if (!newest || newest >= endDate) return [];
+  const tailStart = new Date(new Date(newest + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10);
+  // A failing fallback read must never take the primary history down with it.
+  try {
+    const tail = await withDarAutoFallback([], { startDt: tailStart, endDt: endDate, locs: [loc] });
+    return tail.map(r => ({ dt: r.dt, hour_slot: r.hour_slot, product_sales: r.product_sales }));
+  } catch (e) {
+    console.warn('[Meridian] DAR tail fill failed, using qsr_daily_activity history only:', e?.message || e);
+    return [];
+  }
+}
+
 // ── New Store Launch Planner (memory/project-new-store-launch-planner.md, 2026-11-06) ──────────
 // Minimal single-store daily-sales reader for src/engine/new-store-ramp.js's comparable-store
 // blending (matureBaseline/rampShape expect {loc,date,sales} rows). loadDailyActivityRangeForStore
@@ -5712,6 +5870,10 @@ export async function loadDailySalesForStore(loc, startDate, endDate) {
     .lte('dt', endDate)
     .order('dt')
     .range(lo, hi), 1000, 'qsr_daily_activity');
+  // Post-freeze tail (2026-12-17 re-wire): a comparable-store history window always holds old rows, so
+  // withDarAutoFallback (tier 1 empty only) would never engage on its own. Fill just the days after the newest
+  // qsr_daily_activity day through endDate from LifeLenz DAR / dar_rows, scoped to this store.
+  rows.push(...await _darTailAfter(rows, loc, endDate));
   const byDate = new Map();
   for (const r of rows) {
     const s = Number(r.product_sales) || 0;
@@ -5762,6 +5924,7 @@ export async function loadHourlySalesForStore(loc, startDate, endDate) {
     .lte('dt', endDate)
     .order('dt')
     .range(lo, hi), 1000, 'qsr_daily_activity');
+  rows.push(...await _darTailAfter(rows, loc, endDate)); // same post-freeze tail fill as loadDailySalesForStore
   const unpadded = String(loc).replace(/^0+/, '') || String(loc);
   return rows.map(r => ({ loc: unpadded, date: r.dt, hourSlot: r.hour_slot, sales: Number(r.product_sales) || 0 }));
 }
@@ -6230,13 +6393,25 @@ export async function logOrgAssignmentChange(assignmentType, loc, action, oldVal
 // the-UI pattern as logOrgAssignmentChange just above — a failed audit write must never prevent
 // sign-in or block a panel from opening. See supabase/schema-app-access-log.sql for the table +
 // RLS (admin/owner read only, no update/delete policy at all, by design).
-export async function logAppAccess(eventType, panelId) {
+export async function logAppAccess(eventType, panelId, extra) {
   if (!supabase) return { error: 'Supabase not configured' };
   const uid = await getCachedUserId();
   if (!uid) return { error: 'Not signed in' };
-  const row = { actor_id: uid, event_type: eventType, panel_id: panelId ?? null };
+  // Usage-logging Phase 0 (2026-12-17): every row carries the same tags as a panel session so
+  // reports can exclude developer/test/View-as rows. Pure reads of in-memory state, no I/O.
+  const c = getUsageContext();
+  const row = {
+    actor_id: uid, event_type: eventType, panel_id: panelId ?? null,
+    role: c.role, view_as_role: c.viewAsRole, is_dev_or_test: !!c.isDevOrTest,
+    build_id: usageBuildId(), device_class: currentDeviceClass(),
+    ...(extra || {}),
+  };
   const { error } = await supabase.from('app_access_log').insert(row);
-  if (error) { console.warn('[app_access_log] insert error (non-fatal):', error.message); return { error: error.message }; }
+  if (error) {
+    // 23505 on the app_open unique index = already counted for this business day; not an error.
+    if (error.code === '23505') return { error: null, duplicate: true };
+    console.warn('[app_access_log] insert error (non-fatal):', error.message); return { error: error.message };
+  }
   return { error: null };
 }
 
@@ -6246,7 +6421,7 @@ export async function logAppAccess(eventType, panelId) {
 export async function loadAppAccessLog(limit = 500) {
   if (!supabase) return [];
   const { data, error } = await supabase.from('app_access_log')
-    .select('id, actor_id, event_type, panel_id, created_at')
+    .select('id, actor_id, event_type, panel_id, created_at, role, view_as_role, is_dev_or_test, business_date')
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) { console.warn('[app_access_log] load error:', error.message); return []; }
@@ -6270,6 +6445,38 @@ export async function writePanelSession(row) {
   return { error: null };
 }
 
+// Batched upsert (usage-logging Phase 0): one request carries every queued session row. Same
+// RLS as writePanelSession (self-insert/self-update only), same best-effort contract.
+export async function writePanelSessionsBatch(rows) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  if (!rows || !rows.length) return { error: null };
+  const uid = await getCachedUserId();
+  if (!uid) return { error: 'Not signed in' };
+  try { const { data } = await supabase.auth.getSession(); _usageToken = data?.session?.access_token || _usageToken; } catch { /* keep last */ }
+  const payload = rows.map(r => ({ ...r, actor_id: uid }));
+  const { error } = await supabase.from('app_panel_sessions').upsert(payload, { onConflict: 'id' });
+  if (error) { console.warn('[app_panel_sessions] batch upsert error (non-fatal):', error.message); return { error: error.message }; }
+  return { error: null };
+}
+
+// pagehide path: a normal supabase-js call can be cancelled as the page unloads, so this sends
+// the same upsert as a keepalive fetch (the sendBeacon equivalent that can carry auth headers).
+// Uses the access token cached by the last batch write; with no token it silently does nothing
+// (the last 30 s heartbeat is already in the table).
+let _usageToken = null;
+export function flushPanelSessionsKeepalive(rows) {
+  try {
+    if (!supabase || !rows || !rows.length || !_usageToken || !_cachedUser?.id) return false;
+    const payload = rows.map(r => ({ ...r, actor_id: _cachedUser.id }));
+    fetch(`${URL}/rest/v1/app_panel_sessions?on_conflict=id`, {
+      method: 'POST', keepalive: true,
+      headers: { apikey: KEY, Authorization: `Bearer ${_usageToken}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+    return true;
+  } catch { return false; }
+}
+
 // Admin/owner-only read, enforced by RLS (same relationship as loadAppAccessLog above). `limit`
 // caps how many of the most recent sessions come back — Access Log's aggregation views (per-
 // panel totals, repeat-view cadence, role breakdown) all work off this one load, so the default
@@ -6278,7 +6485,7 @@ export async function writePanelSession(row) {
 export async function loadAppPanelSessions(limit = 5000) {
   if (!supabase) return [];
   const { data, error } = await supabase.from('app_panel_sessions')
-    .select('id, actor_id, panel_id, started_at, ended_at, active_seconds, idle_seconds, hidden_seconds, action_taken')
+    .select('id, actor_id, panel_id, started_at, ended_at, active_seconds, idle_seconds, hidden_seconds, action_taken, role, view_as_role, is_dev_or_test, scope_level, store_count, device_class, build_id, heap_peak_mb, ended_cleanly, last_seen')
     .order('started_at', { ascending: false })
     .limit(limit);
   if (error) { console.warn('[app_panel_sessions] load error:', error.message); return []; }
@@ -8105,13 +8312,23 @@ export async function loadQsrTransfers({ period } = {}) {
     if (period) q = q.eq('period', period);
     return q;
   }, 1000, 'qsr_transfers');
-  return (data || []).map(r => ({
+  const auto = (data || []).map(r => ({
     loc: String(parseInt(r.loc, 10)), period: r.period, transferId: r.transfer_id, wrin: r.wrin, dir: r.dir,
     counterpartyNsn: r.counterparty, dt: r.busn_dt, status: r.status, lineAmt: r.line_amt,
     transferTotal: r.transfer_amt, manager: r.manager, descr: r.descr, cls: r.cls, units: r.units,
     updatedAt: r.updated_at,
   }));
+  // The retired login pull froze qsr_transfers at 2026-11-14; the owner's manual Transfer Report exports land in
+  // qsr_transfers_manual (card req-1797520000001). Same row shape out, so every consumer reads one list.
+  return auto.concat(await loadQsrTransfersManual({ period }));
 }
+export const loadQsrTransfersManual = (o = {}) => supabase ? import('./manual-inventory-read.js').then(m => m.readTransfersManual(supabase, fetchAll, o)) : [];
+
+// ── EOM Waste, PERIOD TOTALS from the manual Raw Waste & Promo / Completed Waste exports ─────────────
+// NOT merged into loadQsrWaste: those rows are event-level (a day, a time, a manager) and every rule that reads
+// them (spike, session, per-manager share, static nightly value) would read a period total as one giant event.
+// Rows are one per (item, unit cost) per report span; returns the report spans overlapping `period` ('YYYY-MM').
+export const loadQsrWastePeriods = (o = {}) => supabase ? import('./manual-inventory-read.js').then(m => m.readWastePeriods(supabase, fetchAll, o)) : [];
 
 // ── EOM Raw-item forensic register (raw_detail) ───────────────────────────────
 export async function loadQsrRawItemDetail({ period, loc } = {}) {
@@ -8135,10 +8352,13 @@ export async function loadQsrRawItemDetail({ period, loc } = {}) {
   // startup concurrency, which is what left the Items Recounted tile blank. 200 rows is
   // ~4.9 MB and completes in 0.6s.
   }, 200, 'qsr_raw_item_detail');
-  return (data || []).map(r => ({
+  const auto = (data || []).map(r => ({
     loc: String(parseInt(r.loc, 10)), period: r.period, wrin: r.wrin, descr: r.descr, itemClass: r.item_class,
     history: Array.isArray(r.history) ? r.history : [], updatedAt: r.updated_at,
   }));
+  // Frozen at 2026-11-14 by the retired pull; the owner's manual Raw Item exports (qsr_raw_item_detail_manual, same
+  // history shape) are unioned per (loc, period, wrin) with events merged.
+  return import('./manual-inventory-read.js').then(m => m.readRawItemManualMerged(supabase, fetchAll, { period, loc }, auto));
 }
 
 // qsr_raw_item_info (dispatch #184) — a CURRENT-STATE recipe/BOM + cost snapshot per raw item, no
@@ -8479,6 +8699,7 @@ export async function insertAppNotifications(rows) {
 // in-app-bell insert itself.
 export function sendPushForNotification(notificationId) {
   if (!supabase || !notificationId) return;
+  if (blockedByPreview('sendPush')) return;
   (async () => {
     try {
       const sbUrl = import.meta.env.VITE_SUPABASE_URL || '';
