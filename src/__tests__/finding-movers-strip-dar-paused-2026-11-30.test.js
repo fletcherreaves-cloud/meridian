@@ -94,7 +94,7 @@ describe('"Today\'s Movers" strip — no more permanently-frozen state (resolved
     ({ container, root } = render({ qsrActSummaryRows: rows }));
     const strip = findStrip(container);
     expect(strip).toBeTruthy();
-    expect(strip.textContent).toContain('📊 Today’s Movers');
+    expect(strip.textContent).toMatch(/📊 (Latest-day|Yesterday’s) Movers/);
     expect(strip.textContent).not.toContain('frozen');
     expect(strip.textContent).not.toContain('paused');
     expect(strip.textContent).toContain('as of Nov 17');

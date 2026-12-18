@@ -579,6 +579,11 @@ function parseCtrlData(wb,sheet,defaultDateOverride){
     tRedACnt:fc(h,'T-Red After Cnt','T-Red After Count'),
     tRedBPct:fc(h,'T-Red Before Pct','T-Red Before %'),
     tRedBCnt:fc(h,'T-Red Before Cnt','T-Red Before Count'),
+    // T-Red dollars (2026-12-17): the Controls sheet carries "T-Red Before Amt" / "T-Red After Amt"; they were never read.
+    tRedAAmt:fc(h,'T-Red After Amt','T-Red After $'),
+    tRedBAmt:fc(h,'T-Red Before Amt','T-Red Before $'),
+    // Crew (punched) labor dollars (2026-12-17): "Punched Labor $" -- replaces qsr_labor_summary.crew_labor_dollars.
+    crewLaborDollar:fc(h,'Punched Labor $','Punched Labor Amt','Crew Labor $'),
     // POS / Refunds
     posCnt:fc(h,'POS Overrings Cnt','POS Overrings'),
     posAmt:fc(h,'POS Overrings Amt','POS Overrings $'),
@@ -644,6 +649,9 @@ function parseCtrlData(wb,sheet,defaultDateOverride){
       empMealAmt:parseFloat(r[C.empMeal])||0,mgrMealAmt:parseFloat(r[C.mgrMeal])||0,
       actHrs:parseFloat(r[C.actHrs])||0,crewHrs:parseFloat(r[C.crewHrs])||0,
       salaryMgrHrs:parseFloat(r[C.salMgr])||0,
+      // null (not 0) when the sheet has no such column, so an older-format file never writes a fake zero over real data.
+      tRedAAmt:C.tRedAAmt>=0?(parseFloat(r[C.tRedAAmt])||0):null,tRedBAmt:C.tRedBAmt>=0?(parseFloat(r[C.tRedBAmt])||0):null,
+      crewLaborDollar:C.crewLaborDollar>=0?(parseFloat(r[C.crewLaborDollar])||0):null,
       pettyAmt,hasPettyCash:pettyAmt>0,depositAmt:parseFloat(r[C.deposit])||0});
   }
   return rows;

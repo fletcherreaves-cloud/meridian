@@ -173,7 +173,7 @@ describe('browser-saved personal targets no longer grade anything', () => {
   it('App.js mergedTargets is built from official sources only', () => {
     const app = src('../app/App.js');
     const body = app.slice(app.indexOf('const mergedTargets = useMemo('), app.indexOf('// ── rawStores: the single most expensive'));
-    expect(body).toContain('mergeTargetsForDate(');
+    expect(body).toContain('officialTargetsForLoc(');
     expect(body).not.toMatch(/userTargets|loadTargetsV2|v2cur/);
   });
   it('Daily Review reads official targets, not the device-only v2 store', () => {

@@ -34,7 +34,7 @@ describe('real loader path (the reducers App.js calls)', () => {
   it('App.js uses the date-keyed reducers and no newest-key selection remains', () => {
     expect(APP).toMatch(/applyLoadedMonthlyTargets\(prev, all, _ymd\)/);
     expect(APP).toMatch(/applyLoadedYearlyTargets\(prev, allY, _ymd\)/);
-    expect(APP).toMatch(/mergeTargetsForDate\(dsDeferred,loc,_tgtYmd/);
+    expect(APP).toMatch(/officialTargetsForLoc\(dsDeferred,loc,_tgtYmd/);
     expect(APP).not.toMatch(/periods\.sort\(\)/);
     expect(APP).not.toMatch(/latestKey|latestYear/);
   });

@@ -44,10 +44,11 @@ function makeFakeStorageRoot() {
         const e = new Error('not found'); e.name = 'NotFoundError'; throw e;
       }
       return {
-        createWritable: async () => ({
-          write: async (data) => { fakeFiles.set(name, data); },
-          close: async () => {},
-        }),
+        // the snapshot is now written in chunks (src/db/index.js _opfsWrite): collect them, publish on close like the real file
+        createWritable: async () => { let buf = ''; return {
+          write: async (data) => { buf += data; },
+          close: async () => { fakeFiles.set(name, buf); },
+        }; },
       };
     },
     removeEntry: async (name) => { fakeFiles.delete(name); },
