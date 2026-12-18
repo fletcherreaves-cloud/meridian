@@ -2367,16 +2367,25 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // since that also kept `count` from ever reaching 2, the "✓ Sales reconciled" / "⚠ Sales
   // sources differ" indicator itself has never once rendered. See
   // memory/finding-sales-ledger-prodsales-phantom-field-2026-12-02.md.
+  // v6.248: reconcile ONLY over the (store, day) pairs BOTH sources cover. The ledger is an emailed report
+  // that lags the DAR by a day or more; summing each source over the whole window made "2 days vs 1 day"
+  // read as a ~52% disagreement (measured 2026-12-18). Intersect first, then sum; an empty intersection
+  // leaves count<2, so the pill and the print card show "insufficient sources" rather than "differs".
   const salesRecon = React.useMemo(()=>_mark('compute:salesRecon',()=>{
     const inScope = r => r && r.loc && r.date && sumLocs.includes(String(r.loc)) && inRange(r.date, effectiveDateRange); // window sum -> sumLocs (closed store's traded days)
-    const darTot = sumOf((ds?.qsrActSummaryRows||[]).filter(inScope), 'sales');
-    const ledTot = sumOf((ds?.salesLedgerRows||[]).filter(inScope), 'allNetSales');
-    const labTot = sumOf((ds?.laborRows||[]).filter(inScope), 'sales');
+    const keyOf = r => String(r.loc)+'|'+dKey(r.date);
+    const byKey = (rows,field) => { const m=new Map(); for(const r of rows){ const v=r[field]||0; if(v>0) m.set(keyOf(r),(m.get(keyOf(r))||0)+v); } return m; };
+    const dar = byKey((ds?.qsrActSummaryRows||[]).filter(inScope),'sales');
+    const led = byKey((ds?.salesLedgerRows||[]).filter(inScope),'allNetSales');
+    let darTot=0, ledTot=0, labTot=0, pairs=0, lo=null, hi=null;
+    const both=new Set();
+    for(const [k,v] of dar){ if(led.has(k)){ both.add(k); darTot+=v; ledTot+=led.get(k); pairs++; const d=k.slice(k.indexOf('|')+1); if(lo==null||d<lo)lo=d; if(hi==null||d>hi)hi=d; } }
+    for(const r of (ds?.laborRows||[]).filter(inScope)) if(both.has(keyOf(r))) labTot+=(r.sales||0);
     const src = {};
     if(darTot>0) src.DAR = darTot;
     if(ledTot>0) src.Ledger = ledTot;
-    return { r:_recon(src, {tolerance:0.02}), count:Object.keys(src).length, darTot, ledTot, labTot };
-  }),[ds?.qsrActSummaryRows?.length, ds?.salesLedgerRows?.length, ds?.laborRows?.length, effectiveDateRange, stores, sumLocs]);
+    return { r:_recon(src, {tolerance:0.02}), count:Object.keys(src).length, darTot, ledTot, labTot, pairs, span:lo?{from:lo,to:hi}:null };
+  }),[ds?.qsrActSummaryRows, ds?.salesLedgerRows, ds?.laborRows, effectiveDateRange, stores, sumLocs]);
 
   // ── Today's movers (auto-first: DAR, else Sales Ledger + LifeLenz DAR) ─────────
   // Surfaces what changed since you last looked, straight from the freshest
@@ -3465,6 +3474,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
             tone:salesRecon.r.ok?'good':'warn',
             label:salesRecon.r.ok?'✓ Sales reconciled':'⚠ Sales sources differ '+((salesRecon.r.relative||0)*100).toFixed(2)+'%',
             title:(salesRecon.r.ok?'Sales sources agree within 2%':'Sales sources disagree by '+((salesRecon.r.relative||0)*100).toFixed(2)+'% (>2%)')
+              +'\nCompared over '+salesRecon.pairs+' store-days both sources cover'+(salesRecon.span?' ('+salesRecon.span.from+(salesRecon.span.to!==salesRecon.span.from?' to '+salesRecon.span.to:'')+')':'')+' -- a day only one source has is not counted'
               +'\nDAR (Σ product sales): $'+Math.round(salesRecon.darTot).toLocaleString()
               +'\nSales Ledger (all net sales — no product-sales column on this report): $'+Math.round(salesRecon.ledTot).toLocaleString()
               +(salesRecon.labTot>0?'\nLabor (net basis — reference only, not reconciled): $'+Math.round(salesRecon.labTot).toLocaleString():'')})
