@@ -1098,7 +1098,7 @@ export const SQUADLE_WATERMARK_KEY = 'mf_squadle_watermark';
 // Egress Wave 2 pilot #1 (2026-11-22) — same reasoning again.
 export const QSR_ACT_SUMMARY_WATERMARK_KEY = 'mf_qsr_act_summary_watermark';
 // v6.246: stamp of the fallback-tier tail (dar_rows + lifelenz_dar max updated_at) last merged into the cache.
-export const QSR_ACT_TAIL_WATERMARK_KEY = 'mf_qsr_act_tail_watermark';
+export const QSR_ACT_TAIL_WATERMARK_KEY = 'mf_qsr_act_tail_watermark_v2';
 // Egress Wave 2 pilot #2 (2026-11-23) — same reasoning again, one key per stream (each has its
 // own independent since-point even though they share mergeEmailReportDelta).
 export const GLIMPSE_WATERMARK_KEY = 'mf_glimpse_watermark';

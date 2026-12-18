@@ -157,15 +157,17 @@ describe('loader: a zero-filled in-progress snapshot of a closed day is not a da
     expect(d17[0].sales).toBeCloseTo(18 * 400, 5);     // LifeLenz's whole day, not the 1,400 manual stub
   });
 
-  it('TODAY (in-progress, not yet closed) is left alone', async () => {
+  it('TODAY (in-progress, not yet closed) is not judged by the closed-day rule (and 6.247 keeps it out of the daily summary)', async () => {
     const rows = buildDarRows({ lastDay: FULL_K }).map(r => (r.date === '2026-12-17' ? { ...r, date: '2026-12-18' } : r))
       .map(r => (r.date === '2026-12-18' && r.sales > 0 && slotLabel(1) && false ? r : r));
     // make the 12-18 rows a partial morning snapshot
     const today = [];
     for (const loc of LOCS) today.push(...dayRows(loc, '2026-12-18', 12));
     __fake['dar_rows'] = { rows: [...rows.filter(r => r.date !== '2026-12-18'), ...today] };
+    // v6.247: the closed-day rule leaves today alone, but the DAILY summary no longer carries any
+    // fallback-tier row for the open business day at all (dispatch-open-day-act-rows-2026-12-18).
     const d18 = byDay(await loadQsrActSummary(35, {}))['2026-12-18'];
-    expect(d18).toHaveLength(LOCS.length);
+    expect(d18).toBeUndefined();
   });
 });
 
