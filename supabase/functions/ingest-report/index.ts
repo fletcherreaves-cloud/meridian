@@ -66,6 +66,11 @@ function detectReportType(filename: string): string {
   if (fn.includes('completed waste')) return 'waste-completed-manual';
   if (/\braw item\b/.test(fn)) return 'raw-item-manual';
   if (fn.includes('ledger')) return 'purchase-ledger';
+  // Card req-1797520000011 (2026-12-17): "Reported_Product_Outage_<s>_to_<e>" (all stores), "RFM_Price_Comparison_<date>" (all stores), and the
+  // per-store "<loc>_Inventory_Summary_and_Usage_<s>_to_<e>" (handler 'inventory' lands with the manual-Inventory-Summary writer, #2562).
+  if (fn.includes('reported product outage') || fn.includes('product outage')) return 'product-outage-manual';
+  if (fn.includes('rfm price comparison')) return 'rfm-price-manual';
+  if (fn.includes('inventory summary') && fn.includes('usage')) return 'inventory';
   // SMG VOICE Customer Comment Report PDFs (filename: eu065119100XXXXXXX.pdf)
   if (/^eu\d{10,}\.pdf$/i.test(filename)) return 'smg-voice';
   // SMG VOICE Operator Performance Reports (filename: McDonalds_VOICE_Operator_Performance_XXXXXXXXXX.PDF)
