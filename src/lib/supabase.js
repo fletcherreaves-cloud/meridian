@@ -12297,6 +12297,20 @@ export async function deleteAnnouncement(id) {
 // signed-in user (RLS select); only the service level writes. [] when supabase is absent or the
 // read fails (e.g. the table has not been migrated yet) so the badge degrades to the app's own
 // freshness check instead of throwing.
+// Newest updated_at of the owner's manual-upload feeds (DAR + Operations Report), for the data-health
+// badge's "Re-check pending" rule. Four one-row reads, only issued while today's check row is yellow.
+export async function loadUploadArrivals() {
+  if (!supabase) return [];
+  const keys = ['dar_rows', 'ops_sales_daily', 'ops_rows', 'ctrl_rows'];
+  const out = await Promise.all(keys.map(async key => {
+    try {
+      const { data, error } = await supabase.from(key).select('updated_at').order('updated_at', { ascending: false }).limit(1);
+      return !error && data && data[0] && data[0].updated_at ? { key, at: new Date(data[0].updated_at).toISOString() } : null;
+    } catch { return null; }
+  }));
+  return out.filter(Boolean);
+}
+
 export async function loadClaudeDataHealthRows(fromDate) {
   if (!supabase) return [];
   const { data, error } = await supabase.from('claude_data_health')
