@@ -64,6 +64,9 @@ function detectReportType(filename: string): string {
   if (fn.includes('transfer report')) return 'transfers-manual';
   if (fn.includes('raw waste') && fn.includes('promo')) return 'waste-raw-manual';
   if (fn.includes('completed waste')) return 'waste-completed-manual';
+  // Waste export grouped By Time (2026-12-18): "<loc>_Waste_<start>_to_<end>" -- the word Waste straight followed by the date range. Anchored on the
+  // store number and the date so it cannot catch "Waste Raw Waste ..." / "Waste Completed Waste ..." (those have words between) or any other rule.
+  if (/^\d{3,7} waste \d{4}-\d{2}-\d{2}/.test(fn)) return 'waste-entries-manual';
   if (/\braw item\b/.test(fn)) return 'raw-item-manual';
   if (fn.includes('ledger')) return 'purchase-ledger';
   // Card req-1797520000011 (2026-12-17): "Reported_Product_Outage_<s>_to_<e>" (all stores), "RFM_Price_Comparison_<date>" (all stores), and the
