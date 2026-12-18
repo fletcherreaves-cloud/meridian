@@ -1,0 +1,108 @@
+// @ts-nocheck
+// Shapes the three manual month-end inventory-detail tables (supabase/schema-manual-inventory-detail-2026-12-17.sql)
+// into what the EOM consumers already read, so loaders return ONE shape whichever table a row came from.
+// Pure + unit-tested. The consumers: eom-dashboard.js's Change Monitor / Diagnose (eom-diagnosis.js,
+// eom-parsers.js summarizeTransfers + flagUnmatchedTransfers), count-timing-report, at-a-glance's recount
+// tile (weekly-cadence.js), store-cockpit.
+import { mergeRawItemHistory } from './eom-parsers.js';
+import { SEVERITY, mkFinding } from './eom-diagnosis.js';
+
+const _mny = v => (v < 0 ? '-$' : '$') + Math.abs(Math.round(v || 0)).toLocaleString();
+
+const unpad = l => String(parseInt(l, 10));
+const n = v => (v == null ? 0 : Number(v) || 0);
+
+// qsr_transfers_manual rows -> the qsr_transfers loader shape. The export has no transfer id and no header
+// total, so: one transfer = the lines sharing (loc, entered_at, dir, counterparty); its id is that key and its
+// transferTotal is the sum of its own lines. A line with no approved_at is reported as 'pending' (not posted),
+// which is what summarizeTransfers' "not approved" flag keys off.
+export function manualTransfersToLines(rows) {
+  const lines = (rows || []).map(r => ({
+    loc: unpad(r.loc), period: r.period, transferId: `m:${String(r.entered_at).slice(0, 19)}|${r.dir}|${r.counterparty}`,
+    wrin: r.wrin, dir: r.dir, counterpartyNsn: String(r.counterparty), dt: String(r.busn_dt || r.entered_at).slice(0, 10),
+    status: r.approved_at ? 'approved' : 'pending', lineAmt: n(r.line_amt), transferTotal: 0, manager: r.manager || null,
+    descr: r.descr, cls: r.cls, units: n(r.units), updatedAt: r.updated_at, enteredAt: r.entered_at, approvedAt: r.approved_at || null,
+    approvalType: r.approval_type || null, source: 'manual',
+  }));
+  const tot = {};
+  for (const l of lines) tot[`${l.loc}|${l.transferId}`] = (tot[`${l.loc}|${l.transferId}`] || 0) + l.lineAmt;
+  for (const l of lines) l.transferTotal = Math.round(tot[`${l.loc}|${l.transferId}`] * 1e4) / 1e4;
+  return lines;
+}
+
+// Union of the frozen auto rows and the manual rows for the same (loc, period, wrin): histories are merged with
+// mergeRawItemHistory (an event present in both is kept once, manual wins); a (loc,period,wrin) in only one
+// table passes through unchanged. Output rows carry the loader shape (loc unpadded, itemClass, history).
+export function mergeRawItemRows(autoRows, manualRows) {
+  const key = r => `${unpad(r.loc)}|${r.period}|${r.wrin}`;
+  const out = new Map();
+  for (const r of (autoRows || [])) out.set(key(r), r);
+  for (const m of (manualRows || [])) {
+    const row = { loc: unpad(m.loc), period: m.period, wrin: m.wrin, descr: m.descr, itemClass: m.itemClass ?? m.item_class ?? null,
+      history: Array.isArray(m.history) ? m.history : [], updatedAt: m.updatedAt ?? m.updated_at };
+    const k = key(row), a = out.get(k);
+    if (!a) { out.set(k, row); continue; }
+    out.set(k, { ...a, descr: a.descr || row.descr, itemClass: a.itemClass || row.itemClass, history: mergeRawItemHistory(a.history, row.history), updatedAt: row.updatedAt || a.updatedAt });
+  }
+  return [...out.values()];
+}
+
+// Choose which stored waste reports to count, per (loc, wtype): newest period_end first, then take a report only
+// if it does not overlap one already taken, so the same day's waste is never counted twice. Input rows are the
+// loader shape (periodStart/periodEnd ISO dates).
+export function selectWastePeriods(rows) {
+  const groups = new Map();
+  for (const r of (rows || [])) { const k = `${r.loc}|${r.wtype}|${r.periodStart}|${r.periodEnd}`; (groups.get(k) || groups.set(k, []).get(k)).push(r); }
+  const perKey = new Map();
+  for (const [k, rs] of groups) { const f = rs[0]; const kk = `${f.loc}|${f.wtype}`; (perKey.get(kk) || perKey.set(kk, []).get(kk)).push({ s: f.periodStart, e: f.periodEnd, rs }); }
+  const out = [];
+  for (const spans of perKey.values()) {
+    spans.sort((a, b) => (b.e < a.e ? -1 : b.e > a.e ? 1 : (b.s < a.s ? -1 : b.s > a.s ? 1 : 0)));
+    const taken = [];
+    for (const sp of spans) { if (taken.some(t => sp.s <= t.e && sp.e >= t.s)) continue; taken.push(sp); out.push(...sp.rs); }
+  }
+  return out;
+}
+
+// Per store: raw and completed waste $ / units (dollar-weighted -- the export's own cost, never unit-cost averages),
+// promo $, the span the figures cover, and the top items by $. Period totals only: there is NO per-day or
+// per-manager breakdown in these exports, so nothing here may feed a day-level or manager-level rule.
+export function summarizeWastePeriods(rows, { top = 5 } = {}) {
+  const sel = selectWastePeriods(rows);
+  const by = {};
+  for (const r of sel) {
+    const s = (by[r.loc] || (by[r.loc] = { loc: r.loc, raw: { cost: 0, units: 0, promoCost: 0 }, completed: { cost: 0, units: 0 }, spans: new Set(), items: {} }));
+    const b = r.wtype === 'completed' ? s.completed : s.raw;
+    b.cost += n(r.wasteCost); b.units += n(r.wasteUnits);
+    if (r.wtype !== 'completed') b.promoCost += n(r.promoCost);
+    s.spans.add(`${r.periodStart}..${r.periodEnd}`);
+    const ik = `${r.wtype}|${r.itemKey}`;
+    const it = s.items[ik] || (s.items[ik] = { wtype: r.wtype, itemKey: r.itemKey, descr: r.descr, cost: 0, units: 0 });
+    it.cost += n(r.wasteCost); it.units += n(r.wasteUnits);
+  }
+  return Object.values(by).map(s => ({
+    loc: s.loc, raw: s.raw, completed: s.completed, totalCost: s.raw.cost + s.completed.cost, spans: [...s.spans].sort(),
+    topItems: Object.values(s.items).sort((a, b) => b.cost - a.cost).slice(0, top),
+  }));
+}
+
+// A diagnosis check, appended by eom-dashboard.js (NOT part of eom-diagnosis.js's DEFAULT_CHECKS, so this stays out of the
+// eager bundle). Waste PERIOD TOTALS from the owner's manual Raw Waste & Promo / Completed Waste exports (card
+// req-1797520000001). The retired pull logged one row per entry; these exports are one total per item per report span,
+// with NO day, time or manager. So this is a plain "what was thrown away and which items drove it" read -- it can never
+// produce a spike, session, per-manager or static-nightly-value finding (those need events), and it carries $0 into the
+// roll-up so a period total is never double-counted against the FOB waste components.
+export const WASTE_PERIOD_CHECK = {
+  id: 'waste-period-totals', label: 'Waste — period totals by item (manual export)', order: 53, enabled: true,
+  requires: ['wastePeriods'], params: { topN: 3 },
+  run: (ctx) => {
+    const sum = summarizeWastePeriods(ctx.data.wastePeriods || [], { top: ctx.params.topN ?? 3 })[0];
+    if (!sum || !(sum.totalCost > 0)) return [];
+    const span = sum.spans.map(x => x.replace('..', ' to ')).join('; ');
+    const tops = sum.topItems.map(i => `${i.descr || i.itemKey} ${_mny(i.cost)}`).join(', ');
+    return [mkFinding('waste-period-totals', SEVERITY.info,
+      `Waste on record: ${_mny(sum.totalCost)} (${span})`,
+      `Raw ${_mny(sum.raw.cost)} + completed ${_mny(sum.completed.cost)} across the exported span; biggest: ${tops}. Period totals only -- no day, time or manager in these exports, so spike/session/manager checks cannot run on them.`,
+      0, { raw: sum.raw.cost, completed: sum.completed.cost, spans: sum.spans, top: sum.topItems })];
+  },
+};

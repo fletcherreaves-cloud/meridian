@@ -8312,13 +8312,23 @@ export async function loadQsrTransfers({ period } = {}) {
     if (period) q = q.eq('period', period);
     return q;
   }, 1000, 'qsr_transfers');
-  return (data || []).map(r => ({
+  const auto = (data || []).map(r => ({
     loc: String(parseInt(r.loc, 10)), period: r.period, transferId: r.transfer_id, wrin: r.wrin, dir: r.dir,
     counterpartyNsn: r.counterparty, dt: r.busn_dt, status: r.status, lineAmt: r.line_amt,
     transferTotal: r.transfer_amt, manager: r.manager, descr: r.descr, cls: r.cls, units: r.units,
     updatedAt: r.updated_at,
   }));
+  // The retired login pull froze qsr_transfers at 2026-11-14; the owner's manual Transfer Report exports land in
+  // qsr_transfers_manual (card req-1797520000001). Same row shape out, so every consumer reads one list.
+  return auto.concat(await loadQsrTransfersManual({ period }));
 }
+export const loadQsrTransfersManual = (o = {}) => supabase ? import('./manual-inventory-read.js').then(m => m.readTransfersManual(supabase, fetchAll, o)) : [];
+
+// ── EOM Waste, PERIOD TOTALS from the manual Raw Waste & Promo / Completed Waste exports ─────────────
+// NOT merged into loadQsrWaste: those rows are event-level (a day, a time, a manager) and every rule that reads
+// them (spike, session, per-manager share, static nightly value) would read a period total as one giant event.
+// Rows are one per (item, unit cost) per report span; returns the report spans overlapping `period` ('YYYY-MM').
+export const loadQsrWastePeriods = (o = {}) => supabase ? import('./manual-inventory-read.js').then(m => m.readWastePeriods(supabase, fetchAll, o)) : [];
 
 // ── EOM Raw-item forensic register (raw_detail) ───────────────────────────────
 export async function loadQsrRawItemDetail({ period, loc } = {}) {
@@ -8342,10 +8352,13 @@ export async function loadQsrRawItemDetail({ period, loc } = {}) {
   // startup concurrency, which is what left the Items Recounted tile blank. 200 rows is
   // ~4.9 MB and completes in 0.6s.
   }, 200, 'qsr_raw_item_detail');
-  return (data || []).map(r => ({
+  const auto = (data || []).map(r => ({
     loc: String(parseInt(r.loc, 10)), period: r.period, wrin: r.wrin, descr: r.descr, itemClass: r.item_class,
     history: Array.isArray(r.history) ? r.history : [], updatedAt: r.updated_at,
   }));
+  // Frozen at 2026-11-14 by the retired pull; the owner's manual Raw Item exports (qsr_raw_item_detail_manual, same
+  // history shape) are unioned per (loc, period, wrin) with events merged.
+  return import('./manual-inventory-read.js').then(m => m.readRawItemManualMerged(supabase, fetchAll, { period, loc }, auto));
 }
 
 // qsr_raw_item_info (dispatch #184) — a CURRENT-STATE recipe/BOM + cost snapshot per raw item, no
