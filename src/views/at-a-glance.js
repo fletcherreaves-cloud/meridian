@@ -3588,7 +3588,8 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
           borderBottom:'.5px solid var(--bdr)',padding:'7px 24px',
           display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px',minWidth:0,maxWidth:'100%',boxSizing:'border-box'}},
         span({style:{fontWeight:700,whiteSpace:'nowrap',color:'var(--amber)'}},moversStrip.mode==='today'?'📊 Today so far':(dKey(moversStrip.date)===dKey(lastClosedBusinessDay())?'📊 Yesterday’s Movers':'📊 Latest-day Movers')),
-        span({style:{fontSize:'8px',whiteSpace:'nowrap',color:'var(--text3)'},
+        span({style:{fontSize:'8px',whiteSpace:'normal',minWidth:0,maxWidth:'100%',overflowWrap:'anywhere',color:'var(--text3)'},
+            // v6.250: the caption may wrap -- with nowrap the "Today through 11 AM vs Fri, Dec 19, 2025 ..." caption ran off a phone screen.
             // End-user-facing gate (owner report, live, 2026-12-13): the "which backend system
             // is sourcing this, and why" half of this tooltip is internal pipeline commentary --
             // admin/developer-only, same canSeePipelineDetail gate as signals.js/
