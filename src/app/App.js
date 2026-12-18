@@ -509,7 +509,10 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { officialTargetsForLoc } from '../engine/official-targets.js';
 import { targetsDateNow, monthKeyForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
-import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
+import { takeGateHandoff } from '../lib/gate-handoff.js';
+import { readHomeCacheStamp, writeHomeCacheStamp, claimHomeCache, formatAsOf } from '../engine/home-cache.js';
+import HomeOutline from '../components/HomeOutline.js';
+import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, dropOpenDaySummaryRows, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 const h = React.createElement;
@@ -2398,6 +2401,28 @@ function App() {
   // touches cloudStreamsReady / t3Settled / curatedHomeReady, and the hook clears its timer on completion/unmount.
   const aagGates = computeAagGates({ rosterReady, homeCoreSettled, laborMergeSettled, standaloneSettled, t3Settled, homeT2Settled, cloudStreamsReady });
   const aagLoadStalled = useLoadWatchdog(aagGates.done, AAG_LOAD_WATCHDOG_MS);
+  // Cached-first Home (card req-1797517740001 items 1-3): the as-of stamp of this device's last FULLY settled Home load for
+  // THIS user + role + store scope (engine/home-cache.js).  Read once identity is known; null (-> outline, no cached figures)
+  // for a first-ever open, another user, a different scope, or a stamp older than 36 h.  Written when Home settles.
+  // A different user identified on this device drops the previous user's stamp (the shared OPFS snapshot is changing owner).
+  React.useEffect(()=>{ if(identityResolved && userId) claimHomeCache(userId); },[identityResolved,userId]);
+  const homeCacheAsOf = React.useMemo(
+    () => (identityResolved && userId) ? (readHomeCacheStamp(userId, { role: userRole, accessibleLocs })?.asOf || null) : null,
+    [identityResolved, userId, userRole, accessibleLocs]);
+  // Role front doors (My Store Today / My Patch) read `ds` directly with no gates, so a GM/AS/OM/DO used to see whatever subset
+  // of ds existed at that instant, unlabeled.  Until core is ready: cached figures WITH the as-of label when this device has a
+  // valid stamp and the restored ds actually holds the slice, otherwise the plain outline.  Live once coreReady.
+  const frontDoorGate = (panelEl) => {
+    if (aagGates.coreReady || aagLoadStalled) return panelEl;
+    const haveSlice = !!(ds && ((ds.qsrActSummaryRows&&ds.qsrActSummaryRows.length)||(ds.laborRows&&ds.laborRows.length)));
+    if (homeCacheAsOf && haveSlice && scopedStores.length>0) {
+      return h(React.Fragment,null,
+        h('div',{'data-aag-cached-label':'front-door',style:{fontSize:'10px',fontWeight:700,color:'var(--text3)',padding:'4px 12px'}},'As of '+formatAsOf(homeCacheAsOf)+', updating'),
+        panelEl);
+    }
+    return h(HomeOutline,{message:'Loading your data…',embedded:true});
+  };
+  React.useEffect(()=>{ if(aagGates.done && !aagLoadStalled && userId && identityResolved) writeHomeCacheStamp(userId, { role: userRole, accessibleLocs }); },[aagGates.done,aagLoadStalled,userId,identityResolved,userRole,accessibleLocs]);
   // Home-settled gate (2026-12-17, card req-1797517740001 item 7): the five background ingest paths in the mount
   // effect (email-report auto-ingest, VOICE / Conversion / Oil PDFs, cross-device manual sync) fired their
   // pending_reports queries and Storage downloads inside the Home load -- 27 of the 188 requests in one measured
@@ -2469,7 +2494,7 @@ function App() {
           // the T1-tier stream behind At-A-Glance's Sales/vs-LY/Guest-Count/TPPH tiles. This is
           // the stream actually on the "app usable" critical path; _stQsrsoftActSummary's T1
           // fetch still runs and wins once it lands. See plan Section 3/4/10.
-          qsrActSummaryRows:qsrAct||[],
+          qsrActSummaryRows:dropOpenDaySummaryRows(qsrAct||[]),
           pmixData:pmix||{}, weatherRows:weather||[], trendsRows:[], inventoryRows:[], onHandRows:[], varianceRows:[], records:records||{},
           // salesLedgerRows joins glimpse/cash here (egress Phase 1 pilot #3, 2026-11-21) — the
           // third of _stCloudEmailReport's T1 streams, same cloud-first cache treatment its two
@@ -2888,7 +2913,10 @@ function App() {
       setUserId(user.id);
       loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
       loadPanelOwnerGrants(OFFICIAL_TARGETS_PANEL).then(setTargetEditGrants).catch(()=>{});
-      supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
+      // AuthGate already read this profile + the overrides for its session-security check; reuse them (one-shot, same user,
+      // <30 s old, same role-id set) instead of asking again.  Falls back to the reads below whenever there is no handoff.
+      const _gateH = takeGateHandoff(user.id, getOrgRoles().map(r => r.id));
+      (_gateH?.profile ? Promise.resolve({ data: _gateH.profile, error: null }) : supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle())
         .then(({ data, error: profErr }) => {
           setUserName(data?.name || data?.email || user.email || '');
           setUserEmail(data?.email || user.email || '');
@@ -2910,7 +2938,7 @@ function App() {
           // resolving identity before they arrive would reopen the exact race this gate exists
           // to close (flash of the full shell under a role that, overrides aside, looks
           // unrestricted).
-          const overridesLoaded = loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) })
+          const overridesLoaded = (_gateH && _gateH.overrides !== undefined ? Promise.resolve(_gateH.overrides) : loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) }))
             .then(setPanelAccessOverrides).catch(()=>{});
           // A signed-in user whose profile read succeeded but found NO row fails closed to the sign-up role (splash), not the
           // local-dev 'admin' default; an errored read (outage) fails closed to the sign-up role too, except on localhost. See roleAfterProfileRead.
@@ -6105,10 +6133,7 @@ function App() {
   // could itself leak under the wrong role for the same instant this gate exists to close. Checked
   // after every hook above, same hook-safety placement as timeOffOnlyRestricted just below it.
   if (!identityResolved) {
-    return div({style:{height:'100vh',display:'flex',alignItems:'center',justifyContent:'center',
-      background:'var(--bg)',color:'var(--text3)',fontFamily:'var(--sans)',fontSize:13}},
-      'Loading Meridian…'
-    );
+    return h(HomeOutline,null);
   }
 
   // Time Off forced-announcement splash (owner ask, live, 2026-12-12) — checked right after
@@ -6638,7 +6663,7 @@ function App() {
           await performFullIDBRestore();
         }
       }),
-      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,closedLocs:aagClosedLocs,viewAsAltitude,ds:dsView,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,coreReady:aagGates.coreReady,controlsReady:aagGates.controlsReady,homeReady:aagGates.homeReady,allStreamsReady:aagGates.allStreamsReady,loadStalled:aagLoadStalled,
+      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,closedLocs:aagClosedLocs,viewAsAltitude,ds:dsView,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,coreReady:aagGates.coreReady,controlsReady:aagGates.controlsReady,homeReady:aagGates.homeReady,allStreamsReady:aagGates.allStreamsReady,loadStalled:aagLoadStalled,cachedAsOf:aagGates.coreReady?null:homeCacheAsOf,
         onOpenStore:(s,tab)=>{goStore(s,tab);},
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,
@@ -6942,16 +6967,16 @@ function App() {
       routePanel==='my-store-today'&&h(RoutePanelShell,{
         icon:'🏪',title:'My Store Today',subtitle:'One store, one screen · same numbers as Home',
         onBack:()=>goBack(),
-      }, h(MyStoreTodayPanel,{ds:dsView,stores:scopedStores,settings,darRows,accessibleLocs,dateRange,
+      }, frontDoorGate(h(MyStoreTodayPanel,{ds:dsView,stores:scopedStores,settings,darRows,accessibleLocs,dateRange,
         onOpenStore:(loc,tab)=>{goRoute(null);goStore(loc,tab);},
-        onHome:()=>{setView('command');goRoute(null);}})),
+        onHome:()=>{setView('command');goRoute(null);}}))),
       routePanel==='patch-front-door'&&h(RoutePanelShell,{
         icon:'📍',title:'My Patch',subtitle:'Your stores and what needs you · same heatmap as Home',
         onBack:()=>goBack(),
-      }, h(PatchFrontDoorPanel,{ds:dsView,stores:scopedStores,accessibleLocs,dateRange,
+      }, frontDoorGate(h(PatchFrontDoorPanel,{ds:dsView,stores:scopedStores,accessibleLocs,dateRange,
         onOpenStore:(loc,tab)=>{goRoute(null);goStore(loc,tab);},
         onCoachingSaved:refreshCoachingCycles,onPayEventSaved:refreshPayEvents,
-        onHome:()=>{setView('command');goRoute(null);}})),
+        onHome:()=>{setView('command');goRoute(null);}}))),
       routePanel==='curated-home'&&h(RoutePanelShell,{
         icon:'🧭',
         title:'Curated Home',

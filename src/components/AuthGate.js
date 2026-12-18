@@ -4,6 +4,8 @@ import { supabase, logAppAccess, setNotificationConsent, loadPanelAccessOverride
 import { detectPushCapability, subscribeToPush } from '../lib/push-subscribe.js';
 import { TOUR_PENDING_FLAG_KEY } from './OnboardingTour.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
+import HomeOutline from './HomeOutline.js';
+import { parkGateHandoff } from '../lib/gate-handoff.js';
 import { canSeePanel, getOrgRoles, getGloballyDisabledPanels } from '../engine/permissions.js';
 import { isRestrictedToTimeOffOnly } from '../app/panel-registry.js';
 
@@ -167,7 +169,7 @@ export function hasFreshLoginProof(userId) {
 export async function resolveSessionSecurityGate(userId) {
   if (!supabase || !userId) return { mustReauth: false };
   try {
-    const { data: prof } = await supabase.from('profiles').select('role, force_relogin_at, merged_into, disabled_at').eq('id', userId).maybeSingle();
+    const { data: prof } = await supabase.from('profiles').select('role, force_relogin_at, merged_into, disabled_at, name, email, accessible_locs, is_developer').eq('id', userId).maybeSingle();
     if (!prof) return { mustReauth: false };
 
     // #0 — profile merge/dedup (2026-12-12): this profile was the DUPLICATE side of a merge, or
@@ -191,6 +193,7 @@ export async function resolveSessionSecurityGate(userId) {
     const roles = getOrgRoles();
     const roleIds = roles.map(r => r.id);
     const overrides = await loadPanelAccessOverrides(supabase, { userId, roleIds });
+    parkGateHandoff({ userId, profile: { role: prof.role, name: prof.name, email: prof.email, accessible_locs: prof.accessible_locs, is_developer: prof.is_developer }, overrides, roleIds });
     const globalList = getGloballyDisabledPanels();
     const sees = (panel) => canSeePanel(panel, { roleId: prof.role, userId, roles, overrides, globalList });
     if (isRestrictedToTimeOffOnly(sees) && !hasFreshLoginProof(userId)) {
@@ -595,10 +598,7 @@ export function AuthGate({ children }) {
 
   // Loading session from storage
   if (loading) {
-    return div({
-      style: { display: 'flex', alignItems: 'center', justifyContent: 'center',
-        height: '100vh', background: 'var(--bg,#090e18)', color: TEXT3, fontSize: 12 }
-    }, 'Loading Meridian…');
+    return h(HomeOutline, null);
   }
 
   // Merged/disabled account (2026-12-12) — a permanent block, shown instead of silently bouncing

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { createClient } from '@supabase/supabase-js';
 import { adoptNullTenant } from './profile-tenant.js';
+import { orgConfigRead } from './org-config-batch.js';
 import { getUsageContext, usageBuildId, currentDeviceClass } from './usage-context.js';
 import { wrapSupabaseClient, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from './preview-guard.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
@@ -6222,8 +6223,7 @@ export async function saveOrgConfig(key, data) {
 
 export async function loadOrgConfig(key) {
   if (!supabase) return null;
-  const { data, error } = await supabase.from('org_config')
-    .select('data').eq('key', key).maybeSingle();
+  const { data, error } = await orgConfigRead(supabase, key);   // coalesced with every other startup org_config read
   if (error) return null;
   return data?.data ?? null;
 }
