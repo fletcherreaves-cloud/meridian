@@ -1,5 +1,6 @@
 // @ts-nocheck
-export default {version:'6.252', date:'2026-12-18', headline:'On a repeat open, Home now shows your usual view right away while sign-in is confirmed in the background.', changes:[
-  'If this device remembers you from your last full visit, Home paints your role\'s view straight away from the saved copy, with the "As of" label, while sign-in finishes confirming in the background. Nothing can be saved or changed until sign-in is confirmed.',
-  'If anything differs once it is confirmed (your role, your stores, a Time Off only restriction, a disabled or merged account, or a requested re-login), the saved view is dropped and the page loads under your real access instead. Time Off only accounts never get the early view.',
+export default {version:'6.252', date:'2026-12-18', headline:'The data badge no longer stays amber after you upload the data it flagged.', changes:[
+  'When the morning check is amber and you then upload the Daily Activity Report or Operations Report it flagged, the top-bar badge turns grey and reads "Re-check pending" instead of "Check data".',
+  'The popover keeps the morning findings and adds one line saying what arrived after the check and when, plus that Claude re-checks at 3:30 PM CT or can be asked to re-run.',
+  'A red check stays red, hourly LifeLenz updates never count as an upload, and a newer check from Claude always replaces this.',
 ]};

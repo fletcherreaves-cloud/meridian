@@ -35,6 +35,7 @@ import { fountainShortTotal, fountainBaseline } from '../engine/fountain-yield.j
 import { latestVarianceByWrin } from '../engine/eom-variance-raw.js';
 import { scanWaste } from '../engine/eom-waste-scan.js';
 import { WASTE_PERIOD_CHECK } from '../engine/manual-inventory-detail.js';
+import { WasteEntriesCard } from './waste-entries-card.js';
 import { classifyItemPattern, buildItemSeries, scanChronicOffenders, scanCountReliability, scanRubberBand, PATTERN_META } from '../engine/eom-item-pattern.js';
 import {
   computeCountProgress, periodKey, daysInPeriod, countWindowStart, lastDayOfPeriod, BELIEVES_DONE_PCT, CLASS_DONE_PCT,
@@ -4255,6 +4256,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     wasteOpen && h(ModalShell, {
       title: `🗑 Waste Analysis — ${scopeLabel()}`, onClose: () => setWasteOpen(false), maxWidth: 860, closeOnBackdrop: true,
     },
+        h(WasteEntriesCard, { locs: rows.map(r => r.loc), period }),
         div({ style: { fontSize: '11.5px', color: 'var(--text3)', marginBottom: '12px' } },
           wasteScan ? `${wasteScan.nFlags} flag${wasteScan.nFlags === 1 ? '' : 's'} across ${wasteScan.nStores} store${wasteScan.nStores === 1 ? '' : 's'} · ${period} · Second-Look waste rules (verify, don't accuse)` : ''),
         (!wasteScan || !wasteScan.stores.length)

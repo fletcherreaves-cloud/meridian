@@ -8330,6 +8330,7 @@ export const loadQsrTransfersManual = (o = {}) => supabase ? import('./manual-in
 // them (spike, session, per-manager share, static nightly value) would read a period total as one giant event.
 // Rows are one per (item, unit cost) per report span; returns the report spans overlapping `period` ('YYYY-MM').
 export const loadQsrWastePeriods = (o = {}) => supabase ? import('./manual-inventory-read.js').then(m => m.readWastePeriods(supabase, fetchAll, o)) : [];
+export const loadQsrWasteEntries = (o = {}) => supabase ? import('./manual-inventory-read.js').then(m => m.readWasteEntries(supabase, fetchAll, o)) : [];
 
 // ── EOM Raw-item forensic register (raw_detail) ───────────────────────────────
 export async function loadQsrRawItemDetail({ period, loc } = {}) {
@@ -12291,6 +12292,20 @@ export async function deleteAnnouncement(id) {
   const { error } = await supabase.from('app_announcements').delete().eq('id', id);
   if (error) { console.error('[app_announcements] delete error:', error.message); return { error: error.message }; }
   return { error: null };
+}
+
+// Newest updated_at of the owner's manual-upload feeds (DAR + Operations Report), for the data-health
+// badge's "Re-check pending" rule. Four one-row reads, only issued while today's check row is yellow.
+export async function loadUploadArrivals() {
+  if (!supabase) return [];
+  const keys = ['dar_rows', 'ops_sales_daily', 'ops_rows', 'ctrl_rows'];
+  const out = await Promise.all(keys.map(async key => {
+    try {
+      const { data, error } = await supabase.from(key).select('updated_at').order('updated_at', { ascending: false }).limit(1);
+      return !error && data && data[0] && data[0].updated_at ? { key, at: new Date(data[0].updated_at).toISOString() } : null;
+    } catch { return null; }
+  }));
+  return out.filter(Boolean);
 }
 
 // ── claude_data_health (card req-1797373938001) ──────────────────────────────────────────────

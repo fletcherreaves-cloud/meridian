@@ -19,6 +19,48 @@ import { summarizeDataHealth } from '../../supabase/functions/sage-chat/data-hea
 import { businessDate } from '../utils/date.js';
 
 export const CHECK_DEADLINE_HOUR_CT = 10;
+// ── "Re-check pending" (owner-approved 2026-12-18, "yes, do both") ────────────────────────────────
+// The morning check runs once; if the owner then uploads the very data it flagged, the amber badge
+// would stay until tomorrow. So: today's row YELLOW (never red) + the app's own check GREEN + a
+// manual-upload stream relevant to what the row flagged landed AFTER row.checked_at -> a muted
+// "Re-check pending" instead of amber. A newer claude_data_health row for the same business_date
+// (the 3:30 PM CT re-run upserts it, so checked_at moves past the upload) always wins: this rule
+// only ever reads the row's own checked_at, it never overrides a fresher row.
+// ds carries NO per-stream arrival timestamp for these feeds (dar_rows' loader drops updated_at,
+// and ops_sales_daily's mapper keeps none), so the arrival stamps come from loadUploadArrivals():
+// newest updated_at of dar_rows / ops_sales_daily / ops_rows / ctrl_rows -- the owner's DAR and
+// Operations Report uploads. Hourly LifeLenz is deliberately NOT in this list (it updates every
+// hour and would mute every warn).
+export const UPLOAD_STREAMS = [
+  { key: 'dar_rows', label: 'Daily Activity Report' },
+  { key: 'ops_sales_daily', label: 'Operations Report sales' },
+  { key: 'ops_rows', label: 'Operations Report' },
+  { key: 'ctrl_rows', label: 'Operations Report controls' },
+];
+// Row checks whose warning an upload can resolve (stores/sales/feeds/speed = data presence).
+export const UPLOAD_RELEVANT_CHECKS = ['stores', 'sales', 'feeds', 'speed'];
+export const RECHECK_LINE_TAIL = 'Claude re-checks at 3:30 PM CT, or ask it to re-run.';
+
+/** Uploads relevant to today's yellow row that arrived after it was checked, newest first. [] = none. */
+export function uploadsAfterCheck(row, uploads) {
+  if (!row || row.status !== 'yellow' || !row.checked_at) return [];
+  const checks = Array.isArray(row.checks) ? row.checks : [];
+  const flagged = checks.some(c => c && (c.result === 'warn' || c.result === 'fail') && UPLOAD_RELEVANT_CHECKS.includes(String(c.name || '').toLowerCase()));
+  if (!flagged) return [];
+  const t0 = Date.parse(row.checked_at);
+  if (!Number.isFinite(t0)) return [];
+  const known = new Set(UPLOAD_STREAMS.map(u => u.key));
+  return (uploads || [])
+    .filter(u => u && known.has(u.key) && u.at && Date.parse(u.at) > t0)
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** Whether the caller should bother reading upload stamps (only a yellow row for today can use them). */
+export function needsUploadCheck(rows, now = new Date()) {
+  const today = businessDate(now);
+  return (rows || []).some(r => r.business_date === today && r.status === 'yellow');
+}
+
 export const PARKED_CARDS_LINE = 'Parked Claude integrations are ready to pick up: insights panel, weekly store notes, deploy check record, SAGE notes (Pass req-1797367200001).';
 
 const RANK = { green: 0, yellow: 1, red: 2 };
@@ -68,7 +110,7 @@ export function checkedTimeLabel(iso) {
 }
 
 /** One decision object for the badge + popover. `rows` = claude_data_health rows (any dates). */
-export function computeBadge({ ds, rows, now = new Date() }) {
+export function computeBadge({ ds, rows, now = new Date(), uploads = [] }) {
   const today = businessDate(now);
   const row = (rows || []).find(r => r.business_date === today) || null;
   const app = appHealth(ds, now);
@@ -79,14 +121,21 @@ export function computeBadge({ ds, rows, now = new Date() }) {
   } else if (pastCheckDeadline(now) && app.status === 'green') {
     grey = true;
   }
-  const tone = grey ? 'muted' : status === 'red' ? 'crit' : status === 'yellow' ? 'warn' : 'good';
-  const label = grey ? 'Not checked yet'
+  const arrived = row && status === 'yellow' && app.status === 'green' ? uploadsAfterCheck(row, uploads) : [];
+  const recheck = arrived.length ? {
+    items: UPLOAD_STREAMS.filter(x => arrived.some(u => u.key === x.key)).map(x => x.label),
+    at: arrived[0].at, atLabel: checkedTimeLabel(arrived[0].at),
+  } : null;
+  const tone = recheck ? 'muted' : grey ? 'muted' : status === 'red' ? 'crit' : status === 'yellow' ? 'warn' : 'good';
+  const label = recheck ? 'Re-check pending' : grey ? 'Not checked yet'
     : status === 'red' ? 'Data issue' : status === 'yellow' ? 'Check data' : row ? 'Data checked' : 'Data OK';
   const appLine = app.behind
     ? `Meridian's own freshness check: ${app.behind} data stream${app.behind === 1 ? '' : 's'} behind` + (app.worst ? ` (worst: ${app.worst.label})` : '') + '.'
     : null;
   return {
-    tone, label, status: grey ? 'grey' : status, row, app, appLine, businessDate: today,
+    tone, label, status: recheck ? 'recheck' : grey ? 'grey' : status, recheck,
+    recheckLine: recheck ? `After this check ran: ${recheck.items.join(' and ')} arrived (latest ${recheck.atLabel}). ${RECHECK_LINE_TAIL}` : null,
+    row, app, appLine, businessDate: today,
     checkMissing: !row,
     headline: row ? row.headline : null,
     checks: row && Array.isArray(row.checks) ? row.checks : [],
