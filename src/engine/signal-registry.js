@@ -41,8 +41,8 @@ export const METRIC_CATEGORIES = [
       // 2026-10-15 (Reports-redesign Phase 1) -- projGC/projSales are QSRSoft's own plan/forecast
       // figures (DAR proj_total_transactions/proj_sales_dollars). better:null -- a projection
       // isn't a performance direction, it's a baseline to compare the real figure against.
-      { key: 'projGC',      label: 'Projected (Plan) Guest Count', source: 'qsrActSummaryRows', field: 'projGC', granularity: ['daily','monthly'], better: null, unit: 'guests' },
-      { key: 'projSales',   label: 'Projected (Plan) Sales ($)',   source: 'qsrActSummaryRows', field: 'projSales', granularity: ['daily','monthly'], better: null, unit: '$' },
+      { key: 'projGC',      label: 'LifeLenz Forecast Guest Count', source: 'qsrActSummaryRows', field: 'projGC', granularity: ['daily','monthly'], better: null, unit: 'guests' },
+      { key: 'projSales',   label: 'LifeLenz Forecast Sales ($)', source: 'qsrActSummaryRows', field: 'projSales', granularity: ['daily','monthly'], better: null, unit: '$' },
     ],
   },
   {

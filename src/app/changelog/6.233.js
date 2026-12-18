@@ -1,0 +1,7 @@
+// @ts-nocheck
+export default {version:'6.233', date:'2026-12-17', headline:'Projections now use the LifeLenz forecast, and T-Red dollars and crew labor dollars come from the Operations Report.', changes:[
+  'Projections after Nov 17 use LifeLenz\'s own forecast (sales and guest count) as the plan baseline, because QSRSoft\'s projection stopped with the retired DAR pull. QSRSoft\'s value still wins any day it has one. Nov 1-16 the two match within 0.1% on 87.1% of 435 store-days; they differ on seven stores (Pauls Valley on every day). The Projection Workspace column, the above-store one-pager pace line, the shift scoreboard pace rows and the Signals plan metrics now say "LifeLenz forecast".',
+  'The Operations Report Controls sheet has T-Red Before Amt, T-Red After Amt and Punched Labor $ columns that the parser never read. They are now parsed, written by the email handler and the upload, stored in ctrl_rows (t_red_a_amt, t_red_b_amt, crew_labor_dollars), and feed the T-Red dollar and labor dollar metrics. Nov 1-15 T-Red dollars match the old QSRSoft cash sheet on 405 of 405 store-days; crew labor dollars match the old labor summary within 1% on 96.0% of 401.',
+  'Backfilled 1,242 existing ctrl_rows days (Nov 1 to Dec 16) from the stored Operations Reports. Older Operations Reports before Nov 1 are not in storage.',
+  'Schema: three nullable numeric columns on ctrl_rows (applied live, additive). At A Glance Digital Sales mapping is now cached per source array instead of re-mapped on every data change.',
+]};

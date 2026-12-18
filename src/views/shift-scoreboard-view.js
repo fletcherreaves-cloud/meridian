@@ -81,8 +81,8 @@ function PaceRow({ pace }) {
     display: 'flex', gap: 24, background: 'var(--surf2,#f3f4f6)', border: '1px solid var(--bdr,#e5e7eb)',
     borderRadius: 10, padding: '12px 16px', marginBottom: 14,
   } },
-    item('Sales pace vs plan', pace.salesPacePct, pace.sales, pace.projSales, f$),
-    item('Guest-count pace vs plan', pace.gcPacePct, pace.gc, pace.projGC, v => Math.round(v).toLocaleString()),
+    item('Sales pace vs LifeLenz forecast', pace.salesPacePct, pace.sales, pace.projSales, f$),
+    item('Guest-count pace vs LifeLenz forecast', pace.gcPacePct, pace.gc, pace.projGC, v => Math.round(v).toLocaleString()),
   );
 }
 

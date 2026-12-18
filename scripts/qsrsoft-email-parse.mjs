@@ -19,6 +19,7 @@ import * as XLSX from 'xlsx';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '../src/engine/report-asof.js';
 import { opsSalesRowToDb } from '../src/lib/ops-sales-map.js';
 import { replaceDarStoreDays } from '../src/lib/dar-replace.js';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseOpsSalesData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
@@ -162,8 +163,8 @@ export function mapOpsRows(r) {
   };
 }
 // ops_sales_daily (the Operations Report SALES sheet) -- one shared mapping (src/lib/ops-sales-map.js).
-export function mapOpsSalesRows(r) { return opsSalesRowToDb(r, 'ops_report_email'); }
-export function mapCtrlRows(r) {
+export function mapOpsSalesRows(r, asof) { return { ...opsSalesRowToDb(r, 'ops_report_email'), ...(asof ? { report_asof_date: String(asof).slice(0, 10) } : {}) }; }
+export function mapCtrlRows(r, asof) {
   return {
     loc: normLoc(r.loc), date: ymd(r.date),
     cash_os_pct: num(r.cashOSPct), cash_os_amt: num(r.cashOSAmt),
@@ -181,6 +182,12 @@ export function mapCtrlRows(r) {
     emp_meal_amt: num(r.empMealAmt), mgr_meal_amt: num(r.mgrMealAmt),
     act_hrs: num(r.actHrs), crew_hrs: num(r.crewHrs), salary_mgr_hrs: num(r.salaryMgrHrs),
     petty_amt: num(r.pettyAmt), deposit_amt: num(r.depositAmt),
+    // Added 2026-12-17: only when the sheet carried the column (num() of a missing value is null, and a null here would blank
+    // a stored value on re-parse of an older-format file).
+    ...(r.tRedAAmt != null ? { t_red_a_amt: num(r.tRedAAmt) } : {}),
+    ...(r.tRedBAmt != null ? { t_red_b_amt: num(r.tRedBAmt) } : {}),
+    ...(r.crewLaborDollar != null ? { crew_labor_dollars: num(r.crewLaborDollar) } : {}),
+    ...(asof ? { report_asof_date: String(asof).slice(0, 10) } : {}),
     updated_at: new Date().toISOString(),
   };
 }
@@ -235,7 +242,7 @@ export const HANDLERS = {
   // ctrl_rows half is written by the special-case block in main() below (same pattern
   // labor-exceptions' detail write already uses), from the SAME downloaded workbook, no second
   // download. See memory/finding-ops-report-two-row-header-and-manual-bucket-2026-11-30.md.
-  'ops_report': { table: 'ops_rows', parse: (wb) => parseOpsData(wb), map: mapOpsRows },
+  'ops_report': { table: 'ops_rows', parse: (wb) => parseOpsData(wb), map: mapOpsRows, newestReportWins: true },
   // Added 2026-12-01 (manual-pull-folder expansion, memory/plan-manual-pull-schedule-2026-11-16.md)
   // -- qsrsoft-register-audit-pull.mjs's own automated cron is paused (compliance), leaving
   // `audit_rows` stale. parseRegisterAudit (src/parsers/index.js) was already built against the
@@ -485,8 +492,8 @@ export function mapPurchaseLedgerManual(r) {
 // daily-aware: a period-summary workbook never reaches here (main() skips it via opsReportIsDaily first), and
 // parseOpsSalesData additionally returns [] for a sheet with no Date column.
 export const OPS_REPORT_SIDE_WRITES = [
-  { table: 'ctrl_rows',       parse: (wb, fn) => parseCtrlData(wb, undefined, fn), map: (r) => mapCtrlRows(r),     onConflict: 'loc,date' },
-  { table: 'ops_sales_daily', parse: (wb)     => parseOpsSalesData(wb),            map: (r) => mapOpsSalesRows(r), onConflict: 'tenant_id,loc,date' },
+  { table: 'ctrl_rows',       parse: (wb, fn) => parseCtrlData(wb, undefined, fn), map: (r, asof) => mapCtrlRows(r, asof), onConflict: 'loc,date', newestReportWins: true },
+  { table: 'ops_sales_daily', parse: (wb)     => parseOpsSalesData(wb),            map: (r, asof) => mapOpsSalesRows(r, asof), onConflict: 'tenant_id,loc,date', newestReportWins: true },
 ];
 
 async function upsertRows(table, rows, onConflict = 'loc,date', requireKeys = ['date']) {
@@ -494,11 +501,14 @@ async function upsertRows(table, rows, onConflict = 'loc,date', requireKeys = ['
   if (!clean.length) return 0;
   const BATCH = 500;
   let total = 0;
-  for (let i = 0; i < clean.length; i += BATCH) {
-    const slice = clean.slice(i, i + BATCH);
-    const { error } = await sb.from(table).upsert(slice, { onConflict });
-    if (error) { console.error(`  ✗ upsert ${table} batch ${i}: ${error.message}`); continue; }
-    total += slice.length;
+  // One bulk upsert per key set: a row that omits a column must not be batched beside rows that carry it (missing keys become NULL).
+  for (const group of groupByKeySet(clean)) {
+    for (let i = 0; i < group.length; i += BATCH) {
+      const slice = group.slice(i, i + BATCH);
+      const { error } = await sb.from(table).upsert(slice, { onConflict });
+      if (error) { console.error(`  ✗ upsert ${table} batch ${i}: ${error.message}`); continue; }
+      total += slice.length;
+    }
   }
   return total;
 }
@@ -599,6 +609,13 @@ async function main() {
       const parsed = h.parse(wb, p.filename) || [];
       let rows = parsed.map(h.map);
       if (h.enrich) rows = await h.enrich(rows);
+      // ops_report -> ops_rows (Service sheet): newest report wins, same guard as ctrl_rows / ops_sales_daily (src/engine/report-asof.js).
+      if (h.newestReportWins && rows.length) {
+        const asofO = String(p.uploaded_at || '').slice(0, 10) || null;
+        const { keep, skipped } = await newestReportRows(sb, h.table, rows, asofO);
+        if (skipped.length && DEBUG) console.log(`  · ${p.filename} → ${h.table}: ${skipped.length} row(s) skipped, a newer report is already stored`);
+        rows = keep;
+      }
       let darWrite = null;
       const n = p.report_type === 'dar-manual'
         ? (darWrite = await writeDarManual(sb, rows)).manual
@@ -621,7 +638,15 @@ async function main() {
       // labor-exceptions detail pattern above.
       if (p.report_type === 'ops_report') {
         for (const w of OPS_REPORT_SIDE_WRITES) {
-          const sideRows = (w.parse(wb, p.filename) || []).map(w.map);
+          // The report's own date: when it was uploaded/received. Later uploads of an overlapping period carry punch corrections,
+          // so ctrl_rows keeps the NEWEST report's values (src/engine/report-asof.js).
+          const asof = String(p.uploaded_at || '').slice(0, 10) || null;
+          let sideRows = (w.parse(wb, p.filename) || []).map(r => w.map(r, asof));
+          if (w.newestReportWins && sideRows.length) {
+            const { keep, skipped } = await newestReportRows(sb, w.table, sideRows, asof);
+            if (skipped.length && DEBUG) console.log(`  · ${p.filename} → ${w.table}: ${skipped.length} row(s) skipped, a newer report is already stored`);
+            sideRows = keep;
+          }
           const sn = await upsertRows(w.table, sideRows, w.onConflict);
           summary[w.table] = (summary[w.table] || 0) + sn;
           if (DEBUG) console.log(`  ✓ ${p.filename} → ${w.table}: ${sn} row(s)`);

@@ -144,16 +144,10 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
   // AUTO OT (auto-first, standing rule): the emailed/auto Operations Report labor-summary stream
   // (ds.opsLaborRows, metrics.overTimeTotalHours/$) — device-independent, no manual upload needed.
   // Fills OT when the manual laborRows upload is absent; manual entry still overrides below.
-  const _locKey = String(locStr).replace(/^0+/, '');
-  const monthOpsLabor = (ds.opsLaborRows || []).filter(r => {
-    if (String(r.loc).replace(/^0+/, '') !== _locKey) return false;
-    const d = r.dt ? new Date(r.dt + 'T00:00:00') : (r.date instanceof Date ? r.date : null);
-    return d && d.getFullYear() === selYear && d.getMonth() + 1 === selMonth;
-  });
-  // NB: _loadOpsTable SPREADS the metrics JSONB flat onto the row (snake_cased), so the fields are
-  // r.over_time_total_hours / _dollars — NOT nested under r.metrics.
-  const autoOtHrs    = monthOpsLabor.reduce((s, r) => s + (Number(r.over_time_total_hours)   || 0), 0);
-  const autoOtDollar = monthOpsLabor.reduce((s, r) => s + (Number(r.over_time_total_dollars) || 0), 0);
+  // Re-wire 2/3 (2026-12-17): OT is summed PER DAY through metric-source.js's otHrs/otDollar chains
+  // (opsLaborRows -> ctrlRows -> laborRows). It used to sum ds.opsLaborRows alone (qsr_labor_summary), which
+  // froze at 2026-11-17: November read Nov 1-17 as the whole month and December read nothing, although
+  // ctrl_rows (the Operations Report email) carries OT for every day. Each day still comes from exactly one source.
   // Sales-weighted labor % from daily rows (only rows with both values)
   const _lbrValid = monthLaborRows.filter(r => (r.laborPct||0) > 0 && (r.sales||0) > 0);
   const _lbrWt    = _lbrValid.reduce((s, r) => s + r.laborPct * r.sales, 0);
@@ -168,6 +162,19 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
   // ('YYYY-MM') to match fobSnapshotByStore/metricSeries date-key slicing; periodKey above isn't.
   const pmKey      = `${selYear}-${String(selMonth).padStart(2, '0')}`;
   const monthRange = { s: `${pmKey}-01`, e: new Date(selYear, selMonth, 0).toISOString().slice(0, 10) };
+  const _sumSeries = (key) => Object.values(metricSeries(ds, locStr, monthRange, key)).reduce((a, v) => a + (Number(v) || 0), 0);
+  const autoOtHrs    = _sumSeries('otHrs');
+  const autoOtDollar = _sumSeries('otDollar');
+  // A frozen-table month total is only trustworthy when it covers the whole CLOSED month (through yesterday for
+  // the current one). Measured 2026-12-17: qsr_labor_summary / qsr_cash_sheet end 2026-11-17, i.e. 17 of 30 November
+  // days (57%); every healthy month is 100%. Partial coverage falls through to the per-day chains below, which
+  // switch to ctrlRows / emailed streams for the missing days instead of presenting 17 days as the month.
+  const _ydayD = new Date(); _ydayD.setDate(_ydayD.getDate() - 1);
+  const _ydayK = `${_ydayD.getFullYear()}-${String(_ydayD.getMonth() + 1).padStart(2, '0')}-${String(_ydayD.getDate()).padStart(2, '0')}`;
+  const _monthEndK = monthRange.e < _ydayK ? monthRange.e : _ydayK;
+  const _expectedDays = _monthEndK >= monthRange.s ? Number(_monthEndK.slice(8, 10)) : 0;
+  const coversMonth = (rows) => _expectedDays > 0
+    && new Set(rows.map(r => r.date.getDate())).size >= Math.ceil(_expectedDays * 0.95);
   // qsr_fob rows carry a 7-char zero-padded NSN (unlike ctrlRows/laborRows/etc., which are
   // unpadded like STORE_NAMES) — fobSnapshotByStore's output keys follow suit, so the lookup
   // must pad locStr to match, not strip it.
@@ -188,7 +195,7 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
     String(r.loc).padStart(7, '0') === locStr.padStart(7, '0') &&
     r.date instanceof Date && r.date.getFullYear() === selYear && r.date.getMonth() + 1 === selMonth);
   const _crewLaborDollarSum = _lsRows.reduce((s, r) => s + (Number(r.crew_labor_dollars) || 0), 0);
-  const dollarWeightedLaborPct = (_crewLaborDollarSum > 0 && autoFob?.sales > 0) ? _crewLaborDollarSum / autoFob.sales : null;
+  const dollarWeightedLaborPct = (_crewLaborDollarSum > 0 && autoFob?.sales > 0 && coversMonth(_lsRows)) ? _crewLaborDollarSum / autoFob.sales : null;
   const autoLaborPct = metricAvg(ds, locStr, monthRange, 'laborPct');   // punched %, auto-first (fallback)
   // EXACT Cash Over/Short $ (2026-08-03 follow-up — the metricSeries blend below still
   // under-counted for several stores). qsr_cash_sheet (ds.opsCashRows, the ops-pull's
@@ -201,7 +208,7 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
   const _ocRows = (ds.opsCashRows || []).filter(r =>
     String(r.loc).padStart(7, '0') === locStr.padStart(7, '0') &&
     r.date instanceof Date && r.date.getFullYear() === selYear && r.date.getMonth() + 1 === selMonth);
-  const _cashOverShortSum = _ocRows.length
+  const _cashOverShortSum = (_ocRows.length && coversMonth(_ocRows))
     ? Math.round(_ocRows.reduce((s, r) => s + (Number(r.cash_over_or_short) || 0), 0) * 100) / 100
     : null;
   const autoCashSeries = metricSeries(ds, locStr, monthRange, 'cashOSAmt');
