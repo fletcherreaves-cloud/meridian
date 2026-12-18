@@ -74,6 +74,9 @@ function wrapBuilder(builder, table) {
       const v = t[prop];
       if (typeof prop === 'string' && WRITE_METHODS.has(prop) && typeof v === 'function') {
         return (...args) => {
+          // Provisional (unconfirmed remembered-role) paint blocks EVERY write, usage telemetry included: nothing may be recorded under an identity the
+          // server has not confirmed yet.  Telemetry is blocked silently (the viewer did nothing a toast could explain); a real write still toasts.
+          if (provisional && PREVIEW_TELEMETRY_TABLES.has(table)) return blockedBuilder();
           if ((previewing && !PREVIEW_TELEMETRY_TABLES.has(table)) || provisional) { notifyPreviewBlocked(`${table}.${prop}`); return blockedBuilder(); }
           return v.apply(t, args);
         };

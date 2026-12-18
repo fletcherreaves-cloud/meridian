@@ -15,3 +15,6 @@
 Target (under 2 s, second open): MET in this harness on a production build at both link speeds. The dev server was far slower (2.2 s / 2.4-3.0 s) because it serves ~hundreds of unbundled modules -- not representative.
 Not measured: Fletcher's phone, an admin login (no session minted for a real account), the cold-OPFS case.
 Budget: eager gzip 849.2 KB of 850 (headroom 0.8 KB) -- the next eager addition needs a lazy split first.
+
+## 2026-12-18 merge with main (6.252)
+Stacked on #2561 (6.251). Conflicts: imports, and preview-guard's write check, which main changed for usage telemetry (`PREVIEW_TELEMETRY_TABLES` stay writable during View as). Resolution: a provisional (unconfirmed) paint blocks EVERY write including telemetry, silently for telemetry (nothing may be recorded under an identity the server has not confirmed), with the usual toast for real writes (dispatch-provisional-telemetry-2026-12-18). A provisional session starts only from a stored session, i.e. INITIAL_SESSION, which `isRealLogin` already treats as not a login; SIGNED_IN logging and role gating are untouched. Changelog renumbered 6.230 -> 6.252.
