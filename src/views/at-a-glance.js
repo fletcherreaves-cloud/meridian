@@ -1481,10 +1481,12 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       if(typeof requestIdleCallback==='function') await new Promise(r=>requestIdleCallback(()=>r(),{timeout:10000}));
       if(cancelled) return;
       try {
-        const [{ scanAllPairs }, { SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA }, { buildScannerPulseSnapshot, diffScannerPulse, scannerPulseContent }] =
+        const [{ scanAllPairsAsync }, { SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA }, { buildScannerPulseSnapshot, diffScannerPulse, scannerPulseContent }] =
           await Promise.all([import('../engine/signal-registry.js'), import('../engine/correlation-stats.js'), import('../engine/scanner-alert.js')]);
-        const scan = scanAllPairs(ds, { granularity:'daily', minAbsR:SCANNER_DEFAULT_MIN_ABS_R, alpha:SCANNER_DEFAULT_ALPHA });
-        if(cancelled) return;
+        // Cooperative (2026-12-18, Home white-on-scroll): ~12 ms slices with a macrotask hand-back between them instead of one 2-4 s task
+        // (10x that on a phone) landing exactly when the owner scrolls; same results as the synchronous sweep.
+        const scan = await scanAllPairsAsync(ds, { granularity:'daily', minAbsR:SCANNER_DEFAULT_MIN_ABS_R, alpha:SCANNER_DEFAULT_ALPHA }, { isCancelled:()=>cancelled });
+        if(cancelled||!scan) return;
         const diff = diffScannerPulse(scan.results, prev);
         setPulse(scannerPulseContent(diff));
         // Re-baseline at most once per calendar day — re-running the diff against the SAME
