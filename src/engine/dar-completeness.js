@@ -79,9 +79,11 @@ export function findPartialStoreDays(rows, opts = {}) {
   const partial = new Map(), baselines = new Map();
   for (const [loc, days] of lastByStore) {
     const dts = [...days.keys()].sort();
-    for (const dt of dts) {
+    for (let i = 0; i < dts.length; i++) {
+      const dt = dts[i];
       if (dt >= closedBefore) continue;                // open (in-progress) day: legitimately partial
-      const prior = dts.filter(x => x < dt).slice(-BASELINE_DAYS).map(x => days.get(x));
+      // dts is sorted and unique, so the prior days are exactly dts[0..i) -- slice, don't re-scan (O(n) not O(n^2)).
+      const prior = dts.slice(Math.max(0, i - BASELINE_DAYS), i).map(x => days.get(x));
       let expected = null;
       if (prior.length >= MIN_BASELINE_DAYS) expected = _median(prior);
       else if (opts.fallbackBaseline && opts.fallbackBaseline.get(loc) != null) expected = opts.fallbackBaseline.get(loc);
