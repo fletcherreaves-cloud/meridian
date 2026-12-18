@@ -47,3 +47,22 @@ export async function readRawItemManualMerged(supabase, fetchAll, { period, loc 
     return man && man.length ? mergeRawItemRows(auto, man) : auto;
   } catch (e) { console.warn('[qsr_raw_item_detail_manual] read failed:', e && e.message); return auto; }
 }
+
+// Waste ENTRIES (manual Waste export, Group By: By Time): one row per entry; rows whose business day falls in `period` ('YYYY-MM').
+export async function readWasteEntries(supabase, fetchAll, { period } = {}) {
+  try {
+    const data = await fetchAll((from, to) => {
+      let q = supabase.from('qsr_waste_entries_manual').select('*').range(from, to);
+      if (period) {
+        const [y, m] = period.split('-').map(Number);
+        const last = new Date(y, m, 0).getDate();
+        q = q.gte('busn_dt', `${period}-01`).lte('busn_dt', `${period}-${String(last).padStart(2, '0')}`);
+      }
+      return q;
+    }, 1000, 'qsr_waste_entries_manual');
+    return (data || []).map(r => ({
+      loc: String(parseInt(r.loc, 10)), enteredAt: r.entered_at, dt: r.busn_dt, type: r.wtype, submittedBy: r.submitted_by || null,
+      source: r.source || null, amount: Number(r.amount) || 0, updatedAt: r.updated_at,
+    }));
+  } catch (e) { console.warn('[qsr_waste_entries_manual] read failed:', e && e.message); return []; }
+}

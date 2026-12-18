@@ -106,3 +106,23 @@ export const WASTE_PERIOD_CHECK = {
       0, { raw: sum.raw.cost, completed: sum.completed.cost, spans: sum.spans, top: sum.topItems })];
   },
 };
+
+// Waste ENTRIES (qsr_waste_entries_manual rows, loader shape) -> the compact picture the EOM waste view shows: $ by business day split raw /
+// completed / promo, entries and $ by who submitted (string as exported), entries by source. Dollar sums are plain sums of the entries' own amounts.
+export function summarizeWasteEntries(entries) {
+  const days = {}, people = {}, sources = {}; let total = 0, n = 0;
+  for (const e of (entries || [])) {
+    const a = Number(e.amount) || 0, t = e.type === 'completed' || e.type === 'promo' ? e.type : 'raw';
+    const d = days[e.dt] || (days[e.dt] = { dt: e.dt, raw: 0, completed: 0, promo: 0, total: 0, entries: 0 });
+    d[t] += a; d.total += a; d.entries++;
+    const pk = e.submittedBy || '(unknown)'; const p = people[pk] || (people[pk] = { who: pk, entries: 0, amount: 0 }); p.entries++; p.amount += a;
+    const sk = e.source || '(unknown)'; const s = sources[sk] || (sources[sk] = { source: sk, entries: 0, amount: 0 }); s.entries++; s.amount += a;
+    total += a; n++;
+  }
+  return {
+    entries: n, total,
+    byDay: Object.values(days).sort((a, b) => (a.dt < b.dt ? 1 : -1)),
+    byPerson: Object.values(people).sort((a, b) => b.amount - a.amount),
+    bySource: Object.values(sources).sort((a, b) => b.entries - a.entries),
+  };
+}

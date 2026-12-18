@@ -214,6 +214,7 @@ function detectType(filename, wb){
     if(f.includes('transfer report'))return{type:'transfers-manual',label:'Transfer Report (manual export)',dr,confidence:'high'};
     if(f.includes('raw waste')&&f.includes('promo'))return{type:'waste-raw-manual',label:'Raw Waste & Promo Detail (manual export)',dr,confidence:'high'};
     if(f.includes('completed waste'))return{type:'waste-completed-manual',label:'Completed Waste Detail (manual export)',dr,confidence:'high'};
+    if(/^\d{3,7} waste \d{4}-\d{2}-\d{2}/.test(f))return{type:'waste-entries-manual',label:'Waste entries by time (manual export)',dr,confidence:'high'};
     if(/\braw item\b/.test(f))return{type:'raw-item-manual',label:'Raw Item event history (manual export)',dr,confidence:'high'};
     if(f.includes('product outage'))return{type:'product-outage-manual',label:'Reported Product Outage (manual export)',dr,confidence:'high'};
     if(f.includes('rfm price comparison'))return{type:'rfm-price-manual',label:'RFM Price Comparison (manual export)',dr,confidence:'high'};

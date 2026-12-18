@@ -238,3 +238,57 @@ export function checkRawItemChain(history, tol = 0.011) {
   }
   return { checked, breaks };
 }
+
+// ── Waste, grouped By Time (one row per ENTRY: who, when, type, source, $) ───────────────────────
+// QSRSoft "Waste" report, Group By: By Time. Header Time | Submitted By | Type | Source | $ Amount; each day opens with a
+// date-only row carrying that day's totals ("Raw Waste: $x | Completed Waste: $y | Raw Promo: $z"), then its entries, and a
+// final "Total" row. Unlike the two period-total waste exports this one HAS the day, the time and who entered it.
+const WASTE_ENTRIES_NEEDLES = ['time', 'submitted by', 'type', 'source', '$ amount'];
+export function detectWasteEntriesWorkbook(wb) {
+  const ws = wb && wb.SheetNames && wb.SheetNames.length ? wb.Sheets[wb.SheetNames[0]] : null;
+  return !!ws && _findHeaderRowByNeedles(_cellRowsNoUtils(ws), WASTE_ENTRIES_NEEDLES) >= 0;
+}
+const _wasteKind = t => { const s = String(t || '').trim().toLowerCase(); return s === 'raw waste' ? 'raw' : s === 'completed waste' ? 'completed' : s === 'raw promo' ? 'promo' : (s.replace(/\s+/g, '_') || 'other'); };
+// "Raw Waste: $25.1239 | Completed Waste: $9.7166" -> { raw, completed }
+function _wasteSummary(txt) {
+  const out = {};
+  for (const part of String(txt || '').split('|')) { const m = part.match(/^\s*([A-Za-z ]+?):\s*\$?\s*(-?[\d,]*\.?\d+)/); if (m) out[_wasteKind(m[1])] = parseFloat(m[2].replace(/,/g, '')); }
+  return out;
+}
+// busnDt is the DAY HEADER the entry sits under (QSRSoft files an entry made before 4am under the previous business day);
+// parseWasteEntries cross-checks it against businessDate() of the timestamp and exposes any disagreement on rows.busnMismatches.
+// rows.dayTotals / rows.reportTotals carry the file's own summaries for reconciliation (see checkWasteEntries).
+export function parseWasteEntries(wb, filename) {
+  const sh = wb.SheetNames[0]; if (!sh) return [];
+  const raw = XLSX.utils.sheet_to_json(wb.Sheets[sh], { header: 1, defval: '' });
+  const hi = _findHeaderRowByNeedles(raw, WASTE_ENTRIES_NEEDLES); if (hi < 0) return [];
+  const { loc, periodStart, periodEnd } = _locAndRange(raw[0] && raw[0][0], filename);
+  if (!loc || !periodStart || !periodEnd) return [];
+  const h = (raw[hi] || []).map(x => String(x || '').trim().toLowerCase());
+  const c = { t: h.indexOf('time'), by: h.indexOf('submitted by'), type: h.indexOf('type'), src: h.indexOf('source'), amt: h.indexOf('$ amount') };
+  const rows = [], seq = {}, dayTotals = {}, busnMismatches = []; let day = null, reportTotals = null;
+  for (let i = hi + 1; i < raw.length; i++) {
+    const r = raw[i];
+    const cell = String(r[c.t] == null ? '' : r[c.t]).trim();
+    const dm = cell.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (dm) { day = `${dm[3]}-${_pad2(dm[1])}-${_pad2(dm[2])}`; dayTotals[day] = _wasteSummary(r[c.by]); continue; }
+    if (cell.toLowerCase() === 'total') { reportTotals = _wasteSummary(r[c.by]); continue; }
+    const st = _stamp(cell); if (!st || !day) continue;
+    const amount = _qty(r[c.amt]); if (amount == null) continue;
+    const wtype = _wasteKind(r[c.type]), by = String(r[c.by] || '').trim() || null, source = String(r[c.src] || '').trim() || null;
+    if (st.busn !== day) busnMismatches.push({ at: st.iso, header: day, helper: st.busn });
+    const k = `${st.iso}|${wtype}|${by}|${source}`; seq[k] = (seq[k] || 0) + 1;
+    rows.push({ loc, enteredAt: st.iso, busnDt: day, wtype, submittedBy: by, source, amount, lineSeq: seq[k], periodStart, periodEnd });
+  }
+  rows.dayTotals = dayTotals; rows.reportTotals = reportTotals; rows.busnMismatches = busnMismatches;
+  return rows;
+}
+// Self-check: per-day and whole-file sums by type against the file's own summary rows (tolerance covers the export's 4-decimal rounding).
+export function checkWasteEntries(rows, tol = 0.001) {
+  const by = {}, tot = {}; const breaks = [];
+  for (const r of rows || []) { const d = (by[r.busnDt] = by[r.busnDt] || {}); d[r.wtype] = (d[r.wtype] || 0) + r.amount; tot[r.wtype] = (tot[r.wtype] || 0) + r.amount; }
+  const cmp = (label, got, want) => { for (const k of new Set([...Object.keys(got || {}), ...Object.keys(want || {})])) if (Math.abs((got && got[k] || 0) - (want && want[k] || 0)) > tol) breaks.push({ label, type: k, got: got && got[k] || 0, want: want && want[k] || 0 }); };
+  for (const d of Object.keys(rows && rows.dayTotals || {})) cmp(d, by[d], rows.dayTotals[d]);
+  if (rows && rows.reportTotals) cmp('total', tot, rows.reportTotals);
+  return { days: Object.keys(by).length, breaks };
+}
