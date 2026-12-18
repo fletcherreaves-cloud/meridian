@@ -62,7 +62,7 @@ export async function readWasteEntries(supabase, fetchAll, { period } = {}) {
     }, 1000, 'qsr_waste_entries_manual');
     return (data || []).map(r => ({
       loc: String(parseInt(r.loc, 10)), enteredAt: r.entered_at, dt: r.busn_dt, type: r.wtype, submittedBy: r.submitted_by || null,
-      source: r.source || null, amount: Number(r.amount) || 0, updatedAt: r.updated_at,
+      source: r.source || null, amount: Number(r.amount) || 0, periodStart: r.period_start || null, periodEnd: r.period_end || null, updatedAt: r.updated_at,
     }));
   } catch (e) { console.warn('[qsr_waste_entries_manual] read failed:', e && e.message); return []; }
 }
