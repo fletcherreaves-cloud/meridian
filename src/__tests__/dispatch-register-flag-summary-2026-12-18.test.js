@@ -5,6 +5,9 @@
 //  (1) light vs full: the REAL SQL (run in PGlite) over random rows gives exactly the flags/counts/severities the JS full path gives;
 //  (2) the real Home tile shows those flags from the light query, with no audit_rows read;
 //  (3) full rows loaded -> the tile uses them and never adds the light rows (no double count).
+// Optional dev-only engine (not in package.json). The specifier is built at runtime so Vite's import analysis
+// does not try to resolve it in CI; the SQL-vs-JS cases skip there and run where PGlite is installed.
+const PGLITE_PKG = ['@electric-sql', 'pglite'].join('/');
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -21,7 +24,7 @@ vi.mock('@supabase/supabase-js', () => {
   return { createClient: () => ({
     from: (t) => { calls.from.push(t); return b(); },
     rpc: async (name, args) => { calls.rpc.push([name, args]); return { data: rpcRows, error: null }; },
-    auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) },
+    auth: { getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user: null }, error: null }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) },
     channel: () => { const c = { on: () => c, subscribe: () => c, unsubscribe() {} }; return c; }, removeChannel() {},
   }) };
 });
@@ -66,7 +69,7 @@ describe('(1) the real SQL equals the JS full path', () => {
   let db, available = true;
   beforeAll(async () => {
     try {
-      const { PGlite } = await import('@electric-sql/pglite');
+      const { PGlite } = await import(/* @vite-ignore */ PGLITE_PKG);
       db = new PGlite();
       await db.exec(`create table audit_rows (loc text, date date, emp text, drawer_sales numeric, cash_os_dollar numeric, t_red_b_dollar numeric, t_red_a_dollar numeric, pos_over_amt numeric, refund_cash numeric, refund_cashless numeric);`);
       const sql = readFileSync('supabase/schema-register-audit-flag-summary-2026-12-18.sql', 'utf8').split('revoke all')[0];
