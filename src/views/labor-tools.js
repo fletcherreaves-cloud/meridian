@@ -1,6 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { STORE_NAMES, activeStoreCount, sName, sNameC, getKB, getKBEdits, saveKBEdits, INV_ORG_COORDS, DEFAULT_MODEL_ASSIGNMENTS, DEFAULT_TARGETS, MODEL_ASSIGNMENT_KEY, STORE_KB, supervisorGroups, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_COFFEE } from '../constants.js';
+import { tolMergedTarget } from '../engine/tolerance-status.js';
 import { forecastDay, getModelAssignment, saveModelOverride, _masgnInvalidate, InfoIcon } from '../engine/forecast.js';
 import { addD, sodOf, dKey } from '../utils/date.js';
 import { lastClosedBusinessDay } from '../engine/swing-feed.js';
@@ -1943,7 +1944,7 @@ function OperatorSummaryPanel({stores, ds, settings, onClose}) {
 
     return opGroups.map(g=>{
       const storeData=g.locs.map(loc=>{
-        const tgt=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};
+        const tgt=tolMergedTarget(ds,loc,settings);
         const fRows=(ds.fobRows||[]).filter(r=>r.date>=range.s&&r.date<=range.e&&String(r.loc)===loc);
         // Sales + vs-LY via the shared auto-first + matched-day helper (engine/vs-ly.js) —
         // ONE implementation for every current-vs-LY comparison (fixes the "everyone ~-32%").
@@ -2322,7 +2323,7 @@ function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded, userRole,
     if(!range||!ds) return [];
     const _sum =(rows,f)=>{const v=rows.map(r=>r[f]).filter(v=>v!=null&&!isNaN(v));return v.length?v.reduce((a,b)=>a+b,0):0;};
     return activeLocs.map(loc=>{
-      const tgt=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};
+      const tgt=tolMergedTarget(ds,loc,settings);
       // lRows: daily labor rows — correct source for day count and sales totals
       const lRows=(ds.laborRows||[]).filter(r=>r.date>=range.s&&r.date<=range.e&&r.sales>0&&String(r.loc)===loc);
       // cRows: ctrlRows from Operations Report Controls sheet OR Shift Mgr Summary.

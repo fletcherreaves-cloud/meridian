@@ -99,7 +99,7 @@ const ROW_SET_CEILINGS = {
   'src/views/attention-now.js': 7,
   'src/views/delivery-mix.js': 1,
   'src/views/eom-dashboard.js': 1,
-  'src/views/eom-supervisor.js': 6,
+  'src/views/eom-supervisor.js': 5,
   'src/views/graded-visits.js': 4,
   'src/views/inventory.js': 2,
   'src/views/labor-tools.js': 30,

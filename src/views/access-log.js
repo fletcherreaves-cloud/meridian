@@ -29,6 +29,7 @@
 // performance (raised and declined by the owner directly — see memory/project-access-log.md).
 import * as React from 'react';
 import { supabase, loadAppAccessLog, loadAppPanelSessions } from '../lib/supabase.js';
+import { filterRealUsage } from '../engine/panel-usage.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
 import {
   buildPanelSummary, buildBounceReport, buildUserPanelCadence, buildRoleBreakdown,
@@ -352,6 +353,8 @@ export function AccessLogPanel({ onClose }) {
   const [sessions, setSessions] = useState(null);
   const [actors, setActors] = useState({}); // id -> {name, email, role}
   const [error, setError] = useState('');
+  // Developer, test-account and View-as sessions are excluded by default (usage logging Phase 0).
+  const [includeTest, setIncludeTest] = useState(false);
 
   const load = useCallback(async () => {
     setError('');
@@ -370,19 +373,27 @@ export function AccessLogPanel({ onClose }) {
 
   useEffect(() => { load(); }, [load]);
 
-  const actionSummary = useMemo(() => buildActionTakenSummary(sessions || []), [sessions]);
+  const realRows = useMemo(() => rows == null ? null : filterRealUsage(rows, includeTest), [rows, includeTest]);
+  const realSessions = useMemo(() => sessions == null ? null : filterRealUsage(sessions, includeTest), [sessions, includeTest]);
+  const hiddenCount = (rows && realRows ? rows.length - realRows.length : 0) + (sessions && realSessions ? sessions.length - realSessions.length : 0);
+  const actionSummary = useMemo(() => buildActionTakenSummary(realSessions || []), [realSessions]);
 
   return div({ style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 } },
     h(TabStrip, { tab, setTab }),
+    h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 14px', fontSize: '11px', color: 'var(--text3)' } },
+      h('button', { 'data-testid': 'include-test-toggle', role: 'switch', 'aria-checked': includeTest, onClick: () => setIncludeTest(v => !v),
+        style: { cursor: 'pointer', fontSize: '11px', padding: '2px 10px', borderRadius: 999, border: '1px solid var(--bdr2)', background: includeTest ? 'var(--accent)' : 'var(--surf2)', color: includeTest ? '#000' : 'var(--text2)' } },
+        includeTest ? 'Including dev / test / View as' : 'Real users only'),
+      includeTest ? 'Developer, test-account and View as sessions are included.' : `${hiddenCount} developer/test/View as rows hidden.`),
     error && div({ style: { padding: '8px 14px', color: 'var(--crit)', fontSize: '11px' } }, error),
     div({ style: { flex: 1, overflowY: 'auto' } },
       (rows == null || sessions == null)
         ? EmptyNote('Loading…')
-        : tab === 'timeline' ? h(TimelineTab, { rows, actors })
-        : tab === 'panels'   ? h(PanelsTab, { sessions, actionSummary })
-        : tab === 'bounces'  ? h(BouncesTab, { sessions, actors })
-        : tab === 'cadence'  ? h(CadenceTab, { sessions, actors })
-        : tab === 'roles'    ? h(RolesTab, { sessions, actors })
-        : tab === 'effectiveness' ? h(EffectivenessTab, { sessions })
+        : tab === 'timeline' ? h(TimelineTab, { rows: realRows, actors })
+        : tab === 'panels'   ? h(PanelsTab, { sessions: realSessions, actionSummary })
+        : tab === 'bounces'  ? h(BouncesTab, { sessions: realSessions, actors })
+        : tab === 'cadence'  ? h(CadenceTab, { sessions: realSessions, actors })
+        : tab === 'roles'    ? h(RolesTab, { sessions: realSessions, actors })
+        : tab === 'effectiveness' ? h(EffectivenessTab, { sessions: realSessions })
         : null));
 }

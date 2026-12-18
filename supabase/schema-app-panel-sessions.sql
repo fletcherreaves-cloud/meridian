@@ -105,7 +105,9 @@ create policy "app_panel_sessions: self update" on public.app_panel_sessions
 drop policy if exists "app_panel_sessions: role" on public.app_panel_sessions;
 create policy "app_panel_sessions: role" on public.app_panel_sessions
   as restrictive for select to authenticated
-  using (get_my_role() in ('admin', 'owner'));
+  using (get_my_role() in ('admin', 'owner') or actor_id = (select auth.uid()));
+-- (2026-12-17: `or actor_id = auth.uid()` added — see schema-usage-logging-phase0.sql section 6. Without it a
+-- non-admin could not see their OWN row, so every update/upsert after their first write was refused.)
 
 -- No delete policy at all — a session row is never removed once written. Retention is
 -- indefinite by the same reasoning as app_access_log (the value is in cross-session/cross-user

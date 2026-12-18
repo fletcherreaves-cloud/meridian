@@ -4,7 +4,7 @@ import { STORE_NAMES, sName, sNameC, DOW_BASE, DEFAULT_TARGETS, DEF_SETTINGS, ac
 import { dKey, sodOf, addD, eodOf, thisWeek, lastClosedBusinessDay } from '../utils/date.js';
 import { isHoliday } from '../utils/holidays.js';
 import { forecastDay, fetchLY, getStoreOrg, fetchLYDate, gcCrossCheck } from '../engine/forecast.js';
-import { metricRate } from '../engine/metric-source.js';
+import { metricRate, metricDaily } from '../engine/metric-source.js';
 import { matchedVsLY, autoFirstTotal } from '../engine/vs-ly.js';
 import { computeScheduleRollup } from '../engine/schedule-summary.js';
 import { computeEventFactors } from '../utils/events.js';
@@ -604,7 +604,6 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
   const [lockConfirmData, setLockConfirmData] = useState(null);  // {summaries, periodLabel, lockType, onConfirm}
   const [showLockHistory, setShowLockHistory] = useState(false); // lock history panel
   const [monthLocking,   setMonthLocking]    = useState(false);  // in-progress month lock
-  const [qsrProjByLoc,   setQsrProjByLoc]   = useState({});     // {loc: total proj_sales_dollars for period}
 
   // ── Rolling Forecast — Commit & Drift (owner-directed 2026-11-09) ──────────────────────────
   // Deliberately ADDITIVE and independent of the Lock system above -- see
@@ -644,37 +643,46 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
   // weekDays alias for backward compat with rest of component
   const weekDays = projDays;
 
-  // ── QSRSoft projection baseline from qsr_daily_activity ───────────────
-  // 🔴 KNOWN OPEN GAP, flagged not fixed (dispatch 2026-12-14 sweep,
-  // memory/finding-dar-pause-fallback-wiring-sweep-2026-12-14.md) -- qsr_daily_activity has
-  // nothing after 2026-11-17 (QSRSoft DAR compliance pause, CLAUDE.md), so qsrProjByLoc reads
-  // empty for any week/month touching a date after that. Deliberately NOT wired through
-  // withDarAutoFallback like this file's other DAR reads: proj_sales_dollars is QSRSoft's own
-  // forecast-engine output, a number nothing else in the app computes -- neither LifeLenz DAR nor
-  // the dar_rows manual upload (Data Manager's DAR Excel upload) carries any projection/forecast
-  // column at all (confirmed by reading darRowsToDailyActivityShape's/
-  // lifelenzDarToDailyActivityShape's own field lists in src/lib/supabase.js). There is no honest
-  // value to backfill this with, so per CLAUDE.md's "an honest gap, never fabricated" rule this
-  // stays an acknowledged gap, not a fabricated proxy -- same category as the qsr_cash_sheet
-  // cash-handling discrepancy memory/audit-emailed-stream-redundancy-2026-08-27.md already
-  // flagged rather than patched.
+  // ── Projection baseline: QSRSoft's own projection while it exists, the LifeLenz forecast after ────────────
+  // QSRSoft's projection (qsr_daily_activity.proj_sales_dollars) stops at 2026-11-17 (the credential-login DAR pull
+  // is retired). Owner decision 2026-12-17: from there the baseline is LifeLenz's own schedule forecast (fcst_sales),
+  // which equals QSRSoft's projection within 0.1% on 87.1% of 435 store-days Nov 1-16 (service role) and differs
+  // on seven stores -- see memory/finding-qsrsoft-rewire-dar-ops-gaps-2026-12-17.md. Per (store, day): a real QSRSoft
+  // projection wins; a day it does not cover takes the LifeLenz forecast through metric-source.js's projSales chain
+  // (no new load: ds.schedRows is already in memory). The column is labelled "LifeLenz forecast" accordingly.
+  const [qsrProjRows, setQsrProjRows] = useState(null);   // {loc|dt: proj_sales_dollars} from qsr_daily_activity, or null
+  const startDtP = weekDays.length ? dKey(weekDays[0]) : null;
+  const endDtP   = weekDays.length ? dKey(weekDays[weekDays.length-1]) : null;
   React.useEffect(()=>{
-    if(!supabase||!weekDays.length) return;
-    const startDt = dKey(weekDays[0]);
-    const endDt   = dKey(weekDays[weekDays.length-1]);
+    if(!supabase||!startDtP){ setQsrProjRows({}); return; }
+    let alive=true;
     supabase.from('qsr_daily_activity')
-      .select('loc,proj_sales_dollars')
-      .gte('dt',startDt).lte('dt',endDt)
+      .select('loc,dt,proj_sales_dollars')
+      .gte('dt',startDtP).lte('dt',endDtP)
       .then(({data})=>{
-        if(!data) return;
-        const byLoc={};
-        for(const r of data){
-          const l=String(parseInt(r.loc,10));
-          byLoc[l]=(byLoc[l]||0)+(r.proj_sales_dollars||0);
+        if(!alive) return;
+        const m={};
+        for(const r of (data||[])){
+          if(!(r.proj_sales_dollars>0)) continue;
+          const k=String(parseInt(r.loc,10))+'|'+r.dt;
+          m[k]=(m[k]||0)+r.proj_sales_dollars;
         }
-        setQsrProjByLoc(byLoc);
-      });
-  },[weekDays.length>0&&dKey(weekDays[0]),weekDays.length>0&&dKey(weekDays[weekDays.length-1])]);
+        setQsrProjRows(m);
+      }).catch(()=>{ if(alive) setQsrProjRows({}); });
+    return ()=>{alive=false;};
+  },[startDtP,endDtP]);
+  const qsrProjByLoc = React.useMemo(()=>{
+    if(!qsrProjRows||!startDtP) return {};
+    const byLoc={};
+    for(const loc of ALL_LOCS){
+      for(const d of weekDays){
+        const dk=dKey(d);
+        const v=qsrProjRows[loc+'|'+dk] ?? metricDaily(ds,loc,dk,'projSales');
+        if(v>0) byLoc[loc]=(byLoc[loc]||0)+v;
+      }
+    }
+    return byLoc;
+  },[qsrProjRows,ds,startDtP,endDtP,ALL_LOCS.join(',')]);
 
   // ── Group structures ───────────────────────────────────
   const patches    = settings.supervisorGroups||{};
@@ -1314,11 +1322,11 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
         fontSize:'10px',color:hasRefinement?'#818cf8':'var(--text3)'},
         title:hasRefinement?'Refined: '+f$(asLockedTotal)+' originally planned, now '+f$(weekTotal)+' after week-level updates.':'No week-level refinement yet — matches Current Effective.'},
         asLockedTotal>0?(f$(asLockedTotal)+(hasRefinement?' 🔄':'')):'—'),
-      // QSRSoft system projection baseline
+      // Forecast baseline (LifeLenz forecast; QSRSoft projection before Nov 17)
       (()=>{const qp=qsrProjByLoc[loc]||0;const diff=qp>0&&weekTotal>0?weekTotal-qp:null;
         return td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',
           fontSize:'10px',color:qp>0?'#60a5fa':'var(--text3)'},
-          title:qp>0?'QSRSoft projects '+f$(Math.round(qp))+' for this period. Meridian: '+f$(Math.round(weekTotal))+(diff!=null?' (diff: '+(diff>=0?'+':'')+f$(Math.round(diff))+')':''):'No QSRSoft projection data for this period.'},
+          title:qp>0?'The forecast baseline is '+f$(Math.round(qp))+' for this period (LifeLenz forecast; QSRSoft\'s own projection for days before Nov 17). Meridian: '+f$(Math.round(weekTotal))+(diff!=null?' (diff: '+(diff>=0?'+':'')+f$(Math.round(diff))+')':''):'No LifeLenz forecast for this period.'},
           qp>0?f$(Math.round(qp)):'—');
       })(),
       // LY Actual — raw same-DOW historical total for the period
@@ -1379,7 +1387,7 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
         fontWeight:700,color:'var(--amber)',borderLeft:'.5px solid var(--bdr)'}},wkTotal>0?f$(wkTotal):'—'),
       projPeriod!=='week'&&td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',
         fontSize:'10px',color:'var(--text3)'}},asLockedTotal>0?f$(asLockedTotal):'—'),
-      td(),td(),td(),td()  // QSRSoft Proj, LY Actual, vs LY, actions
+      td(),td(),td(),td()  // LifeLenz Forecast, LY Actual, vs LY, actions
     );
   };
 
@@ -2018,8 +2026,8 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
                     title:'The original business-plan number from when the month was locked, ignoring any later week-level refinements. Differs from Current Effective only on weeks that have since been re-locked individually with fresher data.'},
                     'As Locked (Month Plan)'),
                   th({style:{...TH,textAlign:'right',color:'#60a5fa'},
-                    title:'QSRSoft\'s own system projection for this period, summed from qsr_daily_activity.proj_sales_dollars. Compare to Meridian\'s forecast (Period Total) and actual LY.'},
-                    'QSRSoft Proj'),
+                    title:'LifeLenz\'s own sales forecast for this period (QSRSoft\'s projection was used for days before Nov 17, 2026, and matches it for most stores). Compare to Meridian\'s forecast (Period Total) and actual LY.'},
+                    'LifeLenz Forecast'),
                   th({style:{...TH,textAlign:'right',color:'var(--text3)'},
                     title:'Actual sales from the same day of week, 52 weeks prior.\nMonday Jun 1, 2026 → compares to actual Monday Jun 2, 2025.\nThis column shows the raw historical value — no blending, no smoothing.'},
                     'LY Actual'),

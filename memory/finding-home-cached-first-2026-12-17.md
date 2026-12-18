@@ -25,3 +25,6 @@
   round trips in production; a local-session identity (user id from the stored session, role from the stamp) is the next lever and is a security call.
 - OPFS note: a second-open ds only exists if opfsSave ran with qsrAct/glimpse/etc. -- it does (6.9 MB meridian-data.json after one load), via the "no
   legacy labor/ops/ctrl" branch of performFullIDBRestore, which seeds those streams.
+
+## 2026-12-18 merge with main (6.251)
+Merged origin/main (6.250) into this branch. Conflicts were import lines and four `ds` -> `ds:dsView` call sites (View as scoping); kept both sides. New: `dropOpenDaySummaryRows` (startup-tiers.js) is applied where `performFullIDBRestore` seeds `qsrActSummaryRows`, because cached-first now paints the restored ds before any live fetch and a snapshot from a build older than v6.246/#2586 can hold a partial open-day row that Movers would anchor on (test: dispatch-cached-first-open-day-2026-12-18). The combined startup reads (profile/overrides handoff, org_config batch) do not touch `_qsrActTailRecheck`, the tail watermark commit, or the OPFS write queue; unchanged. Changelog renumbered 6.225 -> 6.251.

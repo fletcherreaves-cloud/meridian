@@ -11,7 +11,17 @@
 import { PANELS, PANEL_BY_ID } from '../app/panel-registry.js';
 import { BOUNCE_THRESHOLD_MS } from '../lib/panel-tracking.js';
 
+import { isRealUsageRow } from '../lib/usage-context.js';
+
 const DAY_MS = 86400000;
+
+// Phase 0 (2026-12-17): reports count REAL usage by default — developer/test accounts and View-as
+// previews are excluded unless the viewer flips the "include" toggle. Works on both
+// app_panel_sessions and app_access_log rows (same tag columns).
+export function filterRealUsage(rows, includeTest = false) {
+  const list = rows || [];
+  return includeTest ? list : list.filter(isRealUsageRow);
+}
 
 function rowTotalMs(row) {
   return ((row.active_seconds || 0) + (row.idle_seconds || 0) + (row.hidden_seconds || 0)) * 1000;

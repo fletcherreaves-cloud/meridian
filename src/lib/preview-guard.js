@@ -57,6 +57,10 @@ function blockedBuilder() {
 }
 
 const WRITE_METHODS = new Set(['insert', 'update', 'upsert', 'delete']);
+// Usage telemetry is the one write a previewer's session is allowed to make: it records only the
+// previewer's own usage row, tagged view_as_role, so reports can EXCLUDE preview sessions instead
+// of never seeing them (usage-logging Phase 0, 2026-12-17). Nothing a preview user could edit is here.
+export const PREVIEW_TELEMETRY_TABLES = new Set(['app_panel_sessions', 'app_access_log']);
 // RPCs that only READ (or only validate). Anything else is treated as a write while previewing.
 export const READ_ONLY_RPCS = new Set([
   'qsr_menu_item_activity_summary', 'time_off_overlap_count', 'has_timeoff_pin', 'verify_timeoff_pin',
@@ -70,7 +74,7 @@ function wrapBuilder(builder, table) {
       const v = t[prop];
       if (typeof prop === 'string' && WRITE_METHODS.has(prop) && typeof v === 'function') {
         return (...args) => {
-          if (previewing || provisional) { notifyPreviewBlocked(`${table}.${prop}`); return blockedBuilder(); }
+          if ((previewing && !PREVIEW_TELEMETRY_TABLES.has(table)) || provisional) { notifyPreviewBlocked(`${table}.${prop}`); return blockedBuilder(); }
           return v.apply(t, args);
         };
       }
