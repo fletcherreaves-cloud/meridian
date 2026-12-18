@@ -5067,7 +5067,48 @@ function _qsrActFromSummed(loc, dt, v) {
 //
 // Falls back to the hourly path automatically when the table is unreachable, so the app works
 // identically before and after the SQL is run — deploying first is safe.
-export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
+// ── Frozen-rollup TAIL re-check (v6.246) ─────────────────────────────────────────────────────────
+// The watermark delta path reads qsr_daily_activity_rollup.refreshed_at. That table is frozen since
+// 2026-11-17, so every delta comes back empty and the caller keeps its CACHED rows forever -- but
+// every post-freeze day is served by the dar_rows / LifeLenz fallback tiers, which carry no
+// refreshed_at and which the owner re-uploads/overwrites. Measured 2026-12-18: a phone's cached
+// Dec 16 was the 7pm snapshot of that day (about 81% of it, every store through ~19:00), while
+// dar_rows had held the full day since the 6:01 PM upload the next evening -> every store "far
+// behind LY", "Sales sources differ", and 25 of 25 behind. The fresh computation matched the
+// Operations Report to the cent; only the cache was stale.
+// Fix: when the delta is empty AND the rollup's newest day is before today, compare a cheap stamp
+// (max updated_at of dar_rows + lifelenz_dar) with the one the caller last committed (`tailSeen`).
+// Changed (or never seen, e.g. the first load after this ships) -> re-read the last
+// QSR_ACT_TAIL_RECHECK_DAYS days of the fallback chain and return them with `replaceFrom`, so the
+// caller REPLACES that window instead of merging over it (a day now judged partial must vanish too).
+export const QSR_ACT_TAIL_RECHECK_DAYS = 8;
+async function _qsrActTailRecheck({ cutoffStr, tailSeen }) {
+  const newest = await _limited(() => supabase.from('qsr_daily_activity_rollup').select('dt').order('dt', { ascending: false }).limit(1));
+  const maxDt = newest && !newest.error && newest.data && newest.data[0] && newest.data[0].dt;
+  if (!maxDt) return null;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const tailStart = new Date(new Date(maxDt + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10);
+  if (tailStart >= todayStr) return null;                      // healthy stream: the rollup delta already covers it
+  const stampOf = async (t) => {
+    const r = await _limited(() => supabase.from(t).select('updated_at').order('updated_at', { ascending: false }).limit(1));
+    return (r && !r.error && r.data && r.data[0] && r.data[0].updated_at) || '';
+  };
+  const stamp = (await stampOf('dar_rows')) + '|' + (await stampOf('lifelenz_dar'));
+  if (tailSeen && stamp === tailSeen) return null;
+  const recheckFrom = new Date(Date.now() - QSR_ACT_TAIL_RECHECK_DAYS * 86400000).toISOString().slice(0, 10);
+  const startDt = [tailStart, recheckFrom, cutoffStr].reduce((m, x) => (x > m ? x : m), '');
+  const tailRaw = await fetchAll((from, to) => supabase
+    .from('qsr_daily_activity').select(_QSR_ACT_HOURLY_SELECT).gte('dt', startDt)
+    .order('dt').order('loc').order('hour_slot')
+    .range(from, to), 1000, 'qsr act summary (tail recheck)');
+  const tailRows = await withDarAutoFallback(tailRaw, { startDt, qsrBasis: true });
+  const out = _finalizeQsrAct(await _reconcileQsrActRows(_accumulateQsrActHourlyRows(tailRows)));
+  out.replaceFrom = startDt;
+  out.tailStamp = stamp;
+  return out;
+}
+
+export async function loadQsrActSummary(daysBack = 35, { since, tailSeen } = {}) {
   if (!supabase) return [];
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - daysBack);
@@ -5156,6 +5197,8 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
     // through below, since that really can indicate the table has nothing for this range.
     if (since) {
       console.log('[Meridian] qsr act summary via rollup TABLE — 0 new rows since last sync (normal)');
+      const tail = await _qsrActTailRecheck({ cutoffStr, tailSeen });
+      if (tail) { console.log(`[Meridian] qsr act summary tail re-check: ${tail.length} rows from ${tail.replaceFrom}`); return tail; }
       return _finalizeQsrAct([]);
     }
     // Table exists but empty for this window — fall through rather than report an
