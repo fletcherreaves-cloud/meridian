@@ -36,6 +36,7 @@ create table if not exists public.ops_sales_daily (
   mop_sales numeric, mop_sales_ly numeric, mop_gc numeric, mop_gc_ly numeric,   -- Mobile order & pay
   takeout_sales numeric, takeout_sales_ly numeric, takeout_gc numeric, takeout_gc_ly numeric,   -- Takeout
   source           text,                    -- 'ops_report_email' | 'manual_upload' | 'backfill'
+  report_asof_date date,                      -- 2026-12-17: date of the report the values came from (newest report wins)
   updated_at       timestamptz not null default now(),
   primary key (tenant_id, loc, date)
 );

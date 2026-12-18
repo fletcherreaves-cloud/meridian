@@ -1311,6 +1311,7 @@ create table if not exists public.ops_rows (
   kvst       float,
   kvsu       float,
   r2p        float,
+  report_asof_date date,   -- 2026-12-17: date of the report the values came from (newest report wins)
   updated_at timestamptz default now(),
   primary key (loc, date)
 );
@@ -1362,6 +1363,10 @@ create table if not exists public.ctrl_rows (
   salary_mgr_hrs   float,
   petty_amt        float,
   deposit_amt      float,
+  t_red_a_amt      numeric,   -- 2026-12-17: Controls sheet 'T-Red After Amt'
+  t_red_b_amt      numeric,   -- 'T-Red Before Amt'
+  crew_labor_dollars numeric, -- 'Punched Labor $'
+  report_asof_date date,      -- date of the report the values came from; an older report never overwrites a newer one
   updated_at       timestamptz default now(),
   primary key (loc, date)
 );

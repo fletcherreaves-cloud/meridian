@@ -31,6 +31,36 @@
 // differently-calibrated sources on its own -- is the fix; see also item 3's LifeLenz-inflation
 // finding (memory/finding-overscheduling-is-chaos-not-cost.md).
 
+// Re-wire 2/3 (2026-12-17). qsr_labor_summary and qsr_daily_activity_rollup both stopped at 2026-11-17 (the
+// QSRSoft credential-login pulls were retired), so for any window after that this tool returned "No labor
+// summary data" even though ctrl_rows (the owner's Operations Report Controls sheet, fed daily by the
+// ops_report email handler) carries OT hours, OT dollars and the Controls-basis Act vs Need for every store-day
+// (measured 2026-12-17, service role, Dec 1-16: 422 of 432 store-days, 147 with real OT). Fills ONLY the
+// (store, day) cells the QSRSoft-pull tables do not already cover, so a window that straddles the freeze mixes
+// the two sources without double counting. Nothing is invented: a ctrl_rows day with no OT / no Act vs Need
+// value contributes nothing for that leg.
+export function fillLaborSummaryFromCtrl(otRows, rollupRows, ctrlRows) {
+  const key = (loc, dt) => String(parseInt(loc, 10)) + '|' + String(dt).slice(0, 10);
+  const haveOt = new Set((otRows || []).map(r => key(r.loc, r.dt)));
+  const haveNeed = new Set((rollupRows || []).filter(r => r.actual_punched_hours != null && r.total_needed_hours != null).map(r => key(r.loc, r.dt)));
+  const otExtra = [], needExtra = [];
+  for (const r of ctrlRows || []) {
+    const k = key(r.loc, r.date);
+    if (!haveOt.has(k) && (r.ot_hrs != null || r.ot_dollar != null)) {
+      otExtra.push({ loc: r.loc, dt: r.date, metrics: { over_time_total_dollars: r.ot_dollar, over_time_total_hours: r.ot_hrs } });
+    }
+    if (!haveNeed.has(k) && r.act_vs_need != null) {
+      needExtra.push({ loc: r.loc, dt: r.date, act_vs_need: r.act_vs_need });
+    }
+  }
+  return { otRows: [...(otRows || []), ...otExtra], rollupRows: [...(rollupRows || []), ...needExtra], ctrlOtDays: otExtra.length, ctrlNeedDays: needExtra.length };
+}
+
+export const CTRL_FILL_NOTE =
+  'Days after 2026-11-17 (and any other day qsr_labor_summary / the DAR rollup lack) are filled from the Operations '
+  + 'Report Controls sheet (ctrl_rows): OT hours/dollars as reported there, and act_vs_need as the Controls report\'s own '
+  + 'daily Act vs Need figure. Days both sources cover use the QSRSoft-pull value, never both.';
+
 export function aggregateLaborSummary(otRows, rollupRows, storeNames = {}) {
   const byStore = {};
   const get = loc => (byStore[loc] ||= { otDollar: 0, otHrs: 0, otDays: 0, actVsNeedSum: 0, needDays: 0 });
@@ -47,10 +77,16 @@ export function aggregateLaborSummary(otRows, rollupRows, storeNames = {}) {
   }
 
   for (const row of rollupRows) {
-    if (row.actual_punched_hours == null || row.total_needed_hours == null) continue;
+    // `act_vs_need` (hours, signed) is the Controls report's own daily figure, carried on rows that
+    // fillLaborSummaryFromCtrl (below) builds from ctrl_rows; a rollup row carries the two legs instead.
+    let gap;
+    if (row.act_vs_need != null) gap = Number(row.act_vs_need);
+    else if (row.actual_punched_hours == null || row.total_needed_hours == null) continue;
+    else gap = Number(row.actual_punched_hours) - Number(row.total_needed_hours);
+    if (!Number.isFinite(gap)) continue;
     const loc = String(parseInt(row.loc, 10));
     const s = get(loc);
-    s.actVsNeedSum += Number(row.actual_punched_hours) - Number(row.total_needed_hours);
+    s.actVsNeedSum += gap;
     s.needDays++;
   }
 

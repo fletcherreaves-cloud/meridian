@@ -7,6 +7,7 @@ import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
 import { defaultVisibilityFor } from '../constants.js';
 import { replaceDarStoreDays, darRowsToManualPayload, isRealStoreLoc } from './dar-replace.js';
+import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '../engine/report-asof.js';
 import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { findPartialStoreDays } from '../engine/dar-completeness.js';
@@ -3490,7 +3491,8 @@ export async function loadQsrFob({ dates, daysBack = 500 } = {}) {
 export async function saveOpsRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
   const toDate = r => r.date instanceof Date ? r.date.toISOString().slice(0,10) : String(r.date).slice(0,10);
-  const upsert = rows.map(r => ({
+  const asof = new Date().toISOString().slice(0, 10);   // this upload's report date
+  let upsert = rows.map(r => ({
     loc:  String(r.loc),
     date: toDate(r),
     oepe: r.oepe ?? null,
@@ -3499,12 +3501,17 @@ export async function saveOpsRows(rows) {
     kvsu: r.kvsu ?? null,
     r2p:  r.r2p  ?? null,
   }));
+  // Newest report wins; nulls omitted so a column this report lacks cannot blank a stored value (src/engine/report-asof.js).
+  try { upsert = (await newestReportRows(supabase, 'ops_rows', upsert, asof)).keep; }
+  catch (e) { console.warn('[ops_rows] asof guard unavailable, writing all:', e?.message || e); }
   const CHUNK = 500;
   let saved = 0; const errors = [];
-  for (let i = 0; i < upsert.length; i += CHUNK) {
-    const { error } = await supabase.from('ops_rows').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,date' });
-    if (error) { console.warn('[ops_rows] save error:', error); errors.push(error.message); }
-    else saved += Math.min(CHUNK, upsert.length - i);
+  for (const group of groupByKeySet(upsert)) {
+    for (let i = 0; i < group.length; i += CHUNK) {
+      const { error } = await supabase.from('ops_rows').upsert(group.slice(i, i + CHUNK), { onConflict: 'loc,date' });
+      if (error) { console.warn('[ops_rows] save error:', error); errors.push(error.message); }
+      else saved += Math.min(CHUNK, group.length - i);
+    }
   }
   console.log(`[ops_rows] saved ${saved} rows`);
   return { saved, errors };
@@ -3544,13 +3551,19 @@ export async function loadOpsRows(daysBack = 400) {
 // uploads save here from the client (same shape ctrl_rows/fob_rows use).
 export async function saveOpsSalesRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
-  const upsert = rows.map(r => opsSalesRowToDb(r, 'manual_upload')).filter(r => r.loc && r.date);
+  const asof = new Date().toISOString().slice(0, 10);   // this upload's report date
+  let upsert = rows.map(r => opsSalesRowToDb(r, 'manual_upload')).filter(r => r.loc && r.date);
+  // Newest report wins; nulls omitted so a channel this report lacks cannot blank a stored value.
+  try { upsert = (await newestReportRows(supabase, 'ops_sales_daily', upsert, asof)).keep; }
+  catch (e) { console.warn('[ops_sales_daily] asof guard unavailable, writing all:', e?.message || e); }
   const CHUNK = 500;
   let saved = 0; const errors = [];
-  for (let i = 0; i < upsert.length; i += CHUNK) {
-    const { error } = await supabase.from('ops_sales_daily').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'tenant_id,loc,date' });
-    if (error) { console.warn('[ops_sales_daily] save error:', error); errors.push(error.message); }
-    else saved += Math.min(CHUNK, upsert.length - i);
+  for (const group of groupByKeySet(upsert)) {
+    for (let i = 0; i < group.length; i += CHUNK) {
+      const { error } = await supabase.from('ops_sales_daily').upsert(group.slice(i, i + CHUNK), { onConflict: 'tenant_id,loc,date' });
+      if (error) { console.warn('[ops_sales_daily] save error:', error); errors.push(error.message); }
+      else saved += Math.min(CHUNK, group.length - i);
+    }
   }
   console.log(`[ops_sales_daily] saved ${saved} rows`);
   return { saved, errors };
@@ -3594,7 +3607,8 @@ export const SETTLED_MIX_SELECT = 'loc,dt,ps:metrics->>product_sales_amt,lps:met
 export async function saveCtrlRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
   const toDate = r => r.date instanceof Date ? r.date.toISOString().slice(0,10) : String(r.date).slice(0,10);
-  const upsert = rows.map(r => ({
+  const asof = new Date().toISOString().slice(0, 10);   // this upload's report date
+  const upsertAll = rows.map(r => ({
     loc:              String(r.loc),
     date:             toDate(r),
     cash_os_pct:      r.cashOSPct      ?? null,
@@ -3631,13 +3645,23 @@ export async function saveCtrlRows(rows) {
     salary_mgr_hrs:   r.salaryMgrHrs   ?? null,
     petty_amt:        r.pettyAmt       ?? null,
     deposit_amt:      r.depositAmt     ?? null,
+    // 2026-12-17: only when the sheet carried the column, so an older-format upload cannot null a stored value.
+    ...(r.tRedAAmt != null ? { t_red_a_amt: r.tRedAAmt } : {}),
+    ...(r.tRedBAmt != null ? { t_red_b_amt: r.tRedBAmt } : {}),
+    ...(r.crewLaborDollar != null ? { crew_labor_dollars: r.crewLaborDollar } : {}),
+    report_asof_date: asof,
   }));
+  // Newest report wins: an upload whose report date is older than the stored row's is skipped (same date overwrites).
+  let upsert = upsertAll;
+  try { upsert = dropStaleRows(upsertAll, await loadStoredAsof(supabase, upsertAll), asof).keep; } catch (e) { console.warn('[ctrl_rows] asof guard unavailable, writing all:', e?.message || e); }
   const CHUNK = 500;
   let saved = 0; const errors = [];
-  for (let i = 0; i < upsert.length; i += CHUNK) {
-    const { error } = await supabase.from('ctrl_rows').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,date' });
-    if (error) { console.warn('[ctrl_rows] save error:', error); errors.push(error.message); }
-    else saved += Math.min(CHUNK, upsert.length - i);
+  for (const group of groupByKeySet(upsert)) {      // one bulk upsert per key set (a row omitting a column must not NULL it)
+    for (let i = 0; i < group.length; i += CHUNK) {
+      const { error } = await supabase.from('ctrl_rows').upsert(group.slice(i, i + CHUNK), { onConflict: 'loc,date' });
+      if (error) { console.warn('[ctrl_rows] save error:', error); errors.push(error.message); }
+      else saved += Math.min(CHUNK, group.length - i);
+    }
   }
   console.log(`[ctrl_rows] saved ${saved} rows`);
   return { saved, errors };
@@ -3696,6 +3720,9 @@ export async function loadCtrlRows(daysBack = 400) {
     salaryMgrHrs:   r.salary_mgr_hrs,
     pettyAmt:       r.petty_amt,
     depositAmt:     r.deposit_amt,
+    tRedAAmt:       r.t_red_a_amt,
+    tRedBAmt:       r.t_red_b_amt,
+    crewLaborDollar: r.crew_labor_dollars,
   }));
 }
 
@@ -5794,6 +5821,22 @@ export async function loadRuntimeErrorReports({ limit = 200 } = {}) {
   return data || [];
 }
 
+// Days after the newest tier-1 (qsr_daily_activity) day in `rows`, through endDate, for one store, from
+// withDarAutoFallback's LifeLenz DAR -> dar_rows chain. Returns rows shaped {dt, hour_slot, product_sales}.
+async function _darTailAfter(rows, loc, endDate) {
+  const newest = rows.reduce((m, r) => (r.dt > m ? r.dt : m), '');
+  if (!newest || newest >= endDate) return [];
+  const tailStart = new Date(new Date(newest + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10);
+  // A failing fallback read must never take the primary history down with it.
+  try {
+    const tail = await withDarAutoFallback([], { startDt: tailStart, endDt: endDate, locs: [loc] });
+    return tail.map(r => ({ dt: r.dt, hour_slot: r.hour_slot, product_sales: r.product_sales }));
+  } catch (e) {
+    console.warn('[Meridian] DAR tail fill failed, using qsr_daily_activity history only:', e?.message || e);
+    return [];
+  }
+}
+
 // ── New Store Launch Planner (memory/project-new-store-launch-planner.md, 2026-11-06) ──────────
 // Minimal single-store daily-sales reader for src/engine/new-store-ramp.js's comparable-store
 // blending (matureBaseline/rampShape expect {loc,date,sales} rows). loadDailyActivityRangeForStore
@@ -5811,6 +5854,10 @@ export async function loadDailySalesForStore(loc, startDate, endDate) {
     .lte('dt', endDate)
     .order('dt')
     .range(lo, hi), 1000, 'qsr_daily_activity');
+  // Post-freeze tail (2026-12-17 re-wire): a comparable-store history window always holds old rows, so
+  // withDarAutoFallback (tier 1 empty only) would never engage on its own. Fill just the days after the newest
+  // qsr_daily_activity day through endDate from LifeLenz DAR / dar_rows, scoped to this store.
+  rows.push(...await _darTailAfter(rows, loc, endDate));
   const byDate = new Map();
   for (const r of rows) {
     const s = Number(r.product_sales) || 0;
@@ -5861,6 +5908,7 @@ export async function loadHourlySalesForStore(loc, startDate, endDate) {
     .lte('dt', endDate)
     .order('dt')
     .range(lo, hi), 1000, 'qsr_daily_activity');
+  rows.push(...await _darTailAfter(rows, loc, endDate)); // same post-freeze tail fill as loadDailySalesForStore
   const unpadded = String(loc).replace(/^0+/, '') || String(loc);
   return rows.map(r => ({ loc: unpadded, date: r.dt, hourSlot: r.hour_slot, sales: Number(r.product_sales) || 0 }));
 }

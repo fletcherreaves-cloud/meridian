@@ -164,8 +164,9 @@ describe('sage-chat: fetchAllRows call sites impose a total order', () => {
     // backlog survey 2026-09-20), qsr_punch_times (query_staffing_presence, 2026-10-27),
     // uber_eats_order_detail (check_delivery_tax_rates, SAGE++ Tier 1, 2026-12-03),
     // lifelenz_dar + dar_rows (query_daily_activity's own stale-pull fallback tiers 2/3,
-    // owner-reported 2026-12-10)
-    expect(calls.length).toBe(15);
+    // owner-reported 2026-12-10), ctrl_rows in query_labor_summary (OT / Act vs Need fill for days the frozen
+    // QSRSoft tables no longer cover, re-wire 2/3 2026-12-17)
+    expect(calls.length).toBe(16);
   });
 
   it.each(calls.map((c, i) => [i, c]))('call %i orders its query', (_i, call) => {
