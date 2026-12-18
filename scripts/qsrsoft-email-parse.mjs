@@ -24,8 +24,8 @@ import { opsSalesRowToDb } from '../src/lib/ops-sales-map.js';
 import { replaceDarStoreDays } from '../src/lib/dar-replace.js';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseOpsSalesData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { parseOnHandData, parseVarianceData, parseFobContributors, parsePurchaseLedger, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
-import { parseTransfers, parseWasteDetail, parseRawItemDetail, ensureManualInventoryXLSXReady } from '../src/parsers/manual-inventory-detail-parse.js';
-import { mapTransfersManual, mapWastePeriodManual, writeTransfersManual, writeWastePeriodManual, writeRawItemManual } from '../src/lib/manual-inventory-write.js';
+import { parseTransfers, parseWasteDetail, parseWasteEntries, parseRawItemDetail, ensureManualInventoryXLSXReady } from '../src/parsers/manual-inventory-detail-parse.js';
+import { mapTransfersManual, mapWastePeriodManual, mapWasteEntriesManual, writeTransfersManual, writeWastePeriodManual, writeWasteEntriesManual, writeRawItemManual } from '../src/lib/manual-inventory-write.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 // 2026-12-15 (dispatch, production data check): reused, not reimplemented — same precedent as
 // weekly-cycle-digest-send.mjs/eom-notification-resend.mjs/spot-check-ruler-digest.mjs/
@@ -298,6 +298,8 @@ export const HANDLERS = {
   'transfers-manual':    { table: 'qsr_transfers_manual',       parse: (wb, fn) => parseTransfers(wb, fn),   map: r => r, write: (c, rows, p) => writeTransfersManual(c, rows.map(r => mapTransfersManual(r, p.filename))) },
   'waste-raw-manual':       { table: 'qsr_waste_period_manual', parse: (wb, fn) => parseWasteDetail(wb, fn), map: r => r, write: (c, rows, p) => writeWastePeriodManual(c, rows.map(r => mapWastePeriodManual(r, p.filename))) },
   'waste-completed-manual': { table: 'qsr_waste_period_manual', parse: (wb, fn) => parseWasteDetail(wb, fn), map: r => r, write: (c, rows, p) => writeWastePeriodManual(c, rows.map(r => mapWastePeriodManual(r, p.filename))) },
+  // Added 2026-12-18 -- the Waste export grouped By Time: one row per ENTRY (day, time, who, type, source, $). Parallel table qsr_waste_entries_manual.
+  'waste-entries-manual': { table: 'qsr_waste_entries_manual', parse: (wb, fn) => parseWasteEntries(wb, fn), map: r => r, write: (c, rows, p) => writeWasteEntriesManual(c, rows.map(r => mapWasteEntriesManual(r, p.filename))) },
   'raw-item-manual':     { table: 'qsr_raw_item_detail_manual', parse: (wb, fn) => parseRawItemDetail(wb, fn), map: r => r, write: (c, rows, p) => writeRawItemManual(c, rows, p.filename) },
   'purchase-ledger': { table: 'fob_rows', parse: (wb, fn) => parsePurchaseLedger(wb, fn), map: mapPurchaseLedgerManual, onConflict: 'loc,date', requireKeys: ['date'] },
   // Added 2026-12-17 (card req-1797520000011) -- the owner's manual all-stores exports replacing two retired login pulls. They write the SAME
