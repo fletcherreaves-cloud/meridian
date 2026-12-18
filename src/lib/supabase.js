@@ -11,6 +11,7 @@ import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '
 import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { findPartialStoreDays } from '../engine/dar-completeness.js';
+import { businessDate } from '../utils/date.js';
 import { isBlankFobRow, fobAsOf, fobIso } from '../engine/fob-snapshots.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
 import { buildAppNotification, isNotificationForUser, countVisibleUnread } from '../engine/app-notifications.js';
@@ -5082,6 +5083,20 @@ function _qsrActFromSummed(loc, dt, v) {
 // QSR_ACT_TAIL_RECHECK_DAYS days of the fallback chain and return them with `replaceFrom`, so the
 // caller REPLACES that window instead of merging over it (a day now judged partial must vanish too).
 export const QSR_ACT_TAIL_RECHECK_DAYS = 8;
+
+// v6.247: ds.qsrActSummaryRows is a DAILY summary -- a row for the still-open 4am business day is a
+// partial by definition. The LifeLenz / manual fallback tiers carry such rows (measured 2026-12-18
+// 9:01 AM CT: lifelenz_dar had 56 slots / ~$5.8K for the open day vs 672 slots / ~$328K for the day
+// before), and every "latest day" consumer (Today's Movers, the sales-sources badge) anchors on
+// max(date), so the open day became "as of" with every store ~-99% vs LY. Fallback-tier rows
+// (`_src` set) for dt >= the current business date are dropped here, at the one place all tail
+// paths funnel through; QSRSoft's own rows (no `_src`) are left alone in case its intraday pull
+// is ever resumed. #2583's partial-day guard deliberately judges CLOSED days only; this is its
+// open-day counterpart.
+export function _dropOpenDayFallbackRows(rows, now = new Date()) {
+  const open = businessDate(now);
+  return (rows || []).filter(r => !(r && r._src && String(r.dt).slice(0, 10) >= open));
+}
 async function _qsrActTailRecheck({ cutoffStr, tailSeen }) {
   const newest = await _limited(() => supabase.from('qsr_daily_activity_rollup').select('dt').order('dt', { ascending: false }).limit(1));
   const maxDt = newest && !newest.error && newest.data && newest.data[0] && newest.data[0].dt;
@@ -5101,7 +5116,7 @@ async function _qsrActTailRecheck({ cutoffStr, tailSeen }) {
     .from('qsr_daily_activity').select(_QSR_ACT_HOURLY_SELECT).gte('dt', startDt)
     .order('dt').order('loc').order('hour_slot')
     .range(from, to), 1000, 'qsr act summary (tail recheck)');
-  const tailRows = await withDarAutoFallback(tailRaw, { startDt, qsrBasis: true });
+  const tailRows = _dropOpenDayFallbackRows(await withDarAutoFallback(tailRaw, { startDt, qsrBasis: true }));
   const out = _finalizeQsrAct(await _reconcileQsrActRows(_accumulateQsrActHourlyRows(tailRows)));
   out.replaceFrom = startDt;
   out.tailStamp = stamp;
@@ -5181,7 +5196,7 @@ export async function loadQsrActSummary(daysBack = 35, { since, tailSeen } = {})
           .from('qsr_daily_activity').select(_QSR_ACT_HOURLY_SELECT).gte('dt', tailStart)
           .order('dt').order('loc').order('hour_slot')
           .range(from, to), 1000, 'qsr act summary (tail fallback)');
-        const tailRows = await withDarAutoFallback(tailRaw, { startDt: tailStart, qsrBasis: true });
+        const tailRows = _dropOpenDayFallbackRows(await withDarAutoFallback(tailRaw, { startDt: tailStart, qsrBasis: true }));
         out.push(..._accumulateQsrActHourlyRows(tailRows));
       }
       console.log(`[Meridian] qsr act summary via rollup TABLE — ${out.length} rows, ${Math.ceil(rows.length / PAGE)} request(s)`);
@@ -5262,7 +5277,7 @@ export async function loadQsrActSummary(daysBack = 35, { since, tailSeen } = {})
   // uploading real data into dar_rows (Data Manager's manual DAR Excel upload) every single day
   // this whole time (confirmed live: dar_rows max date = today, every day since the pause). Wired
   // in the same way every other reader already is.
-  data = await withDarAutoFallback(data, { startDt: cutoffStr, qsrBasis: true });
+  data = _dropOpenDayFallbackRows(await withDarAutoFallback(data, { startDt: cutoffStr, qsrBasis: true }));
   return _finalizeQsrAct(await _reconcileQsrActRows(_accumulateQsrActHourlyRows(data)));
 }
 
