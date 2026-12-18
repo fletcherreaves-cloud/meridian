@@ -1,0 +1,10 @@
+// @ts-nocheck
+export default {version:'6.249', date:'2026-12-18', headline:'Movers is a current-day snapshot again: sales so far today against the same hours last year, and Yesterday early in the morning.', changes:[
+  'Owner ask: Movers was designed to show where things stand right now, and after the closed-day fixes it had become a day-old strip.',
+  'New: once at least three trading hours of the current business day have landed (about 8 to 9 AM local, given the LifeLenz pull lag), each store\'s sales through the last complete hour come from LifeLenz DAR and are compared with the same weekday last year (364 days back) through the SAME hour, read from the QSRSoft hourly history. The strip says exactly what it compares, for example "Today through 10 AM vs Fri, Dec 19, 2025 through 10 AM".',
+  'Early in the business day it falls back to the last closed day and is labeled Yesterday, not Today. The "N of M comparable stores behind LY" count stays on closed days and is prefixed "Yesterday:" while the strip shows today.',
+  'Slowest drive-thru follows the same rule: transaction-weighted over today\'s complete hours, or the closed day.',
+  'What counts as a complete hour: the pull ran after the hour ended; every hour from the 5 AM slot through it has a row (a missing row is not a zero); and after a store\'s first sale no hour is flagged as actuals-not-posted. The through-hour is the latest hour at least 80 percent of stores have; a store short of it is left out rather than compared on a different hour.',
+  'Verified before building: LifeLenz hour (Chicago clock, start plus one hour) lines up with the QSRSoft end-of-hour slot hour for hour; on full days LifeLenz matches the Operations Report within half a percent on 157 of 162 store-days, and the misses were days with missing hourly rows.',
+  'The comp guard stays: a store needs a last-year full-day baseline of at least 1,000 dollars and a swing no bigger than 200 percent. The section keeps its layout name; only the strip header changes.',
+]};

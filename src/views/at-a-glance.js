@@ -15,13 +15,14 @@
 // by the time ds/stores are ready (T1 alone can take several seconds) — see App.js.
 import * as React from 'react';
 import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, unpadLoc, locsForWindow } from '../constants.js';
+import { todaySoFar, lyDayFor, MIN_THROUGH_HOUR } from '../engine/movers-today.js';
 import { dKey, addD, mwStart, spanTagInfo, businessDate, lastClosedBusinessDay } from '../utils/date.js';
 import { forecastDay, modelHealthScore, getStoreOrg, computeMAPEDrift, computeStoreSigma, locRows, fetchRecentActual, InfoIcon } from '../engine/forecast.js';
 import { computeEventFactors } from '../utils/events.js';
 import { f$, fP, fmtCompact$, fmtMoney } from '../utils/fmt.js';
 import { districtOpportunity, mtdRange } from '../engine/opportunity-district.js';
 import { reconcile as _recon } from '../lib/accuracy.js';
-import { supabase, loadSagePromptRuns, loadEomCountStatus, loadQsrRawItemDetail, loadQsrVarianceStat, saveUserSetting, loadUserSetting, loadGradedVisits, loadQsrOnHand } from '../lib/supabase.js';
+import { supabase, loadDailyActivityRange, loadSagePromptRuns, loadEomCountStatus, loadQsrRawItemDetail, loadQsrVarianceStat, saveUserSetting, loadUserSetting, loadGradedVisits, loadQsrOnHand } from '../lib/supabase.js';
 import { cycleCompliance, diffNewWrins, WEEKLY_DUE_DAYS } from '../engine/count-cycle.js';
 import { computeCountProgress } from '../engine/eom-inventory.js';
 import { fobDailyTrace } from '../engine/variance-trace.js';
@@ -122,7 +123,7 @@ function leaderboardExportSpec(lbData, scopeStr, rangeStr) {
 export function moversBehindLabel(m) {
   if (!m) return '';
   const ex = m.excluded || [];
-  const base = m.behind + ' of ' + m.total + ' comparable stores behind LY';
+  const base = (m.mode === 'today' ? 'Yesterday: ' : '') + m.behind + ' of ' + m.total + ' comparable stores behind LY';
   if (!ex.length) return base;
   return base + ' (' + (m.activeCount != null ? m.activeCount : m.total + ex.length) + ' active; left out: '
     + ex.map(x => (STORE_NAMES[x.loc] || x.loc) + ' — ' + x.reason).join(', ') + ')';
@@ -2408,7 +2409,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // "frozen" state: this strip now degrades the same way every other auto-first metric in the
   // app does, one source quietly covering for another, and says which source actually
   // answered instead of implying a single, uninterrupted feed.
-  const moversStrip=React.useMemo(()=>_mark('compute:moversStrip',()=>{
+  const moversClosed=React.useMemo(()=>_mark('compute:moversStrip',()=>{
     const ms=d=>d instanceof Date?d.getTime():new Date(d).getTime();
     const darRows=(ds?.qsrActSummaryRows||[]).filter(r=>allLocs.includes(String(r.loc))&&r.date);
     const ledRows=(ds?.salesLedgerRows||[]).filter(r=>allLocs.includes(String(r.loc))&&r.date);
@@ -2439,6 +2440,42 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     return {date:dayDate,refreshedAt:refreshedMs>0?new Date(refreshedMs):null,up,down,slowDT:dt.slice(0,2),
       behind:ly.filter(r=>r.salesVsLYPct<0).length,total:ly.length,activeCount:allLocs.length,excluded:perStore.filter(r=>!ly.includes(r)).map(r=>({loc:r.loc,reason:r.salesVsLYPct==null?'no last-year match':!(r.lySales>=1000)?'last-year sales under $1,000':'swing over 200% (comp guard)'})),source:darDay.length>0?'dar':'ledger'};
   }),[ds?.qsrActSummaryRows?.length,ds?.salesLedgerRows?.length,ds?.lifelenzDarDailyRows?.length,ds?.qsrActLyRows?.length,allLocs]);
+
+  // ── Movers: TODAY SO FAR (v6.249) ────────────────────────────────────────────────────────────
+  // Owner ask 2026-12-18: Movers was designed as a current-day snapshot. Once enough of the current 4am business day
+  // has landed in LifeLenz DAR (>= MIN_THROUGH_HOUR complete hours; see engine/movers-today.js for the exact definition
+  // of a complete hour), each store's sales through the last complete hour are compared with the same weekday last
+  // year (364 days back) through the SAME hour. Earlier than that it falls back to the last closed day, labeled
+  // Yesterday. The "N of M behind LY" count stays on closed days (moversClosed) -- unchanged.
+  const [lyHourly,setLyHourly]=React.useState({date:null,rows:[]});
+  const todayBiz=businessDate();
+  const hasTodayLL=React.useMemo(()=>(ds?.lifelenzDarRows||[]).some(r=>r&&String(r.dt).slice(0,10)===todayBiz),[ds?.lifelenzDarRows,todayBiz]);
+  React.useEffect(()=>{
+    if(!hasTodayLL) return;
+    const lyDate=lyDayFor(todayBiz); if(!lyDate||lyHourly.date===lyDate) return;
+    let live=true;
+    loadDailyActivityRange(lyDate,lyDate).then(rows=>{ if(live) setLyHourly({date:lyDate,rows:rows||[]}); }).catch(()=>{});
+    return ()=>{live=false;};
+  },[hasTodayLL,todayBiz]);
+  const todaySnap=React.useMemo(()=>_mark('compute:moversToday',()=>{
+    if(!hasTodayLL||!lyHourly.rows.length) return null;
+    try{ return todaySoFar({llRows:ds.lifelenzDarRows,lyRows:lyHourly.rows,locs:allLocs,now:new Date()}); }catch(e){ return null; }
+  }),[hasTodayLL,lyHourly,ds?.lifelenzDarRows,allLocs]);
+  const moversStrip=React.useMemo(()=>{
+    if(todaySnap&&todaySnap.mode==='today'){
+      const rows=todaySnap.perStore;
+      const ly=rows.filter(r=>r.salesVsLYPct!=null).sort((a,b)=>b.salesVsLYPct-a.salesVsLYPct);
+      const dtr=rows.filter(r=>r.dt!=null&&r.dt>0&&r.dt<1200).sort((a,b)=>b.dt-a.dt);
+      const llToday=(ds?.lifelenzDarRows||[]).filter(r=>String(r.dt).slice(0,10)===todaySnap.dt&&r.updatedAt).map(r=>new Date(r.updatedAt).getTime());
+      const lyD=new Date(todaySnap.lyDate+'T00:00:00');
+      const base=moversClosed||{behind:0,total:0,activeCount:allLocs.length,excluded:[]};
+      return {...base,mode:'today',date:new Date(todaySnap.dt+'T00:00:00'),through:todaySnap.through,asOfLabel:todaySnap.asOfLabel,
+        caption:'Today through '+todaySnap.asOfLabel+' vs '+lyD.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric'})+' through '+todaySnap.asOfLabel,
+        refreshedAt:llToday.length?new Date(Math.max(...llToday)):null,source:'lifelenz',
+        up:ly.slice(0,3).filter(r=>r.salesVsLYPct>0),down:ly.slice(-3).reverse().filter(r=>r.salesVsLYPct<0),slowDT:dtr.slice(0,2)};
+    }
+    return moversClosed?{...moversClosed,mode:'yesterday'}:null;
+  },[todaySnap,moversClosed,ds?.lifelenzDarRows,allLocs]);
 
   // ── Model health ───────────────────────────────────────────────
   const hlth=React.useMemo(()=>_mark('compute:hlth',()=>{
@@ -3550,7 +3587,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
         style:{background:'var(--surf2)',borderLeft:'3px solid var(--amber)',
           borderBottom:'.5px solid var(--bdr)',padding:'7px 24px',
           display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px',minWidth:0,maxWidth:'100%',boxSizing:'border-box'}},
-        span({style:{fontWeight:700,whiteSpace:'nowrap',color:'var(--amber)'}},'📊 Today’s Movers'),
+        span({style:{fontWeight:700,whiteSpace:'nowrap',color:'var(--amber)'}},moversStrip.mode==='today'?'📊 Today so far':(dKey(moversStrip.date)===dKey(lastClosedBusinessDay())?'📊 Yesterday’s Movers':'📊 Latest-day Movers')),
         span({style:{fontSize:'8px',whiteSpace:'nowrap',color:'var(--text3)'},
             // End-user-facing gate (owner report, live, 2026-12-13): the "which backend system
             // is sourcing this, and why" half of this tooltip is internal pipeline commentary --
@@ -3562,15 +3599,15 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
                   'QSRSoft DAR has been paused for compliance since 2026-11-16 -- sourced instead from the Sales Ledger email + LifeLenz DAR pull, neither of which is affected by that pause.')
                   +(moversStrip.refreshedAt?' Data pulled/sent '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):' Pull/send time unavailable for this data path')
               : (moversStrip.refreshedAt?'As of '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Update time unavailable'))},
-          'sales vs LY & DT speed · as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})
-            +(moversStrip.source==='dar'?'':' · via Sales Ledger + LifeLenz DAR')
+          (moversStrip.mode==='today'?moversStrip.caption+' · LifeLenz DAR, complete hours only':'sales vs LY & DT speed · as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})
+            +(moversStrip.source==='dar'?'':' · via Sales Ledger + LifeLenz DAR'))
             +(moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'')),
         (moversStrip.up.length>0||moversStrip.down.length>0)&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},'Sales vs LY'),
         ...moversStrip.up.map((r,i)=>span({key:'u'+i,style:{color:'#10b981',whiteSpace:'nowrap',fontWeight:600},title:'Net sales vs last year'},
           '▲ '+(STORE_NAMES[r.loc]||r.loc)+' '+(r.salesVsLYPct>=0?'+':'')+r.salesVsLYPct.toFixed(2)+'%')),
         ...moversStrip.down.map((r,i)=>span({key:'d'+i,style:{color:'var(--crit)',whiteSpace:'nowrap',fontWeight:600},title:'Net sales vs last year'},
           '▼ '+(STORE_NAMES[r.loc]||r.loc)+' '+r.salesVsLYPct.toFixed(2)+'%')),
-        moversStrip.slowDT.length>0&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},'Slowest DT · '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' only'),
+        moversStrip.slowDT.length>0&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},(moversStrip.mode==='today'?'Slowest DT · today so far':'Slowest DT · '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' only')),
         // Card 4 (Duet third-check): Lindsay read 211s here vs 245s on the Bullseye. Diffed: this is ONE business day
         // (the strip's own as-of date, metricDaily oepe); the Bullseye is each store's trailing ~6-wk average
         // (store.p.oepe). Both are right -- the caption now names this one's window so they can't be read as the same thing.
