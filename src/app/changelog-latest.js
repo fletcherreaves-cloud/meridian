@@ -11,4 +11,4 @@
 // `node scripts/gen-changelog-latest.mjs --write` after adding a new src/app/changelog/<version>.js
 // file; src/__tests__/changelog-latest-sync.test.js fails the suite if this drifts from the real
 // max version, so a forgotten regen is caught before it ships, not after (R6, dispatch16).
-export const LATEST_CHANGELOG_ENTRY = {version:'6.238', date:'2026-12-17', headline:'Controls, Labor, Digital Sales and the month-end report now read the current Operations Report feeds instead of the frozen QSRSoft pull.'};
+export const LATEST_CHANGELOG_ENTRY = {version:'6.245', date:'2026-12-18', headline:'A day that is only a half-finished upload no longer shows up as a real closed day with false low-sales alerts.'};

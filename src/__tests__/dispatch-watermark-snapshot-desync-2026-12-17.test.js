@@ -18,10 +18,11 @@ let failWrites = false;
 function installOpfs() {
   writes.length = 0; failWrites = false;
   Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({
-    getFileHandle: async () => ({ createWritable: async () => ({
-      write: async (json) => { if (failWrites) throw new Error('quota'); writes.push(JSON.parse(json)); },
-      close: async () => {},
-    }) }),
+    getFileHandle: async () => ({ createWritable: async () => { let buf = ''; return {
+      write: async (c) => { if (failWrites) throw new Error('quota'); buf += c; },
+      close: async () => { writes.push(JSON.parse(buf)); },
+      abort: async () => {},
+    }; } }),
   }) } });
 }
 const mk = n => ({ laborRows: [], opsRows: [], ctrlRows: [], fobRows: [], auditRows: [], peaksSvcRows: [], peaksSalesRows: [], darRows: [], schedRows: [], qsrActSummaryRows: [], smgVoicePerf: [], monthlyTargets: { n } });
