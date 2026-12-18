@@ -12293,6 +12293,20 @@ export async function deleteAnnouncement(id) {
   return { error: null };
 }
 
+// Newest updated_at of the owner's manual-upload feeds (DAR + Operations Report), for the data-health
+// badge's "Re-check pending" rule. Four one-row reads, only issued while today's check row is yellow.
+export async function loadUploadArrivals() {
+  if (!supabase) return [];
+  const keys = ['dar_rows', 'ops_sales_daily', 'ops_rows', 'ctrl_rows'];
+  const out = await Promise.all(keys.map(async key => {
+    try {
+      const { data, error } = await supabase.from(key).select('updated_at').order('updated_at', { ascending: false }).limit(1);
+      return !error && data && data[0] && data[0].updated_at ? { key, at: new Date(data[0].updated_at).toISOString() } : null;
+    } catch { return null; }
+  }));
+  return out.filter(Boolean);
+}
+
 // ── claude_data_health (card req-1797373938001) ──────────────────────────────────────────────
 // Rows from `fromDate` (YYYY-MM-DD business date) onward, newest first. Read-only for every
 // signed-in user (RLS select); only the service level writes. [] when supabase is absent or the
