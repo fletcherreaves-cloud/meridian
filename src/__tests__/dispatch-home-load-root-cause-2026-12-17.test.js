@@ -45,7 +45,7 @@ describe('item 4 -- the four freshness probes are background stages', () => {
   });
 });
 
-describe('item 5a -- implicit audit_rows demand is held during the Home load', () => {
+describe('item 5a -- no implicit audit_rows demand during or after the Home load (explicit-only since 2026-12-18)', () => {
   let ms, loader;
   const ds = () => ({ ctrlRows: [], glimpseRows: [], auditRows: [] });
   const range = { s: '2026-12-01', e: '2026-12-07' };
@@ -55,18 +55,18 @@ describe('item 5a -- implicit audit_rows demand is held during the Home load', (
     loader = vi.fn(() => Promise.resolve([]));
     ms.configureLazyFill({ setDs: () => {}, loaders: { auditRows: loader }, wideLoaders: {} });
   });
-  it('a metric chain that lists auditRows does NOT load it while held, and replays exactly once on release', () => {
+  it('a metric chain that lists auditRows does NOT load it while held, and (2026-12-18, explicit-only) NOT after release either', () => {
     ms.holdImplicitLazyFill(true);
     ms.metricSeries(ds(), '3708', range, 'manualRefAmt');
     ms.metricDaily(ds(), '3708', '2026-12-03', 'empMealAmt');
     ms.metricSeries(ds(), '3708', range, 'mgrMealCnt');
     expect(loader).not.toHaveBeenCalled();
     ms.holdImplicitLazyFill(false);
-    expect(loader).toHaveBeenCalledTimes(1);
+    expect(loader).not.toHaveBeenCalled();   // used to replay once on release; the startup audit made auditRows explicit-only
   });
-  it('without the hold the same resolve loads it immediately (the pre-fix behavior this guards against)', () => {
+  it('even with no hold at all the same resolve does not load it (explicit-only)', () => {
     ms.metricSeries(ds(), '3708', range, 'manualRefAmt');
-    expect(loader).toHaveBeenCalledTimes(1);
+    expect(loader).not.toHaveBeenCalled();
   });
   it('an explicit ensureLazyFill (a panel that needs the rows) is never held', () => {
     ms.holdImplicitLazyFill(true);

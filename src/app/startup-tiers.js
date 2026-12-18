@@ -35,11 +35,9 @@ export const HOME_INGEST_MAX_WAIT_MS = 60000;
 // useAttentionFeed -> rankCommentOpportunities (found by checking imported components, not just
 // at-a-glance.js's own text).  `_t2` / `cloudStreamsReady` still await EVERY stage regardless.
 export const T2_BACKGROUND_STAGE_KEYS = {
-  'T2 complianceAudit': ['complianceAuditRows', 'complianceAuditDailyRows'],
+  'T2 peopleFreshness': ['complianceAuditFreshnessRows', 'employeePerformanceFreshnessRows'],
   'T2 lifelenzJobHours': ['jobHours'],
   'T2 scheduleVariance': ['scheduleVarianceRows', 'scheduleVarianceDailyRows'],
-  'T2 employeePerformance': ['employeePerformanceRows'],
-  'T2 payrollReadiness': ['payrollReadinessRows'],
   'T2 lifelenzAttendance': ['lifelenzAttendanceRows'],
   'T2 squadle': ['squadleChecklistRows'],
   'T2 hmeDt': ['hmeDtRows'],

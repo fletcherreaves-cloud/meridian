@@ -51,7 +51,7 @@ describe('opfsSaveSoon', () => {
 describe('App wiring', () => {
   it('startup stages use opfsSaveSoon, not a per-stage immediate opfsSave', () => {
     const APP = readFileSync('src/app/App.js', 'utf8');
-    expect((APP.match(/opfsSaveSoon\(next\);/g) || []).length).toBeGreaterThanOrEqual(14);
+    expect((APP.match(/opfsSaveSoon\(next\);/g) || []).length).toBeGreaterThanOrEqual(11);
     expect(APP).not.toMatch(/opfsSave\(next\)\.catch/);
   });
 });

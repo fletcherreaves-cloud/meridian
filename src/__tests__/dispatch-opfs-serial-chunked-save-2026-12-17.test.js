@@ -32,7 +32,7 @@ describe('snapshot write: chunked + serialized', () => {
     expect(snap.ctrl).toEqual([{ loc: 'x', _d: '2026-01-05' }]);
     expect(snap.peaks.length).toBe(5);
     expect(snap.monthlyTargets).toEqual({ n: 1 });
-    expect(snap.v).toBe(7);
+    expect(snap.v).toBe(8);
     expect(Math.max(...chunkSizes)).toBeLessThan(JSON.stringify(rows).length / 2);   // never one giant string
   });
 

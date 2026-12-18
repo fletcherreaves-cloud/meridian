@@ -1029,7 +1029,7 @@ export const MANUAL_ONLY_METRICS = {
 // name change is deliberate, not cosmetic: nothing should re-add a 'darManualRows' (raw hourly)
 // entry to any of these chains without the same daily rollup in front of it. See
 // memory/finding-dar-manual-daily-aggregation-2026-12-02.md.
-export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows', 'qsrActLyRows']);
+export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'complianceAuditRows', 'complianceAuditDailyRows', 'employeePerformanceRows', 'payrollReadinessRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows', 'qsrActLyRows']);
 
 let _lazyFillHook = null;                 // { setDs, loaders: { [src]: () => Promise<rows> } }
 const _lazyState = {};                    // src -> 'pending' | 'loaded' | 'error'
@@ -1096,7 +1096,13 @@ function _triggerLazyFill(src) {
 const IMPLICIT_HOLD_SOURCES = Object.freeze(['auditRows']);
 let _implicitHold = false;
 const _implicitDeferred = new Set();
+// EXPLICIT-ONLY sources (2026-12-18, startup audit lever 1): a metric chain that merely LISTS one of these never loads it, not even after the
+// Home load settles.  auditRows is the last, deepest-history leg of empMealAmt/mgrMealAmt/manualRefAmt/mgrMealCnt; the implicit demand it
+// raised on every Home load fetched ~76k rows (97 requests, ~60 MB) that no Home tile reads.  A panel that really needs the rows calls
+// ensureLazyFill('auditRows') on open (Register Audit tab/tile, Data Manager's coverage + manual-pull panels).
+const EXPLICIT_ONLY_SOURCES = Object.freeze(['auditRows']);
 function _triggerLazyFillImplicit(src) {
+  if (EXPLICIT_ONLY_SOURCES.includes(src)) return;
   if (_implicitHold && IMPLICIT_HOLD_SOURCES.includes(src)) { _implicitDeferred.add(src); return; }
   _triggerLazyFill(src);
 }

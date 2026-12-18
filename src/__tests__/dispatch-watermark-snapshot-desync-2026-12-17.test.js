@@ -113,15 +113,15 @@ describe('call-site wiring (every watermark stream shares the guard)', () => {
   const SRC = readFileSync('src/app/App.js', 'utf8');
   it('every _commitWatermark(...) call passes the opfsSaveSoon promise', () => {
     const calls = SRC.match(/_commitWatermark\(\w+_KEY, [^)]*\)/g) || [];
-    expect(calls.length).toBeGreaterThanOrEqual(16);
+    expect(calls.length).toBeGreaterThanOrEqual(14);
     expect(calls.filter(c => !/, _saved\)$/.test(c))).toEqual([]);
   });
   it('every updater that commits a watermark captures the save promise', () => {
-    expect((SRC.match(/const _saved = opfsSaveSoon\(next\);/g) || []).length).toBe(14);
+    expect((SRC.match(/const _saved = opfsSaveSoon\(next\);/g) || []).length).toBe(11);
   });
   it('every delta stage self-heals against the snapshot before using its watermark', () => {
-    const keys = ['schedRows', 'jobHours', 'lifelenzAttendanceRows', 'scheduleVarianceRows', 'complianceAuditRows', 'employeePerformanceRows',
-      'payrollReadinessRows', 'lifelenzDarRows', 'hmeDtRows', 'qsrMcpTimeSliceRows', 'qsrMcpServiceTimeStatsRows', 'squadleChecklistRows',
+    const keys = ['schedRows', 'jobHours', 'lifelenzAttendanceRows', 'scheduleVarianceRows', // compliance/performance/payroll left the startup stages (lazy fill, 2026-12-18)
+      'lifelenzDarRows', 'hmeDtRows', 'qsrMcpTimeSliceRows', 'qsrMcpServiceTimeStatsRows', 'squadleChecklistRows',
       'glimpseRows', 'cashRows', 'salesLedgerRows'];
     const missing = keys.filter(k => !new RegExp(`_snapshotBehind\\(\\w+, ?'${k}'`).test(SRC));
     expect(missing).toEqual([]);

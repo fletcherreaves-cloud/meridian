@@ -369,7 +369,7 @@ describe('CARD 1 -- App.js wiring (the loader is a closure in a mount effect; be
 
   it('startup-tiers exports are re-exported from App (existing importers keep one entry point)', () => {
     expect(App.AAG_LOAD_WATCHDOG_MS).toBeGreaterThan(60000);
-    expect(App.T2_BACKGROUND_STAGES.has('T2 complianceAudit')).toBe(true);
+    expect(App.T2_BACKGROUND_STAGES.has('T2 lifelenzJobHours')).toBe(true);
     expect(App.T2_BACKGROUND_STAGES.has('T2 smgComments')).toBe(false);
     expect(typeof App.qsrActCacheBehind).toBe('function');
   });

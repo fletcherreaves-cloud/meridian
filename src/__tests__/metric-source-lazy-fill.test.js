@@ -15,11 +15,11 @@ const d = s => new Date(s + 'T00:00:00');
 describe('metric-source lazy-fill (#191)', () => {
   beforeEach(() => { _resetLazyFillForTests(); });
 
-  it('LAZY_FILL_SOURCES is scoped to auditRows + wasteRows + pmixRows + qsrSalesQtrHourRows + peaksSvcRows + peaksSalesRows + darManualDailyRows + pmixManualRows + qsrActLyRows (vs-ly 364-day-back DAR slice, 2026-12-15; #191, extended by #209, #292, Record Hour, egress audit 2026-11-20, manual-pull-folder expansion 2026-12-01, renamed from darManualRows 2026-12-02 once pre-aggregated to one row per day)', () => {
-    expect(LAZY_FILL_SOURCES).toEqual(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows', 'qsrActLyRows']);
+  it('LAZY_FILL_SOURCES is scoped to auditRows + the three deferred LifeLenz people streams (2026-12-18) + wasteRows + pmixRows + qsrSalesQtrHourRows + peaksSvcRows + peaksSalesRows + darManualDailyRows + pmixManualRows + qsrActLyRows (vs-ly 364-day-back DAR slice, 2026-12-15; #191, extended by #209, #292, Record Hour, egress audit 2026-11-20, manual-pull-folder expansion 2026-12-01, renamed from darManualRows 2026-12-02 once pre-aggregated to one row per day)', () => {
+    expect(LAZY_FILL_SOURCES).toEqual(['auditRows', 'complianceAuditRows', 'complianceAuditDailyRows', 'employeePerformanceRows', 'payrollReadinessRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows', 'qsrActLyRows']);
   });
 
-  it('triggers the loader once and updates ds via setDs when it resolves', async () => {
+  it('auditRows is EXPLICIT-ONLY (2026-12-18): a metric chain that lists it never triggers the load; ensureLazyFill does, once, and updates ds via setDs', async () => {
     const rows = [{ loc: '1', date: d('2026-06-01'), manualRefAmt: 12.5 }];
     let resolveLoader;
     const loader = vi.fn(() => new Promise(res => { resolveLoader = res; }));
@@ -27,13 +27,15 @@ describe('metric-source lazy-fill (#191)', () => {
     const setDs = updater => sets.push(updater);
     configureLazyFill({ setDs, loaders: { auditRows: loader } });
 
-    const ds = { ctrlRows: [] }; // no ctrlRows for this day → chain falls through to auditRows
+    const ds = { ctrlRows: [] }; // no ctrlRows for this day → chain falls through to the auditRows leg
     expect(metricDaily(ds, '1', d('2026-06-01'), 'manualRefAmt')).toBeNull();
-    expect(loader).toHaveBeenCalledTimes(1);
-    expect(isLazyFillPending('auditRows')).toBe(true);
+    expect(metricSeries(ds, '1', { s: d('2026-06-01'), e: d('2026-06-05') }, 'mgrMealCnt')).toEqual({});
+    expect(loader).not.toHaveBeenCalled();
+    expect(isLazyFillPending('auditRows')).toBeFalsy();
 
-    // Calling again before it resolves must not re-trigger the loader.
-    metricDaily(ds, '1', d('2026-06-01'), 'manualRefAmt');
+    expect(ensureLazyFill('auditRows')).toBe(true);
+    expect(loader).toHaveBeenCalledTimes(1);
+    ensureLazyFill('auditRows');
     expect(loader).toHaveBeenCalledTimes(1);
 
     resolveLoader(rows);
@@ -91,14 +93,13 @@ describe('metric-source lazy-fill (#191)', () => {
     expect(ensureLazyFill('laborRows')).toBe(false); // not a lazy-fill source — no-op, not pending
   });
 
-  it('metricSeries triggers the same way as metricDaily for a range resolve', async () => {
+  it('metricSeries triggers the same way as metricDaily for a range resolve (for a source that is not explicit-only)', async () => {
     let resolveLoader;
     const loader = vi.fn(() => new Promise(res => { resolveLoader = res; }));
-    const setDs = () => {};
-    configureLazyFill({ setDs, loaders: { auditRows: loader } });
+    configureLazyFill({ setDs: () => {}, loaders: { darManualDailyRows: loader } });
 
-    const ds = { ctrlRows: [] };
-    const out = metricSeries(ds, '9', { s: d('2026-06-01'), e: d('2026-06-05') }, 'mgrMealCnt');
+    const ds = { glimpseRows: [], qsrActSummaryRows: [], opsServiceRows: [], lifelenzDarDailyRows: [], opsRows: [] };
+    const out = metricSeries(ds, '9', { s: d('2026-06-01'), e: d('2026-06-05') }, 'oepe');
     expect(out).toEqual({});
     expect(loader).toHaveBeenCalledTimes(1);
     resolveLoader([]);

@@ -1515,6 +1515,9 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
   // which store + which Tier-2 report is actually worth a manual pull right now, driven by the
   // signals that survived the pause (FOB tolerance, graded-visit cadence), not a blanket weekly
   // pull across all stores. See engine/manual-pull-triggers.js's own header for the full why.
+  // auditRows is explicit-only (metric-source.js EXPLICIT_ONLY_SOURCES): this panel's per-store audit count, coverage row and the
+  // Security Events manual-pull trigger all read it, so opening the panel is what asks for it.
+  React.useEffect(()=>{ ensureLazyFill('auditRows'); },[]);
   const manualPullTriggers = React.useMemo(()=>{
     try { return computeManualPullTriggers(ds||{}); } catch { return []; }
   },[ds]);
