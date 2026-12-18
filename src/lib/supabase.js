@@ -12292,11 +12292,6 @@ export async function deleteAnnouncement(id) {
   return { error: null };
 }
 
-// ── claude_data_health (card req-1797373938001) ──────────────────────────────────────────────
-// Rows from `fromDate` (YYYY-MM-DD business date) onward, newest first. Read-only for every
-// signed-in user (RLS select); only the service level writes. [] when supabase is absent or the
-// read fails (e.g. the table has not been migrated yet) so the badge degrades to the app's own
-// freshness check instead of throwing.
 // Newest updated_at of the owner's manual-upload feeds (DAR + Operations Report), for the data-health
 // badge's "Re-check pending" rule. Four one-row reads, only issued while today's check row is yellow.
 export async function loadUploadArrivals() {
@@ -12311,6 +12306,11 @@ export async function loadUploadArrivals() {
   return out.filter(Boolean);
 }
 
+// ── claude_data_health (card req-1797373938001) ──────────────────────────────────────────────
+// Rows from `fromDate` (YYYY-MM-DD business date) onward, newest first. Read-only for every
+// signed-in user (RLS select); only the service level writes. [] when supabase is absent or the
+// read fails (e.g. the table has not been migrated yet) so the badge degrades to the app's own
+// freshness check instead of throwing.
 export async function loadClaudeDataHealthRows(fromDate) {
   if (!supabase) return [];
   const { data, error } = await supabase.from('claude_data_health')
