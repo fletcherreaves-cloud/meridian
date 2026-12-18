@@ -17,7 +17,7 @@ describe("At a Glance Today's Movers wraps on mobile", () => {
     expect(style).toMatch(/minWidth:0/);
   });
   it('the strip container cannot exceed the screen width', () => {
-    const i = src.indexOf("'📊 Today’s Movers'");
+    const i = src.indexOf("'📊 Today so far'");
     const container = src.slice(src.lastIndexOf("background:'var(--surf2)',borderLeft:'3px solid var(--amber)'", i), i);
     expect(container).toMatch(/flexWrap:'wrap'/);
     expect(container).toMatch(/maxWidth:'100%'/);
