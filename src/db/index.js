@@ -292,12 +292,28 @@ function _ensureOpfsWorker() {
 // stage's `next` is a superset of the previous one (they are built from the accumulated ds), so saving only the last one persists the
 // same final state.  An immediate opfsSave() supersedes any pending soon-save (it is newer, so the end state matches the old ordering).
 const OPFS_SOON_MS = 2500;
+const OPFS_CHUNK_ROWS = 1500;
+const _LAZY = Symbol('opfsLazyRows');
 let _soonDs = null, _soonTimer = null, _soonWaiters = [];
 function _flushSoon() {
   if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; }
   const ds = _soonDs, waiters = _soonWaiters; _soonDs = null; _soonWaiters = [];
   if (!ds) { waiters.forEach(r => r(false)); return; }
-  _opfsWrite(ds).then(ok => waiters.forEach(r => r(ok)));
+  _enqueueWrite(ds, waiters);
+}
+// ONE snapshot write at a time (2026-12-17, stale-device memory pass).  Saves take seconds on a full snapshot, the 2.5 s coalescing timer
+// kept firing underneath a running write, and two writes overlapped: two full copies of the snapshot in memory at once, and -- worse --
+// whichever closed LAST won the file, so an OLDER ds could overwrite a newer one after a watermark had already committed for the newer.
+// Requests that arrive during a write collapse into one follow-up write of the newest ds; their waiters settle with THAT write.
+let _wq = null, _wBusy = false;
+function _enqueueWrite(ds, waiters) {
+  if (_wq) { _wq.ds = ds; _wq.waiters.push(...waiters); } else _wq = { ds, waiters: [...waiters] };
+  if (!_wBusy) _pumpWrites();
+}
+async function _pumpWrites() {
+  _wBusy = true;
+  try { while (_wq) { const { ds, waiters } = _wq; _wq = null; let ok = false; try { ok = await _opfsWrite(ds); } catch { ok = false; } waiters.forEach(r => r(ok)); } }
+  finally { _wBusy = false; }
 }
 // The promise opfsSaveSoon returns resolves to TRUE only once the snapshot write has actually completed (closed) and to FALSE if it
 // failed or was never attempted.  Callers that persist a watermark describing what the snapshot holds (App.js _commitWatermark) MUST wait
@@ -320,9 +336,7 @@ async function opfsSave(ds) {
   // waiting on them still only commits after a snapshot that includes their data is durable.
   let inherited = [];
   if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; inherited = _soonWaiters; _soonWaiters = []; _soonDs = null; }
-  const ok = await _opfsWrite(ds);
-  inherited.forEach(r => r(ok));
-  return ok;
+  return new Promise(res => _enqueueWrite(ds, [res, ...inherited]));
 }
 
 async function _opfsWrite(ds) {
@@ -334,6 +348,9 @@ async function _opfsWrite(ds) {
       const _d = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
       return { ...rest, _d };
     };
+    // Rows that need strip() are NOT mapped here (that copied every row of every stream at once, on every save): L() only marks them, and
+    // the writer below strips + stringifies them in small chunks so a save never holds a full second copy plus one giant string.
+    const L = arr => ({ [_LAZY]: arr });
     const data = {
       // v4 (egress Phase 1, 2026-11-20): added `sched` — the first cloud-first stream to join
       // this snapshot. Previously this blob only ever carried manual-upload-era streams; see
@@ -384,41 +401,56 @@ async function _opfsWrite(ds) {
       lifelenzDar:         ds.lifelenzDarRows         || [],
       hmeDt:               ds.hmeDtRows               || [],
       squadle:             ds.squadleChecklistRows    || [],
-      labor:   (ds.laborRows   || []).map(strip),
-      ops:     (ds.opsRows     || []).map(strip),
-      ctrl:    (ds.ctrlRows    || []).map(strip),
-      fob:     (ds.fobRows     || []).map(strip),
-      audit:   (ds.auditRows   || []).map(strip),
-      peaks:   [...(ds.peaksSvcRows||[]),...(ds.peaksSalesRows||[])].map(strip),
-      dar:     (ds.darRows     || []).map(strip),
+      labor:   L(ds.laborRows   || []),
+      ops:     L(ds.opsRows     || []),
+      ctrl:    L(ds.ctrlRows    || []),
+      fob:     L(ds.fobRows     || []),
+      audit:   L(ds.auditRows   || []),
+      peaks:   L([...(ds.peaksSvcRows||[]),...(ds.peaksSalesRows||[])]),
+      dar:     L(ds.darRows     || []),
       // Cloud-first stream cache pilot — see opfsLoad()/loadDsFromIDB() for the read side and
       // App.js's _stLifelenz/_stQsrsoftActSummary for the write trigger (fires after every live
       // refetch, not just on manual upload like every other field in this blob).
-      sched:   (ds.schedRows   || []).map(strip),
+      sched:   L(ds.schedRows   || []),
       // qsrAct's rows carry a SECOND Date field (`refreshedAt`, used by At-A-Glance's Movers
       // strip) beyond the `date` field strip()/toRow() already handle — see opfsLoad()'s
       // toQsrActRow for the matching read-side reconstruction. Writing needs no special case:
       // JSON.stringify already serializes a Date via its own .toJSON() (ISO string), same as
       // `date` would if strip() didn't rename it to `_d` first.
-      qsrAct:  (ds.qsrActSummaryRows || []).map(strip),
+      qsrAct:  L(ds.qsrActSummaryRows || []),
       pmix:    ds.pmixData || {},
-      weather: (ds.weatherRows || []).map(strip),
+      weather: L(ds.weatherRows || []),
       records: ds.records || {},
-      glimpse: (ds.glimpseRows || []).map(strip),
-      cash:    (ds.cashRows    || []).map(strip),
-      salesLedger: (ds.salesLedgerRows || []).map(strip),
-      exceptions:(ds.exceptionRows||[]).map(strip),
+      glimpse: L(ds.glimpseRows || []),
+      cash:    L(ds.cashRows    || []),
+      salesLedger: L(ds.salesLedgerRows || []),
+      exceptions:L(ds.exceptionRows||[]),
       monthlyTargets:     ds.monthlyTargets     || {},
       monthlyTargetsMeta: ds.monthlyTargetsMeta || null,
       allMonthlyTargets:  ds.allMonthlyTargets  || {},
       smgVoicePerf: ds.smgVoicePerf || [],
     };
-    const json = JSON.stringify(data);
     const root = await navigator.storage.getDirectory();
     const fh   = await root.getFileHandle(OPFS_FILE, { create: true });
     const wr   = await fh.createWritable();
-    await wr.write(json);
+    // Same JSON the old single JSON.stringify(data) produced (opfsLoad is unchanged), written key by key / 1500 rows at a time.
+    let first = true;
+    try {
+    await wr.write('{');
+    for (const [k, v] of Object.entries(data)) {
+      await wr.write((first ? '' : ',') + JSON.stringify(k) + ':'); first = false;
+      const arr = v && v[_LAZY];
+      if (!arr) { await wr.write(JSON.stringify(v) ?? 'null'); continue; }
+      await wr.write('[');
+      for (let i = 0; i < arr.length; i += OPFS_CHUNK_ROWS) {
+        const part = JSON.stringify(arr.slice(i, i + OPFS_CHUNK_ROWS).map(strip));
+        await wr.write((i ? ',' : '') + part.slice(1, -1));
+      }
+      await wr.write(']');
+    }
+    await wr.write('}');
     await wr.close();
+    } catch (e) { try { await wr.abort(); } catch {} throw e; }
     return true;
   } catch(e) { console.warn('OPFS save failed:', e); return false; }
 }

@@ -507,7 +507,8 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 // — never referenced, only used by analytics.js/labor-tools.js/store-analytics.js, which are
 // already lazy themselves. See the _storeDash() lazyPanel group below for the real panels.
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
-import { targetsDateNow, monthKeyForDate, mergeTargetsForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
+import { officialTargetsForLoc } from '../engine/official-targets.js';
+import { targetsDateNow, monthKeyForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
 import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
@@ -1096,6 +1097,8 @@ export const HME_DT_WATERMARK_KEY = 'mf_hme_dt_watermark';
 export const SQUADLE_WATERMARK_KEY = 'mf_squadle_watermark';
 // Egress Wave 2 pilot #1 (2026-11-22) — same reasoning again.
 export const QSR_ACT_SUMMARY_WATERMARK_KEY = 'mf_qsr_act_summary_watermark';
+// v6.246: stamp of the fallback-tier tail (dar_rows + lifelenz_dar max updated_at) last merged into the cache.
+export const QSR_ACT_TAIL_WATERMARK_KEY = 'mf_qsr_act_tail_watermark_v2';
 // Egress Wave 2 pilot #2 (2026-11-23) — same reasoning again, one key per stream (each has its
 // own independent since-point even though they share mergeEmailReportDelta).
 export const GLIMPSE_WATERMARK_KEY = 'mf_glimpse_watermark';
@@ -1365,7 +1368,9 @@ export function mergeSquadleDelta(prevRows, deltaRows, { daysBack = 30 } = {}) {
 export function mergeQsrActSummaryDelta(prevRows, deltaRows, { daysBack = 60 } = {}) {
   const keyOf = r => r.loc + '|' + r.date.toISOString().slice(0, 10);
   const byKey = new Map();
-  for (const r of (prevRows || [])) byKey.set(keyOf(r), r);
+  // v6.246: a tail re-check REPLACES its window (rows for a day now absent/partial must not survive from the cache).
+  const replaceFrom = deltaRows && deltaRows.replaceFrom;
+  for (const r of (prevRows || [])) { if (replaceFrom && r.date.toISOString().slice(0, 10) >= replaceFrom) continue; byKey.set(keyOf(r), r); }
   for (const r of (deltaRows || [])) byKey.set(keyOf(r), r);
   const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack); cutoff.setHours(0,0,0,0);
   return [...byKey.values()].filter(r => r.date >= cutoff);
@@ -3953,7 +3958,7 @@ function App() {
         // than reusing that shared helper. See mergeQsrActSummaryDelta's own comment /
         // memory/plan-egress-reduction-2026-11-20.md.
         let qsrActSince = localStorage.getItem(QSR_ACT_SUMMARY_WATERMARK_KEY) || null;
-        let qsrActDeltaRows = await loadQsrActSummary(_days, { since: qsrActSince });
+        let qsrActDeltaRows = await loadQsrActSummary(_days, { since: qsrActSince, tailSeen: (()=>{try{return localStorage.getItem(QSR_ACT_TAIL_WATERMARK_KEY)||null;}catch{return null;}})() });
         // Stale-cache heal for a FROZEN rollup (third-check fix, 2026-12-15, Duet card 1 -- the
         // "since delta path returns [] while the rollup is frozen" item memory/finding-qsr-act-summary-
         // rollup-tail-fill-2026-12-15.md flagged but left open). loadQsrActSummary deliberately skips
@@ -3980,7 +3985,7 @@ function App() {
             qsrActSince = null;
           }
         }
-        if (qsrActSince && !qsrActDeltaRows.length) return;
+        if (qsrActSince && !qsrActDeltaRows.length && !qsrActDeltaRows.replaceFrom) return;
         let qsrActNewWatermark = qsrActSince || null;
         for (const r of qsrActDeltaRows) {
           const iso = r.refreshedAt ? r.refreshedAt.toISOString() : null;
@@ -4010,6 +4015,7 @@ function App() {
           // _stLifelenz's write-back.
           const _saved = opfsSaveSoon(next);
           _commitWatermark(QSR_ACT_SUMMARY_WATERMARK_KEY, qsrActNewWatermark, _saved);
+          if (qsrActDeltaRows.tailStamp) _commitWatermark(QSR_ACT_TAIL_WATERMARK_KEY, qsrActDeltaRows.tailStamp, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${qsrActSince ? 'Delta-synced' : 'Loaded'} ${qsrActDeltaRows.length} QSRSoft act summary rows${qsrActSince ? ' (watermark sync)' : ''}`);
@@ -4774,7 +4780,7 @@ function App() {
     const merged={};
     const locs = dsDeferred?dsDeferred.storeIds:Object.keys(DEFAULT_TARGETS);
     locs.forEach(loc=>{
-      merged[loc]=mergeTargetsForDate(dsDeferred,loc,_tgtYmd,DEFAULT_TARGETS[loc]||{});
+      merged[loc]=officialTargetsForLoc(dsDeferred,loc,_tgtYmd); // date-keyed merge + scoped target_overrides (never bonus), same lookup as every other screen
     });
     return merged;
   },[dsDeferred,_tgtYmd]);

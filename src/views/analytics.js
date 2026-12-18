@@ -1,6 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { STORE_NAMES, sName, sNameC, DOW_BASE, DEFAULT_TARGETS, DEF_SETTINGS, MODEL_CODE_LABELS, STORE_COORDS, EVENT_TYPES, EVENT_TYPE_GROUPS, getKB, INV_ORG_COORDS, DEFAULT_MODEL_ASSIGNMENTS, STORE_KB, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, supervisorOf, isStoreNotYetOpenOn, activeStoreLocs, activeStoreCount } from '../constants.js';
+import { tolMergedTarget } from '../engine/tolerance-status.js';
 import { dKey, addD, dowOf, dFmt, nDK, weekStartOf } from '../utils/date.js';
 import { ClosedStoreNote } from '../components/ClosedStoreNote.js';
 import { isHoliday } from '../utils/holidays.js';
@@ -3399,7 +3400,7 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
   // the top two layers of the real merge chain.
   const allTargets=React.useMemo(()=>{
     const t={};
-    allLocs.forEach(loc=>{t[loc]={...(DEFAULT_TARGETS[loc]||{}),...((ds&&ds.targets&&ds.targets[loc])||{}),...((ds&&ds.monthlyTargets&&ds.monthlyTargets[loc])||{}),...((settings&&settings.targets&&settings.targets[loc])||{})};});
+    allLocs.forEach(loc=>{t[loc]=tolMergedTarget(ds,loc,settings);});
     return t;
   },[allLocs,ds,settings]);
 

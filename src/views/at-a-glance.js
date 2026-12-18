@@ -28,6 +28,7 @@ import { fobDailyTrace } from '../engine/variance-trace.js';
 import { ledgerScopeDiff } from '../engine/eom-ledger-baseline.js';
 import { metricSeries, metricAvg, metricRate, metricDaily, metricSumCoverage } from '../engine/metric-source.js';
 import { matchedVsLY } from '../engine/vs-ly.js';
+import { opsSalesChannelRows } from '../engine/ops-sales-channel.js';
 import { layerServiceRows } from '../engine/service-effective.js';
 import { PageTitle } from '../components/PersonBadge.js';
 import { PatchHeatmap } from './patch-heatmap.js';
@@ -37,7 +38,7 @@ import { scoreColor, rollupValue, SCORE_CSS, SCORE_FILL } from '../engine/scorin
 import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS, staleAgeText, staleSentence } from '../engine/stream-freshness.js';
 import { evaluateCashIntegrityDistrict, formatCashWindow } from '../engine/cash-integrity.js';
 import { reportRender as _traceRender, mark as _mark, count as _count } from '../utils/click-trace.js';
-import { tolStatusesDistrict, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
+import { tolStatusesDistrict, tolMergedTarget, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
 import { computeManualPullTriggers } from '../engine/manual-pull-triggers.js';
 import { printHtml } from '../utils/print-html.js';
 import { useAttentionFeed } from './attention-now.js';
@@ -1481,10 +1482,12 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       if(typeof requestIdleCallback==='function') await new Promise(r=>requestIdleCallback(()=>r(),{timeout:10000}));
       if(cancelled) return;
       try {
-        const [{ scanAllPairs }, { SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA }, { buildScannerPulseSnapshot, diffScannerPulse, scannerPulseContent }] =
+        const [{ scanAllPairsAsync }, { SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA }, { buildScannerPulseSnapshot, diffScannerPulse, scannerPulseContent }] =
           await Promise.all([import('../engine/signal-registry.js'), import('../engine/correlation-stats.js'), import('../engine/scanner-alert.js')]);
-        const scan = scanAllPairs(ds, { granularity:'daily', minAbsR:SCANNER_DEFAULT_MIN_ABS_R, alpha:SCANNER_DEFAULT_ALPHA });
-        if(cancelled) return;
+        // Cooperative (2026-12-18, Home white-on-scroll): ~12 ms slices with a macrotask hand-back between them instead of one 2-4 s task
+        // (10x that on a phone) landing exactly when the owner scrolls; same results as the synchronous sweep.
+        const scan = await scanAllPairsAsync(ds, { granularity:'daily', minAbsR:SCANNER_DEFAULT_MIN_ABS_R, alpha:SCANNER_DEFAULT_ALPHA }, { isCancelled:()=>cancelled });
+        if(cancelled||!scan) return;
         const diff = diffScannerPulse(scan.results, prev);
         setPulse(scannerPulseContent(diff));
         // Re-baseline at most once per calendar day — re-running the diff against the SAME
@@ -2199,7 +2202,15 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       // ctrlRows win that day in full, T-Red included.
       if(!byKey.has(key))continue;
       const ex=byKey.get(key);
-      byKey.set(key,{...ex,
+      // Every OTHER ctrlRows field, gap-only (2026-12-17, QSRSoft re-wire 2/3). The whole-row mergeFresh
+      // below drops the ctrlRows row for any day ctrlAuto covers, and ctrlAuto covers every day that has a
+      // DAR or Glimpse row -- so OT hours/$, Act vs Need, drawer opens, discount %, meals, act hours, promo
+      // count, manual refunds (the fields the frozen opsLaborRows/opsCashRows used to supply) all read as
+      // missing, and OT showed a confident 0.0h. Measured live Dec 1-16: ctrl_rows held 1,804.5 OT hours /
+      // $36,541 on 147 store-days, all under a day with a Glimpse/Cash row. ex wins on any field it carries.
+      const _rest={};
+      for(const f in c2){ if(f!=='loc'&&f!=='date'&&ex[f]==null&&c2[f]!=null) _rest[f]=c2[f]; }
+      byKey.set(key,{...ex,..._rest,
         tRedAPct:ex.tRedAPct??c2.tRedAPct,tRedACnt:ex.tRedACnt??c2.tRedACnt,
         tRedBPct:ex.tRedBPct??c2.tRedBPct,tRedBCnt:ex.tRedBCnt??c2.tRedBCnt,
         // Cash O/S (Duet third-check card 2): the Operations Report's Controls sheet is the SETTLED
@@ -2261,13 +2272,17 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // fill only (dispatch #223 / issue #362 — was inverted: manual used to win same-day over
   // fresh auto) — the auto-combined layer wins on any day it covers; manual only fills a
   // day neither auto source reaches yet.
+  const opsChan = React.useMemo(()=>opsSalesChannelRows(ds),[ds]);
   const channelRows = React.useMemo(()=>_mark('compute:channelRows',()=>{
     const lab=(ds?.laborRows||[]).filter(r=>r.dtSales||r.bfSales||r.mopSales||r.kioskSales);
     const led=(ds?.salesLedgerRows||[]);
     const mix=(ds?.opsSalesMixRows||[]).map(mixToChannelShape);
-    const merged=mergeFresh(mergeFresh(led,mix),lab).filter(r=>inRange(r.date,effectiveDateRange));
-    return {rows:merged,auto:lab.length===0&&(led.length>0||mix.length>0)};
-  }),[ds?.laborRows?.length,ds?.salesLedgerRows?.length,ds?.opsSalesMixRows?.length,effectiveDateRange]);
+    // ops_sales_daily (Operations Report Sales sheet, settled) layered AFTER the Ledger and the frozen Sales Mix, BEFORE manual
+    // labor rows (2026-12-17 re-wire; mapping + measurement in engine/ops-sales-channel.js).
+    const ops=opsChan;
+    const merged=mergeFresh(mergeFresh(mergeFresh(led,mix),ops),lab).filter(r=>inRange(r.date,effectiveDateRange));
+    return {rows:merged,auto:lab.length===0&&(led.length>0||mix.length>0||ops.length>0)};
+  }),[ds?.laborRows?.length,ds?.salesLedgerRows?.length,ds?.opsSalesMixRows?.length,opsChan,effectiveDateRange]);
 
   // anyMode=true keeps 0 (and negative) values — for SIGNED/zero-legitimate fields (Cash O/S %,
   // T-Reds %, Discount %, Promo %: a real 0% is good news, not "no data"), matching
@@ -2352,16 +2367,25 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // since that also kept `count` from ever reaching 2, the "✓ Sales reconciled" / "⚠ Sales
   // sources differ" indicator itself has never once rendered. See
   // memory/finding-sales-ledger-prodsales-phantom-field-2026-12-02.md.
+  // v6.248: reconcile ONLY over the (store, day) pairs BOTH sources cover. The ledger is an emailed report
+  // that lags the DAR by a day or more; summing each source over the whole window made "2 days vs 1 day"
+  // read as a ~52% disagreement (measured 2026-12-18). Intersect first, then sum; an empty intersection
+  // leaves count<2, so the pill and the print card show "insufficient sources" rather than "differs".
   const salesRecon = React.useMemo(()=>_mark('compute:salesRecon',()=>{
     const inScope = r => r && r.loc && r.date && sumLocs.includes(String(r.loc)) && inRange(r.date, effectiveDateRange); // window sum -> sumLocs (closed store's traded days)
-    const darTot = sumOf((ds?.qsrActSummaryRows||[]).filter(inScope), 'sales');
-    const ledTot = sumOf((ds?.salesLedgerRows||[]).filter(inScope), 'allNetSales');
-    const labTot = sumOf((ds?.laborRows||[]).filter(inScope), 'sales');
+    const keyOf = r => String(r.loc)+'|'+dKey(r.date);
+    const byKey = (rows,field) => { const m=new Map(); for(const r of rows){ const v=r[field]||0; if(v>0) m.set(keyOf(r),(m.get(keyOf(r))||0)+v); } return m; };
+    const dar = byKey((ds?.qsrActSummaryRows||[]).filter(inScope),'sales');
+    const led = byKey((ds?.salesLedgerRows||[]).filter(inScope),'allNetSales');
+    let darTot=0, ledTot=0, labTot=0, pairs=0, lo=null, hi=null;
+    const both=new Set();
+    for(const [k,v] of dar){ if(led.has(k)){ both.add(k); darTot+=v; ledTot+=led.get(k); pairs++; const d=k.slice(k.indexOf('|')+1); if(lo==null||d<lo)lo=d; if(hi==null||d>hi)hi=d; } }
+    for(const r of (ds?.laborRows||[]).filter(inScope)) if(both.has(keyOf(r))) labTot+=(r.sales||0);
     const src = {};
     if(darTot>0) src.DAR = darTot;
     if(ledTot>0) src.Ledger = ledTot;
-    return { r:_recon(src, {tolerance:0.02}), count:Object.keys(src).length, darTot, ledTot, labTot };
-  }),[ds?.qsrActSummaryRows?.length, ds?.salesLedgerRows?.length, ds?.laborRows?.length, effectiveDateRange, stores, sumLocs]);
+    return { r:_recon(src, {tolerance:0.02}), count:Object.keys(src).length, darTot, ledTot, labTot, pairs, span:lo?{from:lo,to:hi}:null };
+  }),[ds?.qsrActSummaryRows, ds?.salesLedgerRows, ds?.laborRows, effectiveDateRange, stores, sumLocs]);
 
   // ── Today's movers (auto-first: DAR, else Sales Ledger + LifeLenz DAR) ─────────
   // Surfaces what changed since you last looked, straight from the freshest
@@ -2689,11 +2713,11 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     })).filter(x=>x.laborPct!=null).sort((a,b)=>a.laborPct-b.laborPct);
     // Labor target for the tile's color (scoring rulebook): each store's own resolved target, sales-weighted by
     // the store's matched-period sales (equal weights if any store has no sales figure yet), never a plain mean.
-    const _lbRows=[...sumLocs].map(loc=>{const t=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};const st=(stores||[]).find(s=>String(unpadLoc(s.loc))===String(unpadLoc(loc)));return{value:resolveLaborTarget(t),sales:st&&st.pSales>0?st.pSales:0};}).filter(r=>r.value>0);
+    const _lbRows=[...sumLocs].map(loc=>{const t=tolMergedTarget(ds,loc,settings);const st=(stores||[]).find(s=>String(unpadLoc(s.loc))===String(unpadLoc(loc)));return{value:resolveLaborTarget(t),sales:st&&st.pSales>0?st.pSales:0};}).filter(r=>r.value>0);
     const _lbEq=_lbRows.some(r=>!(r.sales>0));
     const laborTgt=rollupValue('labor',_lbRows.map(r=>({value:r.value,sales:_lbEq?1:r.sales})));
     return{laborPct,laborTgt,tpph,avn,otHrs,actHrs,crewHrs,avgRate,okLaborAvg,flLaborAvg,okTpphAvg,flTpphAvg,ranked};
-  }),[labInRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,ds,effectiveDateRange,stores,settings&&settings.targets]);
+  }),[labInRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,ds,effectiveDateRange,stores,settings]);
 
   // ── Service section ───────────────────────────────────────────
   const serviceSec=React.useMemo(()=>_mark('compute:serviceSec',()=>{
@@ -2910,12 +2934,12 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     if(!stores.length) return null;
     // Weighted district targets (sales-weighted where possible, else simple avg)
     const getTgt=(tKey,dflt)=>{
-      const vals=allLocs.map(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};return t[tKey]??dflt;});
+      const vals=allLocs.map(l=>{const t=tolMergedTarget(ds,l,settings);return t[tKey]??dflt;});
       return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:dflt;
     };
     // #164: laborTgt routes through resolveLaborTarget (tCrewLabor), not the generic
     // getTgt('tLabor', ...) — same field the score/findings/other panels now all cite.
-    const laborTgt=(()=>{const vals=allLocs.map(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};return resolveLaborTarget(t)??0.22;});return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0.22;})();
+    const laborTgt=(()=>{const vals=allLocs.map(l=>{const t=tolMergedTarget(ds,l,settings);return resolveLaborTarget(t)??0.22;});return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0.22;})();
     const fobTgt=getTgt('tFOBTotal',0.279);
     const oepeTgt=getTgt('tOepe',140);
     const tpphTgt=getTgt('tTpph',5.5);
@@ -2930,7 +2954,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // Per-store alert analysis
     const diMap=settings.dialedIn||{};
     const storeAlerts=allLocs.map(loc=>{
-      const t=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};
+      const t=tolMergedTarget(ds,loc,settings);
       const locLabor=laborSec?.ranked?.find(r=>r.loc===String(loc))?.laborPct;
       const locMape=diMap[loc]?.mape6w??diMap[loc]?.mape4w??diMap[loc]?.mape;
       const s=stores.find(st=>st.loc===String(loc));
@@ -2947,13 +2971,13 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // Which of the three Intelligence-Summary targets are REAL (>=1 store has one set) vs the hardcoded
     // 22% / 27.9% / 140s fallback getTgt/laborTgt fall to when NO store does. The status badges name the
     // target they graded against, so a fallback must say "default", never pose as a store's own target.
-    const _real=(fn)=>allLocs.some(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};const v=fn(t);return v!=null&&v>0;});
+    const _real=(fn)=>allLocs.some(l=>{const t=tolMergedTarget(ds,l,settings);const v=fn(t);return v!=null&&v>0;});
     // NOTE: `real` = at least ONE in-scope store has an owner-set target for the field (the shown number is then the
     // district average of the real ones, with the hardcoded default only filling stores that lack one). `false` =
     // NO store has one, so the number shown is purely the hardcoded fallback.
     const tgtReal={labor:_real(t=>resolveLaborTarget(t)),fob:_real(t=>t.tFOBTotal),oepe:_real(t=>t.tOepe),tred:_real(t=>t.tRedAPct),fobBase:_real(t=>t.tFOBBase)};
     return{laborTgt,fobTgt,oepeTgt,tpphTgt,parkTgt,tRedTgt,fobBaseTgt,tgtReal,storeAlerts,declineSt,laborSt,mapeSt};
-  }),[allLocs,stores,settings,laborSec]);
+  }),[allLocs,stores,settings,laborSec,ds]);
 
   // ── Existing district projection (reuse existing data) ────────
   const [deepStore,setDeepStore]=React.useState(null);
@@ -3450,6 +3474,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
             tone:salesRecon.r.ok?'good':'warn',
             label:salesRecon.r.ok?'✓ Sales reconciled':'⚠ Sales sources differ '+((salesRecon.r.relative||0)*100).toFixed(2)+'%',
             title:(salesRecon.r.ok?'Sales sources agree within 2%':'Sales sources disagree by '+((salesRecon.r.relative||0)*100).toFixed(2)+'% (>2%)')
+              +'\nCompared over '+salesRecon.pairs+' store-days both sources cover'+(salesRecon.span?' ('+salesRecon.span.from+(salesRecon.span.to!==salesRecon.span.from?' to '+salesRecon.span.to:'')+')':'')+' -- a day only one source has is not counted'
               +'\nDAR (Σ product sales): $'+Math.round(salesRecon.darTot).toLocaleString()
               +'\nSales Ledger (all net sales — no product-sales column on this report): $'+Math.round(salesRecon.ledTot).toLocaleString()
               +(salesRecon.labTot>0?'\nLabor (net basis — reference only, not reconciled): $'+Math.round(salesRecon.labTot).toLocaleString():'')})
