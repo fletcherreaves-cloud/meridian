@@ -2,6 +2,7 @@
 // District Waste Scan fed from qsr_waste_entries_manual (manual Waste export, by time), with the frozen qsr_waste only as a fallback for
 // store-days the export does not cover. Synthetic, real-SHAPED rows (loader output shapes); no owner values.
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'fs';
 const __fake = {};
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({ from(table) { const cfg = __fake[table]; let r = null;
@@ -23,7 +24,7 @@ describe('mergeWasteForScan: entries -> the engine shape', () => {
       ent('0003708', '2026-11-05', '13:45', 'completed', 'Pat Q - e1', 4.5),
       ent('3708', '2026-11-05', '09:00', 'promo', 'Pat Q - e1', 9),
     ], []);
-    expect(out).toEqual([{ loc: '3708', dt: '2026-11-05', tm: '13:45:00', type: 'completed', amount: 4.5, manager: 'Pat Q - e1', source: 'BOS', edited: false }]);
+    expect(out).toEqual([{ loc: '3708', dt: '2026-11-05', tm: '13:45:00', type: 'completed', amount: 4.5, manager: 'Pat Q - e1', source: 'BOS', edited: false, origin: 'export' }]);
   });
 });
 
@@ -92,5 +93,44 @@ describe('through the real loader', () => {
     const res = scanWaste(mergeWasteForScan(entries, []), { period: '2026-11' });
     expect(res.stores[0].flags.some(f => f.kind === 'session' && Math.round(f.dollars) === 200)).toBe(true);
     vi.unstubAllEnvs();
+  });
+});
+
+// Panel wiring. A loader-only test passes even when the dashboard never calls the loader (the first cut of this change destructured
+// ten results from an eight-entry Promise.all, so the entries never reached the scan). Read the load effect itself: every destructured
+// name must have a matching entry at the same position, and the waste loaders must be called with the selected period.
+describe('EOM dashboard load effect actually calls the waste loaders', () => {
+  const src = readFileSync(new URL('../views/eom-dashboard.js', import.meta.url), 'utf8');
+  const m = src.match(/const \[([^\]]+)\] = await Promise\.all\(\[([\s\S]*?)\n      \]\);/);
+  const names = m[1].split(',').map(x => x.trim());
+  const entries = m[2].split('\n').map(l => l.trim()).filter(l => /^load\w+\(/.test(l));
+  it('the destructuring and the Promise.all have the same length', () => { expect(entries.length).toBe(names.length); });
+  it('wasteEntries (we) is loadQsrWasteEntries({period}) and wastePeriods (wp) is loadQsrWastePeriods({period}), each caught to []', () => {
+    expect(entries[names.indexOf('we')]).toMatch(/^loadQsrWasteEntries\(\{ period: p \}\)\.catch\(\(\) => \[\]\),?$/);
+    expect(entries[names.indexOf('wp')]).toMatch(/^loadQsrWastePeriods\(\{ period: p \}\)\.catch\(\(\) => \[\]\),?$/);
+  });
+  it('the results are stored and the scan reads the merged rows', () => {
+    expect(src).toMatch(/setWasteEntries\(we \|\| \[\]\)/);
+    expect(src).toMatch(/mergeWasteForScan\(wasteEntries, waste\)/);
+    expect(src).toMatch(/scanWasteRows\.filter\(x => scoped\.has/);
+  });
+});
+
+describe('uniform / same-$ rule is off for export rows only', () => {
+  const sameAmount = (loc, mk) => ['02', '03', '04', '05', '06'].map(d => mk(loc, `2026-11-${d}`, 5.26));
+  const asEntry = (loc, dt, amt) => ent(loc, dt, '10:00', 'raw', 'Lee R - e2', amt);
+  const asFrozen = (loc, dt, amt) => ({ loc, dt, tm: '10:00:00', type: 'raw', amount: amt, manager: 'e2', edited: false });
+  it('the same amount on 5 days from export rows gives NO uniform flag', () => {
+    const res = scanWaste(mergeWasteForScan(sameAmount('3708', asEntry), []), { period: '2026-11' });
+    expect(res.stores.flatMap(s => s.flags).some(f => f.kind === 'uniform')).toBe(false);
+  });
+  it('the same rows from the frozen qsr_waste source still flag', () => {
+    const res = scanWaste(sameAmount('3708', asFrozen), { period: '2026-11' });
+    expect(res.stores.flatMap(s => s.flags).some(f => f.kind === 'uniform')).toBe(true);
+  });
+  it('session, concentration and spike keep working on export rows (only uniform is off)', () => {
+    const rows = [...typicalDays('3708', 'Lee R - e2'), ...typicalDays('3708', 'Pat Q - e1'), ent('3708', '2026-11-11', '10:00', 'raw', 'Pat Q - e1', 300)];
+    const kinds = scanWaste(mergeWasteForScan(rows, []), { period: '2026-11' }).stores.flatMap(s => s.flags.map(f => f.kind));
+    expect(kinds).toContain('session'); expect(kinds).toContain('concentration'); expect(kinds).not.toContain('uniform');
   });
 });

@@ -2056,6 +2056,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         loadQsrRawItemDetail({ period: p }).catch(() => []),
         loadQsrVarianceStat({ period: prevP }).catch(() => []),
         loadQsrOnHand({ period: prevP }).catch(() => []),
+        loadQsrWastePeriods({ period: p }).catch(() => []),
+        loadQsrWasteEntries({ period: p }).catch(() => []),
       ]);
       // Manual On-Hand / Variance Stat upload gap-fill (QSRSoft compliance-pause fallback —
       // see mergeManualGapFill's own header comment, eom-inventory.js). `ds.onHandRows`/

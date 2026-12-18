@@ -146,7 +146,7 @@ export function mergeWasteForScan(entries, frozen) {
   const covered = (loc, dt) => { const d = String(dt || '').slice(0, 10); return (spans[_unpad(loc)] || []).some(s => d >= s[0] && d <= s[1]); };
   const fresh = (entries || []).filter(e => e.type !== 'promo').map(e => ({
     loc: _unpad(e.loc), dt: String(e.dt).slice(0, 10), tm: String(e.enteredAt || '').slice(11, 19) || null,
-    type: e.type === 'completed' ? 'completed' : 'raw', amount: Number(e.amount) || 0, manager: e.submittedBy || null, source: e.source || null, edited: false,
+    type: e.type === 'completed' ? 'completed' : 'raw', amount: Number(e.amount) || 0, manager: e.submittedBy || null, source: e.source || null, edited: false, origin: 'export',
   }));
   const kept = (frozen || []).filter(w => !covered(w.loc, w.dt)).map(w => ({ ...w, loc: _unpad(w.loc) }));
   return fresh.concat(kept);
