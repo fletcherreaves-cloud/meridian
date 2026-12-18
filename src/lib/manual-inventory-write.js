@@ -131,3 +131,38 @@ export async function writeRawItemManual(client, rows, sourceFile = null) {
   for (const e of errors) console.error(`  ✗ ${e}`);
   return { saved, errors };
 }
+
+// ── waste ENTRIES (Waste, Group By: By Time) ────────────────────────────────────────────────
+// Same replace-the-window + newest-report-wins rules as writeTransfersManual: a file is the whole truth for the business days
+// [period_start, period_end] it covers (upsert, then prune rows in that window it no longer contains); rows that came from a report
+// with a LATER period_end are never overwritten or pruned by an older, narrower file.
+export function mapWasteEntriesManual(r, sourceFile = null) {
+  return {
+    loc: padLoc(r.loc), entered_at: r.enteredAt, wtype: r.wtype, submitted_by: r.submittedBy || '', source: r.source || '', line_seq: r.lineSeq || 1,
+    busn_dt: r.busnDt, amount: num(r.amount), period_start: r.periodStart, period_end: r.periodEnd, source_file: sourceFile, updated_at: now(),
+  };
+}
+const wKey = r => `${r.entered_at}|${r.wtype}|${r.submitted_by}|${r.source}|${r.line_seq}`;
+export async function writeWasteEntriesManual(client, mapped) {
+  const errors = []; let saved = 0, pruned = 0, skippedStale = 0;
+  const byLoc = new Map();
+  for (const r of mapped || []) { if (r.loc && r.entered_at && r.amount != null) (byLoc.get(r.loc) || byLoc.set(r.loc, []).get(r.loc)).push(r); }
+  for (const [loc, rows] of byLoc) {
+    const start = rows[0].period_start, end = rows[0].period_end;
+    const ex = await pageAll(() => client.from('qsr_waste_entries_manual').select('entered_at,wtype,submitted_by,source,line_seq,period_end').eq('loc', loc).gte('busn_dt', start).lte('busn_dt', end));
+    if (ex.error) { errors.push(`qsr_waste_entries_manual read: ${ex.error.message}`); continue; }
+    const newer = new Set((ex.data || []).filter(e => e.period_end && e.period_end > end).map(wKey));
+    const mine = rows.filter(r => !newer.has(wKey(r)));
+    skippedStale += rows.length - mine.length;
+    const before = errors.length;
+    saved += await upsertChunks(client, 'qsr_waste_entries_manual', mine, 'loc,entered_at,wtype,submitted_by,source,line_seq', errors);
+    if (errors.length > before) continue;
+    const keep = new Set(rows.map(wKey));
+    for (const e of (ex.data || []).filter(e => !keep.has(wKey(e)) && !(e.period_end && e.period_end > end))) {
+      const { error } = await client.from('qsr_waste_entries_manual').delete().eq('loc', loc).eq('entered_at', e.entered_at).eq('wtype', e.wtype).eq('submitted_by', e.submitted_by).eq('source', e.source).eq('line_seq', e.line_seq);
+      if (error) errors.push(`qsr_waste_entries_manual prune: ${error.message}`); else pruned++;
+    }
+  }
+  for (const e of errors) console.error(`  ✗ ${e}`);
+  return { saved, pruned, skippedStale, errors };
+}

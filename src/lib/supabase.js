@@ -8329,6 +8329,7 @@ export const loadQsrTransfersManual = (o = {}) => supabase ? import('./manual-in
 // them (spike, session, per-manager share, static nightly value) would read a period total as one giant event.
 // Rows are one per (item, unit cost) per report span; returns the report spans overlapping `period` ('YYYY-MM').
 export const loadQsrWastePeriods = (o = {}) => supabase ? import('./manual-inventory-read.js').then(m => m.readWastePeriods(supabase, fetchAll, o)) : [];
+export const loadQsrWasteEntries = (o = {}) => supabase ? import('./manual-inventory-read.js').then(m => m.readWasteEntries(supabase, fetchAll, o)) : [];
 
 // ── EOM Raw-item forensic register (raw_detail) ───────────────────────────────
 export async function loadQsrRawItemDetail({ period, loc } = {}) {
