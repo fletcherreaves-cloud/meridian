@@ -2,7 +2,7 @@
 // 2026-12-19 (owner): the Time Off Users panel lists people with an account plus everyone staged, with the
 // vacation/PTO/holiday they will get at first sign-in. Above-store people's home store is "Office" (code 99999).
 import { describe, it, expect } from 'vitest';
-import { buildStagedInviteRows, usersPanelRows } from '../engine/time-off.js';
+import { buildStagedInviteRows, usersPanelRows, isAboveStoreRow } from '../engine/time-off.js';
 import { sName, sNameC, OFFICE_LOC, unpadLoc } from '../constants.js';
 
 const invites = [
@@ -47,5 +47,16 @@ describe('Office home store', () => {
   it('leaves real store names alone', () => {
     expect(sName('3708')).toContain('3708');
     expect(sName('3708')).not.toBe('Office');
+  });
+});
+
+describe('Office / Above Store filter', () => {
+  it('matches an Office home store or an above-store role, not a store manager', () => {
+    expect(isAboveStoreRow({ role: 'sm_am_dm', loc: OFFICE_LOC })).toBe(true);
+    expect(isAboveStoreRow({ role: 'owner', loc: null })).toBe(true);
+    expect(isAboveStoreRow({ role: 'maintenance', loc: '3708' })).toBe(true);
+    expect(isAboveStoreRow({ role: 'gm', loc: '3708' })).toBe(false);
+    expect(isAboveStoreRow({ role: 'sm_am_dm', loc: '3708' })).toBe(false);
+    expect(isAboveStoreRow(null)).toBe(false);
   });
 });

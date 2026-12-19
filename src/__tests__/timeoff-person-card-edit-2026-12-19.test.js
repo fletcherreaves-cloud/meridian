@@ -79,3 +79,18 @@ describe('Person card editing', () => {
     expect(container.querySelector('[data-person-editor]')).toBeNull();
   });
 });
+
+import { AdminUsersTab } from '../views/time-off.js';
+describe('Users panel Office / Above Store pill', () => {
+  it('filters to Office and above-store people only', async () => {
+    const props = { balances: [], admins: [], onChanged: () => {}, onGoToSync: () => {}, statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {},
+      roster: [{ key: 'gm', personId: 'p-gm', name: 'Gina GM', role: 'gm', loc: '3708' }],
+      pendingInvites: [{ email: 'own@x.com', role: 'owner', stagedName: 'Olive Owner', stagedLoc: '99999', consumedAt: null }] };
+    const { container } = await mount(h(AdminUsersTab, props));
+    const pill = [...container.querySelectorAll('button')].find(b => b.textContent === 'Office / Above Store');
+    await act(async () => { pill.click(); });
+    expect(container.textContent).toContain('Olive Owner');
+    expect(container.textContent).not.toContain('Gina GM');
+    expect(container.querySelector('[data-roster-row="invite:own@x.com"]').textContent).toContain('Office');
+  });
+});

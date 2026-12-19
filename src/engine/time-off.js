@@ -575,6 +575,15 @@ export function buildStagedInviteRows(pendingInvites = [], { profiles = [] } = {
   return out.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 }
 
+// "Office / Above Store" filter on the Users panel (owner, 2026-12-19): anyone whose home store is Office (99999)
+// or whose role sits above a single store -- owners, DO/OM, supervisors, office, maintenance, IT, people/training.
+export const ABOVE_STORE_ROLES = new Set(['admin', 'owner', 'vp', 'do', 'om', 'area_supervisor', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support']);
+export function isAboveStoreRow(row) {
+  if (!row) return false;
+  if (row.loc != null && String(row.loc).replace(/^0+/, '') === '99999') return true;
+  return ABOVE_STORE_ROLES.has(String(row.role || ''));
+}
+
 // The Users panel lists people who have an account plus staged invites (owner, 2026-12-19: remove anyone without
 // an active account, then show everyone staged). LifeLenz-only people with neither stay out of this list; they
 // still feed Sync Exceptions, duplicate detection and identity linking, which read the full roster.

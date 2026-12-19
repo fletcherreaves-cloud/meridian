@@ -61,7 +61,7 @@ import {
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
-  buildStagedInviteRows, usersPanelRows,
+  buildStagedInviteRows, usersPanelRows, isAboveStoreRow,
 } from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
@@ -2812,7 +2812,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const scopeLocs = useMemo(() => locValue.level === 'all' ? null : locationSelectorLocs(locValue, _locTree), [locValue]);
 
   const filtered = useMemo(() => listRows.filter(r => {
-    if (roleFilter !== 'all') {
+    if (roleFilter === 'office') { if (!isAboveStoreRow(r)) return false; }
+    else if (roleFilter !== 'all') {
       const tp = TIER_PILLS.find(t => t.id === roleFilter);
       if (tp) { if (rosterTierOf(r) !== tp.tier) return false; }
       else if (r.role !== roleFilter) return false;
@@ -3150,11 +3151,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         style: { flex: '1 1 220px', padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
       h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, collapsed: true, value: locValue, onChange: setLocValue }),
       div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-        ['all', ...presentRoles, ...presentTierPills.map(tp => tp.id)].map(id => btn({
+        ['all', ...(listRows.some(isAboveStoreRow) ? ['office'] : []), ...presentRoles, ...presentTierPills.map(tp => tp.id)].map(id => btn({
           key: id, onClick: () => setRoleFilter(id),
           style: { padding: '6px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', cursor: 'pointer', fontSize: 11.5, fontWeight: 700,
             background: roleFilter === id ? 'var(--surf2)' : 'transparent', color: roleFilter === id ? 'var(--text)' : 'var(--text2)' },
-        }, id === 'all' ? 'All Roles' : roleLabel(id)))),
+        }, id === 'all' ? 'All Roles' : id === 'office' ? 'Office / Above Store' : roleLabel(id)))),
       h(SegmentedPills, {
         value: viewMode, onChange: setViewMode,
         options: [{ id: 'name', label: 'Name A–Z' }, { id: 'tier', label: 'Group by tier' }],
