@@ -144,7 +144,7 @@ describe('AdminReportsTab -- scopeLock (rendered)', () => {
     const { container } = await mount(h(AdminReportsTab, {
       balances: [], policies: {}, roster: [], me: supervisor, requests: [], scopeLock,
     }));
-    expect(container.textContent).not.toContain('change →');
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'change')).toBe(false);
     // None of the full-picker's own tier-capsule labels should appear as buttons either.
     const buttonText = [...container.querySelectorAll('button')].map(b => b.textContent.trim());
     for (const tierLabel of ['Organization', 'Operator', 'Location', 'Individual', 'Custom']) {
@@ -197,6 +197,6 @@ describe('AdminReportsTab -- scopeLock (rendered)', () => {
     const tabLabels = [...container.querySelectorAll('button')].map(b => b.textContent.trim());
     expect(tabLabels.some(l => l.startsWith('Payroll Entry List'))).toBe(true);
     expect(tabLabels.some(l => l.startsWith('Audit Log'))).toBe(true);
-    expect(container.textContent).toContain('change →');
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'change')).toBe(true);
   });
 });

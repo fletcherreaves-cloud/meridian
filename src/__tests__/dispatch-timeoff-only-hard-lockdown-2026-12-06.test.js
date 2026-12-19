@@ -57,7 +57,7 @@ describe('buildTimeOffOnlyOverrideRows — the exact override set a "Time Off on
 
   it('one DENY row per non-time-off panel, scoped to this exact user, plus one ALLOW for time-off', () => {
     const rows = buildTimeOffOnlyOverrideRows('user-123');
-    const denyRows = rows.filter(r => r.panel_id !== 'time-off');
+    const denyRows = rows.filter(r => r.panel_id !== 'time-off' && r.panel_id !== '__timeoff_only__'); // the v6.257 sentinel row is covered in timeoff-only-sentinel-2026-12-19.test.js
     const allowRow = rows.find(r => r.panel_id === 'time-off');
     expect(denyRows.length).toBe(PANELS.length - 1);
     for (const r of denyRows) {

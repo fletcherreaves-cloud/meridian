@@ -37,6 +37,7 @@ import * as React from 'react';
 import { NotificationBell } from './shell.js';
 import { SignOutBtn } from '../components/AuthGate.js';
 import { supabase } from '../lib/supabase.js';
+import { Ph } from '../components/Ph.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -91,7 +92,7 @@ function MinimalAvatarMenu({ onOpenProfile }) {
 
   return div({ ref, style: { position: 'relative', flexShrink: 0 } },
     btn({
-      onClick: toggle, title: onOpenProfile ? 'Profile' : 'Account',
+      onClick: toggle, title: onOpenProfile ? 'Profile' : 'Account', 'aria-label': onOpenProfile ? 'Profile' : 'Account',
       style: {
         width: 34, height: 34, borderRadius: '50%', border: '.5px solid var(--bdr)',
         background: 'var(--surf2)', color: 'var(--amber)', fontSize: 13, fontWeight: 800,
@@ -139,12 +140,7 @@ function TimeOffIconTile() {
       display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
     },
   },
-    h('svg', { width: 17, height: 17, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true },
-      h('path', {
-        d: 'M8 2v4M16 2v4M3 9h18M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z',
-        stroke: 'var(--bg)', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
-      }),
-    ),
+    span({ style: { color: 'var(--bg)', display: 'inline-flex' } }, h(Ph, { name: 'calendar-check', size: 'lg' })),
   );
 }
 
@@ -185,7 +181,7 @@ export function MinimalTimeOffShell({ perm, seesPanel, onOpenModal, onOpenProfil
         }, 'TIME OFF'),
       ),
       div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 } },
-        h(NotificationBell, { seesPanel, onOpenModal }),
+        h(NotificationBell, { seesPanel, onOpenModal, phosphor: true }),
         h(MinimalAvatarMenu, { onOpenProfile }),
       ),
     ),

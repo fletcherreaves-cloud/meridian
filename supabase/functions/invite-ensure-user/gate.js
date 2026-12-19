@@ -44,3 +44,19 @@ export function planInvite({ email, caller, adminRows, existingUser, stagedRows 
   if (!hasStagedInvite(stagedRows, e)) return { action: 'no_staged_invite', email: e };
   return { action: 'create', email: e };
 }
+
+// Time Off-only restriction, written server-side at invite time (B2).  ONE sentinel row in panel_access_overrides (panel_id is free
+// text, so no schema change): src/engine/permissions.js's canSeePanel treats it as "Time Off only, whatever else exists".  Kept in step
+// with TIMEOFF_ONLY_SENTINEL there (a test pins both).  `tenantId` is the CALLER's: the table's set_tenant_id trigger resolves it from
+// auth.uid(), which a service-role insert does not have.
+export const TIMEOFF_ONLY_SENTINEL = '__timeoff_only__';
+export function wantsTimeOffOnly(body) { return body && body.access_type === 'timeoff_only'; }
+export function timeOffOnlySentinelRow({ userId, callerId, tenantId }) {
+  if (!userId) return null;
+  return {
+    scope_type: 'user', scope_id: userId, panel_id: TIMEOFF_ONLY_SENTINEL, mode: 'deny',
+    note: 'Time Off only (set at invite)', created_by: callerId || null, tenant_id: tenantId || null,
+  };
+}
+// admin/owner can never be restricted (canSeePanel's level-1 bypass), so never write the row for them.
+export function canRestrictRole(role) { return role !== 'admin' && role !== 'owner'; }

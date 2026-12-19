@@ -18,9 +18,14 @@ import { useActiveAnnouncements } from '../lib/announcements.js';
 import { useSupabaseConnectivity } from '../lib/connectivity.js';
 import { isLoadTraceEnabled, getQuietSummary, onQuietTrace, classifyLoadHealth } from '../utils/load-trace.js';
 import { CapsuleToggle, AlertBanner, alertTone } from '../components/PersonBadge.js';
+import { Ph } from '../components/Ph.js';
 import { redactDataError } from '../lib/dev-detail.js';
 
 const h=React.createElement;
+// Time Off's nav entry uses Phosphor (owner decision 2026-12-17, ahead of the full DayBreak icon pass); every other panel keeps its registry glyph.
+const navIcon = (p) => p.id === 'time-off'
+  ? React.createElement('span', { style: { display: 'inline-flex', width: 19, justifyContent: 'center' } }, React.createElement(Ph, { name: 'calendar-check', size: 'md' }))
+  : p.icon;
 const div=(p,...c)=>h('div',p,...c);
 const span=(p,...c)=>h('span',p,...c);
 const btn=(p,...c)=>h('button',p,...c);
@@ -457,13 +462,13 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
     const p = PANEL_BY_ID[id];
     if (!p || !sees(p)) return null;
     const { onClick, active, badge, disabled, dot } = extra || {};
-    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id), dot);
+    return navItem(p.label, navIcon(p), onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id), dot);
   };
   const navPBeta = (id, extra) => {
     const p = PANEL_BY_ID[id];
     if (!p || !sees(p) || betaMode) return null;
     const { onClick, active, badge, disabled, dot } = extra || {};
-    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id), dot);
+    return navItem(p.label, navIcon(p), onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id), dot);
   };
 
   // ── Section-driven rendering (dispatch #54 Job B) ────────────────────────
@@ -682,7 +687,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
             style: { display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', cursor: 'pointer',
               background: i === navSelIdx ? 'var(--surf2)' : 'transparent' },
           },
-            span({ style: { fontSize: 14, flexShrink: 0 } }, p.icon),
+            span({ style: { fontSize: 14, flexShrink: 0 } }, navIcon(p)),
             div({ style: { flex: 1, minWidth: 0 } },
               div({ style: { fontSize: 12, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, p.label),
               div({ style: { fontSize: 9, color: 'var(--text3)' } }, p.groupLabel))))
@@ -715,7 +720,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
               ? navResults.map((p,i)=>div({key:p.id,onClick:()=>goNavResult(p.id),onMouseEnter:()=>setNavSelIdx(i),
                   style:{display:'flex',alignItems:'center',gap:10,padding:'10px 16px',cursor:'pointer',
                     background:i===navSelIdx?'var(--surf2)':'transparent'}},
-                  span({style:{fontSize:16,flexShrink:0}},p.icon),
+                  span({style:{fontSize:16,flexShrink:0}},navIcon(p)),
                   div({style:{flex:1,minWidth:0}},
                     div({style:{fontSize:13,fontWeight:600,color:'var(--text)'}},p.label),
                     div({style:{fontSize:10,color:'var(--text3)'}},p.groupLabel))))
@@ -840,12 +845,12 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       ...(navStyle==='classic' ? [
         ...(renderTestKitchen() || []),
         ...OPTIONAL_PANELS.filter(p=>(panelVis&&panelVis[p.id])&&sees(p))
-          .map(p=>navItem(p.label, p.icon, ()=>onOpenModal(p.id), false)),
+          .map(p=>navItem(p.label, navIcon(p), ()=>onOpenModal(p.id), false)),
       ] : (() => {
         const items=[
           ...(renderTestKitchen() || []),
           ...OPTIONAL_PANELS.filter(p=>(panelVis&&panelVis[p.id])&&sees(p))
-            .map(p=>navItem(p.label, p.icon, ()=>onOpenModal(p.id), false)),
+            .map(p=>navItem(p.label, navIcon(p), ()=>onOpenModal(p.id), false)),
         ].filter(Boolean);
         if(!items.length) return [];
         return [
@@ -1083,7 +1088,7 @@ function GenericNotificationRow({ row, onClick, onDismiss }) {
   );
 }
 
-function NotificationBell({ onOpenModal, seesPanel }) {
+function NotificationBell({ onOpenModal, seesPanel, phosphor = false }) {
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState([]);
@@ -1247,9 +1252,10 @@ function NotificationBell({ onOpenModal, seesPanel }) {
   // not less, so collapsing it to a dot to match would be a real information loss for a purely
   // cosmetic gain.
   return div({ style: { position: 'relative', flexShrink: 0 }, 'data-tour': 'bell' },
-    btn({ ref: toggleRef, onClick: toggle, title: 'Notifications',
+    btn({ ref: toggleRef, onClick: toggle, title: 'Notifications', 'aria-label': 'Notifications',
       style: circleToggleStyle({ position: 'relative', color: 'var(--text2)', fontSize: '12px' }) },
-      '🔔',
+      // `phosphor` is passed only by the Time Off-only shell (shell-minimal.js) -- the full app's top bar keeps its glyph for now (DayBreak icon pass).
+      phosphor ? h(Ph, { name: 'bell', size: 'md' }) : '🔔',
       unread > 0 && span({ style: { position: 'absolute', top: -3, right: -3, background: '#ef4444', color: '#fff',
         borderRadius: 10, fontSize: 8, fontWeight: 700, padding: '1px 4px', minWidth: 14, textAlign: 'center',
         lineHeight: '12px', border: '1px solid var(--surf)' } }, unread > 99 ? '99+' : unread)
