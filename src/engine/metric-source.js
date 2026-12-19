@@ -1237,13 +1237,27 @@ const _srcLocKey = (src, rawLoc) => _PADDED_LOC_SOURCES.has(src)
   ? (String(rawLoc).replace(/^0+/, '') || '0')
   : String(rawLoc);
 
-// Lazy per-source index (loc_date → rows[]), cached non-enumerably on ds so it rebuilds
-// automatically when ds is replaced (setDs makes a new object).
-// Per-source, per-loc sorted date keys, cached on ds alongside _srcIdx. Built once from
-// the same single pass, so adding it costs nothing beyond the memory for the keys.
+// Lazy per-source index (loc_date → rows[]) and per-loc sorted date keys, cached by SOURCE-ARRAY IDENTITY (2026-12-18, startup audit lever 5).
+// It used to be cached non-enumerably on `ds`, and every setDs makes a new ds (spread drops non-enumerable keys), so each big source was re-indexed on every
+// commit (10-15 times per Home open).  A WeakMap keyed on the array keeps an untouched source's index across ds copies; a changed source arrives as a NEW array
+// (loaders spread/replace; mergeDS copies before pushing) so it misses the cache and is rebuilt -- never stale.  Guard: an entry is dropped if the array's
+// length or first/last row changed (an in-place push/pop/splice).  Entries die with their array (WeakMap), so old ds copies are collectable.
+const _srcCache = new WeakMap();   // array -> Map(src -> { len, first, last, idx, dates })
+function _srcEntry(ds, src) {
+  const arr = ds?.[src];
+  if (!arr || typeof arr !== 'object') return null;
+  let m = _srcCache.get(arr);
+  if (!m) { m = new Map(); _srcCache.set(arr, m); }
+  const n = arr.length;
+  let e = m.get(src);
+  if (!e || e.len !== n || e.first !== arr[0] || e.last !== arr[n - 1]) { e = { len: n, first: arr[0], last: arr[n - 1], idx: null, dates: null }; m.set(src, e); }
+  return e;
+}
+// Per-source, per-loc sorted date keys. Built once from the same single pass the index uses.
 function _srcDates(ds, src) {
-  const cacheKey = '_msDates_' + src;
-  if (!ds[cacheKey]) {
+  const e = _srcEntry(ds, src);
+  if (!e) return {};
+  if (!e.dates) {
     const byLoc = {};
     for (const r of (ds?.[src] || [])) {
       if (!r || r.loc == null || !r.date) continue;
@@ -1253,15 +1267,15 @@ function _srcDates(ds, src) {
     }
     const out = {};
     for (const l in byLoc) out[l] = [...byLoc[l]].sort();
-    try { Object.defineProperty(ds, cacheKey, { value: out, enumerable: false, configurable: true }); }
-    catch { ds[cacheKey] = out; }
+    e.dates = out;
   }
-  return ds[cacheKey];
+  return e.dates;
 }
 
 function _srcIdx(ds, src) {
-  const cacheKey = '_msIdx_' + src;
-  if (!ds[cacheKey]) {
+  const e = _srcEntry(ds, src);
+  if (!e) return {};
+  if (!e.idx) {
     const idx = {};
     for (const r of (ds?.[src] || [])) {
       if (!r || r.loc == null || !r.date) continue;
@@ -1269,10 +1283,9 @@ function _srcIdx(ds, src) {
       const k = _srcLocKey(src, r.loc) + '_' + _dk(r.date);
       (idx[k] || (idx[k] = [])).push(r);
     }
-    try { Object.defineProperty(ds, cacheKey, { value: idx, enumerable: false, configurable: true }); }
-    catch { ds[cacheKey] = idx; }
+    e.idx = idx;
   }
-  return ds[cacheKey];
+  return e.idx;
 }
 
 // Resolves one (src, field) leg's value for a single (loc,date)'s row array. Two aggregation
