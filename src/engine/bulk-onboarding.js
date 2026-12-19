@@ -387,21 +387,20 @@ export function liveDiffForRow(row, storeNames) {
   return diffAgainstExisting(desired, row.existing, { storeNames });
 }
 
-// ── Downloadable CSV template (owner ask, 2026-12-09: "ensures uploaded data is formatted
-// right") ───────────────────────────────────────────────────────────────────────────────────
+// ── Downloadable CSV template (owner ask, 2026-12-09; layout changed 2026-12-19) ───────────────
 // A plain {headers, rows} shape so the caller (bulk-import.js) can hand it straight to the same
-// exportReportCSV() every other CSV download in this app already uses -- no new blob-download
-// code needed. Header names are the exact canonical labels detectColumns/HEADER_ALIASES already
-// recognize (the "Store(s)"/"Account Access" spelling matches an alias each), so a file downloaded
-// here and re-uploaded unedited parses back to the identical two example rows -- this guarantees
-// the format is right by construction, not by a separate hand-maintained doc describing it.
-// Two example rows on purpose, not one: a 'full' access row and a 'timeoff_only' row, so the new
-// Account Access column's two real values are both demonstrated rather than left to guess at.
+// exportReportCSV() every other CSV download in this app already uses.
+// 2026-12-19, owner ask: the template is now the owner's own 14-column staging layout, BLANK (no
+// example rows), so it can be filled in for the Time Off go-live without deleting sample people
+// first. The first six headers are the ones detectColumns/HEADER_ALIASES already recognize; the
+// other eight (home store, three approvers, job code/title, hire date, two 2027 overrides) are
+// read by the staging load for approvers and balances, not by this importer, which ignores
+// headers it does not know. Nothing here imports anything.
+export const INVITE_TEMPLATE_HEADERS = [
+  'Name', 'Email', 'Role', 'Position Tag', 'Store(s)', 'Account Access',
+  'Home Store', 'First Email Approver', 'Second Email Approver', 'Third Email Approver',
+  'Job Code or Job Title', 'Hire Date', '2027 PTO Override', '2027 Vacation Override',
+];
 export function buildInviteCsvTemplateRows() {
-  const headers = ['Name', 'Email', 'Role', 'Position Tag', 'Store(s)', 'Account Access'];
-  const rows = [
-    ['Dana Lee', 'dana@example.com', 'gm', 'GM', 'Ardmore', 'Full access'],
-    ['Jamie Rivera', 'jamie@example.com', 'manager', 'Office Staff', 'All', 'Time Off only'],
-  ];
-  return { headers, rows };
+  return { headers: [...INVITE_TEMPLATE_HEADERS], rows: [] };
 }
