@@ -167,15 +167,17 @@ export function DateChip({ iso }) {
 // A circular icon-button (check / x), the mockup's approve/deny affordance. `kind` picks the
 // glyph; `tone` picks the color -- callers decide both, this just renders.
 const ICON_GLYPH = { check: '✓', x: '✕' };
-export function IconButton({ kind, tone = 'good', onClick, disabled, title, size = 32 }) {
+// `glyph` (optional) swaps the text glyph for a caller-supplied element (Time Off passes Phosphor
+// check/x); `aria-label` mirrors `title` so an icon-only button always has an accessible name.
+export function IconButton({ kind, tone = 'good', onClick, disabled, title, size = 32, glyph }) {
   return h('button', {
-    onClick, disabled, title, type: 'button',
+    onClick, disabled, title, 'aria-label': title, type: 'button',
     style: {
       width: size, height: size, borderRadius: '50%', border: `1.5px solid var(--${tone})`, background: 'transparent',
       color: `var(--${tone})`, fontSize: Math.round(size * 0.44), fontWeight: 800, cursor: disabled ? 'default' : 'pointer',
       opacity: disabled ? .5 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, lineHeight: 1,
     },
-  }, ICON_GLYPH[kind] || kind);
+  }, glyph || ICON_GLYPH[kind] || kind);
 }
 
 // A flat row of PEER tabs -- bold text + a bottom border on the active one, muted/borderless on
