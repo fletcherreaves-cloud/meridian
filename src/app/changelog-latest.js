@@ -11,4 +11,4 @@
 // `node scripts/gen-changelog-latest.mjs --write` after adding a new src/app/changelog/<version>.js
 // file; src/__tests__/changelog-latest-sync.test.js fails the suite if this drifts from the real
 // max version, so a forgotten regen is caught before it ships, not after (R6, dispatch16).
-export const LATEST_CHANGELOG_ENTRY = {version:'6.257', date:'2026-12-19', headline:'Time Off-only accounts stay Time Off-only, even when new screens are added later.'};
+export const LATEST_CHANGELOG_ENTRY = {version:'6.259', date:'2026-12-19', headline:'Time Off request form says up front when you have no balance on file for the dates, instead of failing at approval.'};

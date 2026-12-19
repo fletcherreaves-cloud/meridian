@@ -54,6 +54,70 @@ export function filterByPersonalEmailPrefs(userIds, prefsByUserId) {
   return new Set([...userIds].filter(id => prefsByUserId.get(id)?.email !== false));
 }
 
+// ── Time Off email recipient gate (readiness audit B5, 2026-12-19) ──────────────────────────────
+// Until now every Time Off email went to ONE hardcoded owner address (index.ts's old
+// TIMEOFF_EMAIL_TO_OWNER_ONLY constant): approvers and requesters got nothing, and the owner got
+// one email per event. This resolves the recipient from a SETTING instead -- Edge Function secrets,
+// read per request (Deno.env.get, not a module-level constant) so the owner can switch modes with
+// `supabase secrets set` and no code change:
+//   TIMEOFF_EMAIL_MODE        'owner_only' (default, today's behaviour) | 'recipient'
+//                             Anything else -- unset, a typo -- falls back to owner_only (fail safe).
+//   TIMEOFF_EMAIL_OWNER       owner address used in owner_only mode (default: the old constant).
+//   TIMEOFF_EMAIL_ALLOWLIST   optional, comma-separated. In recipient mode ONLY these addresses are
+//                             ever sent to; anyone else is skipped. This is what makes a
+//                             one-throwaway-recipient test possible while real employees exist.
+//   TIMEOFF_EMAIL_APPROVER    'on' (default) | 'off'. 'off' = the "New time off request to review"
+//                             event stays in-app (bell + push) and is not emailed; requesters'
+//                             approved/denied emails are unaffected.
+// Nothing here sends anything: it only decides WHO, as a pure function the Vitest suite can run.
+export const DEFAULT_TIMEOFF_EMAIL_OWNER = 'fletcher.reaves@mcreaves.com';
+
+const _emailOk = e => typeof e === 'string' && /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(e.trim());
+const _norm = e => String(e || '').trim().toLowerCase();
+
+export function readTimeOffEmailConfig(env = {}) {
+  const get = k => (typeof env.get === 'function' ? env.get(k) : env[k]);
+  const mode = _norm(get('TIMEOFF_EMAIL_MODE')) === 'recipient' ? 'recipient' : 'owner_only';
+  const owner = _emailOk(get('TIMEOFF_EMAIL_OWNER')) ? _norm(get('TIMEOFF_EMAIL_OWNER')) : DEFAULT_TIMEOFF_EMAIL_OWNER;
+  const raw = String(get('TIMEOFF_EMAIL_ALLOWLIST') || '').split(',').map(_norm).filter(Boolean);
+  const allowlist = raw.length ? new Set(raw.filter(_emailOk)) : null; // null = no restriction
+  const approverEmail = _norm(get('TIMEOFF_EMAIL_APPROVER')) !== 'off';
+  return { mode, owner, allowlist, approverEmail };
+}
+
+// 'approver' = the "New time off request to review" event (the only one carrying payload.requestId,
+// see notifyTimeOffEvent's own header); everything else (approved/denied/reopened, announcements)
+// is addressed to the person it is about.
+export function timeOffEmailAudience(row) {
+  return row?.payload?.requestId ? 'approver' : 'person';
+}
+
+// recipientIds: user ids that already passed the per-user email opt-out (filterByPersonalEmailPrefs).
+// emailByUserId: Map<userId, profiles.email>. Returns { to: string[], skipped: {...counts only} }.
+//   owner_only: [owner] once per event when anyone is eligible -- byte-for-byte today's behaviour.
+//   recipient : each eligible recipient's own address, de-duplicated, one message each (never a
+//               shared To line), minus anyone not on the allowlist (when one is set) or with no
+//               valid address on file.
+export function planTimeOffEmails({ row, recipientIds, emailByUserId, config }) {
+  const skipped = { noAddress: 0, notAllowlisted: 0, approverEmailOff: 0 };
+  const ids = [...(recipientIds || [])];
+  if (!ids.length) return { to: [], skipped, mode: config.mode };
+  if (timeOffEmailAudience(row) === 'approver' && !config.approverEmail) {
+    skipped.approverEmailOff = ids.length;
+    return { to: [], skipped, mode: config.mode };
+  }
+  if (config.mode === 'owner_only') return { to: [config.owner], skipped, mode: config.mode };
+  const to = [], seen = new Set();
+  for (const id of ids) {
+    const addr = _norm(emailByUserId?.get(id));
+    if (!_emailOk(addr)) { skipped.noAddress++; continue; }
+    if (config.allowlist && !config.allowlist.has(addr)) { skipped.notAllowlisted++; continue; }
+    if (seen.has(addr)) continue;
+    seen.add(addr); to.push(addr);
+  }
+  return { to, skipped, mode: config.mode };
+}
+
 // row.detail can carry real free-text user input (e.g. decideTimeOffRequest()'s own denial-reason
 // `comment`, src/lib/supabase.js) — never splice it into HTML unescaped, same discipline
 // supabase/functions/equipment-survey/index.ts's own escapeHtml() already established for this
