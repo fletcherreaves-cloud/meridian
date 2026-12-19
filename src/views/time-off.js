@@ -3502,7 +3502,12 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
     setInviteBusyKey(null);
     if (res.ok) onChanged();
   }
-  async function dismiss(row) { await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'not eligible' }); onChanged(); }
+  async function dismiss(row) {
+    const res = await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'not eligible' });
+    // A refused save used to look like a button that did nothing (2026-12-19, Brad/Hugh report).
+    if (res?.error && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(`Could not dismiss ${row.name || 'this person'}: ${res.error}`);
+    onChanged();
+  }
   async function deactivate(row) { await setTimeOffAccountStatus({ personId: row.personId, status: 'deactivated', reason: `LifeLenz shows ${row.newStatus || 'inactive'}${row.changedAt ? ` as of ${row.changedAt}` : ''}, no transfer confirmed` }); onChanged(); }
   // No account_status/exception_dismissals row makes sense for "transfer" (the person isn't
   // deactivated and isn't a dismissed candidate) -- the DB triggers that auto-log those two
