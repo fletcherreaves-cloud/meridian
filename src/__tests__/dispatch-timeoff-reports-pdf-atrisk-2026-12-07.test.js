@@ -79,7 +79,7 @@ describe('AdminReportsTab -- PDF export (owner ask, 2026-12-07: "follow up on pd
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, profilesById }));
     const buttons = () => [...container.querySelectorAll('button')];
     const csvBtn = buttons().find(b => b.textContent.includes('Export CSV'));
-    const pdfBtn = buttons().find(b => b.textContent.includes('⬇ PDF'));
+    const pdfBtn = buttons().find(b => b.textContent === 'PDF' || b.textContent === 'Generating PDF…');
     expect(csvBtn && pdfBtn).toBeTruthy();
 
     await click(csvBtn);
@@ -115,8 +115,8 @@ describe('AdminReportsTab -- PDF export (owner ask, 2026-12-07: "follow up on pd
     let resolvePdf;
     exportReportPDF = vi.fn(() => new Promise(res => { resolvePdf = res; }));
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, profilesById }));
-    const pdfBtn = () => [...container.querySelectorAll('button')].find(b => b.textContent.includes('PDF'));
-    expect(pdfBtn().textContent).toBe('⬇ PDF');
+    const pdfBtn = () => [...container.querySelectorAll('button')].find(b => b.textContent === 'PDF' || b.textContent === 'Generating PDF…');
+    expect(pdfBtn().textContent).toBe('PDF');
     expect(pdfBtn().disabled).toBe(false);
 
     // Fire the click but don't await its full resolution yet -- act() flushes the synchronous
@@ -128,7 +128,7 @@ describe('AdminReportsTab -- PDF export (owner ask, 2026-12-07: "follow up on pd
     expect(pdfBtn().disabled).toBe(true);
 
     await act(async () => { resolvePdf(); await Promise.resolve(); });
-    expect(pdfBtn().textContent).toBe('⬇ PDF');
+    expect(pdfBtn().textContent).toBe('PDF');
     expect(pdfBtn().disabled).toBe(false);
   });
 });

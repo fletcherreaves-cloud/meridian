@@ -233,7 +233,7 @@ describe('AdminReportsTab -- "Balances Report" (owner ask, 2026-12-07: polished,
 
   it('the ORIGINAL Summary "⬇ Export CSV"/"⬇ PDF" export is unchanged (still the 5-column timeOffReportCsvRows shape)', async () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster }));
-    const btn = [...container.querySelectorAll('button')].find(b => b.textContent === '⬇ Export CSV');
+    const btn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Export CSV');
     await click(btn);
     expect(exportReportCSV).toHaveBeenCalledTimes(1);
     const { headers } = exportReportCSV.mock.calls[0][0];

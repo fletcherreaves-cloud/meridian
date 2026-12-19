@@ -3,7 +3,7 @@
 // S1 (2026-12-19): AuthGate -- which already reads the profile + panel_access_overrides before App mounts -- records whether this sign-in is Time-Off-only
 // (the SAME isRestrictedToTimeOffOnly pipeline App uses for MinimalTimeOffShell), so App can skip every operational data stage.  This pins the AuthGate half.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
+import { buildTimeOffOnlyOverrideRows, TIMEOFF_ONLY_SENTINEL } from '../engine/permissions.js';
 import { getLeanTimeOffStartup, _resetLeanStartupForTests } from '../lib/lean-startup.js';
 
 const { fromMock, loadPanelAccessOverridesMock } = vi.hoisted(() => ({ fromMock: vi.fn(), loadPanelAccessOverridesMock: vi.fn().mockResolvedValue([]) }));
@@ -45,5 +45,15 @@ describe('AuthGate records the Time-Off-only answer for App', () => {
     loadPanelAccessOverridesMock.mockResolvedValue(buildTimeOffOnlyOverrideRows('u1'));
     await resolveSessionSecurityGate('u1');
     expect(getLeanTimeOffStartup()).toBe(false);
+  });
+  it('v6.257 sentinel: a SINGLE __timeoff_only__ deny row (no per-panel rows) is enough -- the flag follows isRestrictedToTimeOffOnly/canSeePanel', async () => {
+    profile({ role: 'sm_am_dm', force_relogin_at: null });
+    loadPanelAccessOverridesMock.mockResolvedValue([{ scope_type: 'user', scope_id: 'u1', panel_id: TIMEOFF_ONLY_SENTINEL, mode: 'deny' }]);
+    await resolveSessionSecurityGate('u1');
+    expect(getLeanTimeOffStartup()).toBe(true);
+    _resetLeanStartupForTests();
+    loadPanelAccessOverridesMock.mockResolvedValue([{ scope_type: 'user', scope_id: 'someone-else', panel_id: TIMEOFF_ONLY_SENTINEL, mode: 'deny' }]);
+    await resolveSessionSecurityGate('u1');
+    expect(getLeanTimeOffStartup()).toBe(false);   // another person's sentinel never restricts this user
   });
 });

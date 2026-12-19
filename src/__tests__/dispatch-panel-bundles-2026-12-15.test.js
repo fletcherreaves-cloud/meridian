@@ -455,7 +455,7 @@ describe('"Time Off only" under bundles (the legacy fixture is unchanged in time
   it('a panel registered AFTER the rows were written no longer leaks (it did under the legacy model)', () => {
     const brandNew = { id: 'some-future-panel', label: 'Future', perm: null, kind: 'nav', section: 'people' };
     expect(canSeePanel(brandNew, { roleId: 'manager', userId: 'u-restricted', roles, overrides: rows })).toBe(false);
-    expect(canSeePanel(brandNew, { roleId: 'manager', userId: 'u-restricted', roles: LEGACY, overrides: rows })).toBe(true);
+    expect(canSeePanel(brandNew, { roleId: 'manager', userId: 'u-restricted', roles: LEGACY, overrides: rows })).toBe(false); // v6.257: the Time Off-only sentinel row now closes this under the legacy model too
   });
   it('a same-role colleague without overrides keeps exactly the manager bundle panels (count derived from the definition)', () => {
     const expected = [...bundlePanelIds(ROLE_DEFAULT_BUNDLES.manager)].filter(id => PANEL_BY_ID[id]).length;

@@ -12,7 +12,7 @@ import {
   getOrgRoles, saveOrgRoles, pushOrgRolesToSupabase,
   defaultPermissionsForLevel, makeRoleId, getRoleById,
   hasPermission, canManageRole,
-  timeOffLockdownPanelIds, buildTimeOffOnlyOverrideRows,
+  timeOffLockdownPanelIds, buildTimeOffOnlyOverrideRows, TIMEOFF_ONLY_SENTINEL,
   resolvePanelOverride, canSeePanel,
   savePresetSnapshot, getPresetSnapshot, clearPresetSnapshot,
   pushPresetSnapshotToSupabase, syncPresetSnapshotFromSupabase,
@@ -129,8 +129,8 @@ function UserPanelAccessModal({ user, orgRoles, onClose }) {
   // allowed. Purely a display fact ("is this person locked down right now"), not a cache of the
   // button's own effect -- recomputed from `baseline` every render, so it reflects a lockdown
   // applied from a DIFFERENT session/tab too, not just this one's own click.
-  const isFullyLockedToTimeOffOnly = !!baseline && timeOffLockdownPanelIds().every(id => baseline[id]?.mode === 'deny')
-    && baseline['time-off']?.mode === 'allow';
+  const isFullyLockedToTimeOffOnly = !!baseline && (baseline[TIMEOFF_ONLY_SENTINEL]?.mode === 'deny'
+    || (timeOffLockdownPanelIds().every(id => baseline[id]?.mode === 'deny') && baseline['time-off']?.mode === 'allow'));
 
   const applyLockdown = async () => {
     setApplyingLockdown(true); setLockdownMsg('');
@@ -934,7 +934,7 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
 
     const redirectTo = window.location.origin +
       (window.location.pathname.startsWith('/meridian') ? '/meridian/' : '/');
-    const { error: err } = await sendInviteLink(supabase, emailTrim, { redirectTo, name: name.trim() });
+    const { error: err } = await sendInviteLink(supabase, emailTrim, { redirectTo, name: name.trim(), accessType: accessType === 'timeoff_only' ? 'timeoff_only' : undefined });
     if (err) { setSaving(false); setSendError('Could not send invite: ' + err.message); return; }
 
     // Role/store/tag are already locked in atomically (handle_new_user()'s trigger). Time Off

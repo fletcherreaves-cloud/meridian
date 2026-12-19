@@ -283,7 +283,7 @@ describe('AdminReportsTab -- new tabs (rendered)', () => {
     expect(call.filename).toContain('time-off-invite-status');
     expect(call.rows.some(r => r[0] === 'Alice')).toBe(true);
 
-    await clickText(container, '⬇ PDF');
+    { const pdfBtn = [...container.querySelectorAll('button')].find(x => x.textContent === 'PDF'); expect(pdfBtn).toBeTruthy(); await act(async () => { pdfBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); }
     expect(exportReportPDF).toHaveBeenCalledTimes(1);
     expect(exportReportPDF.mock.calls[0][0].title).toBe('Invite Status');
   });

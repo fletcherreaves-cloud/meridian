@@ -1,4 +1,4 @@
-# S1: Time-Off-only lean startup (v6.258, 2026-12-19)
+# S1: Time-Off-only lean startup (v6.261, 2026-12-19)
 
 Problem (Time Off readiness audit S1): a Time-Off-only login rendered MinimalTimeOffShell but App.js still ran the whole operational startup behind it (T1/T2/T3, OPFS snapshot restore, lazy fills,
 email/PDF ingest, storage fetches): hundreds of requests, tens of MB, ~170 MB heap.

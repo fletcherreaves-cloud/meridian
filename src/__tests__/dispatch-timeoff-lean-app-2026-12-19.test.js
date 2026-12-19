@@ -7,7 +7,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
-import { buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
+import { buildTimeOffOnlyOverrideRows, TIMEOFF_ONLY_SENTINEL } from '../engine/permissions.js';
 import { setLeanTimeOffStartup, _resetLeanStartupForTests } from '../lib/lean-startup.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,6 +63,15 @@ describe('Time-Off-only lean startup (real App, recording client)', () => {
     expect(tables.some(t => t.startsWith('time_off'))).toBe(true);
     const txt = container.textContent;
     expect(txt).toMatch(/TIME OFF/); expect(txt).toMatch(/Help/); expect(container.querySelector('.mf-app-root-minimal')).toBeTruthy();
+  });
+  it('with ONLY the saved __timeoff_only__ sentinel row (no per-panel rows) the lean App still renders the Time Off shell and requests no operational table', async () => {
+    overrides = [{ scope_type: 'user', scope_id: 'u1', panel_id: TIMEOFF_ONLY_SENTINEL, mode: 'deny' }];
+    setLeanTimeOffStartup('u1', true);
+    await mount();
+    const tables = [...new Set(calls.map(c => c.tbl))];
+    expect(tables.filter(t => OPERATIONAL.includes(t))).toEqual([]);
+    expect(container.querySelector('.mf-app-root-minimal')).toBeTruthy();
+    expect(container.textContent).toMatch(/TIME OFF/);
   });
   it('usage logging still starts (the usage gate resolves at once; the profile is_test read runs without waiting for a Home that never loads)', async () => {
     setLeanTimeOffStartup('u1', true);
