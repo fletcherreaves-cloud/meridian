@@ -1,7 +1,7 @@
 -- Time Off admins who are not admin/owner (e.g. a Time Off super admin with an office_staff role, or an
 -- area supervisor granted Time Off admin) need to see the people they stage and manage.
 -- Owner, 2026-12-19: "fix that role permission as she is who is managing this".
--- Part 1 (pending_invites) is LIVE as of 2026-12-19. Parts 2-4 are written to run together.
+-- All four parts are LIVE as of 2026-12-19 (part 1 first, parts 2-4 in one later run).
 
 -- 1) Staged invites. Super admins: every row. Plain Time Off admins: only rows whose store access and home
 --    store sit inside their own stores. Nobody but admin/owner can stage an admin or owner invite, because a

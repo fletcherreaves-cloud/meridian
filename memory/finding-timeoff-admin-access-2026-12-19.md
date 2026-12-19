@@ -15,7 +15,7 @@ Before, the Time Off super admin (role office_staff, 27 stores) read:
 The Users list is built from profiles + the LifeLenz roster (buildEligibleRoster), never from staged
 invites, so an empty roster read means an almost empty Users list.
 
-## Fixed
+## Fixed (all four parts LIVE 2026-12-19)
 
 1. pending_invites "time off admins" policy -- LIVE 2026-12-19. Verified: super admin 62, store-scoped
    Time Off admin (3 stores) 5, admin 62. Probe inserts (rolled back): super admin staging sm_am_dm allowed,
@@ -36,3 +36,10 @@ District-level people held by name in staff_assignments (target_type 'person') h
   as admin -> saved. The button now alerts on a refused save.
 
 Test: src/__tests__/timeoff-admin-roster-dismiss-2026-12-19.test.js (fails on the old match code).
+
+## Parts 2-4 live (2026-12-19, owner-approved run)
+
+time_off_roster_directory(): super admin 2090 (2105 minus 15 closed-store rows), store-scoped Time Off admin
+272 (3 stores), admin 2105 (direct read unchanged), GM without Time Off admin 0, anon "permission denied".
+org_email_directory: super admin 79, store-scoped admin 79, GM 0. No-store dismissal (rolled back): super
+admin saved; store-scoped Time Off admin refused (42501), by design. 0 probe rows left.
