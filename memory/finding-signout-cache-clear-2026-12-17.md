@@ -20,7 +20,7 @@ A new `mf_*` key is cleared by default. Add it to `KEEP_DEVICE_KEYS` only if it 
 ## Tests
 `src/__tests__/signout-device-cache-clear-2026-12-17.test.js`, rendered through the real AuthGate; 3 of 4 fail with the AuthGate wiring reverted.
 
-## v6.256 addendum (2026-12-19) -- pending writes, in-memory caches, more stores
+## v6.258 addendum (2026-12-19) -- pending writes, in-memory caches, more stores
 Merged against v6.242's serialized write queue (`_wq`) and v6.255's v8 snapshot. The old `opfsSaveCancel` only dropped the coalescing timer, so a write in flight plus a follow-up queued behind it would land AFTER the wipe and resurrect the old user's data.
 - `db/index.js`: `opfsSaveCancel()` is now async. It drops the timer AND `_wq` (waiters settle FALSE so no watermark advances), bumps `_wGen` so the in-flight write aborts at its next chunk (writable aborted, file never replaced), and awaits that write. `opfsClear()` calls it first. `opfsLockSaves(true)` (set by the wipe, lifted by `claimSnapshotOwner`) refuses late saves from the previous user's unwinding app.
 - `device-cache.js`: wipes are serialized (`_wipe`); the next user's claim waits for a running sign-out wipe. Order: lock saves, cancel writes, reset in-memory caches, sweep storage, delete OPFS + Dexie + `McForecastPro_Sessions_v1` (the full-ds session auto-save IDB) + `mf-share-target` cache, sweep again. Sign-out also removes the per-tab fresh-login proof.
