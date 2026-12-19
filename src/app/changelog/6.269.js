@@ -8,5 +8,8 @@ export default {version:'6.269', date:'2026-12-19', headline:'Time Off Users lis
   'Invite Status shows each person\'s name, with their email and location underneath, and exports a Location column.',
   'Clicking a name opens an editor: a staged person\'s name, home store and allotments, or an account\'s balances for this year.',
   'The LifeLenz Roster Sync section no longer appears on the person card. Roster changes stay on the Sync Exceptions tab.',
+  'Anyone who signs in from an emailed invite or sign-in link without a password is now asked to set one before the app opens, with no skip. Password sign-ins are unchanged.',
+  'Apply Auto Grants and Merge Duplicate Profiles moved under a More menu on Users. Staged people get their allotments automatically at first sign-in, so neither is needed day to day.',
+  'Time Off Admins shows each admin\'s name instead of an account id.',
   'Office is a new home store for owners, district and office staff, supervisors, maintenance and IT. Time Off super admins can see and manage everyone\'s balances and requests, Office included.',
 ]};

@@ -212,3 +212,16 @@ describe('RosterInviteModal: Account Access Type + Time Off Admin (previously mi
     expect(fromMock.mock.calls.length).toBeLessThanOrEqual(1);   // only the pre-send existing-account check -- no post-send profile polling
   });
 });
+
+describe('AdminAdminsListTab: shows a name, never a bare account id (owner report 2026-12-19)', () => {
+  it('falls back to the account profile name, then email, when the person is not on the Users roster', async () => {
+    const admins = [{ personId: 'id-a', superAdmin: true }, { personId: 'id-b', superAdmin: false }, { personId: 'id-c', superAdmin: false }];
+    const profiles = [{ id: 'id-a', name: 'Pat Example', email: 'pat@example.com', role: 'office_staff' }, { id: 'id-b', name: '', email: 'sam@example.com' }];
+    const { container } = await mount(React.createElement(AdminAdminsListTab, { admins, roster: [], profiles, onChanged: vi.fn() }));
+    expect(container.textContent).toContain('Pat Example');
+    expect(container.textContent).toContain('sam@example.com');
+    expect(container.textContent).toContain('Unknown account');
+    expect(container.textContent).not.toContain('id-a');
+    expect(container.textContent).not.toContain('id-c');
+  });
+});

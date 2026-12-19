@@ -64,6 +64,29 @@ manage additional access on full app side")
 - Owner asked to clear the PTO Summary: deleted all 9 time_off_balances rows (FY2026, the owner's account plus the
   three test logins; no requests referenced them). time_off_balances is empty; the nightly backup holds the copy.
 
+## Password required after an emailed-link sign-in (owner: "yes, require password setup on first invite sign-in")
+- Invite and magic links sign the person in with no password, so they could not use the email + password login
+  afterwards. AuthGate's mustSetPasswordAfterSignIn(session) reads the access token's amr claim: a link or code
+  sign-in (otp/magiclink/invite/recovery) on an account without user_metadata.password_set goes to the
+  set-password screen with no skip, on SIGNED_IN and on a restored INITIAL_SESSION. A password sign-in is never
+  stopped. Every password set in the app (that screen and the Settings change-password modal) writes
+  password_set: true through updateUser's data.
+- Measured live 2026-12-19 (Management API, auth.mfa_amr_claims): the only recorded methods are otp (86) and
+  password (9), so link sign-ins are tagged otp.
+- Existing accounts without the marker who sign in with a link (the super admin's account, so far) are asked once.
+
+## Holidays for IT/Tech, Maintenance and office staff (owner: "it/tech, maint and office staff get the 3 holidays also")
+- Live data change 2026-12-19 (service role, Management API): IT/Tech Department and Maintenance Department tiers set
+  to 3 holidays/yr; the 7 staged it_tech/maintenance invites' 2027 holiday 0 -> 3; the 3 staged office_staff invites
+  given 2027 holiday 3 and home store Office (99999). They had none, so sign-up would have applied nothing. Their
+  vacation and PTO stay blank (sign-up skips blank buckets) until the owner gives office staff numbers. office_staff
+  has no benefit tier. People and Training was not named and still has 0 holidays.
+
+## Users toolbar: More menu (owner: "yes" to hiding Apply Auto Grants and Merge Duplicate Profiles)
+- Both sit inside a <details data-users-more> "More" menu on AdminUsersTab, same handlers. The duplicate-accounts
+  banner still appears on its own when a pair is detected. Apply Auto Grants is kept for accounts with no staged
+  numbers, mid-year tier changes and next year's grants.
+
 ## Open
 - PR #2616 (Priya's staging import) overlaps: its DDL adds staged_job_title_code/staged_hire_date and replaces
   handle_new_user() without staged_name. Reconcile before applying it (use staged_job_code, keep staged_name).

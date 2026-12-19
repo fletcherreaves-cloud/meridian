@@ -3132,16 +3132,6 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         // own grant_source guard) -- never a bulk overwrite. Title says so explicitly so this
         // isn't mistaken for a reset-everything action.
         div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
-          btn({ onClick: previewAutoGrants, disabled: !!autoPreview,
-            title: 'Computes a suggested vacation/PTO grant from job title + hire date for everyone shown below -- never overwrites a value an admin already set by hand. Shows a preview to review before anything is written.',
-            style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: autoPreview ? .6 : 1 } },
-            'Apply Auto Grants'),
-          // Owner ask, 2026-12-08: a reachable how-to for the onboarding sequence itself (stage
-          // vs invite vs logged-in, and when Apply Auto Grants actually takes effect) --
-          // KB_ARTICLES' 'timeoff_onboarding_guide' (src/engine/forecast.js), same InfoIcon every
-          // other panel already uses, not a new help mechanism.
-          h(InfoIcon, { articleKey: 'timeoff_onboarding_guide' })),
-        div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
           btn({ onClick: () => setRosterInviteOpen(true),
             style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
             'Invite from Employee Roster'),
@@ -3152,9 +3142,21 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         btn({ onClick: () => setBulkImportOpen(true),
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           phLabel('upload-simple', 'Bulk Import')),
-        canMergeProfiles && btn({ onClick: () => setDupMergeOpen(true),
-          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          phLabel('link-simple', 'Merge Duplicate Profiles'))),
+        // Owner ask 2026-12-19: Apply Auto Grants and Merge Duplicate Profiles are rarely needed once
+        // everyone is staged (staged allotments are written at first sign-in), so they sit under
+        // "More" to keep the Users page simple. Still in the page, still the same handlers.
+        h('details', { 'data-users-more': '', style: { position: 'relative' } },
+          h('summary', { style: { listStyle: 'none', padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } }, 'More ▾'),
+          div({ onClick: e => { const d = e.currentTarget.closest('details'); if (d && e.target.closest('button')) d.open = false; },
+            style: { position: 'absolute', right: 0, top: 'calc(100% + 4px)', zIndex: 20, minWidth: 230, padding: 4, borderRadius: 10, background: 'var(--surf)', border: '.5px solid var(--bdr)', boxShadow: '0 8px 24px rgba(0,0,0,.18)' } },
+            div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
+              btn({ onClick: previewAutoGrants, disabled: !!autoPreview,
+                title: 'Computes a suggested vacation/PTO grant from job title + hire date for everyone shown below -- never overwrites a value an admin already set by hand. Shows a preview to review before anything is written. Staged people get their allotments automatically at first sign-in.',
+                style: { ...{ display: 'block', width: '100%', textAlign: 'left', padding: '9px 12px', borderRadius: 6, border: 'none', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 600, fontSize: 12.5, whiteSpace: 'nowrap' }, opacity: autoPreview ? .6 : 1 } },
+                'Apply Auto Grants'),
+              h(InfoIcon, { articleKey: 'timeoff_onboarding_guide' })),
+            canMergeProfiles && btn({ onClick: () => setDupMergeOpen(true), style: { display: 'block', width: '100%', textAlign: 'left', padding: '9px 12px', borderRadius: 6, border: 'none', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 600, fontSize: 12.5, whiteSpace: 'nowrap' } },
+              phLabel('link-simple', 'Merge Duplicate Profiles'))))),
     ),
     autoMsg && div({ style: { fontSize: 11.5, color: 'var(--text2)', padding: '6px 2px' } }, autoMsg),
     exceptionCount > 0 && div({ style: {
@@ -4832,9 +4834,13 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
 // AdminAdminsListTab -- "who has Time Off admin rights", also extracted out of the former
 // AdminPoliciesTab for the same reason as AdminGrantCarryoverTab above: its own bounded section
 // instead of a trailing card nobody expects on a "Policies" screen.
-export function AdminAdminsListTab({ admins, roster, onChanged }) {
-  const nameOf = personId => roster.find(r => r.personId === personId)?.name || personId;
-  const roleOf = personId => roster.find(r => r.personId === personId)?.role || null;
+export function AdminAdminsListTab({ admins, roster, profiles = [], onChanged }) {
+  // Owner report 2026-12-19: rows showed raw account ids. Accounts that aren't on the Users roster
+  // (no LifeLenz match yet) still have a profile, so fall back to its name, then its email.
+  const profOf = personId => (profiles || []).find(p => p.id === personId) || null;
+  const nameOf = personId => roster.find(r => r.personId === personId)?.name
+    || profOf(personId)?.name || profOf(personId)?.email || 'Unknown account';
+  const roleOf = personId => roster.find(r => r.personId === personId)?.role || profOf(personId)?.role || null;
   // Super Admin promote/demote (owner ask, 2026-12-07) -- grantTimeOffAdmin() already upserts by
   // person_id, so re-calling it on an already-admin row with the opposite superAdmin value is a
   // clean toggle, not a separate write path. Previously time_off_admins.super_admin had no UI
@@ -4913,7 +4919,7 @@ function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, adm
     h(UnderlineTabs, { tabs: sections, value: activeSection, onChange: setSection }),
     activeSection === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers, readOnly }),
     activeSection === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged, readOnly }),
-    !readOnly && section === 'admins' && h(AdminAdminsListTab, { admins, roster, onChanged }),
+    !readOnly && section === 'admins' && h(AdminAdminsListTab, { admins, roster, profiles, onChanged }),
     !readOnly && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill }),
   );
 }
