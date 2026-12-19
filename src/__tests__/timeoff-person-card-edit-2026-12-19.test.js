@@ -63,6 +63,28 @@ describe('Person card editing', () => {
     expect(onPersonSaved).toHaveBeenCalled();
   });
 
+  it('job title is editable on a staged invite; a GM code makes them a GM and shows the benefit guide (owner 2026-12-19)', async () => {
+    const { container } = await mount(h(PersonDrilldownModal, { ...base, person: { ...staged, jobTitleCode: '10001' }, onPersonSaved: vi.fn() }));
+    const ed = container.querySelector('[data-person-editor]');
+    const jt = ed.querySelector('select[aria-label="Job title"]');
+    expect(jt.value).toBe('10001');
+    await act(async () => { setVal(jt, '00641'); });
+    expect(ed.querySelector('[data-job-guide]').textContent).toContain('5 PTO · 3 holidays');
+    await act(async () => { [...ed.querySelectorAll('button')].find(b => b.textContent === 'Save').click(); });
+    expect(sb.updatePendingInviteStaging).toHaveBeenLastCalledWith('dee@x.com', expect.objectContaining({ jobCode: '00641', role: 'gm' }));
+  });
+
+  it('an unchanged job title is not rewritten, and an office role keeps its role', async () => {
+    const { container } = await mount(h(PersonDrilldownModal, { ...base, person: { ...staged, jobTitleCode: '10001' }, onPersonSaved: vi.fn() }));
+    const ed = container.querySelector('[data-person-editor]');
+    await act(async () => { [...ed.querySelectorAll('button')].find(b => b.textContent === 'Save').click(); });
+    const args = sb.updatePendingInviteStaging.mock.calls.at(-1)[1];
+    expect(args).not.toHaveProperty('jobCode');
+    const { roleForStagedJobCode } = await import('../engine/time-off.js');
+    expect(roleForStagedJobCode('00641', 'office_staff')).toBe('office_staff');
+    expect(roleForStagedJobCode('10001', 'gm')).toBe('sm_am_dm');
+  });
+
   it('an account edits this year\'s balances through saveTimeOffBalance', async () => {
     const year = new Date().getFullYear();
     const person = { key: 'gm', personId: 'p-gm', name: 'Gina GM', role: 'gm', loc: '3708' };
@@ -95,6 +117,23 @@ describe('Users panel Office / Above Store pill', () => {
   });
 });
 
+describe('Users panel GM pill (owner ask 2026-12-19: "need sort button for gm as well")', () => {
+  it('staged GMs, who have no account yet, bring up a GM pill that filters to them', async () => {
+    const props = { balances: [], admins: [], onChanged: () => {}, onGoToSync: () => {}, statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {},
+      roster: [{ key: 'crew', personId: null, name: 'Cara Crew', role: null, loc: '3708' }],
+      pendingInvites: [
+        { email: 'gm@x.com', role: 'gm', stagedName: 'Gus GM', stagedLoc: '3708', consumedAt: null },
+        { email: 'dm@x.com', role: 'sm_am_dm', stagedName: 'Dee DM', stagedLoc: '3708', consumedAt: null },
+      ] };
+    const { container } = await mount(h(AdminUsersTab, props));
+    const pill = [...container.querySelectorAll('button')].find(b => /^GM\b/.test(b.textContent));
+    expect(pill).toBeTruthy();
+    await act(async () => { pill.click(); });
+    expect(container.textContent).toContain('Gus GM');
+    expect(container.textContent).not.toContain('Dee DM');
+  });
+});
+
 describe('Users panel sending staged invites', () => {
   const props = { balances: [], admins: [], onChanged: vi.fn(), onGoToSync: () => {}, statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {},
     roster: [{ key: 'gm', personId: 'p-gm', name: 'Gina GM', role: 'gm', loc: '3708' }],
@@ -113,5 +152,21 @@ describe('Users panel sending staged invites', () => {
     await act(async () => { [...bar.querySelectorAll('button')].find(x => x.textContent === 'Send invites (1)').click(); });
     expect(bar.textContent).toContain('Email a sign-in link to 1 person?');
     expect(bar.textContent).toContain('Yes, send 1');
+  });
+});
+
+describe('Users panel: supervisors and office people by state (owner 2026-12-19)', () => {
+  const props = { balances: [], admins: [{ personId: 'p-as', superAdmin: false }], onChanged: () => {}, onGoToSync: () => {}, statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {},
+    roster: [{ key: 'profile:p-as', personId: 'p-as', name: 'Ann Supervisor', role: 'area_supervisor', loc: null, accessibleLocs: ['3708', '24471', '43380'] }],
+    pendingInvites: [
+      { email: 'sup2@x.com', role: 'area_supervisor', stagedName: 'Sam Supervisor', stagedLoc: '99999', accessibleLocs: ['5183', '5985'], consumedAt: null },
+      { email: 'off@x.com', role: 'office_staff', stagedName: 'Oli Office', stagedLoc: '99999', accessibleLocs: null, consumedAt: null },
+    ] };
+  it('an account supervisor with several stores (and a Time Off admin grant) is listed under the AS pill', async () => {
+    const { container } = await mount(h(AdminUsersTab, props));
+    const pill = [...container.querySelectorAll('button')].find(b => /^AS\b/.test(b.textContent));
+    await act(async () => { pill.click(); });
+    expect(container.textContent).toContain('Ann Supervisor');
+    expect(container.textContent).toContain('Sam Supervisor');
   });
 });

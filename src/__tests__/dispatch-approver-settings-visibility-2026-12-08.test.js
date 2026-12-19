@@ -272,7 +272,7 @@ describe('TimeOffPanel under View As Role -- the owner\'s own verification path'
     expect(tabBtns().some(b => b.textContent === 'My Time Off')).toBe(true);
   });
 
-  it('sanity check: the real admin\'s own (non-simulated) Settings view is unchanged -- all sections (Teams hidden), fully editable', async () => {
+  it('sanity check: the real admin\'s own (non-simulated) Settings view is unchanged -- all four sections, fully editable', async () => {
     meRef.current = realAdmin;
     policiesRef.current = { vacationSelfServiceLocked: false };
     blackoutsRef.current = [];
@@ -287,8 +287,7 @@ describe('TimeOffPanel under View As Role -- the owner\'s own verification path'
     await act(async () => { settingsTab.click(); });
 
     expect(tabBtns().some(b => b.textContent === 'Time Off Admins')).toBe(true);
-    // Teams is hidden while TEAMS_SETTINGS_ENABLED is false (owner ask 2026-12-19).
-    expect(tabBtns().some(b => b.textContent === 'Teams')).toBe(false);
+    expect(tabBtns().some(b => b.textContent === 'Teams')).toBe(true);
     expect(container.textContent).not.toContain('Read-only');
   });
 });

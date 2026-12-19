@@ -152,7 +152,7 @@ describe('routing resolution at volume', () => {
     }
   });
 
-  it('FINDING: the top of the reports-to graph (the VP) falls through to the org-default chain -- whose step 1 is the VP', () => {
+  it('FIXED 2026-12-19: nobody, the VP included, is routed to approve their own request', () => {
     // Nobody oversees the VP in staff_assignments, so resolveApprovalChain() falls back to the
     // org-wide default; any realistic org default names the most senior approver first, i.e. the
     // VP themself. Their step 1 then waits on an approver who can never act on it (ApprovalsTab
@@ -162,7 +162,7 @@ describe('routing resolution at volume', () => {
     // requester. Fix shape (skip the requester's own step, fall through if that empties the
     // chain) is a product call -- flagged, not changed.
     const selfRouted = eligible.filter(p => chainOf(p).some(s => s.approverPersonId === p.id)).map(p => p.role);
-    expect(selfRouted).toEqual(['vp']);
+    expect(selfRouted).toEqual([]);
   });
 
   it('every Oklahoma store person routes to THEIR OWN patch\'s AS first; every Florida one to the org default', () => {
