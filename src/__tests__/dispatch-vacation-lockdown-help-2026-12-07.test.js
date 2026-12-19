@@ -390,7 +390,7 @@ describe('TimeOffHelpModal -- self-serve Help Topics (2026-12-09)', () => {
 describe('Help entry point survives the real "Time Off only" lockdown', () => {
   it('buildTimeOffOnlyOverrideRows (real function, real PANELS registry) denies every panel except time-off, and allows exactly time-off', () => {
     const rows = buildTimeOffOnlyOverrideRows('user-123');
-    const denyRows = rows.filter(r => r.mode === 'deny');
+    const denyRows = rows.filter(r => r.mode === 'deny' && r.panel_id !== '__timeoff_only__'); // v6.257 sentinel row excluded
     const allowRows = rows.filter(r => r.mode === 'allow');
     expect(allowRows).toEqual([{ scope_type: 'user', scope_id: 'user-123', panel_id: 'time-off', mode: 'allow', note: 'Time Off only lockdown' }]);
     expect(denyRows.length).toBe(PANELS.length - 1);
