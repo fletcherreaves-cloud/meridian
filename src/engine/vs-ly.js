@@ -39,6 +39,61 @@ import { lifelenzDayComplete } from './lifelenz-dar-daily.js';
 const _iso = d => (d instanceof Date ? d : new Date(d)).toISOString().slice(0, 10);
 const _addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 
+// ── Identity-keyed per-source indexes + result memo (2026-12-18, startup audit lever 5) ────────────────────────
+// Measured: matchedVsLY ran 1.1-1.6k times per Home open (72% with INPUTS IDENTICAL to an earlier call) and every call scanned whole source arrays per
+// store with a toISOString per row (~1.2M date-key calls).  Rows are indexed ONCE per source-array identity (loc -> [{k: ISO day, r}], row order kept so
+// "first wins"/"last wins" semantics are unchanged), and results are memoized on the identities+lengths of the six arrays they read plus loc/range/kind.
+// A changed source arrives as a NEW array (loaders spread/replace; mergeDS copies before pushing), so it misses both caches; an unchanged source keeps its
+// index across ds copies.  Guard: an entry is also dropped if the array's length or first/last row changed (catches an in-place push/pop/splice).
+const _locIdxPlain = new WeakMap(), _locIdxLL = new WeakMap();   // array -> { len, first, last, byLoc }
+const _NO_ROWS = [];
+function _byLoc(arr, ll) {
+  if (!arr || typeof arr !== 'object') return {};
+  const cache = ll ? _locIdxLL : _locIdxPlain, n = arr.length;
+  const hit = cache.get(arr);
+  if (hit && hit.len === n && hit.first === arr[0] && hit.last === arr[n - 1]) return hit.byLoc;
+  const byLoc = {};
+  for (const r of arr) {
+    if (!r) continue;
+    let loc, dRaw;
+    if (ll) {
+      dRaw = r.date || r.dt;
+      if (!dRaw) continue;
+      loc = String(r.loc).replace(/^0+/, '') || '0';
+      if (!lifelenzDayComplete(r)) continue;   // a partial LifeLenz day must yield to the next leg (v6.148's 98% rule)
+    } else {
+      if (!r.date) continue;
+      loc = String(r.loc);
+      dRaw = r.date;
+    }
+    let k = null; try { k = _iso(dRaw); } catch { k = null; }   // an invalid date throws where the old per-call scan reached the row (see _kOf)
+    (byLoc[loc] || (byLoc[loc] = [])).push({ k, r, d: dRaw });
+  }
+  cache.set(arr, { len: n, first: arr[0], last: arr[n - 1], byLoc });
+  return byLoc;
+}
+const _kOf = (e) => (e.k != null ? e.k : _iso(e.d));
+const _shadowKeyOfIso = (() => { const m = new Map(); return (k) => { let v = m.get(k); if (v == null) { const x = new Date(k + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + 364); v = x.toISOString().slice(0, 10); if (m.size > 4000) m.clear(); m.set(k, v); } return v; }; })();
+
+let _idSeq = 0; const _ids = new WeakMap();
+const _oid = (o) => { if (!o || typeof o !== 'object') return 0; let v = _ids.get(o); if (v == null) { v = ++_idSeq; _ids.set(o, v); } return v; };
+// array id + length + first/last row ids: an in-place push/pop/splice/shift changes the key, and an array returning to an earlier LENGTH with different
+// rows (splice after push) cannot alias an older memo entry.
+const _aid = (a) => { if (!a || typeof a !== 'object') return '0'; const n = a.length; return _oid(a) + ':' + n + ':' + _oid(a[0]) + ':' + _oid(a[n - 1]); };
+const _SRC_KEYS = ['qsrActSummaryRows', 'qsrActLyRows', 'salesLedgerRows', 'lifelenzDarDailyRows', 'laborRows', 'darManualDailyRows'];
+const _sig = (ds) => { let s = ''; for (const k of _SRC_KEYS) s += _aid(ds && ds[k]) + ','; return s; };
+const MEMO_CAP = 1500;
+const _memo = new Map();
+function _memoized(key, compute) {
+  if (_memo.has(key)) { const v = _memo.get(key); _memo.delete(key); _memo.set(key, v); return v; }   // refresh recency
+  const v = compute();
+  _memo.set(key, v);
+  if (_memo.size > MEMO_CAP) _memo.delete(_memo.keys().next().value);                                  // evict oldest
+  return v;
+}
+export function _resetVsLyCachesForTests() { _memo.clear(); }
+export const _vsLyMemoSize = () => _memo.size;
+
 // Per-(dateISO) current + last-year values for ONE loc + metric, AUTO FIRST, PER DAY.
 //
 // 🔴 Reordered 2026-12-15 (owner decision `dec-vsly-auto-first-2026-12-15`: "need to make it work
@@ -68,6 +123,11 @@ export function autoFirstDaily(ds, loc, range, kind = 'sales') {
   // Pull the 364-day-back DAR slice (ds.qsrActLyRows, lazy, one fetch per session -- see
   // loadQsrActLyShadow) so the auto LY shadow below has something to read in the live 60-day shape.
   ensureLazyFill('qsrActLyRows');
+  const rsD0 = range.s instanceof Date ? range.s : new Date(range.s);
+  const reD0 = range.e instanceof Date ? range.e : new Date(range.e);
+  return _memoized('A|' + _sig(ds) + '|' + String(loc) + '|' + _iso(rsD0) + '|' + _iso(reD0) + '|' + kind, () => _autoFirstDailyCompute(ds, loc, range, kind));
+}
+function _autoFirstDailyCompute(ds, loc, range, kind) {
   const L = String(loc);
   const curField = kind === 'gc' ? 'gc' : 'sales';
   const lyField = kind === 'gc' ? 'lyGc' : 'lySales';
@@ -84,60 +144,51 @@ export function autoFirstDaily(ds, loc, range, kind = 'sales') {
   const fillCur = (k, v) => { if (v > 0 && curByDate[k] == null) curByDate[k] = v; };
   // Last-year candidates are collected per source, then resolved once at the end (see below).
   const ownLy = {}, ledgerLy = {}, autoShadow = {}, manualShadow = {};   // dateISO(current-year day) -> value
-  const shadowKey = (d) => { const x = new Date(_iso(d) + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + 364); return x.toISOString().slice(0, 10); };
+  const E = (arr, ll) => _byLoc(arr, ll)[ll ? (L.replace(/^0+/, '') || '0') : L] || _NO_ROWS;
 
   // 1. AUTO DAR (qsrActSummaryRows): current value + the row's OWN same-date last-year value, and
   //    -- for any row that falls in the LY window -- itself as the 364-day-back "shadow" LY of
   //    the day it precedes (only reachable when that much history is loaded).
-  for (const r of (ds?.qsrActSummaryRows || [])) {
-    if (String(r.loc) !== L || !r.date) continue;
-    const k = _iso(r.date);
+  for (const e of E(ds?.qsrActSummaryRows)) {
+    const r = e.r, k = _kOf(e);
     const v = kind === 'gc' ? r.gc : (r.sales || r.allNetSales);
     if (k >= rs && k <= re) {
       fillCur(k, v);
       if (r[lyField] > 0) ownLy[k] = r[lyField];
     }
-    if (k >= lyS && k <= lyE && v > 0) autoShadow[shadowKey(r.date)] = v;
+    if (k >= lyS && k <= lyE && v > 0) autoShadow[_shadowKeyOfIso(k)] = v;
   }
   // ds.qsrActLyRows: the lazily loaded prior-year DAR slice (same row shape, finalized 2025 data).
-  for (const r of (ds?.qsrActLyRows || [])) {
-    if (String(r.loc) !== L || !r.date) continue;
-    const k = _iso(r.date);
+  for (const e of E(ds?.qsrActLyRows)) {
+    const r = e.r, k = _kOf(e);
     const v = kind === 'gc' ? r.gc : (r.sales || r.allNetSales);
-    if (k >= lyS && k <= lyE && v > 0 && autoShadow[shadowKey(r.date)] == null) autoShadow[shadowKey(r.date)] = v;
+    if (k >= lyS && k <= lyE && v > 0 && autoShadow[_shadowKeyOfIso(k)] == null) autoShadow[_shadowKeyOfIso(k)] = v;
   }
   // 2. AUTO Sales Ledger: fills current-day gaps the DAR has nothing for (every day since the
   //    2026-11-16 compliance pause, if the DAR tail is missing) + its own LY column when
   //    populated. No guest-count LY exists on this report ('gc' kind never gains an LY leg here).
-  for (const r of (ds?.salesLedgerRows || [])) {
-    if (String(r.loc) !== L || !r.date) continue;
-    const k = _iso(r.date);
+  for (const e of E(ds?.salesLedgerRows)) {
+    const r = e.r, k = _kOf(e);
     if (k >= rs && k <= re) {
       fillCur(k, kind === 'gc' ? r.gc : r.allNetSales);
       if (kind === 'sales' && r.allNetSalesLY > 0) ledgerLy[k] = r.allNetSalesLY;
     }
   }
   // 3. AUTO LifeLenz DAR daily rollup (rows carry `dt`, not `date`; `loc` may be zero-padded).
-  const Lun = L.replace(/^0+/, '') || '0';
-  for (const r of (ds?.lifelenzDarDailyRows || [])) {
-    const dRaw = r.date || r.dt;
-    if (!dRaw || (String(r.loc).replace(/^0+/, '') || '0') !== Lun) continue;
-    if (!lifelenzDayComplete(r)) continue;   // a partial LifeLenz day must yield to the next leg (v6.148's 98% rule)
-    const k = _iso(dRaw);
+  for (const e of E(ds?.lifelenzDarDailyRows, true)) {   // index already skips partial LifeLenz days (v6.148's 98% rule) and unpads loc
+    const r = e.r, k = _kOf(e);
     if (k >= rs && k <= re) fillCur(k, kind === 'gc' ? r.transactions : r.netSales);
   }
   // 4. MANUAL laborRows (last-resort fill ONLY): never overrides a day the auto legs covered.
-  for (const r of (ds?.laborRows || [])) {
-    if (String(r.loc) !== L || !r.date) continue;
-    const d = _iso(r.date);
+  for (const e of E(ds?.laborRows)) {
+    const r = e.r, d = _kOf(e);
     const v = r[curField];
     if (d >= rs && d <= re) fillCur(d, v);
-    if (d >= lyS && d <= lyE && v > 0) { const k = shadowKey(r.date); if (manualShadow[k] == null) manualShadow[k] = v; }
+    if (d >= lyS && d <= lyE && v > 0) { const k = _shadowKeyOfIso(d); if (manualShadow[k] == null) manualShadow[k] = v; }
   }
   // 5. MANUAL daily DAR upload (last-resort current-value fill ONLY; no LY leg of its own).
-  for (const r of (ds?.darManualDailyRows || [])) {
-    if (String(r.loc) !== L || !r.date) continue;
-    const k = _iso(r.date);
+  for (const e of E(ds?.darManualDailyRows)) {
+    const r = e.r, k = _kOf(e);
     if (k >= rs && k <= re) fillCur(k, kind === 'gc' ? r.gc : r.sales);
   }
   // LAST-YEAR resolution, per day: DAR's own same-date LY -> Sales Ledger LY -> auto 364-day
@@ -170,6 +221,13 @@ export function autoFirstDaily(ds, loc, range, kind = 'sales') {
 // function only surfaces which locs need that judgment call, it doesn't make it for every
 // caller automatically.
 export function matchedVsLY(ds, locs, range, kind = 'sales') {
+  const rsD = range.s instanceof Date ? range.s : new Date(range.s);
+  const reD = range.e instanceof Date ? range.e : new Date(range.e);
+  const list0 = Array.isArray(locs) ? locs : [locs];
+  const r = _memoized('M|' + _sig(ds) + '|' + list0.map(String).join(',') + '|' + _iso(rsD) + '|' + _iso(reD) + '|' + kind, () => _matchedVsLYCompute(ds, locs, range, kind));
+  return { ...r, flagged: r.flagged.map(f => ({ ...f })) };   // callers never share the memoized object
+}
+function _matchedVsLYCompute(ds, locs, range, kind) {
   const list = Array.isArray(locs) ? locs : [locs];
   let cur = 0, ly = 0, days = 0;
   const flagged = [];
@@ -215,15 +273,13 @@ export function firstRealTradingDate(ds, loc, { minTransactions = MIN_REAL_TRADI
   // engine makes no assumption about how far back that reaches; a store whose real opening
   // predates everything loaded simply won't get flagged (see lyQuality's null-safe caller
   // contract), which is the safe failure direction (no data => no false "unreliable" flag).
-  for (const r of (ds?.qsrActSummaryRows || [])) {
-    if (String(r.loc) !== L || !r.date) continue;
-    const d = _iso(r.date);
+  for (const e of (_byLoc(ds?.qsrActSummaryRows)[L] || _NO_ROWS)) {
+    const r = e.r, d = _kOf(e);
     const t = r.transactions != null ? r.transactions : r.gc;
     if (t != null) byDate[d] = t;
   }
-  for (const r of (ds?.laborRows || [])) {
-    if (String(r.loc) !== L || !r.date) continue;
-    const d = _iso(r.date);
+  for (const e of (_byLoc(ds?.laborRows)[L] || _NO_ROWS)) {
+    const r = e.r, d = _kOf(e);
     if (byDate[d] == null && r.gc != null) byDate[d] = r.gc;
   }
   const dates = Object.keys(byDate).sort();
