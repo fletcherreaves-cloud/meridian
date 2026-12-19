@@ -81,4 +81,13 @@ describe('Sync Exceptions: Recently actioned can be cleared without undoing', ()
     expect(container.querySelector('[data-clear-recent]')).toBeNull();
     expect(text(container)).toContain('Nothing actioned yet.');
   });
+
+  it('a refused clear says so on screen instead of failing silently', async () => {
+    setHidden.mockResolvedValueOnce({ error: 'time off audit: the actor must be the signed-in user', count: 0 });
+    const onChanged = vi.fn();
+    const { container } = await mount(React.createElement(AdminSyncTab, props({ onChanged })));
+    await act(async () => { container.querySelector('[data-clear-recent]').click(); });
+    expect(container.querySelector('[data-clear-error]').textContent).toContain('Could not clear the list');
+    expect(onChanged).not.toHaveBeenCalled();
+  });
 });

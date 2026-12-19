@@ -166,7 +166,9 @@ export function buildEligibleRoster({
   // separate login from their 'admin' identity -- is exactly the scenario 'owner' being Time-Off
   // eligible unlocks, with no change to how 'admin' behaves. 'admin' remains excluded; this is a
   // one-role widening, not a reversal of the admin/owner bypass design.
-  const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'owner']);
+  // 'admin' added 2026-12-19 (owner decision: admins still get Time Off grants, and the owner's own admin account should show in Users).
+  // Owners stay exempt from grants (TIME_OFF_EXEMPT_ROLES); an admin is listed and granted like any other employee.
+  const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'owner', 'admin']);
   for (const p of profiles) {
     // A NULL role is an uninvited new sign-up nobody has assigned yet (RLS hardening D, 2026-12-16: profiles.role lost its 'manager'
     // default). It was listed here as 'manager' until then, and an admin assigns their role from this very roster, so it keeps being

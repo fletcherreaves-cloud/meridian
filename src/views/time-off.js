@@ -2719,6 +2719,15 @@ const _TIER_COLOR = {
 const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', reports_to_graph: 'the org reports-to structure' };
 const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
 
+// An Ops Manager row: role 'om', or a name the org map lists as an OM (omGroups). Case and spacing don't matter.
+const _omNameKey = n => String(n || '').toLowerCase().replace(/[^a-z]/g, '');
+export function isOmRow(row) {
+  if (!row) return false;
+  if (row.role === 'om') return true;
+  const k = _omNameKey(row.name);
+  return !!k && Object.keys(omGroups() || {}).some(n => _omNameKey(n) === k);
+}
+
 export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, identityLinks = [], onOpenPerson,
   staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], profileRosterDates = [], policies, lastLogins = {}, benefitTiers = [], me, profiles = [], pendingInvites = [] }) {
   // People listed here: accounts plus staged invites (owner, 2026-12-19). `roster` stays the full list for
@@ -2851,7 +2860,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const presentRoles = useMemo(() => {
     const s = new Set();
     for (const r of listRows) if (r.role) s.add(r.role);
-    return ['gm', 'area_supervisor', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'om', 'do', 'vp', 'owner'].filter(id => s.has(id));
+    // OM (owner ask 2026-12-19: "add filter button for om too"): nobody's account role is 'om' today -- the OMs hold
+    // area_supervisor/do roles -- so the OM pill matches people named as an OM in the org map (omGroups) as well.
+    const omPill = listRows.some(isOmRow) ? ['__om__'] : [];
+    return [...['gm', 'area_supervisor'].filter(id => s.has(id)), ...omPill,
+      ...['sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'do', 'vp', 'owner'].filter(id => s.has(id))];
   }, [listRows]);
   // Tier pills (owner ask, 2026-12-08: "need to add sort pill for department manager/assistant
   // manager and one for shift manager (cert. swing manager)") -- these are NOT the Meridian
@@ -2874,6 +2887,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     return TIER_PILLS.filter(tp => present.has(tp.tier));
   }, [listRows]);
   const roleLabel = id => {
+    if (id === '__om__') return 'OM (Ops Manager)';
     const tp = TIER_PILLS.find(t => t.id === id);
     if (tp) return tp.label;
     return DEFAULT_ROLES.find(r => r.id === id)?.label || id;
@@ -2889,6 +2903,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
 
   const filtered = useMemo(() => listRows.filter(r => {
     if (roleFilter === 'office') { if (!isAboveStoreRow(r)) return false; }
+    else if (roleFilter === '__om__') { if (!isOmRow(r)) return false; }
     else if (roleFilter !== 'all') {
       const tp = TIER_PILLS.find(t => t.id === roleFilter);
       if (tp) { if (rosterTierOf(r) !== tp.tier) return false; }
@@ -3671,6 +3686,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   // "Show cleared" brings them back so any of them can still be undone.
   const [showCleared, setShowCleared] = useState(false);
   const [clearBusy, setClearBusy] = useState(false);
+  const [clearErr, setClearErr] = useState('');
   const activeDismissals = dismissals.filter(d => !d.undoneAt);
   const clearedCount = activeDismissals.filter(d => d.hiddenFromRecentAt).length;
   const recentlyActioned = [
@@ -3686,9 +3702,14 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
     return /^\d+$/.test(String(a.candidateKey || '')) ? '' : String(a.candidateKey || '');
   };
   async function clearRecent() {
-    setClearBusy(true);
-    await setTimeOffDismissalsHiddenFromRecent(visibleDismissalIds, true);
-    setClearBusy(false); setShowCleared(false); onChanged();
+    setClearBusy(true); setClearErr('');
+    const res = await setTimeOffDismissalsHiddenFromRecent(visibleDismissalIds, true);
+    setClearBusy(false);
+    if (res?.error) { setClearErr(`Could not clear the list: ${res.error}`); return; }
+    if ((res?.count ?? visibleDismissalIds.length) < visibleDismissalIds.length) {
+      setClearErr(`Cleared ${res.count} of ${visibleDismissalIds.length}. The rest are outside your stores.`);
+    }
+    setShowCleared(false); onChanged();
   }
   // "Last compared" -- the real most-recent detectedAt out of the change log we actually have,
   // never a fabricated precise time. Snapshot mode has no log at all, so it can only say "today"
@@ -3839,6 +3860,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
             style: { fontSize: 11, padding: '5px 9px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: clearBusy ? 'wait' : 'pointer' } },
             clearBusy ? 'Clearing…' : 'Clear list'))),
       div({ style: { fontSize: 11.5, color: 'var(--text3)', marginBottom: 8 } }, 'Everything here can be reversed -- mistakes aren’t permanent. Clear list hides dismissals from here; they stay dismissed.'),
+      clearErr && div({ 'data-clear-error': '1', role: 'alert', style: { fontSize: 12, color: 'var(--crit)', marginBottom: 8 } }, clearErr),
       !recentlyActioned.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'Nothing actioned yet.')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, recentlyActioned.map((a, i) =>
           div({ key: i, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },

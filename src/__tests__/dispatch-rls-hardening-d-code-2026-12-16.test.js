@@ -190,7 +190,7 @@ describe('(c) a profile with role NULL (an unassigned new sign-up) -- end to end
     expect(selects.every(c => !deniedByColumnPrivilege(c))).toBe(true);
   });
 
-  it('the Time Off roster still lists a NULL-role sign-up (it listed them as manager before), with role left NULL; admin is still excluded', () => {
+  it('the Time Off roster still lists a NULL-role sign-up (it listed them as manager before), with role left NULL; admin is listed too (2026-12-19)', () => {
     const rows = buildEligibleRoster({ profiles: [
       { id: 'null-1', name: 'Fresh Signup', email: 'fresh@x.test', role: null, accessible_locs: ['__none__'] },
       { id: 'mgr-1', name: 'Old Manager', email: 'oldmgr@x.test', role: 'manager', accessible_locs: ['__none__'] },
@@ -201,7 +201,7 @@ describe('(c) a profile with role NULL (an unassigned new sign-up) -- end to end
     expect(byId['null-1'].role).toBeNull();
     expect(byId['null-1'].loc).toBeNull();
     expect(byId['mgr-1']).toBeTruthy();
-    expect(byId[ADMIN_ID]).toBeUndefined();
+    expect(byId[ADMIN_ID]?.role).toBe('admin');
   });
 
   it('Admin > Users (real tab): shows the NULL-role person as "No role yet", not as Manager, and without crashing', async () => {

@@ -48,9 +48,12 @@ describe('buildEligibleRoster', () => {
     expect(om).toMatchObject({ loc: null, provenance: 'staff_assignment' });
   });
 
-  it('admin is excluded -- it bypasses Time Off entirely and never gets a balance row', () => {
-    const profiles = [{ id: 'u3', name: 'Fletcher (admin)', email: 'f@x.com', role: 'admin', accessible_locs: null, person: null }];
-    expect(buildEligibleRoster({ profiles })).toHaveLength(0);
+  // Reversed 2026-12-19 (owner: admins still get Time Off grants, and their account should show in Users).
+  it('admin is listed like any other employee (2026-12-19)', () => {
+    const profiles = [{ id: 'u3', name: 'Sample Admin', email: 'f@x.com', role: 'admin', accessible_locs: null, person: null }];
+    const roster = buildEligibleRoster({ profiles });
+    expect(roster).toHaveLength(1);
+    expect(roster[0]).toMatchObject({ role: 'admin', personId: 'u3' });
   });
 
   // 'owner' added 2026-12-12 (owner ask: "Let's keep me as admin/developer separate from me as
