@@ -97,7 +97,7 @@ describe('meridian.css -- .to-users-grid mobile fix (2026-12-09)', () => {
     const decl = rule[1];
     expect(decl).not.toMatch(/fr\b/); // no fr unit anywhere -- deliberately abandoned
     const cols = decl.match(/grid-template-columns:\s*([^;]+);/)[1].trim();
-    expect(cols.split(/\s+/).filter(t => t !== '!important')).toEqual(['140px', '90px', '90px', '50px', '50px']);
+    expect(cols.split(/\s+/).filter(t => t !== '!important')).toEqual(['140px', '90px', '90px', '50px', '50px', '50px']); // + Holiday column (2026-12-19)
   });
 
   it('defines .to-status-cell with a real min-width:0 + overflow:hidden shrink allowance', () => {

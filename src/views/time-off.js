@@ -2687,7 +2687,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [expanded, setExpanded] = useState(() => new Set());
   const [inviteMsg, setInviteMsg] = useState({});
   const [inviteBusy, setInviteBusy] = useState(null);
-  const [form, setForm] = useState({ vacation: '', pto: '', year: YEAR() });
+  const [form, setForm] = useState({ vacation: '', pto: '', holiday: '', year: YEAR() });
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
@@ -2804,6 +2804,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       if (sortCol === 'status') return row.personId ? 1 : null; // "Active" sorts as a value; "No login yet" sorts last
       if (sortCol === 'vacation') return balanceVal(row.personId, 'vacation');
       if (sortCol === 'pto') return balanceVal(row.personId, 'pto');
+      if (sortCol === 'holiday') return balanceVal(row.personId, 'holiday');
       return null;
     };
     return filtered.slice().sort((a, b) => {
@@ -2865,7 +2866,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   function balancesForYear(row, y) {
     const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === y);
     const pto = balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === y);
-    return { vacation: vac ? String(vac.grantedDays) : '10', pto: pto ? String(pto.grantedDays) : '5' };
+    // Holiday (owner ask 2026-12-19, "under Users, i need a column to assign holidays"): blank when
+    // no holiday balance exists, so saving Vacation/PTO never creates a 0-day holiday row by accident.
+    const hol = balances.find(b => b.personId === row.personId && b.bucket === 'holiday' && b.year === y);
+    return { vacation: vac ? String(vac.grantedDays) : '10', pto: pto ? String(pto.grantedDays) : '5', holiday: hol ? String(hol.grantedDays) : '' };
   }
 
   function openEdit(row) {
@@ -2883,6 +2887,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     await Promise.all([
       saveTimeOffBalance({ personId: row.personId, loc: row.loc, bucket: 'vacation', year: y, grantedDays: Number(form.vacation) || 0 }),
       saveTimeOffBalance({ personId: row.personId, loc: row.loc, bucket: 'pto', year: y, grantedDays: Number(form.pto) || 0 }),
+      ...(String(form.holiday ?? '').trim() !== '' || balances.some(b => b.personId === row.personId && b.bucket === 'holiday' && b.year === y)
+        ? [saveTimeOffBalance({ personId: row.personId, loc: row.loc, bucket: 'holiday', year: y, grantedDays: Number(form.holiday) || 0 })]
+        : []),
     ]);
     setEditing(null);
     onChanged();
@@ -3018,7 +3025,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // out of alignment before this was fixed-width, owner report, screenshot, 2026-12-07). A literal
   // px width is deterministic across every row AND the header, so every column always lines up;
   // the actions div below wraps instead of overflowing when a row shows all 4 buttons.
-  const COLS = '2.3fr .7fr 300px .5fr .5fr';
+  const COLS = '2.3fr .7fr 300px .5fr .5fr .5fr';
   // 'to-users-grid' -- owner-reported 2026-12-09 (phone screenshot): names truncated to 3-4
   // characters ("Aar...", "Abbi...") even with the row's overflowX:'auto' horizontal scroll
   // available, because the Name column's fr-share of this row is computed against a mostly-
@@ -3105,12 +3112,12 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
             { name: 'Name', status: 'Status' }[col],
             sortCol === col && span({ 'aria-hidden': true }, h(Ph, { name: sortDir === 'asc' ? 'caret-up' : 'caret-down' })))),
         span(null, ''), // Actions -- not sortable, now sits ahead of the balance columns below
-        ...['vacation', 'pto'].map(col =>
+        ...['vacation', 'pto', 'holiday'].map(col =>
           btn({ key: col, onClick: () => toggleSort(col), type: 'button',
             style: { display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', padding: 0,
               cursor: 'pointer', font: 'inherit', textTransform: 'inherit', letterSpacing: 'inherit',
               color: sortCol === col ? 'var(--text)' : 'var(--text3)' } },
-            { vacation: 'Vacation', pto: 'PTO' }[col],
+            { vacation: 'Vacation', pto: 'PTO', holiday: 'Holiday' }[col],
             sortCol === col && span({ 'aria-hidden': true }, h(Ph, { name: sortDir === 'asc' ? 'caret-up' : 'caret-down' }))))),
       !filtered.length
         ? div({ style: { padding: 24, textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No one matches.')
@@ -3122,6 +3129,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           g.rows.map((row, idx) => {
           const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year);
           const pto = balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === year);
+          const hol = balances.find(b => b.personId === row.personId && b.bucket === 'holiday' && b.year === year);
           const isAdmin = row.personId && admins.some(a => a.personId === row.personId);
           const isEditing = editing === row.key;
           const tier = rosterTierOf(row);
@@ -3227,7 +3235,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               : div(null,
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
                     div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, vac ? fmtDaysAmount(availableDays(vac), policies, 'vacation') : '—'),
-                    row.personId && btn({ onClick: () => openEdit(row), title: 'Adjust Vacation/PTO',
+                    row.personId && btn({ onClick: () => openEdit(row), title: 'Adjust Vacation/PTO/Holiday',
                       style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust'),
                     // "Log Partial Day" (owner ask, 2026-12-08) -- distinct from "Adjust" just to
                     // its left: Adjust edits the raw balance total with no date or audit trail;
@@ -3242,6 +3250,12 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               : div(null,
                   div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, pto ? fmtDaysAmount(availableDays(pto), policies, 'pto') : '—'),
                   h(GrantSourceBadge, { grantSource: pto?.grantSource })),
+            isEditing
+              ? h('input', { type: 'number', min: 0, value: form.holiday, placeholder: '0', 'aria-label': 'Holiday days', onChange: e => setForm({ ...form, holiday: e.target.value }),
+                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
+              : div({ 'data-holiday-cell': row.key },
+                  div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, hol ? fmtDaysAmount(availableDays(hol), policies, 'holiday') : '—'),
+                  h(GrantSourceBadge, { grantSource: hol?.grantSource })),
           ),
           isOpen && reports && div({ 'data-direct-reports': row.key, style: {
             padding: '8px 14px 12px 56px', minWidth: 600, background: idx % 2 ? 'var(--surf2)' : 'transparent',
