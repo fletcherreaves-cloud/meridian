@@ -20,9 +20,14 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { LiveOpsTab } = await import('../views/signals.js');
+const { businessDate } = await import('../engine/swing-feed.js');
 
-function todayStr() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
-function yesterdayStr() { const d = new Date(); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); }
+// The panel's "today" is the 4am business day (businessDate), not the machine's calendar date, so the
+// test must use the same helper: between local midnight and 4am, or when UTC is already on the next
+// date, the two differ and a calendar-date test fails on its own clock.
+function shiftDay(ymd, n) { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function todayStr() { return businessDate(); }
+function yesterdayStr() { return shiftDay(businessDate(), -1); }
 const ROW = { loc: '3708', dt_untilserve: 180000, dt_untilstore: 20000, dt_heldtime: 10000, dt_trans_cnt: 5, product_sales: 500 };
 
 let container, root;
@@ -70,7 +75,7 @@ describe('LiveOpsTab — visible banner when it falls back to a prior date', () 
 
   it('clears the banner once the user manually picks a different date', async () => {
     const today = todayStr(), yesterday = yesterdayStr();
-    const twoDaysAgo = (() => { const d = new Date(); d.setDate(d.getDate() - 2); return d.toISOString().slice(0, 10); })();
+    const twoDaysAgo = shiftDay(businessDate(), -2);
     loadDailyActivityMock = vi.fn(async ({ date }) => (date === today ? [] : [ROW]));
     await mount();
     expect(bannerText()).not.toBeNull();
