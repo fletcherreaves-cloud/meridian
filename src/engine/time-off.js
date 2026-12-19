@@ -11,7 +11,7 @@
 //      both read the SAME "how many days are actually left" / "does this overlap a blackout"
 //      logic rather than two copies that can drift (CLAUDE.md's standing "two files that
 //      disagree" caution).
-import { unpadLoc } from '../constants.js';
+import { unpadLoc, OFFICE_LOC } from '../constants.js';
 import { DEFAULT_ROLES, UNASSIGNED_SIGNUP_ROLE } from './permissions.js';
 import { singleRealLoc } from './accessible-locs.js';
 import { currentHolderOfTarget, directTargetsOf, whoOversees, personOversees, personOverseesPerson, AssignmentCycleError } from './assignment-graph.js';
@@ -193,6 +193,11 @@ export function buildEligibleRoster({
       email: matchedContact?.email || p.email || null, phone: matchedContact?.cellPhone || null,
       role: p.role, // singleRealLoc: the ['__none__'] zero-store marker is not a store (unpadLoc('__none__') rendered "NaN").
       loc: singleRealLoc(p.accessible_locs) ? unpadLoc(singleRealLoc(p.accessible_locs)) : null,
+      // Real stores only: the '__none__' zero-store marker and blanks are dropped, so a profile with
+      // no stores reads as [] (no stores), never as a store called '__none__'.
+      accessibleLocs: Array.isArray(p.accessible_locs)
+        ? p.accessible_locs.map(l => String(l || '').trim()).filter(l => l && l !== '__none__').map(l => unpadLoc(l))
+        : null,
       lifelenzStatus: matchedRoster?.status || null, lifelenzPersonKey: matchedRoster?.personKey || null,
       jobTitleCode: matchedRoster?.jobTitleCode || null, lifelenzMatchedBy: matchedRoster?.matchedBy || null,
       __source: 'profile',
@@ -316,7 +321,7 @@ export function buildEligibleRoster({
       key: row.key, personId: row.personId || null, personKey: row.personKey || null,
       name: row.name, email: row.email || null, domainEmail, preferredEmail: realLifelenzEmail || domainEmail || null,
       phone: row.phone || null, role: row.role || null,
-      loc: row.loc ?? null, lifelenzStatus: row.lifelenzStatus || null,
+      loc: row.loc ?? null, accessibleLocs: row.accessibleLocs ?? null, lifelenzStatus: row.lifelenzStatus || null,
       lifelenzPersonKey: row.lifelenzPersonKey || null, jobTitleCode: row.jobTitleCode || null,
       // Task 1 (2026-12-07): 'job_code' when this person's LifeLenz identity was resolved by job
       // title + store, not by name (see resolveRosterPersonKeys() in scripts/lifelenz-pull.mjs) --
@@ -609,6 +614,24 @@ export function roleForStagedJobCode(jobCode, currentRole) {
   if (GM_JOB_CODES.has(code)) return (currentRole === 'gm' || currentRole === 'sm_am_dm' || !currentRole) ? 'gm' : currentRole;
   if (currentRole === 'gm' || currentRole === 'sm_am_dm' || !currentRole) return 'sm_am_dm';
   return currentRole;
+}
+// Which stores a Users-list row counts toward when the list is narrowed by state, patch or store (owner
+// 2026-12-19: supervisors and office people vanished under "OK"; "everyone from the uploads was OK only").
+// Home store first; an Office or blank home store falls back to the stores the person covers; someone
+// with neither counts toward every Oklahoma store (okLocs), so they show under OK and never under FL.
+export function rowScopeLocs(row, okLocs = []) {
+  const home = row && row.loc != null && String(row.loc).trim() !== '' ? unpadLoc(row.loc) : null;
+  if (home && home !== OFFICE_LOC && home !== 'NaN') return [home];
+  const covered = (row?.accessibleLocs || [])
+    .map(l => String(l || '').trim()).filter(l => l && l !== '__none__')
+    .map(l => unpadLoc(l)).filter(l => l && l !== OFFICE_LOC && l !== 'NaN');
+  if (covered.length) return covered;
+  return (okLocs || []).map(l => unpadLoc(l));
+}
+export function rowInLocationScope(row, scopeLocs, okLocs = []) {
+  if (!scopeLocs) return true;
+  const want = new Set(scopeLocs.map(l => unpadLoc(l)));
+  return rowScopeLocs(row, okLocs).some(l => want.has(l));
 }
 export function stagedInviteWave(rows = []) {
   return (rows || []).filter(r => r && r.staged && r.email && !r.invitedAt && !inviteEmailProblem(r.email));

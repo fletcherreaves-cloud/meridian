@@ -58,7 +58,7 @@ import {
   managerResponseTimeReport, managerResponseTimeReportCsvRows,
   overlappingAbsencesReport, overlappingAbsencesReportCsvRows,
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
-  isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows, isWaitingRoutingRow, inviteEmailProblem, roleForStagedJobCode,
+  isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows, isWaitingRoutingRow, inviteEmailProblem, roleForStagedJobCode, rowInLocationScope,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
@@ -95,6 +95,8 @@ import { InfoIcon } from '../engine/forecast.js';
 // built once over every store the app knows about, not re-derived per render.
 const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
+// Oklahoma stores: where Office people and anyone with no store count when the Users list is narrowed (rowScopeLocs).
+const _OK_LOCS = ALL_LOCS.filter(l => INV_ORG_COORDS[unpadLoc(l)]?.state === 'OK');
 // Teams' patch scope (2026-12-07) resolves through this SAME tree -- never a second patch
 // definition -- so it can't silently disagree with the Patch tier every other LocationSelector
 // consumer already shows. See engine/time-off.js's buildPatchByLoc/resolveApprovalChain.
@@ -2856,7 +2858,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       else if (r.role !== roleFilter) return false;
     }
     if (search && !(r.name || '').toLowerCase().includes(search.toLowerCase()) && !(r.staged && (r.email || '').includes(search.toLowerCase()))) return false;
-    if (scopeLocs && (!r.loc || !scopeLocs.includes(unpadLoc(r.loc)))) return false;
+    if (scopeLocs && !rowInLocationScope(r, scopeLocs, _OK_LOCS)) return false;
     return true;
   }), [listRows, roleFilter, search, scopeLocs]);
 

@@ -62,3 +62,32 @@ describe('junk invite emails (owner 2026-12-19: "make it clear we need a good em
     expect(stagedInviteWave(rows).map(r => r.email)).toEqual(['ok@gmail.com']);
   });
 });
+
+import { rowInLocationScope, rowScopeLocs } from '../engine/time-off.js';
+describe('Users list location scope (owner 2026-12-19: "everyone from the uploads was OK only")', () => {
+  const OK = ['3708', '5183', '24471', '43380'];
+  const FL = ['6178', '10034'];
+  const office = { loc: '99999', accessibleLocs: null };
+  const officeSup = { loc: '99999', accessibleLocs: ['5183'] };
+  const multiStoreSup = { loc: null, accessibleLocs: ['3708', '24471', '43380'] };
+  const flGm = { loc: null, accessibleLocs: ['6178'] };
+  const crew = { loc: '0003708' };
+  it('Office people with no stores count as Oklahoma, never Florida', () => {
+    expect(rowInLocationScope(office, OK, OK)).toBe(true);
+    expect(rowInLocationScope(office, FL, OK)).toBe(false);
+  });
+  it('supervisors count toward the stores they cover, Office home or not', () => {
+    expect(rowInLocationScope(officeSup, OK, OK)).toBe(true);
+    expect(rowInLocationScope(officeSup, ['3708'], OK)).toBe(false);
+    expect(rowInLocationScope(multiStoreSup, ['24471'], OK)).toBe(true);
+    expect(rowInLocationScope(multiStoreSup, FL, OK)).toBe(false);
+  });
+  it('a store person counts at their own store only; Florida stays Florida', () => {
+    expect(rowScopeLocs(crew, OK)).toEqual(['3708']);
+    expect(rowInLocationScope(flGm, FL, OK)).toBe(true);
+    expect(rowInLocationScope(flGm, OK, OK)).toBe(false);
+  });
+  it('no scope keeps everyone', () => {
+    expect(rowInLocationScope(office, null, OK)).toBe(true);
+  });
+});

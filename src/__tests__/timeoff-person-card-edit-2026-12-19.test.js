@@ -154,3 +154,19 @@ describe('Users panel sending staged invites', () => {
     expect(bar.textContent).toContain('Yes, send 1');
   });
 });
+
+describe('Users panel: supervisors and office people by state (owner 2026-12-19)', () => {
+  const props = { balances: [], admins: [{ personId: 'p-as', superAdmin: false }], onChanged: () => {}, onGoToSync: () => {}, statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {},
+    roster: [{ key: 'profile:p-as', personId: 'p-as', name: 'Ann Supervisor', role: 'area_supervisor', loc: null, accessibleLocs: ['3708', '24471', '43380'] }],
+    pendingInvites: [
+      { email: 'sup2@x.com', role: 'area_supervisor', stagedName: 'Sam Supervisor', stagedLoc: '99999', accessibleLocs: ['5183', '5985'], consumedAt: null },
+      { email: 'off@x.com', role: 'office_staff', stagedName: 'Oli Office', stagedLoc: '99999', accessibleLocs: null, consumedAt: null },
+    ] };
+  it('an account supervisor with several stores (and a Time Off admin grant) is listed under the AS pill', async () => {
+    const { container } = await mount(h(AdminUsersTab, props));
+    const pill = [...container.querySelectorAll('button')].find(b => /^AS\b/.test(b.textContent));
+    await act(async () => { pill.click(); });
+    expect(container.textContent).toContain('Ann Supervisor');
+    expect(container.textContent).toContain('Sam Supervisor');
+  });
+});

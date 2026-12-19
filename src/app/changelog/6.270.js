@@ -5,5 +5,6 @@ export default {version:'6.270', date:'2026-12-19', headline:'Time Off approval 
   'Nobody is routed to approve their own request. A GM on their own store chain skips straight to the next approver.',
   'Coverage Gaps and approver suggestions count only rules that are live.',
   'Job title is editable on a staged person\'s card. A GM title makes them a GM and shows that title\'s benefit guide; their allotments stay as set until changed.',
+  'Narrowing Users by state, patch or store keeps supervisors and Office people: they count toward the stores they cover, and Office people with no stores count as Oklahoma.',
   'Staged people with a placeholder or store-inbox email show "Needs a real email" and are left out of invite waves until it is fixed.',
 ]};
