@@ -568,7 +568,7 @@ export function buildStagedInviteRows(pendingInvites = [], { profiles = [] } = {
       key: `invite:${email}`, personId: null, staged: true, provenance: 'invite',
       name: inv.stagedName || email, email, preferredEmail: email,
       role: inv.role || null, positionTag: inv.positionTag || null, accessibleLocs: inv.accessibleLocs ?? null,
-      loc: inv.stagedLoc || null, invitedAt: inv.invitedAt || null, jobTitleCode: inv.stagedJobCode || null,
+      loc: inv.stagedLoc || null, invitedAt: inv.invitedAt || null, jobTitleCode: inv.stagedJobCode || null, accessType: inv.accessType || null,
       stagedGrant: { year: inv.stagedGrantYear ?? null, vacation: inv.stagedVacationDays ?? null, pto: inv.stagedPtoDays ?? null, holiday: inv.stagedHolidayDays ?? null },
     });
   }
@@ -582,6 +582,13 @@ export function isAboveStoreRow(row) {
   if (!row) return false;
   if (row.loc != null && String(row.loc).replace(/^0+/, '') === '99999') return true;
   return ABOVE_STORE_ROLES.has(String(row.role || ''));
+}
+
+// The wave the Users panel's "Send invites" button sends to: every staged row the current filters show (role pill,
+// Office / Above Store, store/patch/group selection, search) that has not been emailed yet. Already-sent rows are
+// re-sent one at a time from their own row instead, so a wave never emails anyone twice.
+export function stagedInviteWave(rows = []) {
+  return (rows || []).filter(r => r && r.staged && r.email && !r.invitedAt);
 }
 
 // The Users panel lists people who have an account plus staged invites (owner, 2026-12-19: remove anyone without

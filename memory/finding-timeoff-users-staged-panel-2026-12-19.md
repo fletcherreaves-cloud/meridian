@@ -38,7 +38,20 @@ lists or sales panels.
   role/stores; invites go out from Bulk Import's send-in-waves).
 - PersonCardEditor in the name card (admins): staged = name/home store/allotments; account = this year's balances.
 
+## Sending from the Users panel (owner: "as simple as humanly possible", waves by group/patch/store)
+- src/lib/staged-invite-send.js (sendStagedInvite / sendStagedInvites): one send path for Bulk Import and the Users
+  panel. invite-ensure-user creates the account from the staged invite (and the Time Off only sentinel server-side),
+  then invited_at is marked and the panel-hiding rows are written. Never touches the staged role/stores.
+- Staged rows: Send invite / Resend invite. Wave bar: stagedInviteWave(filtered) = staged rows in the current view
+  (role pill, Office / Above Store, store/patch/group, search) with no invited_at; confirm step, sent one at a time
+  with progress. Already-emailed rows are only re-sent from their own row.
+- Not verified live yet: whether a Time Off super admin (non-admin role) can write the panel-hiding rows in
+  panel_access_overrides. The server-side sentinel is what enforces the lock either way.
+
+## Cleanup
+- Deleted the waiting staged invite for Zükarr's company email (owner: keep his active login). His account is the
+  other email. No other same-name account/invite pairs found.
+
 ## Open
 - PR #2616 (Priya's staging import) overlaps: its DDL adds staged_job_title_code/staged_hire_date and replaces
   handle_new_user() without staged_name. Reconcile before applying it (use staged_job_code, keep staged_name).
-- A Send-invite button on staged rows that keeps the staged setup, so the owner never has to open Bulk Import.

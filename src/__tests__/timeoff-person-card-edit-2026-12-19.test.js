@@ -94,3 +94,24 @@ describe('Users panel Office / Above Store pill', () => {
     expect(container.querySelector('[data-roster-row="invite:own@x.com"]').textContent).toContain('Office');
   });
 });
+
+describe('Users panel sending staged invites', () => {
+  const props = { balances: [], admins: [], onChanged: vi.fn(), onGoToSync: () => {}, statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {},
+    roster: [{ key: 'gm', personId: 'p-gm', name: 'Gina GM', role: 'gm', loc: '3708' }],
+    pendingInvites: [
+      { email: 'a@x.com', role: 'sm_am_dm', stagedName: 'Ann A', stagedLoc: '3708', accessType: 'timeoff_only', consumedAt: null },
+      { email: 'b@x.com', role: 'sm_am_dm', stagedName: 'Bob B', stagedLoc: '5183', accessType: 'timeoff_only', consumedAt: null, invitedAt: '2026-12-19T00:00:00Z' },
+    ] };
+  it('staged rows offer Send invite (or Resend invite once emailed), and the wave bar counts only the not-yet-emailed', async () => {
+    const { container } = await mount(h(AdminUsersTab, props));
+    const a = container.querySelector('[data-roster-row="invite:a@x.com"]');
+    const b = container.querySelector('[data-roster-row="invite:b@x.com"]');
+    expect([...a.querySelectorAll('button')].some(x => x.textContent === 'Send invite')).toBe(true);
+    expect([...b.querySelectorAll('button')].some(x => x.textContent === 'Resend invite')).toBe(true);
+    const bar = container.querySelector('[data-invite-wave]');
+    expect(bar.textContent).toContain('Send invites (1)');
+    await act(async () => { [...bar.querySelectorAll('button')].find(x => x.textContent === 'Send invites (1)').click(); });
+    expect(bar.textContent).toContain('Email a sign-in link to 1 person?');
+    expect(bar.textContent).toContain('Yes, send 1');
+  });
+});

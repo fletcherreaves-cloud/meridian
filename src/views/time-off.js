@@ -43,6 +43,7 @@ import {
   mergeProfiles, updatePendingInviteStaging,
 } from '../lib/supabase.js';
 import { sendInviteLink } from '../lib/invite-send.js';
+import { sendStagedInvite, sendStagedInvites } from '../lib/staged-invite-send.js';
 import { findDuplicateProfiles, describeDuplicateReason, validateMergePair } from '../engine/profile-dedup.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { ChangeEmailBtn } from '../components/AuthGate.js';
@@ -61,7 +62,7 @@ import {
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
-  buildStagedInviteRows, usersPanelRows, isAboveStoreRow,
+  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave,
 } from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
@@ -2732,6 +2733,25 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [expanded, setExpanded] = useState(() => new Set());
   const [inviteMsg, setInviteMsg] = useState({});
   const [inviteBusy, setInviteBusy] = useState(null);
+  // Sending staged invites from this page (owner, 2026-12-19: "as simple as humanly possible", waves by
+  // group/patch/store). A wave = the staged, not-yet-emailed rows the current filters show.
+  const [waveConfirm, setWaveConfirm] = useState(false);
+  const [waveProgress, setWaveProgress] = useState(null); // { done, total, sent, failed } while sending / after
+  async function sendStagedRow(row) {
+    setInviteBusy(row.key);
+    const res = await sendStagedInvite(supabase, { email: row.email, accessType: row.accessType, stagedName: row.name !== row.email ? row.name : null });
+    setInviteMsg(m => ({ ...m, [row.key]: res.ok ? res.msg : res.msg }));
+    setInviteBusy(null);
+    if (res.ok) onChanged();
+  }
+  async function sendWave(rows) {
+    setWaveConfirm(false);
+    setWaveProgress({ done: 0, total: rows.length, sent: 0, failed: 0 });
+    const { results } = await sendStagedInvites(supabase, rows.map(r => ({ email: r.email, accessType: r.accessType, stagedName: r.name !== r.email ? r.name : null })),
+      { onProgress: p => setWaveProgress(p) });
+    setInviteMsg(m => { const n = { ...m }; for (const r of rows) { const x = results[r.email]; if (x && !x.ok) n[r.key] = x.msg; } return n; });
+    onChanged();
+  }
   const [form, setForm] = useState({ vacation: '', pto: '', holiday: '', year: YEAR() });
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -3161,6 +3181,24 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         options: [{ id: 'name', label: 'Name A–Z' }, { id: 'tier', label: 'Group by tier' }],
       }),
     ),
+    (() => {
+      const wave = stagedInviteWave(filtered);
+      if (!wave.length && !waveProgress) return null;
+      const sending = waveProgress && waveProgress.done < waveProgress.total;
+      const pill = { padding: '7px 14px', borderRadius: 6, fontWeight: 700, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' };
+      return div({ 'data-invite-wave': '', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '10px 14px', borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--bdr)' } },
+        span({ style: { fontSize: 12.5, color: 'var(--text)' } },
+          sending ? `Sending invites… ${waveProgress.done} of ${waveProgress.total}`
+            : waveProgress ? `Sent ${waveProgress.sent} invite${waveProgress.sent === 1 ? '' : 's'}${waveProgress.failed ? `, ${waveProgress.failed} could not be sent (see their rows)` : ''}.`
+            : waveConfirm ? `Email a sign-in link to ${wave.length} ${wave.length === 1 ? 'person' : 'people'}? Each keeps their staged role, stores and allotments.`
+            : `${wave.length} staged ${wave.length === 1 ? 'person' : 'people'} in this view ${wave.length === 1 ? "hasn't" : "haven't"} been invited yet. Narrow the view by store, patch, group or role to send a smaller wave.`),
+        div({ style: { display: 'flex', gap: 8 } },
+          !sending && waveProgress && btn({ onClick: () => setWaveProgress(null), style: { ...pill, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)' } }, 'Done'),
+          !waveProgress && !waveConfirm && btn({ onClick: () => setWaveConfirm(true), style: { ...pill, border: 'none', background: 'var(--good)', color: '#fff' } },
+            `Send invites (${wave.length})`),
+          !waveProgress && waveConfirm && btn({ onClick: () => sendWave(wave), style: { ...pill, border: 'none', background: 'var(--good)', color: '#fff' } }, `Yes, send ${wave.length}`),
+          !waveProgress && waveConfirm && btn({ onClick: () => setWaveConfirm(false), style: { ...pill, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)' } }, 'Cancel')));
+    })(),
     card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
       div({ className: 'to-users-grid', style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 600,
         fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
@@ -3260,6 +3298,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   btn({ onClick: () => save(row), style: { padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Save'),
                   btn({ onClick: () => setEditing(null), style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Cancel'))
               : div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, justifySelf: 'start' } },
+                  row.staged && btn({ onClick: () => sendStagedRow(row), disabled: inviteBusy === row.key,
+                    title: `Email a sign-in link to ${row.email}. Their staged role, stores and allotments stay as set.`,
+                    style: { padding: '7px 14px', borderRadius: 6, border: row.invitedAt ? '.5px solid var(--bdr)' : 'none', background: row.invitedAt ? 'transparent' : 'var(--good)', color: row.invitedAt ? 'var(--text2)' : '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', opacity: inviteBusy === row.key ? .6 : 1 } },
+                    inviteBusy === row.key ? 'Sending…' : row.invitedAt ? 'Resend invite' : 'Send invite'),
                   !row.personId && !row.staged && btn({ onClick: () => inviteRow(row), disabled: inviteBusy === row.key,
                     title: (row.preferredEmail || row.email) ? `Send a sign-in link to ${row.preferredEmail || row.email}` : 'No email on file -- use "Invite from Employee Roster" to add one, or "+ Add User Manually"',
                     style: { padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', opacity: inviteBusy === row.key ? .6 : 1 } },

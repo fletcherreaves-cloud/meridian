@@ -39,6 +39,7 @@ import {
   markPendingInviteSent,
 } from '../lib/supabase.js';
 import { sendInviteLink } from '../lib/invite-send.js';
+import { sendStagedInvite } from '../lib/staged-invite-send.js';
 import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import {
@@ -382,27 +383,15 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
     for (const email of selectedSend) {
       const pend = readyToSend.find(p => p.email === email);
       const nameMatch = rows.find(r => r.email === email)?.name;
-      const { error } = await sendInviteLink(supabase, email, { redirectTo: _redirectTo(), name: nameMatch, accessType: pend?.accessType === 'timeoff_only' ? 'timeoff_only' : undefined });
-      if (error) {
-        msgs[email] = 'Could not send: ' + error.message + ' (the account may already exist -- it stays in this list so you can send the link again)';
+      // Shared with the Time Off Users panel (src/lib/staged-invite-send.js) so both send the same way.
+      const res = await sendStagedInvite(supabase, { email, accessType: pend?.accessType, stagedName: pend?.stagedName }, { name: nameMatch, note: 'Invited via Bulk Import, Time Off only' });
+      if (!res.ok) {
+        msgs[email] = res.msg + ' (the account may already exist -- it stays in this list so you can send the link again)';
         setRetryEmails(prev => new Set(prev).add(email));
         continue;
       }
       setRetryEmails(prev => { if (!prev.has(email)) return prev; const n = new Set(prev); n.delete(email); return n; });
-      msgs[email] = 'Sign-in link sent.';
-      await markPendingInviteSent(email); // so a reload mid-batch can't make this look un-sent
-      if (pend?.accessType === 'timeoff_only') {
-        await new Promise(r => setTimeout(r, 1500));
-        const { data: prof } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
-        if (prof?.id) {
-          const overrideRows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Invited via Bulk Import, Time Off only' });
-          const ovRes = await savePanelAccessOverridesBatch(supabase, overrideRows);
-          const ovErr = ovRes.error;
-          msgs[email] += ovErr ? ` Time Off only lockdown could not be saved (${ovErr}).` : ' Time Off only lockdown applied.' + tenantNote(ovRes);
-        } else {
-          msgs[email] += ' Their account hasn’t shown up here yet — apply “Time Off only” from their Users row once it appears.';
-        }
-      }
+      msgs[email] = res.msg;
     }
     setSendMsg(m => ({ ...m, ...msgs }));
     setSelectedSend(new Set());

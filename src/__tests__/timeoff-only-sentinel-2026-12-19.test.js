@@ -127,10 +127,16 @@ describe('B2: restriction is written server-side at invite time', () => {
   });
 
   it('every client Time Off-only invite path passes accessType to the sender', () => {
-    for (const f of ['src/views/time-off.js', 'src/views/admin.js', 'src/views/bulk-import.js']) {
+    // Bulk Import and the Users panel's staged sends go through src/lib/staged-invite-send.js (2026-12-19).
+    for (const f of ['src/views/time-off.js', 'src/views/admin.js', 'src/lib/staged-invite-send.js']) {
       const s = readFileSync(f, 'utf8');
       const calls = s.match(/sendInviteLink\(supabase[^\n]*\n?[^\n]*/g) || [];
       expect(calls.some(c => c.includes("accessType")), f).toBe(true);
+    }
+    for (const f of ['src/views/bulk-import.js', 'src/views/time-off.js']) {
+      const s = readFileSync(f, 'utf8');
+      const calls = s.match(/sendStagedInvites?\(supabase[^\n]*/g) || [];
+      expect(calls.length > 0 && calls.every(c => c.includes('accessType')), f).toBe(true);
     }
   });
 });
