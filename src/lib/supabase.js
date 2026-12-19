@@ -10956,7 +10956,11 @@ export async function loadTimeOffBalances({ year } = {}) {
 // (it's what makes applyAutoGrant below safe to call again later without clobbering this).
 export async function saveTimeOffBalance({ personId, loc, bucket, year, grantedDays, carriedInDays, adjustedDays }) {
   if (!supabase) return { error: 'Supabase not configured' };
-  const row = { person_id: personId, loc: String(loc || '').replace(/^0+/, '') || String(loc || ''), bucket, year, grant_source: 'manual', updated_at: new Date().toISOString() };
+  // Above-store people (supervisors, office staff) have no single store on the roster; their
+  // balances live under the office location, the same as applyAutoGrant files them. A blank loc
+  // here used to overwrite that with '' on every Adjust.
+  const cleanLoc = String(loc || '').replace(/^0+/, '') || String(loc || '') || '99999';
+  const row = { person_id: personId, loc: cleanLoc, bucket, year, grant_source: 'manual', updated_at: new Date().toISOString() };
   if (grantedDays != null) row.granted_days = grantedDays;
   if (carriedInDays != null) row.carried_in_days = carriedInDays;
   if (adjustedDays != null) row.adjusted_days = adjustedDays;

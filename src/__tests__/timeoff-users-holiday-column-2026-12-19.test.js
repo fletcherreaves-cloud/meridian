@@ -84,10 +84,10 @@ vi.mock('../lib/supabase.js', () => ({
 }));
 
 
-import { AdminUsersTab } from '../views/time-off.js';
+import { AdminUsersTab, defaultEligibilityYear } from '../views/time-off.js';
 
 const h = React.createElement;
-const Y = new Date().getFullYear();
+const Y = defaultEligibilityYear(); // the Users list shows the grant year being set up
 async function mount(el) {
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -108,7 +108,7 @@ beforeEach(() => { saveTimeOffBalance.mockClear(); window.confirm = vi.fn().mock
 describe('AdminUsersTab Holiday column', () => {
   it('shows a sortable Holiday header and each person\'s holiday balance', async () => {
     const { container } = await mount(h(AdminUsersTab, props([bal('p1', 'vacation', 10), bal('p1', 'holiday', 6)])));
-    const headers = [...container.querySelectorAll('button')].map(b => b.textContent.trim());
+    const headers = [...container.querySelectorAll('button')].map(b => b.textContent.trim().replace(/ \d{4}$/, ''));
     expect(headers).toContain('Holiday');
     const cell = container.querySelector('[data-holiday-cell="p1"]');
     expect(cell).toBeTruthy();

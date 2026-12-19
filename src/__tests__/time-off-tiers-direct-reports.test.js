@@ -41,7 +41,7 @@ import { tierForJobCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import {
   rosterTierOf, groupRosterByTier, ROSTER_TIER_ORDER, buildDirectReports, suggestApprovalRouting, buildEligibleRoster,
 } from '../engine/time-off.js';
-import { AdminUsersTab, AdminRoutingTab } from '../views/time-off.js';
+import { AdminUsersTab, AdminRoutingTab, defaultEligibilityYear } from '../views/time-off.js';
 
 const h = React.createElement;
 async function mount(el) {
@@ -264,7 +264,7 @@ describe('AdminUsersTab -- group control, contact line, invite, direct reports',
   // always sorts LAST regardless of direction, so one click clusters every row that actually HAS
   // a balance together at the top, which is the whole point ("get them all together that way").
   it('clicking a column header sorts rows by that column, with no-value rows always last', async () => {
-    const year = new Date().getFullYear();
+    const year = defaultEligibilityYear();
     const balances = [
       { personId: 'pSM', loc: '3708', bucket: 'vacation', year, grantedDays: 10, usedDays: 0 },
       { personId: 'pO', loc: '5183', bucket: 'vacation', year, grantedDays: 5, usedDays: 0 },

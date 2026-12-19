@@ -118,6 +118,7 @@ import { buildTimeOffOnlyOverrideRows, DEFAULT_ROLES } from '../engine/permissio
 import { PANELS } from '../app/panel-registry.js';
 import {
   visibleTimeOffTabs, AdminUsersTab, AdminReportsTab, RosterInviteModal, AddUserManuallyModal,
+  defaultEligibilityYear,
 } from '../views/time-off.js';
 import { UnderlineTabs } from '../components/PersonBadge.js';
 
@@ -413,7 +414,7 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
   });
 
   // ── Auto grant-calculation (2026-12-06 follow-on dispatch) ──────────────────────────────────
-  const year = new Date().getFullYear();
+  const year = defaultEligibilityYear();
   const autoRoster = [
     { key: 'p1', personId: 'p1', personKey: 'p1', name: 'Alex Rivera', role: 'gm', loc: '3708', provenance: 'both', jobTitleCode: '00647' },
   ];
