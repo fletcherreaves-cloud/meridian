@@ -752,7 +752,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       // The load-bearing shape check: one DENY per every OTHER real panel, plus exactly one
       // ALLOW for time-off -- this is what distinguishes the real lockdown from the old
       // single-ALLOW-row mechanism this test used to assert.
-      expect(rows.filter(r => r.mode === 'deny').length).toBe(PANELS.length - 1);
+      expect(rows.filter(r => r.mode === 'deny' && r.panel_id !== '__timeoff_only__').length).toBe(PANELS.length - 1); // + the v6.257 sentinel row
       expect(rows.filter(r => r.mode === 'allow')).toEqual([
         expect.objectContaining({ panel_id: 'time-off', scope_id: 'new-profile-id' }),
       ]);

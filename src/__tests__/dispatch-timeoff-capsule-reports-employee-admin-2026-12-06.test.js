@@ -227,7 +227,7 @@ describe('AdminReportsTab -- capsule tier row', () => {
   // implicit always-everything default.
   it('Organization now has its own "change →" picker offering All (combined) / MCDOK / Emerald Arches', async () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
-    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change');
     expect(changeLink).toBeTruthy();
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const select = container.querySelector('select');
@@ -241,7 +241,7 @@ describe('AdminReportsTab -- capsule tier row', () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
     const operatorBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Operator');
     await act(async () => { operatorBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change');
     expect(changeLink).toBeTruthy();
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.querySelector('select')).toBeTruthy();
@@ -328,7 +328,7 @@ describe('AdminReportsTab -- capsule tier row', () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
     const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');
     await act(async () => { locationBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change');
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const searchInput = container.querySelector('input[type="text"]');
     expect(searchInput).toBeTruthy();
@@ -345,7 +345,7 @@ describe('AdminReportsTab -- capsule tier row', () => {
 
   it('the "change →" picker does NOT show a search box for a short list (Organization: All/MCDOK/Emerald)', async () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
-    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change');
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.querySelector('input[type="text"]')).toBeFalsy();
   });
