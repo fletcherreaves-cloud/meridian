@@ -83,6 +83,7 @@
 export const MANUAL_FED_SOURCES = Object.freeze(['laborRows', 'opsRows', 'opsSalesRows', 'ctrlRows', 'auditRows', 'fobRows', 'darManualDailyRows']);
 
 import { lifelenzDayComplete } from './lifelenz-dar-daily.js';
+import { onDeviceCacheClear } from '../lib/device-cache-registry.js';
 
 const _dk = d => (d instanceof Date ? d : new Date(d)).toISOString().slice(0, 10);
 
@@ -1032,6 +1033,7 @@ export const MANUAL_ONLY_METRICS = {
 export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'complianceAuditRows', 'complianceAuditDailyRows', 'employeePerformanceRows', 'payrollReadinessRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows', 'qsrActLyRows']);
 
 let _lazyFillHook = null;                 // { setDs, loaders: { [src]: () => Promise<rows> } }
+let _lazyGen = 0;                         // bumped by the sign-out wipe; a fetch from an older generation is discarded on arrival
 const _lazyState = {};                    // src -> 'pending' | 'loaded' | 'error'
 // Curated Home residual-race fix (2026-12-05): a reactive "this source has finished its one
 // fetch attempt" signal, additive to the pending/loaded/error state above. Nothing before this
@@ -1064,7 +1066,9 @@ function _triggerLazyFill(src) {
   const loader = _lazyFillHook.loaders[src];
   if (!loader) return;
   _lazyState[src] = 'pending';
+  const gen = _lazyGen;   // a sign-out wipe (resetLazyFillForSignOut) invalidates every fetch started before it
   loader().then(rows => {
+    if (gen !== _lazyGen) return;   // the previous user's fetch landing after sign-out: never write it into the next user's ds
     _lazyState[src] = 'loaded';
     // Dispatch #170 hardening: the bounded and WIDE tiers race independently (this
     // function's own guard above only dedupes bounded-vs-bounded). If a wide fetch for
@@ -1079,6 +1083,7 @@ function _triggerLazyFill(src) {
     _lazyFillHook.setDs(prev => (prev ? { ...prev, [src]: rows || [] } : prev));
     _notifyLazySettled(src);
   }).catch(e => {
+    if (gen !== _lazyGen) return;
     _lazyState[src] = 'error';   // no auto-retry — matches the eager loaders' own error handling
     console.warn(`[Meridian] lazy-fill ${src} failed:`, e);
     _notifyLazySettled(src);
@@ -1181,11 +1186,14 @@ function _triggerLazyFillWide(src) {
   if (_lazyWideState[src] === 'pending' || _lazyWideState[src] === 'loaded') return;
   const loader = _lazyFillHook.wideLoaders[src];
   _lazyWideState[src] = 'pending';
+  const gen = _lazyGen;
   loader().then(rows => {
+    if (gen !== _lazyGen) return;
     _lazyWideState[src] = 'loaded';
     _lazyState[src] = 'loaded';        // keep the plain pending/error read coherent too
     _lazyFillHook.setDs(prev => (prev ? { ...prev, [src]: rows || [] } : prev));
   }).catch(e => {
+    if (gen !== _lazyGen) return;
     _lazyWideState[src] = 'error';
     console.warn(`[Meridian] lazy-fill-wide ${src} failed:`, e);
   });
@@ -1194,6 +1202,19 @@ export function ensureLazyFillWide(src) { _triggerLazyFillWide(src); return isLa
 export function isLazyFillWidePending(src) { return _lazyWideState[src] === 'pending'; }
 export function isLazyFillWideLoaded(src) { return _lazyWideState[src] === 'loaded'; }
 export function isLazyFillWideError(src) { return _lazyWideState[src] === 'error'; }
+
+// Sign-out / user-change wipe (src/lib/device-cache.js): this state is module-level and outlives the signed-in App, so without a reset the NEXT
+// user in the same page load would see every source already 'loaded' (no fetch for them) and the hook would still point at the previous
+// user's unmounted setDs.  App re-runs configureLazyFill on its next mount.
+export function resetLazyFillForSignOut() {
+  _lazyGen++;
+  _lazyFillHook = null;
+  for (const k of Object.keys(_lazyState)) delete _lazyState[k];
+  for (const k of Object.keys(_lazyWideState)) delete _lazyWideState[k];
+  for (const k of Object.keys(_lazySettleCbs)) delete _lazySettleCbs[k];
+  _implicitDeferred.clear();
+}
+onDeviceCacheClear(resetLazyFillForSignOut);
 
 // Test-only: this module's lazy-fill state is intentionally module-level (one loader per
 // source per session, not per-caller), which means it persists across test cases unless reset.

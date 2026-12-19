@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { createClient } from '@supabase/supabase-js';
 import { adoptNullTenant } from './profile-tenant.js';
+import { onDeviceCacheClear } from './device-cache-registry.js';
 import { getUsageContext, usageBuildId, currentDeviceClass } from './usage-context.js';
 import { wrapSupabaseClient, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from './preview-guard.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
@@ -8267,6 +8268,8 @@ export async function saveChecklistSubmission({ loc, formId, formSlug, formTitle
 // clearVarianceHistoryCache() export this comment used to reference had zero callers and was
 // removed 2026-09-03. A stale read here is capped at 5 minutes by the TTL below, not by a write.
 const _varHistCache = new Map(); // periodsKey -> { at, rows }
+// Sign-out wipe (device-cache.js): these TTL caches hold the signed-in user's rows and would otherwise be served to the next user in the same page load.
+onDeviceCacheClear(() => { _drilldownAuditCache.clear(); _onHandCache.clear(); _varHistCache.clear(); _closeBaselines.clear(); });
 const _VARHIST_TTL = 5 * 60 * 1000;
 export async function loadQsrVarianceHistoryAll({ periods = [], locs = null } = {}) {
   if (!supabase || !periods.length) return [];
