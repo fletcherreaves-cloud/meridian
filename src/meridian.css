@@ -610,7 +610,7 @@ html[data-mode="light"] .bt-fc{color:#1e40af}
      full; an unusually long name degrades to a clean ellipsis rather than a single letter.
      `min-width` is this row's new fixed total (plus gaps) -- the floor is no longer a target to
      stretch flexible columns up to, since there ARE no flexible columns left to starve. */
-  .to-users-grid { grid-template-columns: 140px 90px 90px 50px 50px !important; min-width: 470px !important; }
+  .to-users-grid { grid-template-columns: 140px 90px 90px 50px 50px 50px !important; min-width: 530px !important; }
   .to-status-cell { min-width: 0; overflow: hidden; }
   .to-status-cell > span { white-space: normal !important; line-height: 1.25; }
   /* Chart row: stack vertically */

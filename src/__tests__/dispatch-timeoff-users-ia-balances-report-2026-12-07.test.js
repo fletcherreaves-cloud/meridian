@@ -128,7 +128,7 @@ describe('AdminUsersTab -- IA pass: "Users" label + account-actions-first row la
     const adjustBtn = [...row.querySelectorAll('button')].find(b => b.textContent === 'Adjust');
     await click(adjustBtn);
     const refreshedRow = container.querySelector('[data-roster-row="gm"]');
-    expect(refreshedRow.querySelectorAll('input[type="number"]').length).toBe(2);
+    expect(refreshedRow.querySelectorAll('input[type="number"]').length).toBe(3); // Vacation, PTO, Holiday (2026-12-19)
     const rowButtons = [...refreshedRow.querySelectorAll('button')].map(b => b.textContent);
     expect(rowButtons).toContain('Save');
     expect(rowButtons).toContain('Cancel');
