@@ -3,7 +3,7 @@
 Owner ruling (via The Pass): "Time Off-only users only read what's gated to them in Time Off." Until now that was a UI boundary.
 
 ## Read-only inventory (live policies via the Management API, `read_only`; nothing written)
-Method: all 756 live `pg_policies` + the functions they call + 221 table definitions were copied into PGlite (kept OUT of the repo; see "Regenerating the test fixture"), one tenant row, one other-tenant row and per-person "own" rows seeded in every table, then `select count(*)` run as `authenticated` with a real `request.jwt.claims` for a Time Off-only person of each role (manager, gm, sm_am_dm, om, area_supervisor, do, vp, each with one store). A table counts as readable when its rows for that person's tenant/store/own come back.
+Method: all 758 live `pg_policies` + the functions they call + 221 table definitions were copied into PGlite (kept OUT of the repo; see "Regenerating the test fixture"), one tenant row, one other-tenant row and per-person "own" rows seeded in every table, then `select count(*)` run as `authenticated` with a real `request.jwt.claims` for a Time Off-only person of each role (manager, gm, sm_am_dm, om, area_supervisor, do, vp, each with one store). A table counts as readable when its rows for that person's tenant/store/own come back.
 
 - 221 tables (+4 security_invoker views that inherit the base policies, +1 matview with no `authenticated` grant). Every table has RLS enabled.
 
@@ -25,7 +25,7 @@ Basis: tables the lean shell's ~30 requests hit (Osei's S1 note: profiles x5, pa
 
 ## Ordering
 - Depends on the sentinel row existing for a person (#2601 writes it; existing locked accounts need it back-filled: until then they keep today's read access). Safe to apply before #2601 merges: with no sentinel rows it changes nothing.
-- Briggs's `schema-timeoff-write-authority-2026-12-19.sql` (#2599) edits only time_off_requests/time_off_balances policies, triggers and helpers; this file touches no `time_off_*` object. Either order, or together. Test pins it.
+- Briggs's `schema-timeoff-write-authority-2026-12-19.sql` (#2599, now applied live; the proof was re-run against the live policies after it) edits only time_off_requests/time_off_balances policies, triggers and helpers; this file touches no `time_off_*` object. Either order, or together. Test pins it.
 - App changes: none required.
 
 ## Not covered (follow-ups)

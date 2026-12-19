@@ -149,7 +149,7 @@ const t = (name, fn, to = 120000) => it.skipIf(!FIXTURE_PATH)(name, async () => 
 describe('S9: the fixture is faithful, and the baseline is measured before the migration', () => {
   t('all live tables and policies are present', async () => {
     expect(TABLES.length).toBe(221);
-    expect((await root(dbs.before, `select count(*)::int c from pg_policies where schemaname='public'`))[0].c).toBe(756);
+    expect((await root(dbs.before, `select count(*)::int c from pg_policies where schemaname='public'`))[0].c).toBe(758);
   });
   t('BEFORE: baseline, operational rows are visible without the migration', async () => {
     const c = await counts(dbs.before, U.to_gm);
