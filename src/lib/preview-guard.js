@@ -58,7 +58,7 @@ export const PREVIEW_TELEMETRY_TABLES = new Set(['app_panel_sessions', 'app_acce
 // RPCs that only READ (or only validate). Anything else is treated as a write while previewing.
 export const READ_ONLY_RPCS = new Set([
   'qsr_menu_item_activity_summary', 'time_off_overlap_count', 'has_timeoff_pin', 'verify_timeoff_pin',
-  'reveal_employee_identity', 'reveal_employee_identities_bulk', 'report_client_error',
+  'reveal_employee_identity', 'reveal_employee_identities_bulk', 'report_client_error', 'register_audit_flag_summary',
 ]);
 const WRITE_STORAGE_METHODS = new Set(['upload', 'update', 'remove', 'move', 'copy']);
 

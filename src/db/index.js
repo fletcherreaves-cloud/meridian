@@ -391,13 +391,14 @@ async function _opfsWrite(ds) {
       // for exactly those two fields. All additions here are additive-only: a reader on an older
       // version just gets `[]` for whichever field it doesn't recognize, not a breaking format
       // change.
-      v: 7,
+      // v8 (2026-12-18, startup audit lever 3): the DEFERRED streams are no longer persisted -- auditRows (explicit-only lazy fill) and the
+      // three LifeLenz people streams (complianceAudit/employeePerformance/payrollReadiness, lazy fill on panel open).  On an owner-sized device they were most of a ~129 MB
+      // snapshot (measured 2026-12-18) and Home reads none of them.  opfsLoad ignores those keys in ANY version (below), so a v2-v7 file that still
+      // carries them restores everything else and is rewritten without them on the next save.
+      v: 8,
       jobHours:            ds.jobHours               || [],
       lifelenzAttendance:  ds.lifelenzAttendanceRows  || [],
       scheduleVariance:    ds.scheduleVarianceRows    || [],
-      complianceAudit:     ds.complianceAuditRows     || [],
-      employeePerformance: ds.employeePerformanceRows || [],
-      payrollReadiness:    ds.payrollReadinessRows    || [],
       lifelenzDar:         ds.lifelenzDarRows         || [],
       hmeDt:               ds.hmeDtRows               || [],
       squadle:             ds.squadleChecklistRows    || [],
@@ -405,7 +406,6 @@ async function _opfsWrite(ds) {
       ops:     L(ds.opsRows     || []),
       ctrl:    L(ds.ctrlRows    || []),
       fob:     L(ds.fobRows     || []),
-      audit:   L(ds.auditRows   || []),
       peaks:   L([...(ds.peaksSvcRows||[]),...(ds.peaksSalesRows||[])]),
       dar:     L(ds.darRows     || []),
       // Cloud-first stream cache pilot — see opfsLoad()/loadDsFromIDB() for the read side and
@@ -474,7 +474,7 @@ function opfsLoad() {
       setTimeout(() => {
         try {
           const raw = JSON.parse(new TextDecoder().decode(buf));
-          if (!raw || (raw.v !== 2 && raw.v !== 3 && raw.v !== 4 && raw.v !== 5 && raw.v !== 6 && raw.v !== 7)) { resolve(null); return; }
+          if (!raw || (raw.v !== 2 && raw.v !== 3 && raw.v !== 4 && raw.v !== 5 && raw.v !== 6 && raw.v !== 7 && raw.v !== 8)) { resolve(null); return; }
           const toRow = r => ({ ...r, date: r._d ? new Date(r._d + 'T00:00:00') : null });
           // v7 fields (hmeDt/squadle) were written WITHOUT strip() — see opfsSave()'s v7 comment
           // for why — so their `date` (an ISO string, from Date.prototype.toJSON() during
@@ -507,7 +507,7 @@ function opfsLoad() {
             ops:        (raw.ops    ||[]).map(toRow),
             ctrl:       (raw.ctrl   ||[]).map(toRow),
             fob:        (raw.fob    ||[]).map(toRow),
-            audit:      (raw.audit  ||[]).map(toRow),
+            audit:      [],   // v8: deferred, never restored (see opfsSave's v8 comment) -- an older file's copy is ignored, not half-restored
             peaks:      (raw.peaks  ||[]).map(toRow),
             dar:        (raw.dar    ||[]).map(toRow),
             sched:      (raw.sched  ||[]).map(toRow),
@@ -526,9 +526,9 @@ function opfsLoad() {
             jobHours:            raw.jobHours            || [],
             lifelenzAttendance:  raw.lifelenzAttendance   || [],
             scheduleVariance:    raw.scheduleVariance     || [],
-            complianceAudit:     raw.complianceAudit      || [],
-            employeePerformance: raw.employeePerformance  || [],
-            payrollReadiness:    raw.payrollReadiness     || [],
+            complianceAudit: [],   // v8: deferred, never restored
+            employeePerformance: [],   // v8: deferred, never restored
+            payrollReadiness: [],   // v8: deferred, never restored
             lifelenzDar:         raw.lifelenzDar          || [],
             hmeDt:               (raw.hmeDt  || []).map(toHmeDtRow),
             squadle:             (raw.squadle|| []).map(toDateIsoRow),

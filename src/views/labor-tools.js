@@ -3319,9 +3319,24 @@ function ScheduleDisciplinePanel({ ds }) {
   );
 }
 
+// Deferred LifeLenz people streams (startup audit lever 2, 2026-12-18): complianceAuditRows / employeePerformanceRows are lazy-fill sources
+// now, fetched when the panel that reads them opens.  `pending` keeps an in-flight load from reading as the confirmed-empty "no data yet" state.
+function usePeopleLazyFill(src) {
+  const [pending, setPending] = React.useState(true);
+  React.useEffect(() => {
+    const still = ensureLazyFill(src);
+    setPending(still);
+    if (!still) return;
+    const id = setInterval(() => { if (!isLazyFillPending(src)) { setPending(false); clearInterval(id); } }, 300);
+    return () => clearInterval(id);
+  }, [src]);
+  return pending;
+}
+
 function ComplianceAuditPanel({ ds }) {
   const { useState: uSt, useMemo: uM } = React;
   const [windowDays, setWindowDays] = uSt(14);
+  const loadingRows = usePeopleLazyFill('complianceAuditRows');
   const allRows = ds?.complianceAuditRows || [];
 
   const windowed = uM(() => {
@@ -3347,6 +3362,9 @@ function ComplianceAuditPanel({ ds }) {
 
   const OUTER = { position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'auto', padding: '14px 16px' };
 
+  if (!allRows.length && loadingRows) {
+    return div({ style: OUTER }, div({ 'data-people-loading': '1', style: { fontSize: '10px', color: 'var(--text3)' } }, 'Loading…'));
+  }
   if (!allRows.length) {
     return div({ style: OUTER },
       div({ style: { fontSize: '10px', color: 'var(--text3)' } },
@@ -3445,6 +3463,7 @@ function ComplianceAuditPanel({ ds }) {
 
 function EmployeePerformancePanel({ ds }) {
   const { useMemo: uM } = React;
+  const loadingRows = usePeopleLazyFill('employeePerformanceRows');
   const allRows = ds?.employeePerformanceRows || [];
   const asOf = uM(() => latestPeriodEnd(allRows), [allRows]);
   const storeSummary = uM(() => storePerformanceSummary(allRows), [allRows]);
@@ -3455,6 +3474,9 @@ function EmployeePerformancePanel({ ds }) {
 
   const OUTER = { position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'auto', padding: '14px 16px' };
 
+  if (!allRows.length && loadingRows) {
+    return div({ style: OUTER }, div({ 'data-people-loading': '1', style: { fontSize: '10px', color: 'var(--text3)' } }, 'Loading…'));
+  }
   if (!allRows.length) {
     return div({ style: OUTER },
       div({ style: { fontSize: '10px', color: 'var(--text3)' } },

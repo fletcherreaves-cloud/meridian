@@ -8450,6 +8450,31 @@ export async function loadQsrInventorySummaryFreshness() {
 // badges), closing the gap the header comment names instead of wiring the full per-row loaders
 // (loadQsrOnHand/loadQsrVarianceStat, both unwindowed ~district-wide reads) into eager startup
 // load just to get a date.
+// Single-row max-date probes for the two deferred LifeLenz people streams (startup audit lever 2, 2026-12-18): same pattern as the
+// On-Hand/Variance probes below.  Return rows in the SAME shape/dateField the full loaders emit (`shiftDate` / `periodEnd`), so
+// stream-freshness.js reads them through its existing dateField handling and the verdict equals the one computed from the full rows.
+// Server-side Register Audit flag summary (supabase/schema-register-audit-flag-summary-2026-12-18.sql): one row per FLAGGED employee ({loc, risk, flags}),
+// computed over the trailing window in the database.  Home's Manual Pull Needed tile uses it instead of loading ~76k audit_rows.  null = unavailable.
+export async function loadRegisterAuditFlagSummary(args) {
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc('register_audit_flag_summary', args);
+  if (error || !Array.isArray(data)) return null;
+  return data;
+}
+export async function loadLifeLenzComplianceAuditFreshness() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('lifelenz_compliance_audit')
+    .select('shift_date').order('shift_date', { ascending: false }).limit(1);
+  if (error || !data?.length || !data[0].shift_date) return [];
+  return [{ shiftDate: data[0].shift_date }];
+}
+export async function loadLifeLenzEmployeePerformanceFreshness() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('lifelenz_employee_performance')
+    .select('period_end').order('period_end', { ascending: false }).limit(1);
+  if (error || !data?.length || !data[0].period_end) return [];
+  return [{ periodEnd: data[0].period_end }];
+}
 export async function loadQsrOnHandFreshness() {
   if (!supabase) return [];
   const { data, error } = await supabase.from('qsr_onhand')

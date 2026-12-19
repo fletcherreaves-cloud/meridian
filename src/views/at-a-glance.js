@@ -22,7 +22,7 @@ import { computeEventFactors } from '../utils/events.js';
 import { f$, fP, fmtCompact$, fmtMoney } from '../utils/fmt.js';
 import { districtOpportunity, mtdRange } from '../engine/opportunity-district.js';
 import { reconcile as _recon } from '../lib/accuracy.js';
-import { supabase, loadDailyActivityRange, loadSagePromptRuns, loadEomCountStatus, loadQsrRawItemDetail, loadQsrVarianceStat, saveUserSetting, loadUserSetting, loadGradedVisits, loadQsrOnHand } from '../lib/supabase.js';
+import { supabase, loadDailyActivityRange, loadSagePromptRuns, loadEomCountStatus, loadQsrRawItemDetail, loadQsrVarianceStat, saveUserSetting, loadUserSetting, loadGradedVisits, loadQsrOnHand, loadRegisterAuditFlagSummary } from '../lib/supabase.js';
 import { cycleCompliance, diffNewWrins, WEEKLY_DUE_DAYS } from '../engine/count-cycle.js';
 import { computeCountProgress } from '../engine/eom-inventory.js';
 import { fobDailyTrace } from '../engine/variance-trace.js';
@@ -40,7 +40,7 @@ import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS, stale
 import { evaluateCashIntegrityDistrict, formatCashWindow } from '../engine/cash-integrity.js';
 import { reportRender as _traceRender, mark as _mark, count as _count } from '../utils/click-trace.js';
 import { tolStatusesDistrict, tolMergedTarget, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
-import { computeManualPullTriggers } from '../engine/manual-pull-triggers.js';
+import { computeManualPullTriggers, registerFlagSummaryArgs, hasFullRegisterRows } from '../engine/manual-pull-triggers.js';
 import { printHtml } from '../utils/print-html.js';
 import { useAttentionFeed } from './attention-now.js';
 import { topAlertsFor, MAX_CARDS_PER_USER } from '../engine/alert-quality.js';
@@ -524,10 +524,23 @@ function ToleranceRollupTile({ ds, stores, settings }) {
 // front-door tile; nothing to change there either.
 function ManualPullTriggersTile({ ds, stores }) {
   const allLocs = React.useMemo(() => (stores || []).filter(s => /^\d+$/.test(s.loc)).map(s => s.loc), [stores]);
+  // Security Events flags without the full auditRows (2026-12-18, startup audit): while ds.auditRows is not loaded, ONE rpc computes the same
+  // flags in the database.  Component state only -- never written into ds, so no metric chain or Scanner reads it.  Starts once the
+  // streams have settled (ds.streamsLoading false) so it never competes with the Home load.  When the full rows load, the engine ignores it.
+  const [registerFlagSummary, setRegisterFlagSummary] = React.useState(null);
+  const _settled = !!ds && ds.streamsLoading === false;
+  const _haveFull = hasFullRegisterRows(ds);
+  const _targetsKey = React.useMemo(() => (_settled && allLocs.length) ? JSON.stringify(registerFlagSummaryArgs(ds, allLocs)) : null, [_settled, ds, allLocs]);
+  React.useEffect(() => {
+    if (!_targetsKey || _haveFull) return;
+    let dead = false;
+    loadRegisterAuditFlagSummary(JSON.parse(_targetsKey)).then(rows => { if (!dead && rows) setRegisterFlagSummary(rows); }).catch(() => {});
+    return () => { dead = true; };
+  }, [_targetsKey, _haveFull]);
   const triggers = React.useMemo(() => {
     if (!ds || !allLocs.length) return null;
-    try { return computeManualPullTriggers(ds, { locs: allLocs }); } catch { return []; }
-  }, [ds, allLocs]);
+    try { return computeManualPullTriggers(ds, { locs: allLocs, registerFlagSummary }); } catch { return []; }
+  }, [ds, allLocs, registerFlagSummary]);
 
   const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
   const head = cardHead({ icon: '📋', title: 'Manual Pull Needed', subtitle: 'eBOS/Security Events/Forms — flagged by store, not a blanket weekly pull' });
