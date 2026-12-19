@@ -6833,10 +6833,12 @@ function _inviteRow(r, idx, isLast, onOpenPerson, removal = null) {
         h(Avatar, { name: r.name || r.email, color: roleColor(r.role), size: 22 }),
         div({ style: { minWidth: 0, overflow: 'hidden' } },
           div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.name || r.email),
-          r.name ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.email) : null))
+          (r.name || r.loc) ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [r.name ? r.email : null, r.loc ? sName(r.loc) : null].filter(Boolean).join(' · ')) : null))
     : div({ style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
-        h(Avatar, { name: r.email, color: roleColor(r.role), size: 22 }),
-        div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.email));
+        h(Avatar, { name: r.name || r.email, color: roleColor(r.role), size: 22 }),
+        div({ style: { minWidth: 0, overflow: 'hidden' } },
+          div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.name || r.email),
+          (r.name || r.loc) ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [r.name ? r.email : null, r.loc ? sName(r.loc) : null].filter(Boolean).join(' · ')) : null));
   const statusCell = div(null,
     h(StatusPill, { label: _INVITE_STATUS_LABEL[r.status] || r.status, tone: _INVITE_STATUS_TONE[r.status] || 'muted' }),
     r.daysSinceInvite != null
@@ -6896,7 +6898,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
   const fileBase = `time-off-invite-status_${new Date().toISOString().slice(0, 10)}`;
   function doExportCsv() {
     const { headers, rows } = inviteAcceptanceReportCsvRows(report, {
-      statusLabelOf: s => _INVITE_STATUS_LABEL[s] || s, generatedAt: new Date().toLocaleString(),
+      statusLabelOf: s => _INVITE_STATUS_LABEL[s] || s, locLabelOf: sName, generatedAt: new Date().toLocaleString(),
     });
     exportReportCSV({ filename: fileBase, headers, rows });
   }
@@ -6905,7 +6907,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
     setPdfStatus('busy');
     try {
       const generatedAt = new Date().toLocaleString();
-      const { headers, rows } = inviteAcceptanceReportCsvRows(report, { statusLabelOf: s => _INVITE_STATUS_LABEL[s] || s, generatedAt });
+      const { headers, rows } = inviteAcceptanceReportCsvRows(report, { statusLabelOf: s => _INVITE_STATUS_LABEL[s] || s, locLabelOf: sName, generatedAt });
       await exportReportPDF({ filename: fileBase, title: 'Invite Status', subtitle: `Generated ${generatedAt}`, headers, rows });
     } finally {
       setPdfStatus('idle');
@@ -6915,7 +6917,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
     const term = search.trim().toLowerCase();
     return report.rows
       .filter(r => !statusFilter || r.status === statusFilter)
-      .filter(r => !term || (r.name || '').toLowerCase().includes(term) || r.email.toLowerCase().includes(term));
+      .filter(r => !term || (r.name || '').toLowerCase().includes(term) || r.email.toLowerCase().includes(term) || (r.loc ? sName(r.loc).toLowerCase().includes(term) : false));
   }, [report.rows, statusFilter, search]);
   const chips = [
     { id: null, label: `All · ${report.counts.total}` },
@@ -6946,7 +6948,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
       display: 'grid', gridTemplateColumns: _INVITE_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 720,
       fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em',
     },
-  }, span(null, 'Name / email'), span(null, 'Invited'), span(null, 'Accepted'), span(null, 'Last login'), span(null, 'Status'), span(null, ''));
+  }, span(null, 'Name / email / location'), span(null, 'Invited'), span(null, 'Accepted'), span(null, 'Last login'), span(null, 'Status'), span(null, ''));
   const listBody = !rows.length
     ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
         report.rows.length ? 'No invites match these filters.' : 'No invites staged yet.')

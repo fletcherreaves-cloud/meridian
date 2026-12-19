@@ -60,3 +60,27 @@ describe('Office / Above Store filter', () => {
     expect(isAboveStoreRow(null)).toBe(false);
   });
 });
+
+import { inviteAcceptanceReport } from '../engine/time-off.js';
+describe('Invite Status shows the staged name, then the email', () => {
+  it('a staged invite with no account carries its staged name', () => {
+    const r = inviteAcceptanceReport({ pendingInvites: [{ email: 'dee@x.com', stagedName: 'Dee Dept', role: 'sm_am_dm', consumedAt: null }], profiles: [], lastLogins: {} });
+    const row = r.rows.find(x => x.email === 'dee@x.com');
+    expect(row.name).toBe('Dee Dept');
+  });
+  it('an account name still wins over the staged name', () => {
+    const r = inviteAcceptanceReport({ pendingInvites: [{ email: 'gm@x.com', stagedName: 'Old Name', consumedAt: '2026-12-19T00:00:00Z' }], profiles: [{ id: 'p1', email: 'gm@x.com', name: 'Real Name' }], lastLogins: {} });
+    expect(r.rows.find(x => x.email === 'gm@x.com').name).toBe('Real Name');
+  });
+});
+
+import { inviteAcceptanceReportCsvRows } from '../engine/time-off.js';
+describe('Invite Status location', () => {
+  it('carries the staged home store and exports it as a Location column', () => {
+    const r = inviteAcceptanceReport({ pendingInvites: [{ email: 'own@x.com', stagedName: 'Olive Owner', stagedLoc: OFFICE_LOC, consumedAt: null }], profiles: [], lastLogins: {} });
+    expect(r.rows[0].loc).toBe(OFFICE_LOC);
+    const csv = inviteAcceptanceReportCsvRows(r, { locLabelOf: sName });
+    expect(csv.headers.slice(0, 3)).toEqual(['Name', 'Email', 'Location']);
+    expect(csv.rows[0].slice(0, 3)).toEqual(['Olive Owner', 'own@x.com', 'Office']);
+  });
+});

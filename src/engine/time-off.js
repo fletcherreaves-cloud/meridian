@@ -1712,7 +1712,10 @@ export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], las
     const stale = daysSinceInvite != null && daysSinceInvite > staleDays;
     const status = accepted ? 'accepted' : stale ? 'stale' : inv.invitedAt ? 'pending' : 'not_sent';
     rows.push({
-      email: inv.email, profileId: profile?.id || null, name: profile?.name || null,
+      // Staged name when there is no account yet (owner, 2026-12-19: "add the name, then email").
+      email: inv.email, profileId: profile?.id || null, name: profile?.name || inv.stagedName || null,
+      // Location (owner, 2026-12-19: "and location"): the staged home store, else an account's single store.
+      loc: inv.stagedLoc || (Array.isArray(profile?.accessible_locs) && profile.accessible_locs.length === 1 ? profile.accessible_locs[0] : null),
       role: inv.role || null, hasInviteRecord: true,
       invitedAt: inv.invitedAt || null, acceptedAt: inv.consumedAt || null,
       lastLogin: profile?.id ? (lastLogins[profile.id] ?? null) : null,
@@ -2282,10 +2285,10 @@ export function timeOffAuditFieldDiff(entry, { nameOf = String, storeLabelOf = S
 // (views/time-off.js's own _INVITE_STATUS_LABEL) so this stays a pure data transform with no
 // display-label table of its own, same dependency-injection convention every other CsvRows
 // function in this file already uses for bucket/status labels.
-export function inviteAcceptanceReportCsvRows(report, { statusLabelOf = (s) => s, generatedAt = null } = {}) {
-  const headers = ['Name', 'Email', 'Role', 'Invited', 'Accepted', 'Last login', 'Status', 'Days since invite'];
+export function inviteAcceptanceReportCsvRows(report, { statusLabelOf = (s) => s, locLabelOf = (l) => l, generatedAt = null } = {}) {
+  const headers = ['Name', 'Email', 'Location', 'Role', 'Invited', 'Accepted', 'Last login', 'Status', 'Days since invite'];
   const rows = (report?.rows || []).map(r => [
-    r.name || '', r.email, r.role || '',
+    r.name || '', r.email, r.loc ? locLabelOf(r.loc) : '', r.role || '',
     r.invitedAt ? String(r.invitedAt).slice(0, 10) : '',
     r.acceptedAt ? String(r.acceptedAt).slice(0, 10) : '',
     r.lastLogin ? String(r.lastLogin).slice(0, 10) : '',

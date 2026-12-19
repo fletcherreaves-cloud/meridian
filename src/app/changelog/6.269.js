@@ -5,6 +5,7 @@ export default {version:'6.269', date:'2026-12-19', headline:'Time Off Users lis
   'An Office / Above Store filter shows owners, district and office staff, supervisors, maintenance and IT in one click.',
   'Staged people can be invited right from the Users list: Send invite on a row, or Send invites for everyone the current filters show. Narrow by store, patch, group or role to send a wave. Their staged role, stores and allotments are kept.',
   'Every invite sent from inside Time Off is now Time Off only. The Full Meridian access choice is gone from Invite from Employee Roster, Add User Manually and Sync Exceptions; full app access is granted from the main Admin app.',
+  'Invite Status shows each person\'s name, with their email and location underneath, and exports a Location column.',
   'Clicking a name opens an editor: a staged person\'s name, home store and allotments, or an account\'s balances for this year.',
   'The LifeLenz Roster Sync section no longer appears on the person card. Roster changes stay on the Sync Exceptions tab.',
   'Office is a new home store for owners, district and office staff, supervisors, maintenance and IT. Time Off super admins can see and manage everyone\'s balances and requests, Office included.',
