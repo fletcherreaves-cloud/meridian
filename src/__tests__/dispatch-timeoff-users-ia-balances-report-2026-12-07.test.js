@@ -100,11 +100,21 @@ describe('AdminUsersTab -- IA pass: "Users" label + account-actions-first row la
     expect(row.textContent).toContain('8.0 days');
   });
 
-  it('a row with no account yet still shows the Invite action', async () => {
-    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, balances }));
-    const row = container.querySelector('[data-roster-row="dm"]');
+  // 2026-12-19 (owner: "remove anyone on the user panel without an active account", then list everyone staged):
+  // a LifeLenz-only person is no longer listed; a staged invite is, with its staged allotments and an Adjust
+  // button that edits them. Its invite is sent from Bulk Import's send-in-waves, so the row has no Invite button.
+  it('lists a staged invite (with its staged allotments and Adjust) and leaves out a LifeLenz-only person', async () => {
+    const pendingInvites = [{ email: 'dee@x.com', role: 'sm_am_dm', stagedName: 'Dee Dept', stagedLoc: '3708', stagedGrantYear: 2027,
+      stagedVacationDays: 5, stagedPtoDays: 3, stagedHolidayDays: 0, consumedAt: null }];
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, balances, pendingInvites }));
+    expect(container.querySelector('[data-roster-row="dm"]')).toBeNull();
+    const row = container.querySelector('[data-roster-row="invite:dee@x.com"]');
     const rowButtons = [...row.querySelectorAll('button')].map(b => b.textContent);
-    expect(rowButtons).toContain('Invite');
+    expect(rowButtons).not.toContain('Invite');
+    expect(rowButtons).toContain('Adjust');
+    expect(row.textContent).toContain('5 d');
+    expect(row.textContent).toContain('3 d');
+    expect(row.textContent).toContain('2027 staged');
   });
 
   // Owner ask, live, 2026-12-08: "move Adjust button over to the Vacation and PTO columns" --

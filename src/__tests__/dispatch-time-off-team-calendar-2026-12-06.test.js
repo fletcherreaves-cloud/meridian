@@ -243,18 +243,17 @@ describe('PersonDrilldownModal', () => {
     expect(container.textContent).not.toContain('LifeLenz Roster Sync');
   });
 
-  // Reworded from "Account & sync (admin only)" (owner ask, 2026-12-06: "what does that mean") --
-  // a plain content title plus its own explicit visibility line, not a cryptic parenthetical.
-  it('shows the admin-only LifeLenz Roster Sync section to an admin viewer', async () => {
+  // 2026-12-19 (owner: "hide the lifelenz roster sync from the user card"): admins no longer see it on the card
+  // either; roster status changes live on the Sync Exceptions tab.
+  it('does not show the LifeLenz Roster Sync section to an admin viewer either', async () => {
     const person = { key: 'p1', personId: 'p1', personKey: 'geid-5', name: 'Alex Rivera', role: 'gm', loc: '3708' };
     const statusChanges = [{ personKey: 'geid-5', detectedAt: '2026-12-01', priorStatus: 'active', newStatus: 'inactive' }];
     const { container } = await mount(h(PersonDrilldownModal, {
       person, me: { id: 'me' }, isAdmin: true, balances, requests: [], accountStatus: [], statusChanges,
       onClose: () => {}, onDecide: async () => {},
     }));
-    expect(container.textContent).toContain('LifeLenz Roster Sync');
-    expect(container.textContent).toContain('Visible to admins only');
-    expect(container.textContent).toContain('active → inactive');
+    expect(container.textContent).not.toContain('LifeLenz Roster Sync');
+    expect(container.textContent).not.toContain('active → inactive');
   });
 
   // Owner ask, 2026-12-06: "add job title and location and hierarchy for reporting" -- a roster

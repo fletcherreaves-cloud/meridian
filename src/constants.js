@@ -456,8 +456,14 @@ const STORE_NAMES={
   '38609':'Freeport',
   '43701':'Ponce de Leon-Hwy 81/I-10'
 };
-const sName  = l => l + ' — ' + (STORE_NAMES[l] || l);
-const sNameC = l => STORE_NAMES[l] || l;
+// "Office" (owner, 2026-12-19): the home store for above-store people (owners, DO/OM, supervisors, office,
+// maintenance, IT) in Time Off. It is not a restaurant, so it is never in STORE_NAMES or any store list; it only
+// needs a label wherever a Time Off balance/request/invite carries it. 99999 is numeric so parseInt-based
+// helpers (unpadLoc) and SQL ltrim(loc,'0') both keep it intact, and no real store number is that high.
+const OFFICE_LOC = '99999';
+const _isOffice = l => l != null && String(l).replace(/^0+/, '') === OFFICE_LOC;
+const sName  = l => _isOffice(l) ? 'Office' : l + ' — ' + (STORE_NAMES[l] || l);
+const sNameC = l => _isOffice(l) ? 'Office' : (STORE_NAMES[l] || l);
 
 const DOW_BASE = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 
@@ -1309,4 +1315,4 @@ function setLiveDefaultTargets(targets) {
 // reviews.reviewee_loc/orgAssignments() are unpadded, e.g. "3708") -- reusing this one
 // definition rather than a second copy, per the standing "check whether a helper exists
 // before writing one" rule (dispatch16, 2026-08-17).
-export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveDoGroups, doGroups, setLiveOmGroups, omGroups, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, setLiveStoreLifecycle, _currentStoreLifecycle as currentStoreLifecycle, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis, POSITION_TAG_SUGGESTIONS, setLiveStoreOpenDates, FALLBACK_STORE_LIFECYCLE, FALLBACK_STORE_OPEN_DATES, lazyRoster, isStoreActive, isStoreActiveInWindow, locsForWindow, closedStoresInWindow, activeStoreLocs, activeStoreCount };
+export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveDoGroups, doGroups, setLiveOmGroups, omGroups, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, setLiveStoreLifecycle, _currentStoreLifecycle as currentStoreLifecycle, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, OFFICE_LOC, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis, POSITION_TAG_SUGGESTIONS, setLiveStoreOpenDates, FALLBACK_STORE_LIFECYCLE, FALLBACK_STORE_OPEN_DATES, lazyRoster, isStoreActive, isStoreActiveInWindow, locsForWindow, closedStoresInWindow, activeStoreLocs, activeStoreCount };

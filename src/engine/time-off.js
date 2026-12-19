@@ -553,6 +553,35 @@ export function suggestApprovalRouting(row, { roster = [], routingRows = [], sta
   return { personId: row.personId, approverPersonId: approver.personId, approverName: approver.name, basis, currentApproverPersonId, currentSource };
 }
 
+// Staged invites as Users-panel rows (owner, 2026-12-19: "see them on one page with their vacation/pto/holiday
+// allotments"). A staged invite has no account yet, so its allotments live on the invite (staged_*) and become
+// real balances at first sign-in. Only invites still waiting (not consumed) and not already matching an account's
+// email are listed, so a person never shows twice. Pure: the caller passes the loaded invites and profiles.
+export function buildStagedInviteRows(pendingInvites = [], { profiles = [] } = {}) {
+  const accountEmails = new Set((profiles || []).map(p => String(p?.email || '').trim().toLowerCase()).filter(Boolean));
+  const out = [];
+  for (const inv of pendingInvites || []) {
+    if (!inv || inv.consumedAt) continue;
+    const email = String(inv.email || '').trim().toLowerCase();
+    if (!email || accountEmails.has(email)) continue;
+    out.push({
+      key: `invite:${email}`, personId: null, staged: true, provenance: 'invite',
+      name: inv.stagedName || email, email, preferredEmail: email,
+      role: inv.role || null, positionTag: inv.positionTag || null, accessibleLocs: inv.accessibleLocs ?? null,
+      loc: inv.stagedLoc || null, invitedAt: inv.invitedAt || null, jobTitleCode: inv.stagedJobCode || null,
+      stagedGrant: { year: inv.stagedGrantYear ?? null, vacation: inv.stagedVacationDays ?? null, pto: inv.stagedPtoDays ?? null, holiday: inv.stagedHolidayDays ?? null },
+    });
+  }
+  return out.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+}
+
+// The Users panel lists people who have an account plus staged invites (owner, 2026-12-19: remove anyone without
+// an active account, then show everyone staged). LifeLenz-only people with neither stay out of this list; they
+// still feed Sync Exceptions, duplicate detection and identity linking, which read the full roster.
+export function usersPanelRows(roster = [], stagedRows = []) {
+  return [...(roster || []).filter(r => r && r.personId), ...(stagedRows || [])];
+}
+
 // One key for a Sync Exceptions dismissal, used on both the save side (dismissTimeOffException) and the
 // match side (detectSyncExceptions below). A store number with leading zeros and one without are the
 // same store, and a person with no single store (a DO or supervisor held by name, loc null) is saved
