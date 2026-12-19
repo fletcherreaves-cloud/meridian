@@ -553,6 +553,21 @@ export function suggestApprovalRouting(row, { roster = [], routingRows = [], sta
   return { personId: row.personId, approverPersonId: approver.personId, approverName: approver.name, basis, currentApproverPersonId, currentSource };
 }
 
+// One key for a Sync Exceptions dismissal, used on both the save side (dismissTimeOffException) and the
+// match side (detectSyncExceptions below). A store number with leading zeros and one without are the
+// same store, and a person with no single store (a DO or supervisor held by name, loc null) is saved
+// with an empty loc -- so null, undefined and '' all collapse to ''. Before 2026-12-19 the match side
+// compared the raw `${row.loc}` (giving 'null:Name') against the saved '' loc, so a no-store person's
+// dismissal saved but never cleared the row.
+// (Not unpadLoc: it is parseInt-based and turns '' into 'NaN'.)
+export function exceptionDismissLoc(loc) {
+  const raw = loc == null ? '' : String(loc).trim();
+  return raw.replace(/^0+/, '') || raw;
+}
+export function exceptionDismissKey(loc, candidateKey) {
+  return `${exceptionDismissLoc(loc)}:${candidateKey == null ? '' : String(candidateKey)}`;
+}
+
 export function detectSyncExceptions({ roster = [], statusChanges = null, accountStatus = [], dismissals = [] } = {}) {
   const mode = Array.isArray(statusChanges) ? 'change_log' : 'snapshot';
   const evTime = e => `${e.detectedAt || ''}|${e.effectiveDate || ''}`;
@@ -570,7 +585,7 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
     }
   }
   const deactivated = new Set(accountStatus.filter(s => s.status === 'deactivated').map(s => s.personId));
-  const dismissed = new Set(dismissals.filter(d => !d.undoneAt).map(d => `${d.loc}:${d.candidateKey}`));
+  const dismissed = new Set(dismissals.filter(d => !d.undoneAt).map(d => exceptionDismissKey(d.loc, d.candidateKey)));
 
   const newOrEligible = [], flaggedInactive = [];
   let baselineCount = 0;
@@ -600,7 +615,7 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
       continue;
     }
     if (effectiveStatus === 'inactive') continue;
-    if (dismissed.has(`${row.loc}:${row.personKey}`)) continue;
+    if (dismissed.has(exceptionDismissKey(row.loc, row.personKey))) continue;
 
     if (row.provenance !== 'lifelenz') { newOrEligible.push({ ...out, reason: 'assignment' }); continue; }
     if (row.jobTitleCode && NON_MANAGER_JOB_CODES.has(String(row.jobTitleCode).trim())) continue;
