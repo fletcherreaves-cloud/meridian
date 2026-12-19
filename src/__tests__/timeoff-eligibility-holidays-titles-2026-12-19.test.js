@@ -155,3 +155,27 @@ describe('Eligibility Worksheet: location scope', () => {
     expect(container.textContent).toContain('Gale Morton');
   });
 });
+
+describe('Owners are exempt from allotments; admins are not', () => {
+  it('get nothing from a role tier or the org-wide default, and show as Exempt', async () => {
+    const { computeAutoGrantEntitlement } = await import('../engine/time-off-grants.js');
+    const gm = { label: 'GM', vacationSchedule: [{ weeks: 2, afterYears: 1 }], ptoDaysPerYear: 5, holidaysPerYear: 3 };
+    const roleTable = { owner: gm, admin: gm };
+    const r = computeAutoGrantEntitlement({ role: 'owner', roleTable, fallback: { vacationDaysPerYear: 10, ptoDaysPerYear: 5 }, asOfYear: year });
+    expect(r).toMatchObject({ eligible: false, reason: 'exempt', vacationDays: 0, ptoDaysPerYear: 0, holidaysPerYear: 0 });
+    // Admins keep the package their tier gives them.
+    expect(computeAutoGrantEntitlement({ role: 'admin', roleTable, asOfYear: year })).toMatchObject({ eligible: true, vacationDays: 10, ptoDaysPerYear: 5, holidaysPerYear: 3 });
+    // An unmapped non-exempt role still gets the org-wide default.
+    expect(computeAutoGrantEntitlement({ role: 'manager', fallback: { vacationDaysPerYear: 10, ptoDaysPerYear: 5 }, asOfYear: year }).eligible).toBe(true);
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const withOwner = [...roster, { key: 'p-own', personId: 'p-own', name: 'Olive Owner', role: 'owner', loc: '3708' }];
+    await act(async () => { root.render(React.createElement(AdminReportsTab, { balances: [], policies: { ...policies, vacationDaysPerYear: 10, ptoDaysPerYear: 5 }, roster: withOwner, hireDates, onChanged: vi.fn() })); });
+    await click([...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Eligibility'));
+    expect(rowOf('Olive Owner').textContent).toContain('Exempt');
+    await click([...container.querySelectorAll('button')].find(b => b.textContent.includes('Apply Auto Grants')));
+    expect(applyAutoGrant).not.toHaveBeenCalledWith(expect.objectContaining({ personId: 'p-own' }));
+  });
+});

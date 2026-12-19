@@ -5,4 +5,5 @@ export default {version:'6.271', date:'2026-12-19', headline:'The Eligibility Wo
   'A Job titles filter hides titles such as maintenance from the table, Print and Apply Auto Grants. The choice is remembered in this browser.',
   'People who started or were promoted this year now read "Starts" plus next year, not "Not yet eligible": time off starts the calendar year after the hire or promotion date.',
   'A note under the title says job titles and start dates come from LifeLenz.',
+  'Owners are exempt: Apply Auto Grants gives them no vacation, PTO or holidays, and the worksheet shows them as Exempt. Admins keep their grants.',
 ]};

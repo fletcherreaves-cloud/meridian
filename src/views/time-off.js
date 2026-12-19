@@ -6618,6 +6618,7 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
     // year AFTER the hire or promotion date), not a 365-day wait -- so say when it starts.
     const statusLabel = hasOverride ? 'Granted'
       : !auto.matched ? (auto.usedFallback ? 'Org-wide default' : 'Not in benefit guide')
+      : auto.reason === 'exempt' ? 'Exempt'
       : auto.reason === 'no_hire_date' ? 'No start date on file'
       : auto.reason === 'not_yet_eligible' ? `Starts ${year + 1}`
       : auto.eligible ? 'Eligible' : '—';
