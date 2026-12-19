@@ -87,6 +87,21 @@ manage additional access on full app side")
   banner still appears on its own when a pair is detected. Apply Auto Grants is kept for accounts with no staged
   numbers, mid-year tier changes and next year's grants.
 
+## Teams hidden (owner: "Hide teams from settings until we can figure out it works or will be needed")
+- TEAMS_SETTINGS_ENABLED = false in src/views/time-off.js: the Teams sub-section, its render, the prefill jump and
+  the Users "Suggested approver / Review in Routing" shortcut are off. AdminRoutingTab and the routing engine are
+  untouched; flip the flag to bring them back.
+- Measured live 2026-12-19: time_off_approval_routing held exactly one row, an org-wide fallback (no loc, person or
+  patch, step 1) whose approver was a test login (profile id starting 55046290). resolveApprovalChain's org-wide
+  tier made it the shown approver and bell-notification target for every request from a store with no rule (all of
+  them). It granted no decide rights: is_active_time_off_approver() only matches a row with person, loc or patch.
+  Row to restore if ever wanted: id ec833ef1..., step_order 1, escalate_after_hours null.
+- With no rules, requests resolve to an empty chain: no approval steps are saved and no approver bell fires.
+  Time Off admins (RLS is_time_off_admin / super admin) see and decide every request. The request screen now says
+  "Your request goes to your Time Off admins for approval." Gap for go-live: nobody gets a bell for a new request
+  when the chain is empty, so admins must check the queue.
+- People and Training tier also set to 3 holidays/yr live; its 2 staged invites' 2027 holiday 0 -> 3.
+
 ## Open
 - PR #2616 (Priya's staging import) overlaps: its DDL adds staged_job_title_code/staged_hire_date and replaces
   handle_new_user() without staged_name. Reconcile before applying it (use staged_job_code, keep staged_name).

@@ -2548,7 +2548,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
       card(div({ style: { padding: 20, display: 'flex', flexDirection: 'column', gap: 12 } },
         div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.05em' } }, 'Who approves your requests'),
         loadError ? div({ style: { fontSize: 12.5, color: 'var(--text3)' } }, 'Could not load your approval chain right now.')
-          : !chain || !chain.length ? div({ style: { fontSize: 12.5, color: 'var(--text3)' } }, 'No approver is configured for you yet -- an admin needs to set up Routing.')
+          : !chain || !chain.length ? div({ style: { fontSize: 12.5, color: 'var(--text3)' } }, 'Your request goes to your Time Off admins for approval.')
           : div(null,
               div({ style: { display: 'flex', alignItems: 'center', gap: 12 } },
                 h(Avatar, { name: chain[0].name, color: roleColor(chain[0].role), size: 34 }),
@@ -3243,7 +3243,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           const tier = rosterTierOf(row);
           const reports = directReports.get(row.key);
           const isOpen = expanded.has(row.key);
-          const suggestion = isOpen ? suggestApprovalRouting(row, { roster, routingRows: routing, staffAssignments }) : null;
+          const suggestion = isOpen && onSuggestRouting ? suggestApprovalRouting(row, { roster, routingRows: routing, staffAssignments }) : null;
           const contact = [row.preferredEmail || row.email, row.phone].filter(Boolean).join(' · ');
           return h(React.Fragment, { key: row.key }, div({ 'data-roster-row': row.key, className: 'to-users-grid', style: {
             display: 'grid', gridTemplateColumns: COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 600,
@@ -4886,11 +4886,16 @@ export function AdminAdminsListTab({ admins, roster, profiles = [], onChanged })
 // the Routing sub-section -- same prefill object AdminRoutingTab itself already knows how to
 // consume; this component only decides WHICH sub-section to land on.
 // ============================================================================
+// Teams (approval routing) is hidden until the owner decides how approvals should be routed
+// (owner ask 2026-12-19: "Hide teams from settings until we can figure out it works or will be
+// needed"). With no routing rules, Time Off admins decide every request. Flip this to bring the
+// tab, and the Users "Suggested approver" shortcut into it, back.
+export const TEAMS_SETTINGS_ENABLED = false;
 const SETTINGS_SECTIONS = [
   { id: 'grant', label: 'Grant & Carryover' },
   { id: 'blackouts', label: 'Blackout Dates' },
   { id: 'admins', label: 'Time Off Admins' },
-  { id: 'routing', label: 'Teams' },
+  ...(TEAMS_SETTINGS_ENABLED ? [{ id: 'routing', label: 'Teams' }] : []),
 ];
 
 // A non-admin approver only gets the two policy-reference sections -- never Time Off Admins
@@ -4908,7 +4913,7 @@ const APPROVER_SETTINGS_SECTIONS = SETTINGS_SECTIONS.filter(s => s.id === 'grant
 // behavior (readOnly omitted/false) is unchanged: same sections, same editable tabs as before.
 function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, admins, roster, profiles = [], onChanged, staffAssignments, prefill, benefitTiers = [], readOnly = false }) {
   const [section, setSection] = useState('grant');
-  useEffect(() => { if (prefill && !readOnly) setSection('routing'); }, [prefill, readOnly]);
+  useEffect(() => { if (prefill && !readOnly && TEAMS_SETTINGS_ENABLED) setSection('routing'); }, [prefill, readOnly]);
   const sections = readOnly ? APPROVER_SETTINGS_SECTIONS : SETTINGS_SECTIONS;
   const activeSection = readOnly && section !== 'grant' && section !== 'blackouts' ? 'grant' : section;
 
@@ -4920,7 +4925,7 @@ function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, adm
     activeSection === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers, readOnly }),
     activeSection === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged, readOnly }),
     !readOnly && section === 'admins' && h(AdminAdminsListTab, { admins, roster, profiles, onChanged }),
-    !readOnly && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill }),
+    !readOnly && TEAMS_SETTINGS_ENABLED && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill }),
   );
 }
 
@@ -8513,7 +8518,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // Admin view" posture 'team-balances' just above already has.
       tab === 'my-people' && h(MyPeopleTab, { roster: myHierarchyRoster }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, pendingInvites, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
-        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
+        staffAssignments, routing, onSuggestRouting: TEAMS_SETTINGS_ENABLED ? (s => { setRoutingPrefill({ ...s }); setTab('settings'); }) : undefined, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
       // `scopeLock` is null for a real admin (full, unrestricted Reports, unchanged) and the
       // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.

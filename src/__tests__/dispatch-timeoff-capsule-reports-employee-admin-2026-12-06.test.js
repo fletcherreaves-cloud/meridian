@@ -418,7 +418,7 @@ describe('TimeOffProfileScreen', () => {
     await act(async () => {}); // flush the data-load effect
     expect(container.textContent).toContain('Alex Rivera');
     expect(container.textContent).toContain('alex.r@mcreaves.com');
-    expect(container.textContent).toContain('No approver is configured');
+    expect(container.textContent).toContain('Your request goes to your Time Off admins for approval');
     expect(container.textContent).toContain('Push notifications on this device');
     expect(container.textContent).toContain('Weekly');
     const signOutBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Sign Out');
