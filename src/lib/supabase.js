@@ -11788,11 +11788,20 @@ export async function undoProfileMerge(mergeId) {
 // consumer of this loader (buildEligibleRoster, BulkImportTool, RoleStoresEditModal) ignores
 // fields it doesn't ask for, so this is safe to widen without touching those call sites. The new
 // Possible Duplicates detector (AdminUsersTab) is what actually reads these two.
+// is_test (owner ask 2026-12-19, "remove the demo names from the list"): the owner's own test
+// logins are marked profiles.is_test and are dropped here, so they never appear as people in Time
+// Off's lists, rosters or reports. A test account still sees ITSELF, so signing in as one keeps
+// working for testing. Their logins are untouched.
+export function excludeTestProfiles(rows, viewerId) {
+  return (rows || []).filter(r => !r?.is_test || (viewerId && r.id === viewerId));
+}
 export async function loadTimeOffEligibleProfiles() {
   if (!supabase) return [];
-  const { data, error } = await supabase.from('profiles').select('id, name, email, role, accessible_locs, person, position_tag, merged_into, disabled_at');
+  const { data, error } = await supabase.from('profiles').select('id, name, email, role, accessible_locs, person, position_tag, merged_into, disabled_at, is_test');
   if (error) { console.warn('[profiles] load error (time off eligible roster):', error.message); return []; }
-  return data || [];
+  let viewerId = null;
+  try { viewerId = await _currentUid(); } catch { /* signed out: nobody is "self" */ }
+  return excludeTestProfiles(data, viewerId);
 }
 
 // Both LifeLenz loaders below are paginated via fetchAll (2026-12-06): lifelenz_employee_roster
