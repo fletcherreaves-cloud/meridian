@@ -41,8 +41,8 @@ export const METRIC_CATEGORIES = [
       // 2026-10-15 (Reports-redesign Phase 1) -- projGC/projSales are QSRSoft's own plan/forecast
       // figures (DAR proj_total_transactions/proj_sales_dollars). better:null -- a projection
       // isn't a performance direction, it's a baseline to compare the real figure against.
-      { key: 'projGC',      label: 'Projected (Plan) Guest Count', source: 'qsrActSummaryRows', field: 'projGC', granularity: ['daily','monthly'], better: null, unit: 'guests' },
-      { key: 'projSales',   label: 'Projected (Plan) Sales ($)',   source: 'qsrActSummaryRows', field: 'projSales', granularity: ['daily','monthly'], better: null, unit: '$' },
+      { key: 'projGC',      label: 'LifeLenz Forecast Guest Count', source: 'qsrActSummaryRows', field: 'projGC', granularity: ['daily','monthly'], better: null, unit: 'guests' },
+      { key: 'projSales',   label: 'LifeLenz Forecast Sales ($)', source: 'qsrActSummaryRows', field: 'projSales', granularity: ['daily','monthly'], better: null, unit: '$' },
     ],
   },
   {
@@ -393,6 +393,7 @@ export function pmixItemCodeFromKey(key) { return isPmixItemKey(key) ? key.slice
 // rows) long after the ds that produced the computation is out of scope, so a
 // label lookup can't require ds to be threaded through every call site.
 const _pmixItemLabelCache = new Map();
+onDeviceCacheClear(() => { _pmixItemLabelCache.clear(); _evtIndexCache = null; _evtIndexSrc = null; });
 
 // Full item catalog for one ds.pmixRows array, sorted by total soldQty desc —
 // the source for both the Signal Lab item picker (search the real list, not a
@@ -1038,6 +1039,7 @@ export function dailyRowsForMetrics(ds, loc, range, metricKeys) {
 // pulling in this file's ~900 lines of Signals-specific metric-registry machinery. Re-exported
 // below so every existing consumer of THIS module (csat-signals.js, signals.js, tests) sees
 // zero behavior change — same functions, same identity, just defined elsewhere.
+import { onDeviceCacheClear } from '../lib/device-cache-registry.js';
 import { pearson, linearRegression, spearman, pValueFromR, benjaminiHochberg } from './correlation-stats.js';
 export { linearRegression, spearman, pValueFromR, benjaminiHochberg };
 
@@ -1212,7 +1214,26 @@ function _pearsonXY(xs, ys, n) {
   return Math.max(-1, Math.min(1, num / Math.sqrt(dx2 * dy2)));
 }
 
+// 2026-12-18 (Home white-screen on scroll): the sweep is now a generator that `yield`s between metrics / every PAIR_SLICE pairs / every
+// SPEARMAN_SLICE results.  scanAllPairs() drives it to the end synchronously (identical output, every existing caller unchanged);
+// scanAllPairsAsync() hands the main thread back every ~SLICE_MS so a phone that is scrolling can paint and V8 can collect between
+// slices.  Measured (prod build, iPhone profile, owner-sized data): one uninterrupted 2.3-3.9 s task on desktop, the window the owner scrolls in.
+const PAIR_SLICE = 24, SPEARMAN_SLICE = 6;
 export function scanAllPairs(ds, opts = {}) {
+  const it = _scanAllPairsGen(ds, opts);
+  for (;;) { const s = it.next(); if (s.done) return s.value; }
+}
+const _macrotask = () => new Promise(r => { if (typeof MessageChannel !== 'undefined') { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); } else setTimeout(r, 0); });
+export async function scanAllPairsAsync(ds, opts = {}, { sliceMs = 12, yieldFn = _macrotask, isCancelled = null } = {}) {
+  const it = _scanAllPairsGen(ds, opts);
+  let t0 = Date.now(), yields = 0;
+  for (;;) {
+    const s = it.next();
+    if (s.done) { s.value.yields = yields; return s.value; }
+    if (Date.now() - t0 >= sliceMs) { await yieldFn(); yields++; if (isCancelled && isCancelled()) return null; t0 = Date.now(); }
+  }
+}
+function* _scanAllPairsGen(ds, opts = {}) {
   const gran = opts.granularity || 'daily';
   const minN = opts.minN || (gran === 'daily' ? 30 : 6);
   const minAbsR = opts.minAbsR != null ? opts.minAbsR : 0.35;
@@ -1257,6 +1278,7 @@ export function scanAllPairs(ds, opts = {}) {
       const map = {};
       for (const v of vals) map[_normLoc(v.loc) + '_' + keyFn(v.date)] = v.value;
       valMap[m.key] = map;
+      yield;
     }
   }
 
@@ -1265,8 +1287,10 @@ export function scanAllPairs(ds, opts = {}) {
   const sizeOf = {};
   let bufX = new Float64Array(4096), bufY = new Float64Array(4096);
   const _grow = b => { const n = new Float64Array(b.length * 2); n.set(b); return n; };
+  let _pairTick = 0;
   for (let i = 0; i < keys.length; i++) {
     for (let j = i + 1; j < keys.length; j++) {
+      if (++_pairTick % PAIR_SLICE === 0) yield;
       const a = keys[i], b = keys[j];
       // Skip same-concept pairs (identical quantity from another source, or the
       // same event as count/$/%) — those are tautologies, not discoveries.
@@ -1355,15 +1379,17 @@ export function scanAllPairs(ds, opts = {}) {
 
   // FDR across the full test space, THEN surface by effect size.
   benjaminiHochberg(all, alpha);
-  const results = all
-    .filter(t => Math.abs(t.r) >= minAbsR)
-    .map(t => {
-      const rho = spearman(t._pairs);
-      const out = { ...t, rho, divergent: rho != null && Math.abs(t.r - rho) >= 0.25 };
-      delete out._pairs;
-      return out;
-    })
-    .sort((x, y) => Math.abs(y.r) - Math.abs(x.r));
+  const results = [];
+  let _spTick = 0;
+  for (const t of all) {
+    if (!(Math.abs(t.r) >= minAbsR)) continue;
+    if (++_spTick % SPEARMAN_SLICE === 0) yield;
+    const rho = spearman(t._pairs);
+    const out = { ...t, rho, divergent: rho != null && Math.abs(t.r - rho) >= 0.25 };
+    delete out._pairs;
+    results.push(out);
+  }
+  results.sort((x, y) => Math.abs(y.r) - Math.abs(x.r));
 
   return {
     granularity: gran, minN, minAbsR, alpha,

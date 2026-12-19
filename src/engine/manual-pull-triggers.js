@@ -28,7 +28,7 @@
 // separate pull is always required.
 import { tolStatusesDistrict, tolMergedTarget } from './tolerance-status.js';
 import { computeVisitReadiness, overdueThresholdDays } from './visit-readiness.js';
-import { computeTargetAwareRegisterFlags } from '../utils/register-audit.js';
+import { computeTargetAwareRegisterFlags, riskLevelOfScore, TARGET_RATIO_METRIC_LABELS, RECENT_WINDOW_DAYS, FLOOR_PCT, EGREGIOUS_MULTIPLE, REPETITIVE_MIN_DAYS, REPETITIVE_SHARE } from '../utils/register-audit.js';
 import { STORE_NAMES, activeStoreLocs } from '../constants.js';
 
 // Only the FOB category maps to a Tier-2 manual-pull trigger via tolStatusesDistrict (eBOS
@@ -60,13 +60,52 @@ const RISK_TO_SEVERITY = { critical: 'red', high: 'red', watch: 'yellow' };
 // `targetsByLoc` lets an override (Monthly/Yearly Targets workbook, or any future scope-cascade
 // override) actually reach this flagging -- see register-audit.js's own comment on the bug this
 // closed (it used to read the literal DEFAULT_TARGETS constant only, ignoring any override).
-function computeSecurityEventsTrigger(ds, locs) {
+function computeSecurityEventsTrigger(ds, locs, opts = {}) {
   const auditRows = ds?.auditRows || [];
-  if (!auditRows.length) return [];
-  const targetsByLoc = {};
-  for (const loc of locs) targetsByLoc[loc] = tolMergedTarget(ds, loc);
-  const flagsByEmpKey = computeTargetAwareRegisterFlags(auditRows, targetsByLoc);
+  let flagsByEmpKey;
+  if (auditRows.length) {
+    // FULL path: the whole audit_rows set is loaded (Register Audit / Data Manager opened) -- compute from the rows.
+    const targetsByLoc = {};
+    for (const loc of locs) targetsByLoc[loc] = tolMergedTarget(ds, loc);
+    flagsByEmpKey = computeTargetAwareRegisterFlags(auditRows, targetsByLoc);
+  } else if (opts.registerFlagSummary && opts.registerFlagSummary.length) {
+    // LIGHT path (Home, 2026-12-18): the same flags computed in the database (register_audit_flag_summary), one row per flagged employee.
+    // Never combined with the full path above -- they are alternatives, so nothing can double-count.
+    flagsByEmpKey = flagsFromRegisterSummary(opts.registerFlagSummary);
+  } else {
+    return [];
+  }
+  return rollupSecurityFlags(flagsByEmpKey, locs);
+}
 
+// True once the full audit_rows are in ds (Register Audit / Data Manager opened): the light summary is then neither requested nor used.
+export function hasFullRegisterRows(ds) { return !!(ds && ds.auditRows && ds.auditRows.length); }
+
+// What the register_audit_flag_summary RPC needs from the client: each store's (override-aware) targets, and the decision constants (JS stays the
+// single source of truth).  Targets are the SAME tolMergedTarget values the full path passes to computeTargetAwareRegisterFlags.
+export function registerFlagSummaryArgs(ds, locs) {
+  const p_targets = {};
+  for (const loc of locs) {
+    const t = tolMergedTarget(ds, loc) || {};
+    p_targets[loc] = { tCashOSPct: t.tCashOSPct ?? null, tRedBPct: t.tRedBPct ?? null, tRedAPct: t.tRedAPct ?? null, tPosOverPct: t.tPosOverPct ?? null, tRefundPct: t.tRefundPct ?? null };
+  }
+  return { p_targets, p_window_days: RECENT_WINDOW_DAYS, p_floor: FLOOR_PCT, p_egregious_multiple: EGREGIOUS_MULTIPLE, p_rep_min_days: REPETITIVE_MIN_DAYS, p_rep_share: REPETITIVE_SHARE };
+}
+
+// Shape the RPC rows ({loc, risk, flags:[{m,k}]}) like computeTargetAwareRegisterFlags' per-employee output so ONE rollup serves both paths.
+export function flagsFromRegisterSummary(rows) {
+  const out = {};
+  (rows || []).forEach((r, i) => {
+    out[`${String(r.loc)}::${i}`] = {
+      riskLevel: riskLevelOfScore(r.risk || 0),
+      flags: (r.flags || []).map(f => ({ metric: f.m, label: TARGET_RATIO_METRIC_LABELS[f.m] || f.m, kind: f.k })),
+    };
+  });
+  return out;
+}
+
+// Per-store rollup (unchanged logic, extracted so the full and light paths share it).
+export function rollupSecurityFlags(flagsByEmpKey, locs) {
   const byLoc = {};
   for (const [key, flags] of Object.entries(flagsByEmpKey)) {
     const loc = key.split('::')[0];
@@ -90,7 +129,7 @@ function computeSecurityEventsTrigger(ds, locs) {
     out.push({
       loc, locName: STORE_NAMES[loc] || loc, report: 'Security Events (and/or this week\'s Register Audit drawer-level detail)',
       severity,
-      reason: `${flaggedEmployees} employee(s) with an egregious or repetitive Register Audit flag in the last 6 weeks — ${[...metricLabels].join(', ')}`,
+      reason: `${flaggedEmployees} employee(s) with an egregious or repetitive Register Audit flag in the last 6 weeks — ${[...metricLabels].sort().join(', ')}`,
       metricId: 'register_audit_flags', metricLabel: 'Register Audit target-aware flags', source: 'register-audit',
     });
   }
@@ -131,7 +170,7 @@ export function computeManualPullTriggers(ds, opts = {}) {
     }
   }
 
-  triggers.push(...computeSecurityEventsTrigger(ds, locs));
+  triggers.push(...computeSecurityEventsTrigger(ds, locs, opts));
 
   const readiness = computeVisitReadiness(ds, { locs });
   for (const store of (readiness.stores || [])) {

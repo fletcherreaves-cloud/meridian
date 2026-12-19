@@ -69,7 +69,7 @@ describe('Today\'s Movers strip — refreshed-at time', () => {
       darRow('6178', { date: new Date(2026, 10, 1), sales: 8135, refreshedAt }),
     ];
     ({ container, root } = render({ qsrActSummaryRows: rows }));
-    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes("Today’s Movers"));
+    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes("Movers"));
     expect(strip).toBeTruthy();
     expect(strip.textContent).toContain('as of Nov 1');
     expect(strip.textContent).toContain('updated');
@@ -82,7 +82,7 @@ describe('Today\'s Movers strip — refreshed-at time', () => {
       darRow('6178', { date: new Date(2026, 10, 1), sales: 8135 }),
     ];
     ({ container, root } = render({ qsrActSummaryRows: rows }));
-    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes("Today’s Movers"));
+    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes("Movers"));
     expect(strip).toBeTruthy();
     expect(strip.textContent).toContain('as of Nov 1');
     expect(strip.textContent).not.toContain('updated');
@@ -96,7 +96,7 @@ describe('Today\'s Movers strip — refreshed-at time', () => {
       darRow('6178', { date: new Date(2026, 10, 1), sales: 8135, refreshedAt: later }),
     ];
     ({ container, root } = render({ qsrActSummaryRows: rows }));
-    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes("Today’s Movers"));
+    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes("Movers"));
     // 19:17 UTC renders as a specific local time depending on the test runner's TZ; assert the
     // EARLIER 14:05 time's hour does NOT win by checking the strip picked the later timestamp's
     // literal ISO hour against the same toLocaleTimeString the component itself uses.
@@ -111,7 +111,7 @@ describe('Today\'s Movers strip — refreshed-at time', () => {
       ledgerRow('6178', { date: new Date(2026, 11, 1), allNetSales: 8135, updatedAt }),
     ];
     ({ container, root } = render({ salesLedgerRows: rows }));
-    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes("Today’s Movers"));
+    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes("Movers"));
     expect(strip).toBeTruthy();
     expect(strip.textContent).toContain('as of Dec 1');
     const expected = updatedAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });

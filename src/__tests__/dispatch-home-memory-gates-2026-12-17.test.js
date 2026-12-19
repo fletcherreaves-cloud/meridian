@@ -1,6 +1,6 @@
 // @ts-nocheck
 // White-screen incident 2026-12-17 (heap spike). Home's two biggest allocators no longer run while data is still arriving:
-// the Scanner Pulse (scanAllPairs, ~600 MB of short-lived arrays) waits for allStreamsReady plus a 3 s settle, and weekProjections
+// the Scanner Pulse (scanAllPairsAsync since 6.244, ~600 MB of short-lived arrays) waits for allStreamsReady plus a 3 s settle, and weekProjections
 // (189 forecastDay calls) waits for homeReady -- the tile that reads it is already gated on homeReady.
 // Rendered through the real AtAGlance (a revert of the call-site gating is detected), not just a source scan.
 // @vitest-environment happy-dom
@@ -12,7 +12,7 @@ import { readFileSync } from 'fs';
 
 vi.mock('../lib/supabase.js', async (importOriginal) => ({ ...(await importOriginal()), supabase: null }));
 const scan = vi.hoisted(() => vi.fn(() => ({ results: [] })));
-vi.mock('../engine/signal-registry.js', async (importOriginal) => ({ ...(await importOriginal()), scanAllPairs: scan }));
+vi.mock('../engine/signal-registry.js', async (importOriginal) => ({ ...(await importOriginal()), scanAllPairsAsync: scan }));
 const { AtAGlance } = await import('../views/at-a-glance.js');
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const NOOP = () => {};

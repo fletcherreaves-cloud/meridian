@@ -434,7 +434,7 @@ import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
 import { freshDarRows, persistFreshDarFiles } from '../lib/dar-replace.js';
 import { checkDarUploadShape } from '../engine/dar-upload-check.js';
 import { onScoringCutoffs } from '../lib/scoring-cutoffs-events.js';
-import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveOpsSalesRows, loadOpsSalesDaily, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow } from '../lib/supabase.js';
+import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveOpsSalesRows, loadOpsSalesDaily, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow, loadLifeLenzComplianceAuditFreshness, loadLifeLenzEmployeePerformanceFreshness } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
@@ -1085,18 +1085,15 @@ export const LIFELENZ_DAR_WATERMARK_KEY = 'mf_lifelenz_dar_watermark';
 export const LIFELENZ_JOB_HOURS_WATERMARK_KEY = 'mf_lifelenz_job_hours_watermark';
 // Wave 1 pilot #3 (2026-11-22) — same reasoning again.
 export const LIFELENZ_SCHEDULE_VARIANCE_WATERMARK_KEY = 'mf_lifelenz_schedule_variance_watermark';
-// Wave 1 pilot #4 (2026-11-22) — same reasoning again.
-export const LIFELENZ_COMPLIANCE_AUDIT_WATERMARK_KEY = 'mf_lifelenz_compliance_audit_watermark';
-// Wave 1 pilot #5 (2026-11-22) — same reasoning again.
-export const LIFELENZ_EMPLOYEE_PERFORMANCE_WATERMARK_KEY = 'mf_lifelenz_employee_performance_watermark';
-// Wave 1 pilot #6 (2026-11-22) — same reasoning again.
-export const LIFELENZ_PAYROLL_READINESS_WATERMARK_KEY = 'mf_lifelenz_payroll_readiness_watermark';
+// (Wave 1 pilots #4-#6, compliance audit / employee performance / payroll readiness: watermark keys removed 2026-12-18 with their startup stages -- the streams are lazy-fill sources now.)
 // Wave 1 pilot #7 (2026-11-22) — same reasoning again.
 export const HME_DT_WATERMARK_KEY = 'mf_hme_dt_watermark';
 // Wave 1 pilot #8 (2026-11-22) — same reasoning again.
 export const SQUADLE_WATERMARK_KEY = 'mf_squadle_watermark';
 // Egress Wave 2 pilot #1 (2026-11-22) — same reasoning again.
 export const QSR_ACT_SUMMARY_WATERMARK_KEY = 'mf_qsr_act_summary_watermark';
+// v6.246: stamp of the fallback-tier tail (dar_rows + lifelenz_dar max updated_at) last merged into the cache.
+export const QSR_ACT_TAIL_WATERMARK_KEY = 'mf_qsr_act_tail_watermark_v2';
 // Egress Wave 2 pilot #2 (2026-11-23) — same reasoning again, one key per stream (each has its
 // own independent since-point even though they share mergeEmailReportDelta).
 export const GLIMPSE_WATERMARK_KEY = 'mf_glimpse_watermark';
@@ -1366,7 +1363,9 @@ export function mergeSquadleDelta(prevRows, deltaRows, { daysBack = 30 } = {}) {
 export function mergeQsrActSummaryDelta(prevRows, deltaRows, { daysBack = 60 } = {}) {
   const keyOf = r => r.loc + '|' + r.date.toISOString().slice(0, 10);
   const byKey = new Map();
-  for (const r of (prevRows || [])) byKey.set(keyOf(r), r);
+  // v6.246: a tail re-check REPLACES its window (rows for a day now absent/partial must not survive from the cache).
+  const replaceFrom = deltaRows && deltaRows.replaceFrom;
+  for (const r of (prevRows || [])) { if (replaceFrom && r.date.toISOString().slice(0, 10) >= replaceFrom) continue; byKey.set(keyOf(r), r); }
   for (const r of (deltaRows || [])) byKey.set(keyOf(r), r);
   const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack); cutoff.setHours(0,0,0,0);
   return [...byKey.values()].filter(r => r.date >= cutoff);
@@ -1514,6 +1513,8 @@ function App() {
     // (e.g. graded-visits.js's contextData() reads both on the same render).
     let _peaksRowsPromise = null;
     const _loadPeaksOnce = () => _peaksRowsPromise || (_peaksRowsPromise = loadPeaksRows());
+    let _compliancePromise = null;
+    const _loadComplianceOnce = () => _compliancePromise || (_compliancePromise = loadLifeLenzComplianceAudit({}));
     configureLazyFill({
       setDs,
       loaders: {
@@ -1531,6 +1532,12 @@ function App() {
         // pmixManualRows is reachable the same way but has no panel-level consumer wired yet
         // (deliberately deferred — see the manual-pull-folder-expansion memory file).
         darManualDailyRows: () => loadDarManual().then(aggregateDarManualDaily), pmixManualRows: loadPmixManual,
+        // LifeLenz people streams (deferred off the startup stages, 2026-12-18): loaded when Labor Tools' Compliance / Employee Performance
+        // panels (or Signals, for the daily compliance rollup) open.  Compliance's raw + daily sources share ONE fetch.
+        complianceAuditRows: _loadComplianceOnce,
+        complianceAuditDailyRows: () => _loadComplianceOnce().then(dailyComplianceAudit),
+        employeePerformanceRows: () => loadLifeLenzEmployeePerformance({}),
+        payrollReadinessRows: () => loadLifeLenzPayrollReadiness({}),
         peaksSvcRows: () => _loadPeaksOnce().then(rows => rows.filter(r => r._peakSvc === true)),
         peaksSalesRows: () => _loadPeaksOnce().then(rows => rows.filter(r => r._peakSvc === false)),
       },
@@ -3511,98 +3518,18 @@ function App() {
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${svRows.length} LifeLenz schedule-variance rows from Supabase${since ? ' (watermark sync)' : ''}`);
       }catch(e){console.warn('[Meridian] LifeLenz schedule-variance load failed:',e);} };
-      const _stComplianceAudit = async () => {
+      // LifeLenz people streams (Compliance Audit / Employee Performance / Payroll Readiness) are DEFERRED (2026-12-18, startup audit
+      // lever 2): ~60k rows (57 + 15 + 10 paged requests, ~90 MB on a fresh open) that only Labor Tools' two panels and Signals' scanner read.
+      // They load on open through metric-source.js's lazy fill (loaders in configureLazyFill below); stream-freshness.js and the Data Manager
+      // read two ONE-ROW max-date probes instead, so freshness is unchanged without the rows.  Payroll Readiness has no consumer or
+      // freshness entry at all today.  The watermark delta-sync those three stages carried is gone with the stages (a lazy load is one
+      // bounded read per session); the mergeLifelenz*Delta helpers stay exported and tested.
+      const _stPeopleFreshness = async () => {
       try{
-        // LifeLenz Data Explorer "Compliance Audit" — see
-        // scripts/lifelenz-compliance-audit-pull.mjs / supabase/schema-lifelenz-compliance-audit.sql.
-        // Watermark delta-sync (Wave 1 pilot #4, 2026-11-22) — same shape as the prior three
-        // pilots: re-ask for only rows whose `updated_at` moved since the last sync, merge the
-        // delta into the cached array by (loc,complianceWarningId,seq) — the table's real PK —
-        // instead of replacing it. See mergeLifelenzComplianceAuditDelta's own comment /
-        // memory/plan-egress-reduction-2026-11-20.md Section 21.
-        let since = localStorage.getItem(LIFELENZ_COMPLIANCE_AUDIT_WATERMARK_KEY) || null;
-        let caRows = await loadLifeLenzComplianceAudit({ since });
-        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
-        if (await _snapshotBehind(since, 'complianceAuditRows', 'updatedAt')) { since = null; caRows = await loadLifeLenzComplianceAudit({ since: null }); }
-        if (since && !caRows.length) return;
-        const newWatermark = maxUpdatedAt(caRows, since);
-        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
-        // watermark once this merge actually lands in `ds`, not before.
-        setDs(prev=>{
-          if(!prev) return prev;
-          const merged = mergeLifelenzComplianceAuditDelta(prev.complianceAuditRows, caRows, {});
-          // complianceAuditDailyRows — per-(loc,date) aggregate (dailyComplianceAudit), the
-          // shape Signals' metric registry / stream-freshness actually read; raw rows power
-          // the Compliance Audit panel's drill-down table, category and per-employee
-          // breakdowns. Recomputed from the MERGED rows, not just the delta.
-          const caDailyRows = dailyComplianceAudit(merged);
-          const next = {...prev, complianceAuditRows: merged, complianceAuditDailyRows: caDailyRows};
-          const _saved = opfsSaveSoon(next);
-          _commitWatermark(LIFELENZ_COMPLIANCE_AUDIT_WATERMARK_KEY, newWatermark, _saved);
-          return next;
-        });
-        console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${caRows.length} LifeLenz compliance-audit rows from Supabase${since ? ' (watermark sync)' : ''}`);
-      }catch(e){console.warn('[Meridian] LifeLenz compliance-audit load failed:',e);} };
-      const _stEmployeePerformance = async () => {
-      try{
-        // LifeLenz Data Explorer "Employee Performance" — see
-        // scripts/lifelenz-employee-performance-pull.mjs / supabase/schema-lifelenz-employee-performance.sql.
-        // No daily-aggregate sibling (unlike Schedule Variance/Compliance Audit) -- this report
-        // has no per-row date dimension at all, just a per-employee rolling-window scorecard
-        // (see that schema file's header); src/engine/employee-performance.js filters to the
-        // latest period_end itself wherever a "current" view is needed.
-        // Watermark delta-sync (Wave 1 pilot #5, 2026-11-22) — same shape as the prior four
-        // pilots: re-ask for only rows whose `updated_at` moved since the last sync, merge the
-        // delta into the cached array by (loc,geid,periodEnd) — the table's real PK — instead of
-        // replacing it. See mergeLifelenzEmployeePerformanceDelta's own comment /
-        // memory/plan-egress-reduction-2026-11-20.md Section 22.
-        let since = localStorage.getItem(LIFELENZ_EMPLOYEE_PERFORMANCE_WATERMARK_KEY) || null;
-        let epRows = await loadLifeLenzEmployeePerformance({ since });
-        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
-        if (await _snapshotBehind(since, 'employeePerformanceRows', 'updatedAt')) { since = null; epRows = await loadLifeLenzEmployeePerformance({ since: null }); }
-        if (since && !epRows.length) return;
-        const newWatermark = maxUpdatedAt(epRows, since);
-        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
-        // watermark once this merge actually lands in `ds`, not before.
-        setDs(prev=>{
-          if(!prev) return prev;
-          const merged = mergeLifelenzEmployeePerformanceDelta(prev.employeePerformanceRows, epRows, {});
-          const next = {...prev, employeePerformanceRows: merged};
-          const _saved = opfsSaveSoon(next);
-          _commitWatermark(LIFELENZ_EMPLOYEE_PERFORMANCE_WATERMARK_KEY, newWatermark, _saved);
-          return next;
-        });
-        console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${epRows.length} LifeLenz employee-performance rows from Supabase${since ? ' (watermark sync)' : ''}`);
-      }catch(e){console.warn('[Meridian] LifeLenz employee-performance load failed:',e);} };
-      const _stPayrollReadiness = async () => {
-      try{
-        // LifeLenz Data Explorer "Payroll Readiness" (task #85, 2026-11-04) — see
-        // scripts/lifelenz-payroll-readiness-pull.mjs / supabase/schema-lifelenz-payroll-
-        // readiness.sql. Real per-row pay_period_start (not a synthesized window, unlike
-        // Employee Performance) -- same "real event date" shape as Compliance Audit.
-        // Watermark delta-sync (Wave 1 pilot #6, 2026-11-22) — same shape as the prior five
-        // pilots: re-ask for only rows whose `updated_at` moved since the last sync, merge the
-        // delta into the cached array by (loc,payrollEntryId) — the table's real PK — instead of
-        // replacing it. See mergeLifelenzPayrollReadinessDelta's own comment /
-        // memory/plan-egress-reduction-2026-11-20.md Section 23.
-        let since = localStorage.getItem(LIFELENZ_PAYROLL_READINESS_WATERMARK_KEY) || null;
-        let prRows = await loadLifeLenzPayrollReadiness({ since });
-        // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
-        if (await _snapshotBehind(since, 'payrollReadinessRows', 'updatedAt')) { since = null; prRows = await loadLifeLenzPayrollReadiness({ since: null }); }
-        if (since && !prRows.length) return;
-        const newWatermark = maxUpdatedAt(prRows, since);
-        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
-        // watermark once this merge actually lands in `ds`, not before.
-        setDs(prev=>{
-          if(!prev) return prev;
-          const merged = mergeLifelenzPayrollReadinessDelta(prev.payrollReadinessRows, prRows, {});
-          const next = {...prev, payrollReadinessRows: merged};
-          const _saved = opfsSaveSoon(next);
-          _commitWatermark(LIFELENZ_PAYROLL_READINESS_WATERMARK_KEY, newWatermark, _saved);
-          return next;
-        });
-        console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${prRows.length} LifeLenz payroll-readiness rows from Supabase${since ? ' (watermark sync)' : ''}`);
-      }catch(e){console.warn('[Meridian] LifeLenz payroll-readiness load failed:',e);} };
+        const [complianceAuditFreshnessRows, employeePerformanceFreshnessRows] = await Promise.all([loadLifeLenzComplianceAuditFreshness(), loadLifeLenzEmployeePerformanceFreshness()]);
+        setDs(prev=>{if(!prev)return prev;return{...prev,complianceAuditFreshnessRows,employeePerformanceFreshnessRows};});
+        console.log(`[Meridian] ✓ People freshness probes — compliance ${complianceAuditFreshnessRows[0]?.shiftDate||'none'}, performance ${employeePerformanceFreshnessRows[0]?.periodEnd||'none'}`);
+      }catch(e){console.warn('[Meridian] LifeLenz people freshness probe failed:',e);} };
       const _stLifelenzDar = async () => {
       try{
         // LifeLenz's own hourly Daily Activity Report (task: "let's get the dar from lifelenz
@@ -3954,7 +3881,7 @@ function App() {
         // than reusing that shared helper. See mergeQsrActSummaryDelta's own comment /
         // memory/plan-egress-reduction-2026-11-20.md.
         let qsrActSince = localStorage.getItem(QSR_ACT_SUMMARY_WATERMARK_KEY) || null;
-        let qsrActDeltaRows = await loadQsrActSummary(_days, { since: qsrActSince });
+        let qsrActDeltaRows = await loadQsrActSummary(_days, { since: qsrActSince, tailSeen: (()=>{try{return localStorage.getItem(QSR_ACT_TAIL_WATERMARK_KEY)||null;}catch{return null;}})() });
         // Stale-cache heal for a FROZEN rollup (third-check fix, 2026-12-15, Duet card 1 -- the
         // "since delta path returns [] while the rollup is frozen" item memory/finding-qsr-act-summary-
         // rollup-tail-fill-2026-12-15.md flagged but left open). loadQsrActSummary deliberately skips
@@ -3981,7 +3908,7 @@ function App() {
             qsrActSince = null;
           }
         }
-        if (qsrActSince && !qsrActDeltaRows.length) return;
+        if (qsrActSince && !qsrActDeltaRows.length && !qsrActDeltaRows.replaceFrom) return;
         let qsrActNewWatermark = qsrActSince || null;
         for (const r of qsrActDeltaRows) {
           const iso = r.refreshedAt ? r.refreshedAt.toISOString() : null;
@@ -4011,6 +3938,7 @@ function App() {
           // _stLifelenz's write-back.
           const _saved = opfsSaveSoon(next);
           _commitWatermark(QSR_ACT_SUMMARY_WATERMARK_KEY, qsrActNewWatermark, _saved);
+          if (qsrActDeltaRows.tailStamp) _commitWatermark(QSR_ACT_TAIL_WATERMARK_KEY, qsrActDeltaRows.tailStamp, _saved);
           return next;
         });
         console.log(`[Meridian] ✓ ${qsrActSince ? 'Delta-synced' : 'Loaded'} ${qsrActDeltaRows.length} QSRSoft act summary rows${qsrActSince ? ' (watermark sync)' : ''}`);
@@ -4442,9 +4370,7 @@ function App() {
         ['T2 lifelenzJobHours', _stLifelenzJobHours],
         ['T2 lifelenzAttendance', _stLifelenzAttendance],
         ['T2 scheduleVariance', _stScheduleVariance],
-        ['T2 complianceAudit', _stComplianceAudit],
-        ['T2 employeePerformance', _stEmployeePerformance],
-        ['T2 payrollReadiness', _stPayrollReadiness],
+        ['T2 peopleFreshness', _stPeopleFreshness],
         ['T2 lifelenzDar', _stLifelenzDar],
         ['T2 hmeDt', _stHmeDt],
         ['T2 qsrMcp', _stQsrMcp],
@@ -5278,6 +5204,12 @@ function App() {
               saveSmgFullscale(fsRows).catch(e=>console.warn('[smg_fullscale] save error:',e));
             }
             loaded.push({name:file.name,type});
+          } else if(type.type==='transfers-manual'||type.type==='waste-raw-manual'||type.type==='waste-completed-manual'||type.type==='waste-entries-manual'||type.type==='raw-item-manual'||type.type==='product-outage-manual'||type.type==='rfm-price-manual'){
+            // Month-end inventory detail manual exports (card req-1797520000001): no ds field and no client parse --
+            // the file goes to pending_reports under its handler key and qsrsoft-email-parse writes the *_manual table.
+            if(supabase&&!file._pendingId&&!file._manualSyncId)
+              uploadReportFile(file,type.type).then(rec=>_markSynced(rec?.id)).catch(()=>{});
+            loaded.push({name:file.name,type:{...type,label:type.label+' — queued for the next ingest run'}});
           } else if(type.type==='uber-eats-payout'){
             // Uber Eats merchant-portal Payout Summary -- reconciliation data, not part of
             // the unified ds view (no panel reads it yet), so saved directly rather than

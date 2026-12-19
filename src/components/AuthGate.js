@@ -536,7 +536,7 @@ export function AuthGate({ children }) {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
       // Decided synchronously, before any await, so ordering of concurrent events cannot matter.
       const realLogin = isRealLogin(_event, s, authedUserId);
-      if (_event === 'SIGNED_OUT') { authedUserId = null; clearDeviceDataCache().catch(() => {}); } // shared device: the next person starts from nothing
+      if (_event === 'SIGNED_OUT') { authedUserId = null; clearDeviceDataCache({ signOut: true }).catch(() => {}); } // shared device: the next person starts from nothing
       else if (s?.user?.id && (_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN' || _event === 'TOKEN_REFRESHED')) authedUserId = s.user.id;
       (async () => {
         // BEFORE anything mounts App (which seeds ds from the OPFS snapshot): a snapshot that belongs to someone else is discarded.

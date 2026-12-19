@@ -19,3 +19,13 @@ A new `mf_*` key is cleared by default. Add it to `KEEP_DEVICE_KEYS` only if it 
 
 ## Tests
 `src/__tests__/signout-device-cache-clear-2026-12-17.test.js`, rendered through the real AuthGate; 3 of 4 fail with the AuthGate wiring reverted.
+
+## v6.256 addendum (2026-12-19) -- pending writes, in-memory caches, more stores
+Merged against v6.242's serialized write queue (`_wq`) and v6.255's v8 snapshot. The old `opfsSaveCancel` only dropped the coalescing timer, so a write in flight plus a follow-up queued behind it would land AFTER the wipe and resurrect the old user's data.
+- `db/index.js`: `opfsSaveCancel()` is now async. It drops the timer AND `_wq` (waiters settle FALSE so no watermark advances), bumps `_wGen` so the in-flight write aborts at its next chunk (writable aborted, file never replaced), and awaits that write. `opfsClear()` calls it first. `opfsLockSaves(true)` (set by the wipe, lifted by `claimSnapshotOwner`) refuses late saves from the previous user's unwinding app.
+- `device-cache.js`: wipes are serialized (`_wipe`); the next user's claim waits for a running sign-out wipe. Order: lock saves, cancel writes, reset in-memory caches, sweep storage, delete OPFS + Dexie + `McForecastPro_Sessions_v1` (the full-ds session auto-save IDB) + `mf-share-target` cache, sweep again. Sign-out also removes the per-tab fresh-login proof.
+- In-memory (module-level) caches register via `lib/device-cache-registry.js`: metric-source lazy-fill state (generation-guarded so an old fetch cannot write into the next user's ds), supabase.js TTL caches, forecast model-assignment parse, signal-registry label/event caches.
+- Moved off the keep list (per-person, not look-and-feel): `mf_timeoff_notif_prefs_v1`, `mf_reports_hub_pins_v1`, `mf_reports_hub_recents_v1`, `mf_voted_reqs`. Kept: theme/layout/tabs/tour/usage device id/`mf_org_name`, `mf.optionalPanelVis` (not mf_-prefixed, a pure panel-visibility pref).
+- Service worker (`public/sw.js`) caches only the share-target upload; it never caches API responses, so there is nothing else to clear.
+- Not verified on real iOS (Safari/standalone PWA). Tests use an in-memory OPFS fake and a faked Worker transport.
+- Tests: `src/__tests__/signout-wipes-pending-writes-2026-12-19.test.js` (5, all fail on the pre-change writer/wipe).

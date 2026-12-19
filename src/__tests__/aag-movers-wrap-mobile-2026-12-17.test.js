@@ -16,8 +16,17 @@ describe("At a Glance Today's Movers wraps on mobile", () => {
     expect(style).toMatch(/whiteSpace:'normal'/);
     expect(style).toMatch(/minWidth:0/);
   });
+  it('the caption (as-of / today-so-far comparison line) may wrap and shrink', () => {
+    const i = src.indexOf("'📊 Today so far'");
+    const capStart = src.indexOf("span({style:{fontSize:'8px'", i);
+    expect(capStart).toBeGreaterThan(i);
+    const style = src.slice(capStart, src.indexOf('}', capStart));
+    expect(style).not.toMatch(/whiteSpace:'nowrap'/);
+    expect(style).toMatch(/whiteSpace:'normal'/);
+    expect(style).toMatch(/minWidth:0/);
+  });
   it('the strip container cannot exceed the screen width', () => {
-    const i = src.indexOf("'📊 Today’s Movers'");
+    const i = src.indexOf("'📊 Today so far'");
     const container = src.slice(src.lastIndexOf("background:'var(--surf2)',borderLeft:'3px solid var(--amber)'", i), i);
     expect(container).toMatch(/flexWrap:'wrap'/);
     expect(container).toMatch(/maxWidth:'100%'/);

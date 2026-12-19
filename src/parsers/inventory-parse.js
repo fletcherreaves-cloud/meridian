@@ -454,7 +454,7 @@ function _colLetter(n) { // 0-indexed -> 'A','B',...,'Z','AA',...
   while (i > 0) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); }
   return s;
 }
-function _cellRowsNoUtils(ws, maxRow = 12, maxCol = 14) {
+export function _cellRowsNoUtils(ws, maxRow = 12, maxCol = 14) {
   const rows = [];
   for (let r = 1; r <= maxRow; r++) {
     const row = [];
@@ -467,7 +467,7 @@ function _cellRowsNoUtils(ws, maxRow = 12, maxCol = 14) {
   return rows;
 }
 
-function _findHeaderRowByNeedles(raw, needles) {
+export function _findHeaderRowByNeedles(raw, needles) {
   for (let i = 0; i < Math.min(raw.length, 12); i++) {
     const cells = (raw[i] || []).map(c => String(c || '').trim().toLowerCase());
     if (needles.every(n => cells.includes(n))) return i;
@@ -769,3 +769,4 @@ export function parsePurchaseLedger(wb, filename) {
 
   return [{ loc, date: asOf, opsSupplies, updatedAt: new Date().toISOString() }];
 }
+

@@ -44,10 +44,11 @@ function makeFakeStorageRoot() {
         const e = new Error('not found'); e.name = 'NotFoundError'; throw e;
       }
       return {
-        createWritable: async () => ({
-          write: async (data) => { fakeFiles.set(name, data); },
-          close: async () => {},
-        }),
+        // the snapshot is now written in chunks (src/db/index.js _opfsWrite): collect them, publish on close like the real file
+        createWritable: async () => { let buf = ''; return {
+          write: async (data) => { buf += data; },
+          close: async () => { fakeFiles.set(name, buf); },
+        }; },
       };
     },
     removeEntry: async (name) => { fakeFiles.delete(name); },
@@ -68,7 +69,7 @@ beforeEach(() => { fakeFiles.clear(); });
 const anchorLabor = { laborRows: [{ loc: '3708', date: new Date('2026-11-01'), sales: 100 }] };
 
 describe('egress Phase 1.5: LifeLenz/HME/Squadle streams join the OPFS snapshot (v7)', () => {
-  it('opfsSave writes v7 and all 9 new fields', async () => {
+  it('opfsSave writes v8: the 6 non-deferred new fields (compliance/performance/payroll left the snapshot 2026-12-18)', async () => {
     await opfsSave({
       ...anchorLabor,
       jobHours: [{ loc: '3708', weekStart: '2026-11-17', hours: 40 }],
@@ -82,19 +83,19 @@ describe('egress Phase 1.5: LifeLenz/HME/Squadle streams join the OPFS snapshot 
       squadleChecklistRows: [{ loc: '3708', date: new Date('2026-11-20T00:00:00'), data: { done: true } }],
     });
     const raw = JSON.parse(fakeFiles.get('meridian-data.json'));
-    expect(raw.v).toBe(7);
+    expect(raw.v).toBe(8);
     expect(raw.jobHours).toHaveLength(1);
     expect(raw.lifelenzAttendance).toHaveLength(1);
     expect(raw.scheduleVariance).toHaveLength(1);
-    expect(raw.complianceAudit).toHaveLength(1);
-    expect(raw.employeePerformance).toHaveLength(1);
-    expect(raw.payrollReadiness).toHaveLength(1);
+    expect(raw.complianceAudit).toBeUndefined();
+    expect(raw.employeePerformance).toBeUndefined();
+    expect(raw.payrollReadiness).toBeUndefined();
     expect(raw.lifelenzDar).toHaveLength(1);
     expect(raw.hmeDt).toHaveLength(1);
     expect(raw.squadle).toHaveLength(1);
   });
 
-  it('the 7 no-Date-object streams round-trip byte-for-byte (no date massaging, no field loss)', async () => {
+  it('the 4 remaining no-Date-object streams round-trip byte-for-byte (no date massaging, no field loss)', async () => {
     await opfsSave({
       ...anchorLabor,
       jobHours: [{ loc: '3708', weekStart: '2026-11-17', hours: 40, cost: 650.25 }],
@@ -107,9 +108,10 @@ describe('egress Phase 1.5: LifeLenz/HME/Squadle streams join the OPFS snapshot 
     const ds = await loadDsFromIDB();
     expect(ds.jobHours).toEqual([{ loc: '3708', weekStart: '2026-11-17', hours: 40, cost: 650.25 }]);
     expect(ds.scheduleVariance).toEqual([{ loc: '3708', occurredAt: '2026-11-20T14:00:00Z', hoursVariance: 1.5, editedBy: 'M. Smith' }]);
-    expect(ds.complianceAudit).toEqual([{ loc: '3708', shiftDate: '2026-11-20', violationCount: 2, costPenaltySum: 12.4 }]);
-    expect(ds.employeePerformance).toEqual([{ loc: '3708', periodEnd: '2026-11-20', attendanceRate: 0.95, geid: 'G123' }]);
-    expect(ds.payrollReadiness).toEqual([{ loc: '3708', payPeriodStart: '2026-11-09', scheduledHours: 320, hoursVariance: -4 }]);
+    // deferred (v8): never persisted, never restored
+    expect(ds.complianceAudit).toEqual([]);
+    expect(ds.employeePerformance).toEqual([]);
+    expect(ds.payrollReadiness).toEqual([]);
     expect(ds.lifelenzDar).toEqual([{ loc: '3708', dt: '2026-11-20', netSales: 1234.5, transactions: 310 }]);
   });
 

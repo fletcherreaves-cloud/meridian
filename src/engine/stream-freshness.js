@@ -240,8 +240,10 @@ export const STREAMS = [
   // event-log-shaped stream here -- staleDays reads off the MOST RECENT edit across all
   // stores, not a per-store completeness check.
   { key: 'scheduleVariance', label: 'LifeLenz Schedule Variance', dsField: 'scheduleVarianceRows', dateField: 'occurredAt', cadenceDays: 1, group: 'scheduling', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-edit schedule-change audit trail — who edited a published schedule and the hours/cost impact.' },
-  { key: 'complianceAudit', label: 'LifeLenz Compliance Audit', dsField: 'complianceAuditRows', dateField: 'shiftDate', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Labor-compliance violations (meal/rest break, minor-labor-law) with a $ cost per violation.' },
-  { key: 'employeePerformance', label: 'LifeLenz Employee Performance', dsField: 'employeePerformanceRows', dateField: 'periodEnd', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-employee reliability scorecard — attendance %, drop/pickup/swap activity, worked hours.' },
+  // complianceAudit + employeePerformance read ONE-ROW max-date probes (App.js _stPeopleFreshness, supabase.js loadLifeLenz*Freshness), not the
+  // rows: the rows themselves are deferred until a panel opens (2026-12-18 startup audit, lever 2) -- same shape/dateField, same verdict.
+  { key: 'complianceAudit', label: 'LifeLenz Compliance Audit', dsField: 'complianceAuditFreshnessRows', dateField: 'shiftDate', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Labor-compliance violations (meal/rest break, minor-labor-law) with a $ cost per violation.' },
+  { key: 'employeePerformance', label: 'LifeLenz Employee Performance', dsField: 'employeePerformanceFreshnessRows', dateField: 'periodEnd', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-employee reliability scorecard — attendance %, drop/pickup/swap activity, worked hours.' },
   // LifeLenz's own hourly Daily Activity Report (2026-11-17) -- standing in for the 'dar' entry
   // above (qsr_daily_activity_rollup, PAUSED for compliance) while that pull stays paused.
   // 🔴 FOUND LIVE 2026-12-13 (owner report: Live Ops showing stale DAR data, dispatch
@@ -294,8 +296,8 @@ export const STREAMS = [
   // operational alert or loosen this invariant test unilaterally (outside this task's scope,
   // and the kind of change that deserves the owner's own call), the entry is left out until
   // either a third cadence tier is added here deliberately, or the real posting cadence is
-  // confirmed live and this gets revisited. ds.payrollReadinessRows is still loaded at startup
-  // (App.js) so a future freshness entry (or any other consumer) has real data to read.
+  // confirmed live and this gets revisited. ds.payrollReadinessRows is a lazy-fill source
+  // (metric-source.js; no longer loaded at startup, 2026-12-18) so a future freshness entry needs a max-date probe like the two above.
   //   { key: 'payrollReadiness', label: 'LifeLenz Payroll Readiness', dsField: 'payrollReadinessRows', dateField: 'payPeriodStart', cadenceDays: 16 },
   // Same reasoning, same precedent, for qsr_employee_pay_period_history (owner request
   // 2026-11-05, scripts/qsrsoft-pay-history-pull.mjs -- see supabase/schema-qsr-employee-

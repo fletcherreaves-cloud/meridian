@@ -10,7 +10,7 @@ const writes = [];
 function installOpfs() {
   writes.length = 0;
   Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({
-    getFileHandle: async () => ({ createWritable: async () => ({ write: async (json) => { writes.push(JSON.parse(json)); }, close: async () => {} }) }),
+    getFileHandle: async () => ({ createWritable: async () => { let buf = ''; return { write: async (c) => { buf += c; }, close: async () => { writes.push(JSON.parse(buf)); } }; } }),
   }) } });
 }
 const mk = n => ({ laborRows: [], opsRows: [], ctrlRows: [], fobRows: [], auditRows: [], peaksSvcRows: [], peaksSalesRows: [], darRows: [], schedRows: [], qsrActSummaryRows: [], smgVoicePerf: [], marker: n, monthlyTargets: { n } });
@@ -51,7 +51,7 @@ describe('opfsSaveSoon', () => {
 describe('App wiring', () => {
   it('startup stages use opfsSaveSoon, not a per-stage immediate opfsSave', () => {
     const APP = readFileSync('src/app/App.js', 'utf8');
-    expect((APP.match(/opfsSaveSoon\(next\);/g) || []).length).toBeGreaterThanOrEqual(14);
+    expect((APP.match(/opfsSaveSoon\(next\);/g) || []).length).toBeGreaterThanOrEqual(11);
     expect(APP).not.toMatch(/opfsSave\(next\)\.catch/);
   });
 });

@@ -252,11 +252,14 @@ function registerTypeBreakdown(auditRows) {
 // Cash O/S is the one SIGNED metric (being too far over OR too far under target both matter --
 // extra cash can be as real a problem as short cash); the other 4 only flag for EXCEEDING target
 // (running under target on refunds/overrings/voids is never a problem).
-const RECENT_WINDOW_DAYS   = 42;
-const EGREGIOUS_MULTIPLE   = 3;
-const FLOOR_PCT            = 0.005;
-const REPETITIVE_MIN_DAYS  = 3;
-const REPETITIVE_SHARE     = 0.5;
+export const RECENT_WINDOW_DAYS   = 42;
+export const EGREGIOUS_MULTIPLE   = 3;
+export const FLOOR_PCT            = 0.005;
+export const REPETITIVE_MIN_DAYS  = 3;
+export const REPETITIVE_SHARE     = 0.5;
+
+// Risk score -> bucket; shared with the server-side flag summary's client mapping (engine/manual-pull-triggers.js).
+export function riskLevelOfScore(risk) { return risk >= 60 ? 'critical' : risk >= 30 ? 'high' : risk >= 15 ? 'watch' : 'ok'; }
 
 const TARGET_RATIO_METRICS = [
   { key: 'cashOS',  label: 'Cash O/S',     signed: true,  day: d => d.cashOS,   targetField: 'tCashOSPct' },
@@ -265,6 +268,8 @@ const TARGET_RATIO_METRICS = [
   { key: 'posOver', label: 'Overring',     signed: false, day: d => d.posOver, targetField: 'tPosOverPct' },
   { key: 'refund',  label: 'Refund',       signed: false, day: d => d.refund,  targetField: 'tRefundPct' },
 ];
+// key -> label for the five target-ratio metrics (the server-side flag summary returns keys only).
+export const TARGET_RATIO_METRIC_LABELS = Object.fromEntries(TARGET_RATIO_METRICS.map(m => [m.key, m.label]));
 
 // Collapses an employee's raw rows into one total PER CALENDAR DAY (same distinct-day rationale
 // as `days`/`cashOSDays` above -- a blended employee can have >1 row on one date, and a single
@@ -375,7 +380,7 @@ function targetAwareFlagsForEmployee(rows, maxDateStr, targetsByLoc) {
 
   return {
     riskScore: Math.min(100, risk),
-    riskLevel: risk >= 60 ? 'critical' : risk >= 30 ? 'high' : risk >= 15 ? 'watch' : 'ok',
+    riskLevel: riskLevelOfScore(Math.min(100, risk)),
     flags, metrics,
     recentWindowDays: RECENT_WINDOW_DAYS,
     recentDaysWithSales: recentDays.length,
