@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
+import { onDeviceCacheClear } from '../lib/device-cache-registry.js';
 import { addD, addDR, dKey, dowOf, sodOf, setWeekStartDay, mwStart, nwStart } from '../utils/date.js';
 import { lastClosedBusinessDay } from './swing-feed.js';
 
@@ -43,6 +44,7 @@ function _masgnBlob(){
   return _masgnCache;
 }
 function _masgnInvalidate(){ _masgnCache=null; }
+onDeviceCacheClear(_masgnInvalidate);   // sign-out wipe removes the localStorage blob; drop the parsed copy too
 
 function getModelAssignment(loc, horizon, settings) {
   const ovr = _masgnBlob();

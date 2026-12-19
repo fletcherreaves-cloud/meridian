@@ -306,13 +306,19 @@ function _flushSoon() {
 // whichever closed LAST won the file, so an OLDER ds could overwrite a newer one after a watermark had already committed for the newer.
 // Requests that arrive during a write collapse into one follow-up write of the newest ds; their waiters settle with THAT write.
 let _wq = null, _wBusy = false;
+// Sign-out wipe (2026-12-19): _wGen is bumped by opfsSaveCancel; a write that started under an older generation stops at its next chunk
+// boundary and ABORTS its writable (the file is never replaced), and _wPump lets the wipe await a write that is mid-flight.  _wLocked
+// (set by the wipe, lifted when the next user claims the device) refuses new saves, so a late save from the previous user's
+// still-unwinding app cannot re-create the snapshot after it was deleted.
+let _wGen = 0, _wPump = null, _wLocked = false;
 function _enqueueWrite(ds, waiters) {
+  if (_wLocked) { waiters.forEach(r => r(false)); return; }
   if (_wq) { _wq.ds = ds; _wq.waiters.push(...waiters); } else _wq = { ds, waiters: [...waiters] };
-  if (!_wBusy) _pumpWrites();
+  if (!_wBusy) _wPump = _pumpWrites();
 }
 async function _pumpWrites() {
   _wBusy = true;
-  try { while (_wq) { const { ds, waiters } = _wq; _wq = null; let ok = false; try { ok = await _opfsWrite(ds); } catch { ok = false; } waiters.forEach(r => r(ok)); } }
+  try { while (_wq) { const { ds, waiters } = _wq; _wq = null; let ok = false; try { ok = await _opfsWrite(ds, _wGen); } catch { ok = false; } waiters.forEach(r => r(ok)); } }
   finally { _wBusy = false; }
 }
 // The promise opfsSaveSoon returns resolves to TRUE only once the snapshot write has actually completed (closed) and to FALSE if it
@@ -320,7 +326,7 @@ async function _pumpWrites() {
 // for it: a watermark that outruns the snapshot is a permanent stale-device bug (2026-12-17 LifeLenz "26 days old" incident).  A page
 // killed before the flush never resolves it, which is exactly the case where the watermark must not advance.
 function opfsSaveSoon(ds) {
-  if (!ds) return Promise.resolve(false);
+  if (!ds || _wLocked) return Promise.resolve(false);
   _soonDs = ds;
   if (!_soonTimer) _soonTimer = setTimeout(_flushSoon, OPFS_SOON_MS);
   return new Promise(r => _soonWaiters.push(r));
@@ -330,8 +336,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && _soonDs) _flushSoon(); });
 }
 
+// Sign-out / owner change.  Drops EVERY pending snapshot write -- the coalescing timer (_soonDs), the queued follow-up write (_wq) -- settling
+// their waiters FALSE (a watermark waiting on them must not advance), tells a write already in flight to abort at its next chunk, and
+// resolves once that write has actually stopped.  Without the _wq half, a write queued behind the one in flight would land AFTER the
+// wipe and resurrect the previous user's data.
+async function opfsSaveCancel() {
+  if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; }
+  const w = _soonWaiters; _soonWaiters = []; _soonDs = null; w.forEach(r => r(false));
+  const q = _wq; _wq = null; if (q) q.waiters.forEach(r => r(false));
+  _wGen++;
+  if (_wPump) { try { await _wPump; } catch {} }
+}
+// Refuse new snapshot saves (true) / accept them again (false).  Set by the sign-out wipe; lifted when the next user claims the device.
+function opfsLockSaves(on) { _wLocked = !!on; }
+
 async function opfsSave(ds) {
-  if (!ds) return false;
+  if (!ds || _wLocked) return false;
   // A pending soon-save is superseded by this newer one; its waiters settle with THIS write's outcome (not early), so a watermark
   // waiting on them still only commits after a snapshot that includes their data is durable.
   let inherited = [];
@@ -339,7 +359,7 @@ async function opfsSave(ds) {
   return new Promise(res => _enqueueWrite(ds, [res, ...inherited]));
 }
 
-async function _opfsWrite(ds) {
+async function _opfsWrite(ds, gen = _wGen) {
   try {
     const strip = r => {
       const { date, ...rest } = r;
@@ -430,7 +450,9 @@ async function _opfsWrite(ds) {
       allMonthlyTargets:  ds.allMonthlyTargets  || {},
       smgVoicePerf: ds.smgVoicePerf || [],
     };
+    if (gen !== _wGen) return false;
     const root = await navigator.storage.getDirectory();
+    if (gen !== _wGen) return false;
     const fh   = await root.getFileHandle(OPFS_FILE, { create: true });
     const wr   = await fh.createWritable();
     // Same JSON the old single JSON.stringify(data) produced (opfsLoad is unchanged), written key by key / 1500 rows at a time.
@@ -443,12 +465,14 @@ async function _opfsWrite(ds) {
       if (!arr) { await wr.write(JSON.stringify(v) ?? 'null'); continue; }
       await wr.write('[');
       for (let i = 0; i < arr.length; i += OPFS_CHUNK_ROWS) {
+        if (gen !== _wGen) throw new Error('snapshot write cancelled');
         const part = JSON.stringify(arr.slice(i, i + OPFS_CHUNK_ROWS).map(strip));
         await wr.write((i ? ',' : '') + part.slice(1, -1));
       }
       await wr.write(']');
     }
     await wr.write('}');
+    if (gen !== _wGen) throw new Error('snapshot write cancelled');
     await wr.close();
     } catch (e) { try { await wr.abort(); } catch {} throw e; }
     return true;
@@ -656,6 +680,7 @@ async function loadDsFromIDB() {
 }
 
 async function opfsClear() {
+  await opfsSaveCancel();   // never delete underneath a write that is still going, and never let a queued one land afterwards
   try {
     const root = await navigator.storage.getDirectory();
     await root.removeEntry(OPFS_FILE);
@@ -667,5 +692,5 @@ async function opfsClear() {
 export {
   idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta,
   idbClearAll, idbGetCoverage, coverageFromLoadedRows,
-  idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsSaveSoon, opfsClear,
+  idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsSaveSoon, opfsSaveCancel, opfsLockSaves, opfsClear,
 };

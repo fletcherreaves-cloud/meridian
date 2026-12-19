@@ -393,6 +393,7 @@ export function pmixItemCodeFromKey(key) { return isPmixItemKey(key) ? key.slice
 // rows) long after the ds that produced the computation is out of scope, so a
 // label lookup can't require ds to be threaded through every call site.
 const _pmixItemLabelCache = new Map();
+onDeviceCacheClear(() => { _pmixItemLabelCache.clear(); _evtIndexCache = null; _evtIndexSrc = null; });
 
 // Full item catalog for one ds.pmixRows array, sorted by total soldQty desc —
 // the source for both the Signal Lab item picker (search the real list, not a
@@ -1038,6 +1039,7 @@ export function dailyRowsForMetrics(ds, loc, range, metricKeys) {
 // pulling in this file's ~900 lines of Signals-specific metric-registry machinery. Re-exported
 // below so every existing consumer of THIS module (csat-signals.js, signals.js, tests) sees
 // zero behavior change — same functions, same identity, just defined elsewhere.
+import { onDeviceCacheClear } from '../lib/device-cache-registry.js';
 import { pearson, linearRegression, spearman, pValueFromR, benjaminiHochberg } from './correlation-stats.js';
 export { linearRegression, spearman, pValueFromR, benjaminiHochberg };
 
