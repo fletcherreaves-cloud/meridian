@@ -453,6 +453,7 @@ import { DatePicker, AppSidebar, AppTopbar, ViewAsBanner } from '../app/shell.js
 import { canSeeDevDetail as canSeeDevDetailFor } from '../lib/dev-detail.js';
 import { shouldShowUploadSummary } from '../lib/upload-summary-gate.js'; // card 3 (2026-12-15): background syncs never raise the Upload summary modal
 import { MinimalTimeOffShell } from '../app/shell-minimal.js';
+import { getLeanTimeOffStartup } from '../lib/lean-startup.js';
 import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly, shouldRenderAccountSetupSplash, roleAfterProfileRead } from './panel-registry.js';
 import { SwingAlarm } from '../components/SwingAlarm.js';
 import { ModalShell, RoutePanelShell, DrawerShell, MinimizedDock, Z } from '../components/ModalShell.js';
@@ -1436,6 +1437,8 @@ export const STREAM_RELOADERS = {
 };
 
 function App() {
+  // Time-Off-only lean startup (lib/lean-startup.js): decided once by AuthGate before this component mounts.  When true, no operational data stage runs.
+  const LEAN = React.useState(() => getLeanTimeOffStartup())[0];
   // Render timing that survives a PRODUCTION build. React's <Profiler onRender> is stripped
   // from production React, so the v4.917 attempt recorded nothing at all in the deployed app.
   // Marking render start here and reading it in a layout effect (which runs after DOM mutation
@@ -1506,6 +1509,7 @@ function App() {
   // load. `daysBackTo(...)` is computed from a fixed calendar anchor (2022-01-01), not a round
   // number, so "since 2022" stays accurate as today's date moves forward.
   React.useEffect(() => {
+    if (LEAN) return;   // Time-Off-only lean startup: no lazy fills, no operational loaders
     const daysBackTo = isoDate => Math.ceil((Date.now() - Date.parse(isoDate + 'T00:00:00')) / 86400000) + 5;
     // peaksSvcRows/peaksSalesRows share ONE loadPeaksRows() fetch (same underlying
     // `peaks_rows` table, split by `_peakSvc`) -- a module-level memoized promise so
@@ -2188,7 +2192,7 @@ function App() {
   const openFullAbout = () => { if (!canOpenFullAbout) return; setShowAboutShort(false); setShowAbout(true); };
   // Dot: one cheap read (3 newest rows, no months) once signed in. A missing/empty/unreadable table is just "no dot".
   React.useEffect(() => {
-    if (!userId) return undefined;
+    if (!userId || LEAN) return undefined;
     let cancelled = false;
     loadReleaseNotes({ role: effectiveRole, releasesLimit: 1, withMonths: false }).then(r => {
       if (cancelled) return;
@@ -2602,6 +2606,7 @@ function App() {
   };
 
   React.useEffect(()=>{
+    if (LEAN) return undefined;   // Time-Off-only lean startup: no snapshot restore, no ds build
     // Start the seed gate's deadline at mount: if the OPFS/IDB read never answers, seed an empty shell and
     // let the loader proceed instead of wedging T1/T2/T3 (and everything gated on them) forever.
     dsSeedRef.current.start(() => {
@@ -2687,7 +2692,7 @@ function App() {
   // Fetch on mount + refresh on visibility change + first interaction after stale
   const lastActivityCheckRef = useRef(0);
   React.useEffect(() => {
-    if (!supabase) return;
+    if (!supabase || LEAN) return;
     refreshDar(businessDate());
     const onVisible = () => {
       if (document.visibilityState === 'visible')
@@ -2710,7 +2715,112 @@ function App() {
   }, [refreshDar]);
 
   // ── Supabase: register client + sync on mount ──────────────────────────────
+  // Identity resolution (profile role/name/email, panel access overrides), shared by the full startup effect below and the Time-Off-only lean
+  // startup (2026-12-19): moved out of the big mount effect unchanged, plus `lean` skipping two operational grant reads.  Runs once from the first
+  // render's closure, exactly as before.
+  const resolveIdentityFromSession = (lean) => {
+    // Fetch the logged-in user's role from their Supabase profile
+    // Fail closed (v6.166): the local-dev 'admin' default of userRole only survives on localhost (AuthGate bypasses auth there). On a
+    // real host, a signed-in user whose profile read errors or throws must not be left on it.
+    const _isLocalhost = typeof window !== 'undefined' && window.location.hostname === 'localhost';
+    let _roleResolved = false;
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      // supabase-js getUser() does NOT throw for an AuthError (session missing, revoked/invalid JWT, a retryable network error): it
+      // resolves { user: null, error }. Leaving userRole on its local-dev 'admin' default here painted the full admin shell + Home
+      // for a signed-in session (an uninvited sign-up included) on a network blip. A real host fails closed to the sign-up role;
+      // AuthGate already keeps a genuinely signed-out visitor out, and localhost keeps its dev bypass.
+      if (!user) { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); return; }
+      setUserId(user.id);
+      if (!lean) { // projections / official-targets owner grants only matter to the operational shell
+        loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
+        loadPanelOwnerGrants(OFFICIAL_TARGETS_PANEL).then(setTargetEditGrants).catch(()=>{});
+      }
+      supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
+        .then(({ data, error: profErr }) => {
+          setUserName(data?.name || data?.email || user.email || '');
+          setUserEmail(data?.email || user.email || '');
+          setAccessibleLocs(Array.isArray(data?.accessible_locs) && data.accessible_locs.length ? data.accessible_locs : null);
+          setIsDeveloper(!!data?.is_developer);
+          // Panel access overrides (dispatch 2026-12-06) -- loaded here, not in the mount-time
+          // Supabase sync effect above, because it needs user.id to be known (the user-scoped
+          // half). roleIds asks for EVERY role's role-scoped rows (getOrgRoles() directly, not
+          // the `orgRoles` state closure, which may still hold mount-time DEFAULT_ROLES if
+          // syncOrgRolesFromSupabase hasn't resolved yet) rather than just this login's own role,
+          // so "View as role" (canViewAsRole/viewAsRole, below) previews that role's overrides
+          // too without a second fetch on every preview switch -- seesPanel() always resolves
+          // against effectiveRole, not userRole. A custom role added via RolesTab moments before
+          // this fetch resolves, before its own org_roles sync lands, is the one edge this
+          // doesn't cover -- vanishingly unlikely for a feature this new with ~0 rows yet.
+          // Returned (not fire-and-forget) so the .finally below -- which flips
+          // identityResolved -- actually waits for this to land too, not just the role fetch
+          // above it. Those overrides are the other half of timeOffOnlyRestricted's answer;
+          // resolving identity before they arrive would reopen the exact race this gate exists
+          // to close (flash of the full shell under a role that, overrides aside, looks
+          // unrestricted).
+          const overridesLoaded = loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) })
+            .then(setPanelAccessOverrides).catch(()=>{});
+          // A signed-in user whose profile read succeeded but found NO row fails closed to the sign-up role (splash), not the
+          // local-dev 'admin' default; an errored read (outage) fails closed to the sign-up role too, except on localhost. See roleAfterProfileRead.
+          if (!data?.role) setUserRole(roleAfterProfileRead({ data, error: profErr, current: 'admin', localhost: _isLocalhost }));
+          if (data?.role) {
+            _roleResolved = true;
+            setUserRole(data.role);
+            // Contact directory (2026-12-15) -- the real GM/supervisor/operator addresses live in the
+            // admin-only org_contact_directory table, not in the repo. Loaded with THIS user's own
+            // session (RLS serves it to admin/owner only; other roles short-circuit to 'restricted'
+            // with no request). Dynamic import: contact-directory.js is already in the graph via
+            // pipeline.js -> morning-brief.js, this adds nothing to the entry chunk. Never throws.
+            import('../engine/contact-directory.js').then(m => m.loadContactDirectory(supabase, { role: data.role })).catch(()=>{});
+            // Altitude-aware default landing (fresh-eyes role audit, 2026-11-11 --
+            // memory/finding-fresh-eyes-role-audit-2026-11-11.md §4, owner-approved
+            // "implement all of the items"). Headline finding: every role used to land on
+            // `view==='command'` (At-A-Glance) regardless of altitude, so Curated Home --
+            // built specifically to speak differently to a GM vs. a VP (tasks #92/#106) --
+            // was never what any new store/patch-altitude user actually saw; it sat behind a
+            // settings toggle nobody new would find. Predicate is shouldDefaultToCuratedHome()
+            // (engine/curated-home.js) -- see its own comment for the full reasoning (why
+            // routePanel===null && view==='command' is the correct "nothing claimed this slot
+            // yet" check, and why district altitude is deliberately excluded).
+            // hasBriefPerm now asks the real panel gate (bundle-aware), not the analytics.brief key: a role
+            // without B1 (curated-home) must not be redirected there and bounced straight back by the route guard.
+            // Role front doors (card 6): GM and SM/AM/DM land on 'my-store-today', Area Supervisor/OM/DO on 'patch-front-door',
+            // VP/admin keep Home. landingPanelFor (engine/role-front-door.js) only returns a panel this role can open, and
+            // falls back to the old Curated Home landing when the front door is not visible to it.
+            const _landing = landingPanelFor({ routePanel, view, roleId: data.role,
+              canSee: id => canSeePanel(PANEL_BY_ID[id], { roleId: data.role, roles: getOrgRoles(), globalList: getGloballyDisabledPanels() }) });
+            if (_landing) goRoute(_landing);
+            // Non-top-tier roles default to release mode (Test Kitchen hidden) unless the user
+            // has already stored an explicit preference. ⚠️ CORRECTED (RBAC audit, 2026-09-16):
+            // checked 'developer', which is not a real profiles.role value (dispatch #148's real
+            // ladder has no such id) -- this condition was always true, so EVERY first-time login
+            // on a fresh device, including the owner's own admin/owner account, defaulted Test
+            // Kitchen to hidden, not just non-owner logins as intended. 'admin'/'owner' are the
+            // real top-tier (level 1) ids, permissions.js's DEFAULT_ROLES.
+            if (data.role !== 'admin' && data.role !== 'owner' && localStorage.getItem('mf_beta_mode') === null) {
+              setBetaMode(true);
+              localStorage.setItem('mf_beta_mode', 'true');
+            }
+          }
+          return overridesLoaded;
+        })
+        .catch(() => { if (!_roleResolved) setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); })
+        .finally(() => setIdentityResolved(true));
+    }).catch(() => { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); });
+  };
+
+  // Time-Off-only lean startup: identity + the two org-config syncs seesPanel depends on, nothing else.  The usage gate resolves at once
+  // (there is no Home to settle), so usage logging starts immediately.  Everything operational stays in the full startup effect below.
+  React.useEffect(() => {
+    if (!LEAN || !supabase) return;
+    homeSettledGateRef.current.resolve();
+    setSupabaseClient(supabase);
+    syncOrgRolesFromSupabase(supabase).then(roles => { if (roles) setOrgRoles(roles); }).catch(()=>{});
+    syncGloballyDisabledPanelsFromSupabase(supabase).then(ids => { if (ids) setGlobalDisabledPanels(ids); }).catch(()=>{});
+    resolveIdentityFromSession(true);
+  }, []);
+
   React.useEffect(()=>{
+    if (LEAN) return undefined;   // Time-Off-only lean startup: no T1/T2/T3, ingest, storage fetches (see the lean effect above)
     // No Supabase client configured (dev/offline) — nothing for T1 to load, so don't leave
     // cloudStreamsReady permanently false (that would wedge the Auto-fill gate forever).
     // Curated Home residual-race fix (2026-12-05): the loadLaborRows() merge below never runs
@@ -2877,91 +2987,7 @@ function App() {
           return merged;
         });
       }).catch(()=>{});
-    // Fetch the logged-in user's role from their Supabase profile
-    // Fail closed (v6.166): the local-dev 'admin' default of userRole only survives on localhost (AuthGate bypasses auth there). On a
-    // real host, a signed-in user whose profile read errors or throws must not be left on it.
-    const _isLocalhost = typeof window !== 'undefined' && window.location.hostname === 'localhost';
-    let _roleResolved = false;
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      // supabase-js getUser() does NOT throw for an AuthError (session missing, revoked/invalid JWT, a retryable network error): it
-      // resolves { user: null, error }. Leaving userRole on its local-dev 'admin' default here painted the full admin shell + Home
-      // for a signed-in session (an uninvited sign-up included) on a network blip. A real host fails closed to the sign-up role;
-      // AuthGate already keeps a genuinely signed-out visitor out, and localhost keeps its dev bypass.
-      if (!user) { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); return; }
-      setUserId(user.id);
-      loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
-      loadPanelOwnerGrants(OFFICIAL_TARGETS_PANEL).then(setTargetEditGrants).catch(()=>{});
-      supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
-        .then(({ data, error: profErr }) => {
-          setUserName(data?.name || data?.email || user.email || '');
-          setUserEmail(data?.email || user.email || '');
-          setAccessibleLocs(Array.isArray(data?.accessible_locs) && data.accessible_locs.length ? data.accessible_locs : null);
-          setIsDeveloper(!!data?.is_developer);
-          // Panel access overrides (dispatch 2026-12-06) -- loaded here, not in the mount-time
-          // Supabase sync effect above, because it needs user.id to be known (the user-scoped
-          // half). roleIds asks for EVERY role's role-scoped rows (getOrgRoles() directly, not
-          // the `orgRoles` state closure, which may still hold mount-time DEFAULT_ROLES if
-          // syncOrgRolesFromSupabase hasn't resolved yet) rather than just this login's own role,
-          // so "View as role" (canViewAsRole/viewAsRole, below) previews that role's overrides
-          // too without a second fetch on every preview switch -- seesPanel() always resolves
-          // against effectiveRole, not userRole. A custom role added via RolesTab moments before
-          // this fetch resolves, before its own org_roles sync lands, is the one edge this
-          // doesn't cover -- vanishingly unlikely for a feature this new with ~0 rows yet.
-          // Returned (not fire-and-forget) so the .finally below -- which flips
-          // identityResolved -- actually waits for this to land too, not just the role fetch
-          // above it. Those overrides are the other half of timeOffOnlyRestricted's answer;
-          // resolving identity before they arrive would reopen the exact race this gate exists
-          // to close (flash of the full shell under a role that, overrides aside, looks
-          // unrestricted).
-          const overridesLoaded = loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) })
-            .then(setPanelAccessOverrides).catch(()=>{});
-          // A signed-in user whose profile read succeeded but found NO row fails closed to the sign-up role (splash), not the
-          // local-dev 'admin' default; an errored read (outage) fails closed to the sign-up role too, except on localhost. See roleAfterProfileRead.
-          if (!data?.role) setUserRole(roleAfterProfileRead({ data, error: profErr, current: 'admin', localhost: _isLocalhost }));
-          if (data?.role) {
-            _roleResolved = true;
-            setUserRole(data.role);
-            // Contact directory (2026-12-15) -- the real GM/supervisor/operator addresses live in the
-            // admin-only org_contact_directory table, not in the repo. Loaded with THIS user's own
-            // session (RLS serves it to admin/owner only; other roles short-circuit to 'restricted'
-            // with no request). Dynamic import: contact-directory.js is already in the graph via
-            // pipeline.js -> morning-brief.js, this adds nothing to the entry chunk. Never throws.
-            import('../engine/contact-directory.js').then(m => m.loadContactDirectory(supabase, { role: data.role })).catch(()=>{});
-            // Altitude-aware default landing (fresh-eyes role audit, 2026-11-11 --
-            // memory/finding-fresh-eyes-role-audit-2026-11-11.md §4, owner-approved
-            // "implement all of the items"). Headline finding: every role used to land on
-            // `view==='command'` (At-A-Glance) regardless of altitude, so Curated Home --
-            // built specifically to speak differently to a GM vs. a VP (tasks #92/#106) --
-            // was never what any new store/patch-altitude user actually saw; it sat behind a
-            // settings toggle nobody new would find. Predicate is shouldDefaultToCuratedHome()
-            // (engine/curated-home.js) -- see its own comment for the full reasoning (why
-            // routePanel===null && view==='command' is the correct "nothing claimed this slot
-            // yet" check, and why district altitude is deliberately excluded).
-            // hasBriefPerm now asks the real panel gate (bundle-aware), not the analytics.brief key: a role
-            // without B1 (curated-home) must not be redirected there and bounced straight back by the route guard.
-            // Role front doors (card 6): GM and SM/AM/DM land on 'my-store-today', Area Supervisor/OM/DO on 'patch-front-door',
-            // VP/admin keep Home. landingPanelFor (engine/role-front-door.js) only returns a panel this role can open, and
-            // falls back to the old Curated Home landing when the front door is not visible to it.
-            const _landing = landingPanelFor({ routePanel, view, roleId: data.role,
-              canSee: id => canSeePanel(PANEL_BY_ID[id], { roleId: data.role, roles: getOrgRoles(), globalList: getGloballyDisabledPanels() }) });
-            if (_landing) goRoute(_landing);
-            // Non-top-tier roles default to release mode (Test Kitchen hidden) unless the user
-            // has already stored an explicit preference. ⚠️ CORRECTED (RBAC audit, 2026-09-16):
-            // checked 'developer', which is not a real profiles.role value (dispatch #148's real
-            // ladder has no such id) -- this condition was always true, so EVERY first-time login
-            // on a fresh device, including the owner's own admin/owner account, defaulted Test
-            // Kitchen to hidden, not just non-owner logins as intended. 'admin'/'owner' are the
-            // real top-tier (level 1) ids, permissions.js's DEFAULT_ROLES.
-            if (data.role !== 'admin' && data.role !== 'owner' && localStorage.getItem('mf_beta_mode') === null) {
-              setBetaMode(true);
-              localStorage.setItem('mf_beta_mode', 'true');
-            }
-          }
-          return overridesLoaded;
-        })
-        .catch(() => { if (!_roleResolved) setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); })
-        .finally(() => setIdentityResolved(true));
-    }).catch(() => { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); });
+    resolveIdentityFromSession(false);
     const _homeSettled=()=>homeSettledGateRef.current.promise;
     // ── Auto-ingest pending QSRSoft reports ───────────────────────────────────
     // Check for files uploaded by the Gmail poller (pending_reports table).
@@ -4491,6 +4517,7 @@ function App() {
   // Runs once 5s after mount so the initial IDB restore has time to complete.
   // Saves to IDB + OPFS + updates idbCoverage so Data Manager shows fresh dates.
   React.useEffect(()=>{
+    if (LEAN) return undefined;
     const timer = setTimeout(async ()=>{
       if(!navigator.onLine) return;
       const today = new Date().toISOString().slice(0,10);
@@ -4926,6 +4953,7 @@ function App() {
   // silences the next — see src/engine/swing-feed.js.
   const [swingAcks, setSwingAcks] = React.useState({});
   React.useEffect(() => {
+    if (LEAN) return undefined;
     let live = true;
     loadUserSetting(ACK_SETTING_KEY).then(v => { if (live && v && typeof v === 'object') setSwingAcks(v); }).catch(()=>{});
     return () => { live = false; };
