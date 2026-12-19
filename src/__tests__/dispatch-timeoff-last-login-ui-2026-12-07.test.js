@@ -58,6 +58,8 @@ describe('AdminUsersTab -- bl-20 last-login column', () => {
     const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, lastLogins }));
     const row = container.querySelector('[data-roster-row="gm"]');
     expect(row.textContent).toContain('Last login: Dec 5, 2026');
+    // Time of day too (owner, 2026-12-19), in the viewer's own time zone.
+    expect(row.textContent).toMatch(/Last login: Dec \d{1,2}, 2026, \d{1,2}:\d{2}\s?(AM|PM)/);
   });
 
   it('falls back to "Never" for a logged-in user missing from the map', async () => {

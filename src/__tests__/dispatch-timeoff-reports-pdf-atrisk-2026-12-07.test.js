@@ -43,6 +43,7 @@ vi.mock('../utils/report-export.js', () => ({
 
 import { AdminReportsTab, setTimeOffEnabledStates } from '../views/time-off.js';
 import { beforeEach as _beforeEachStates } from 'vitest';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 // These tests use Florida stores as sample data; Time Off is Oklahoma-only by default (2026-12-19).
 _beforeEachStates(() => setTimeOffEnabledStates(['OK', 'FL']));
 
@@ -65,7 +66,7 @@ beforeEach(() => {
   exportReportPDF = vi.fn().mockResolvedValue(undefined);
 });
 
-const YEAR = new Date().getFullYear();
+const YEAR = timeOffCurrentYear();
 // Two balances: p1 is a normal roster member; p2 (deliberately NOT in `roster`, mirroring
 // buildEligibleRoster's real admin/owner exclusion) only resolves via `profilesById` -- the exact
 // owner-reported bug (a raw UUID in place of "fletcher.reaves" in the at-risk list/CSV).

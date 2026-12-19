@@ -139,6 +139,7 @@ vi.mock('../lib/supabase.js', () => ({
 }));
 
 import { AdminGrantCarryoverTab, RequestTab } from '../views/time-off.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 const h = React.createElement;
 let roots = [];
@@ -220,7 +221,7 @@ describe('(c) AdminGrantCarryoverTab -- three independent per-bucket Settings bl
 
 describe('(d) spot-check: RequestTab\'s real balance pills/cards actually use the right bucket\'s unit', () => {
   const me = { id: 'me', name: 'Test Person', role: 'manager', accessible_locs: ['0003708'] };
-  const year = new Date().getFullYear();
+  const year = timeOffCurrentYear();
   const balances = [
     { personId: 'me', loc: '3708', bucket: 'vacation', year, grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
     { personId: 'me', loc: '3708', bucket: 'pto', year, grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },

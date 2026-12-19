@@ -23,6 +23,7 @@ import {
   inviteAcceptanceReportCsvRows, payrollManualEntryListCsvRows, timeOffAtRiskReportCsvRows,
   timeOffUtilizationReport, timeOffDetailReport,
 } from '../engine/time-off.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 // ── Pure engine tests ─────────────────────────────────────────────────────────────────────────
 
@@ -319,7 +320,7 @@ describe('AdminReportsTab -- new tabs (rendered)', () => {
   it('At Risk of Forfeiture promotes the same report.atRisk data Balances Report already computes, with its own export', async () => {
     const { AdminReportsTab } = await import('../views/time-off.js');
     const h = React.createElement;
-    const YEAR = new Date().getFullYear();
+    const YEAR = timeOffCurrentYear();
     const balances = [
       { personId: 'p1', loc: '3708', bucket: 'vacation', year: YEAR, grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
     ];

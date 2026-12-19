@@ -121,6 +121,7 @@ import {
   defaultEligibilityYear,
 } from '../views/time-off.js';
 import { UnderlineTabs } from '../components/PersonBadge.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 const h = React.createElement;
 
@@ -316,7 +317,7 @@ describe('timeOffReportCsvRows (pure)', () => {
 // ============================================================================
 describe('AdminReportsTab render', () => {
   const balances = [
-    { personId: 'p1', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+    { personId: 'p1', loc: '3708', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
   ];
   const roster = [{ key: 'p1', personId: 'p1', name: 'Alex Rivera', role: 'gm', loc: '3708' }];
 
@@ -339,8 +340,8 @@ describe('AdminReportsTab render', () => {
 
   it('"Custom" tier (owner ask, 2026-12-07: pick multiple locations even across patches) shows a multi-select picker and narrows the viewed scope', async () => {
     const twoStoreBalances = [
-      { personId: 'p1', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
-      { personId: 'p2', loc: '6178', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 8, carriedInDays: 0, adjustedDays: 0, usedDays: 1 },
+      { personId: 'p1', loc: '3708', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+      { personId: 'p2', loc: '6178', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 8, carriedInDays: 0, adjustedDays: 0, usedDays: 1 },
     ];
     const { container } = await mount(h(AdminReportsTab, { balances: twoStoreBalances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster }));
     const customTab = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Custom');

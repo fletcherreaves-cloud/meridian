@@ -28,6 +28,7 @@ vi.mock('../lib/supabase.js', () => ({
 }));
 
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
+import { timeOffCurrentYear } from '../engine/time-off.js';
 import { ApprovalsTab, AdminReportsTab } from '../views/time-off.js';
 import { decideTimeOffRequest } from '../lib/supabase.js';
 
@@ -112,7 +113,7 @@ describe('buildDemoTimeOffData (pure)', () => {
 });
 
 describe('Demo data renders cleanly through real admin surfaces', () => {
-  const demo = buildDemoTimeOffData({ asOfDate: new Date('2026-12-07T12:00:00Z'), year: 2026 });
+  const demo = buildDemoTimeOffData({ asOfDate: new Date('2026-12-07T12:00:00Z'), year: timeOffCurrentYear() }) // Reports show Time Off's current year (never before 2027);
   const profilesById = Object.fromEntries(demo.profiles.map(p => [p.id, p]));
 
   it('ApprovalsTab shows the pending queue and the balance-change decision section for an admin', async () => {

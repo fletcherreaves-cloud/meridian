@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { timeOffUtilizationReport, timeOffReportCsvRows } from '../engine/time-off.js';
 import { AdminReportsTab } from '../views/time-off.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 async function mount(el) {
   const container = document.createElement('div');
@@ -22,7 +23,7 @@ async function mount(el) {
   return { container };
 }
 
-const YEAR = new Date().getFullYear();
+const YEAR = timeOffCurrentYear();
 
 describe('timeOffUtilizationReport -- vacation/PTO split (pure)', () => {
   const balances = [

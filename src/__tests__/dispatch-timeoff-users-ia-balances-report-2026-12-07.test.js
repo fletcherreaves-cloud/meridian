@@ -52,6 +52,7 @@ vi.mock('../utils/report-export.js', () => ({
 
 import { AdminUsersTab, AdminReportsTab, setTimeOffEnabledStates, defaultEligibilityYear } from '../views/time-off.js';
 import { beforeEach as _beforeEachStates } from 'vitest';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 // These tests use Florida stores as sample data; Time Off is Oklahoma-only by default (2026-12-19).
 _beforeEachStates(() => setTimeOffEnabledStates(['OK', 'FL']));
 
@@ -159,7 +160,7 @@ describe('AdminUsersTab -- IA pass: "Users" label + account-actions-first row la
 
 // ============================================================================
 describe('AdminReportsTab -- "Balances Report" (owner ask, 2026-12-07: polished, pullable for any scope)', () => {
-  const YEAR = new Date().getFullYear();
+  const YEAR = timeOffCurrentYear();
   // Two stores, two people, both buckets, real carried-in/adjusted components -- exercises the
   // full granted/carried-in/used/adjusted/available breakdown AND the multi-store subtotal.
   const balances = [

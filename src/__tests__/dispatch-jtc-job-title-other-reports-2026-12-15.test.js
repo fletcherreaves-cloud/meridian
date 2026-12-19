@@ -21,6 +21,7 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { timeOffBalanceDetailRows } from '../engine/time-off.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 vi.mock('../lib/supabase.js', () => ({
   loadCustomLocationGroups: async () => [],
@@ -71,7 +72,7 @@ const roster = [
 ];
 const profileRosterDates = [{ personId: 'p-jtc', jobTitleCode: '00647' }];
 const admin = { id: 'admin1', role: 'admin' };
-const YEAR = new Date().getFullYear();
+const YEAR = timeOffCurrentYear();
 
 describe('AdminReportsTab > At Risk of Forfeiture -- JTC + Job Title', () => {
   const balances = [
