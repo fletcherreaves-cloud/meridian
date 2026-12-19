@@ -1,0 +1,138 @@
+// @vitest-environment happy-dom
+// @ts-nocheck
+// Eligibility Worksheet, owner ask 2026-12-19: show holidays, filter out job titles (such as
+// maintenance), and make "not eligible" read as the benefit guide's calendar-year rule. Also
+// lets the worksheet show next year's grants (the ones being staged in December).
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as React from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react';
+
+const saveTimeOffBalance = vi.fn().mockResolvedValue({ error: null });
+const applyAutoGrant = vi.fn().mockResolvedValue({ error: null, applied: true });
+const printReportHTML = vi.fn();
+
+vi.mock('../lib/supabase.js', () => ({
+  loadCustomLocationGroups: async () => [],
+  supabase: null,
+  loadTimeOffPolicies: vi.fn().mockResolvedValue(null),
+  saveTimeOffBalance: (...a) => saveTimeOffBalance(...a),
+  applyAutoGrant: (...a) => applyAutoGrant(...a),
+  loadTimeOffAuditLog: vi.fn().mockResolvedValue([]),
+}));
+vi.mock('../utils/report-export.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, printReportHTML: (...a) => printReportHTML(...a) };
+});
+
+import { AdminReportsTab, defaultEligibilityYear } from '../views/time-off.js';
+
+const year = new Date().getFullYear();
+const policies = { carryoverRule: 'use_it_or_lose_it' };
+const hireDates = [
+  { personKey: 'lz-gm', hireDate: `${year}-03-01` },       // GM, started this year
+  { personKey: 'lz-maint', hireDate: `${year - 4}-01-01` }, // Backup Maintenance, not in the guide
+  { personKey: 'lz-csm', hireDate: `${year - 3}-01-01` },  // Certified Shift Manager
+];
+const roster = [
+  { key: 'p-gm', personId: 'p-gm', personKey: 'lz-gm', lifelenzPersonKey: 'lz-gm', name: 'Gale Morton', role: 'gm', loc: '3708', jobTitleCode: '00641' },
+  { key: 'p-maint', personId: 'p-maint', personKey: 'lz-maint', lifelenzPersonKey: 'lz-maint', name: 'Mo Tran', role: 'manager', loc: '3708', jobTitleCode: '00670' },
+  { key: 'p-csm', personId: 'p-csm', personKey: 'lz-csm', lifelenzPersonKey: 'lz-csm', name: 'Cy Shaw', role: 'sm_am_dm', loc: '3708', jobTitleCode: '00647' },
+];
+
+let container;
+async function mount() {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(React.createElement(AdminReportsTab, { balances: [], policies, roster, hireDates, onChanged: vi.fn() })); });
+  const tab = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Eligibility');
+  await act(async () => { tab.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+}
+const click = async (el) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+const yearPill = (y) => [...container.querySelectorAll('[data-elig-year] button')].find(b => b.textContent.trim() === String(y));
+const rowOf = (name) => [...container.querySelectorAll('div')].filter(d => d.style.display === 'grid' && d.textContent.includes(name)).pop();
+
+beforeEach(() => {
+  try { localStorage.clear(); } catch { /* ignore */ }
+  applyAutoGrant.mockClear(); saveTimeOffBalance.mockClear(); printReportHTML.mockClear();
+  document.body.innerHTML = '';
+});
+
+describe('Eligibility Worksheet: grant year', () => {
+  it('opens on next year in December, this year otherwise', () => {
+    expect(defaultEligibilityYear(new Date(2026, 11, 19))).toBe(2027);
+    expect(defaultEligibilityYear(new Date(2027, 0, 2))).toBe(2027);
+    expect(defaultEligibilityYear(new Date(2027, 5, 1))).toBe(2027);
+  });
+
+  it('someone who started this year shows "Starts next year" this year, and Eligible with holidays next year', async () => {
+    await mount();
+    await click(yearPill(year));
+    expect(rowOf('Gale Morton').textContent).toContain(`Starts ${year + 1}`);
+    expect(container.querySelector('[data-elig-rule]').textContent).toMatch(/LifeLenz/);
+    expect(container.querySelector('[data-elig-rule]').textContent).toMatch(/calendar year after the hire or promotion date/);
+    await click(yearPill(year + 1));
+    const gm = rowOf('Gale Morton');
+    expect(gm.textContent).toContain('Eligible');
+    expect(gm.querySelector('[data-elig-holiday]').textContent).toBe('3 days (auto)');
+    // A tier with no holidays shows a dash, not 0.
+    expect(rowOf('Cy Shaw').querySelector('[data-elig-holiday]').textContent).toBe('—');
+  });
+
+  it('Apply Auto Grants writes the selected year, holidays included', async () => {
+    await mount();
+    await click(yearPill(year + 1));
+    await click([...container.querySelectorAll('button')].find(b => b.textContent.includes('Apply Auto Grants')));
+    expect(applyAutoGrant).toHaveBeenCalledWith(expect.objectContaining({ personId: 'p-gm', bucket: 'holiday', year: year + 1, grantedDays: 3 }));
+    expect(applyAutoGrant).toHaveBeenCalledWith(expect.objectContaining({ personId: 'p-gm', bucket: 'vacation', year: year + 1 }));
+    expect(applyAutoGrant).not.toHaveBeenCalledWith(expect.objectContaining({ personId: 'p-csm', bucket: 'holiday' }));
+    expect(applyAutoGrant.mock.calls.every(([a]) => a.year === year + 1)).toBe(true);
+  });
+
+  it('Override saves holidays for the selected year', async () => {
+    await mount();
+    await click(yearPill(year + 1));
+    await click([...rowOf('Gale Morton').querySelectorAll('button')].find(b => b.textContent.trim() === 'Override'));
+    const hol = container.querySelector('input[aria-label="Holidays"]');
+    expect(hol.value).toBe('3');
+    await click([...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save'));
+    expect(saveTimeOffBalance).toHaveBeenCalledWith(expect.objectContaining({ personId: 'p-gm', bucket: 'holiday', year: year + 1, grantedDays: 3 }));
+  });
+
+  it('Print includes a Holiday column', async () => {
+    await mount();
+    await click(yearPill(year + 1));
+    await click([...container.querySelectorAll('button')].find(b => b.textContent.includes('Print')));
+    const arg = printReportHTML.mock.calls[0][0];
+    expect(arg.headers).toContain('Holiday');
+    const gmRow = arg.rows.find(r => r[0] === 'Gale Morton');
+    expect(gmRow[arg.headers.indexOf('Holiday')]).toBe('3 days');
+  });
+});
+
+describe('Eligibility Worksheet: hide job titles', () => {
+  it('lists each job title with its head count; hiding one drops those people from the table, Print and Apply Auto Grants', async () => {
+    await mount();
+    await click(yearPill(year + 1));
+    await click([...container.querySelectorAll('[data-elig-titles] button')].find(b => b.textContent.startsWith('Job titles')));
+    const chips = [...container.querySelectorAll('[data-elig-title]')].map(b => b.textContent);
+    // Same title names as the Job Title column.
+    expect(chips).toEqual(['Backup Maintenance Person (1)', 'Cert. Swing Mgr. (1)', 'General Manager (1)']);
+    const maintChip = [...container.querySelectorAll('[data-elig-title]')].find(b => /Maintenance/.test(b.textContent));
+    expect(maintChip).toBeTruthy();
+    await click(maintChip);
+    expect(container.textContent).not.toContain('Mo Tran');
+    expect(container.textContent).toMatch(/Hiding 1 person/);
+    // Remembered in this browser for next time.
+    expect(JSON.parse(localStorage.getItem('mf_to_elig_hidden_titles_v1'))).toEqual([maintChip.getAttribute('data-elig-title')]);
+
+    await click([...container.querySelectorAll('button')].find(b => b.textContent.includes('Print')));
+    expect(printReportHTML.mock.calls[0][0].rows.some(r => r[0] === 'Mo Tran')).toBe(false);
+    await click([...container.querySelectorAll('button')].find(b => b.textContent.includes('Apply Auto Grants')));
+    expect(applyAutoGrant).not.toHaveBeenCalledWith(expect.objectContaining({ personId: 'p-maint' }));
+
+    await click([...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Show all'));
+    expect(container.textContent).toContain('Mo Tran');
+  });
+});
