@@ -6551,11 +6551,31 @@ function AdminComprehensiveReportTab({ report, nameOf, storeLabelOf, scopeLabel,
 // Crew/Crew Trainer): an unmapped code with no org-wide fallback set renders a plain "Not in
 // benefit guide" status, not a guess. That is a real, open policy question for the owner, not an
 // engineering call to make unilaterally -- see src/engine/time-off-grants.js's own header.
+// Job titles hidden on the Eligibility Worksheet (owner ask, 2026-12-19: "allow to filter out
+// certain job titles, such as maintenance and primary maintenance"). A per-viewer view preference,
+// not data, so it lives in this browser only; every read/write is guarded.
+const ELIG_HIDDEN_TITLES_KEY = 'mf_to_elig_hidden_titles_v1';
+function readHiddenTitles() {
+  try { const v = JSON.parse(localStorage.getItem(ELIG_HIDDEN_TITLES_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => typeof x === 'string') : []; }
+  catch { return []; }
+}
+// Grant year the worksheet opens on: next year during December (the grants being staged then are
+// next year's), otherwise this year. Exported for tests.
+export function defaultEligibilityYear(now = new Date()) {
+  return now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
+}
+
 function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profileRosterDates = [], onChanged, scopeLocs, scopePersonId, scopeLabel, onOpenPerson, benefitTiers = [] }) {
-  const year = YEAR();
+  const thisYear = YEAR();
+  const [year, setYear] = useState(() => defaultEligibilityYear());
+  const [hiddenTitles, setHiddenTitlesState] = useState(readHiddenTitles);
+  const setHiddenTitles = (next) => {
+    setHiddenTitlesState(next);
+    try { localStorage.setItem(ELIG_HIDDEN_TITLES_KEY, JSON.stringify(next)); } catch { /* view preference only */ }
+  };
   const [groupByLoc, setGroupByLoc] = useState(true);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({ vacation: '0', pto: '0' });
+  const [form, setForm] = useState({ vacation: '0', pto: '0', holiday: '0' });
   const [bulkMsg, setBulkMsg] = useState('');
   const [busyKey, setBusyKey] = useState(null);
 
@@ -6577,7 +6597,8 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
 
   const scoped = useMemo(() => roster.filter(r => {
     if (scopePersonId) return r.personId === scopePersonId;
-    if (scopeLocs) return !!r.loc && scopeLocs.includes(unpadLoc(r.loc));
+    // Same scope rule as Users: supervisors count toward the stores they cover, Office toward Oklahoma.
+    if (scopeLocs) return rowInLocationScope(r, scopeLocs, _OK_LOCS);
     return true;
   }), [roster, scopeLocs, scopePersonId]);
 
@@ -6588,24 +6609,41 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
     });
     const vacBal = row.personId ? balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year) : null;
     const ptoBal = row.personId ? balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === year) : null;
+    const holBal = row.personId ? balances.find(b => b.personId === row.personId && b.bucket === 'holiday' && b.year === year) : null;
     // matchedByRole (2026-12-11) -- an above-store role (area_supervisor/om/do/vp/owner/admin)
     // has no jobTitleCode at all; show the tier label it matched by role instead of a blank '—'.
     const jobTitleLabel = auto.matchedByRole ? auto.label : (resolveJobTitleByCode(auto.jobTitleCode) || (auto.jobTitleCode ? `Job ${auto.jobTitleCode}` : '—'));
-    const hasOverride = !!(vacBal || ptoBal);
+    const hasOverride = !!(vacBal || ptoBal || holBal);
+    // 'not_yet_eligible' is the benefit guide's calendar-year rule (time off starts the calendar
+    // year AFTER the hire or promotion date), not a 365-day wait -- so say when it starts.
     const statusLabel = hasOverride ? 'Granted'
       : !auto.matched ? (auto.usedFallback ? 'Org-wide default' : 'Not in benefit guide')
+      : auto.reason === 'exempt' ? 'Exempt'
       : auto.reason === 'no_hire_date' ? 'No start date on file'
-      : auto.reason === 'not_yet_eligible' ? 'Not yet eligible'
+      : auto.reason === 'not_yet_eligible' ? `Starts ${year + 1}`
       : auto.eligible ? 'Eligible' : '—';
     const statusTone = hasOverride ? 'good'
       : !auto.matched && !auto.usedFallback ? 'muted'
       : auto.reason === 'not_yet_eligible' ? 'warn'
       : auto.eligible ? 'good' : 'muted';
-    return { row, auto, vacBal, ptoBal, jobTitleLabel, statusLabel, statusTone };
+    return { row, auto, vacBal, ptoBal, holBal, jobTitleLabel, statusLabel, statusTone };
   }), [scoped, hireDateByKey, profileDatesByPersonId, year, policies, balances, jobCodeTable, roleTable]);
 
-  const sorted = useMemo(() => rows.slice().sort((a, b) =>
-    (a.row.loc || '').localeCompare(b.row.loc || '') || a.row.name.localeCompare(b.row.name)), [rows]);
+  // Job-title filter: every title in scope with its head count; hidden titles drop out of the
+  // table, the print and Apply Auto Grants alike (the filter is the scope).
+  const titleCounts = useMemo(() => {
+    const m = new Map();
+    for (const r of rows) m.set(r.jobTitleLabel, (m.get(r.jobTitleLabel) || 0) + 1);
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [rows]);
+  const hiddenSet = useMemo(() => new Set(hiddenTitles), [hiddenTitles]);
+  const visibleRows = useMemo(() => rows.filter(r => !hiddenSet.has(r.jobTitleLabel)), [rows, hiddenSet]);
+  const hiddenPeople = rows.length - visibleRows.length;
+  const [titlesOpen, setTitlesOpen] = useState(false);
+  const toggleTitle = (label) => setHiddenTitles(hiddenSet.has(label) ? hiddenTitles.filter(t => t !== label) : [...hiddenTitles, label]);
+
+  const sorted = useMemo(() => visibleRows.slice().sort((a, b) =>
+    (a.row.loc || '').localeCompare(b.row.loc || '') || a.row.name.localeCompare(b.row.name)), [visibleRows]);
   const groups = useMemo(() => {
     if (!groupByLoc) return [{ loc: undefined, items: sorted }];
     const byLoc = new Map();
@@ -6622,6 +6660,7 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
     setForm({
       vacation: item.vacBal ? String(item.vacBal.grantedDays) : (item.auto.vacationDays || 0).toFixed(1),
       pto: item.ptoBal ? String(item.ptoBal.grantedDays) : (item.auto.ptoDaysPerYear || 0).toFixed(1),
+      holiday: item.holBal ? String(item.holBal.grantedDays) : String(item.auto.holidaysPerYear || 0),
     });
     setEditing(item.row.key);
   }
@@ -6631,6 +6670,11 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
     await Promise.all([
       saveTimeOffBalance({ personId: item.row.personId, loc: item.row.loc, bucket: 'vacation', year, grantedDays: Number(form.vacation) || 0 }),
       saveTimeOffBalance({ personId: item.row.personId, loc: item.row.loc, bucket: 'pto', year, grantedDays: Number(form.pto) || 0 }),
+      // Holiday only when one is on file already or a real number is entered -- never a 0 row
+      // for a title the benefit guide gives no holidays.
+      ...((item.holBal || Number(form.holiday) > 0)
+        ? [saveTimeOffBalance({ personId: item.row.personId, loc: item.row.loc, bucket: 'holiday', year, grantedDays: Number(form.holiday) || 0 })]
+        : []),
     ]);
     setEditing(null);
     onChanged();
@@ -6644,7 +6688,7 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
     setBusyKey('bulk'); setBulkMsg('');
     let applied = 0, skipped = 0;
     for (const item of sorted) {
-      if (!item.row.personId || item.vacBal || item.ptoBal || !item.auto.eligible) { skipped++; continue; }
+      if (!item.row.personId || item.vacBal || item.ptoBal || item.holBal || !item.auto.eligible) { skipped++; continue; }
       const results = await Promise.all([
         applyAutoGrant({ personId: item.row.personId, loc: item.row.loc, bucket: 'vacation', year, grantedDays: item.auto.vacationDays }),
         applyAutoGrant({ personId: item.row.personId, loc: item.row.loc, bucket: 'pto', year, grantedDays: item.auto.ptoDaysPerYear }),
@@ -6662,22 +6706,32 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
   function doPrint() {
     printReportHTML({
       title: 'Time Off Eligibility Worksheet', subtitle: `${scopeLabel} · FY${year} · Generated: ${new Date().toLocaleString()}`,
-      headers: ['Name', 'Location', 'Job Title', 'Start Date', 'Status', 'Vacation', 'PTO'],
-      rows: sorted.map(({ row, auto, vacBal, ptoBal, jobTitleLabel, statusLabel }) => [
+      headers: ['Name', 'Location', 'Job Title', 'Start Date', 'Status', 'Vacation', 'PTO', 'Holiday'],
+      rows: sorted.map(({ row, auto, vacBal, ptoBal, holBal, jobTitleLabel, statusLabel }) => [
         row.name, row.loc ? sName(row.loc) : 'District/patch', jobTitleLabel,
         auto.hireDate ? fmtDate(String(auto.hireDate).slice(0, 10)) : '—', statusLabel,
         vacBal ? fmtDaysCount(vacBal.grantedDays, policies, 'vacation') : (auto.eligible ? fmtDaysCount(auto.vacationDays, policies, 'vacation') : '—'),
         ptoBal ? fmtDaysCount(ptoBal.grantedDays, policies, 'pto') : (auto.eligible ? fmtDaysCount(auto.ptoDaysPerYear, policies, 'pto') : '—'),
+        holBal ? fmtDaysCount(holBal.grantedDays, policies, 'holiday') : (auto.eligible && auto.holidaysPerYear > 0 ? fmtDaysCount(auto.holidaysPerYear, policies, 'holiday') : '—'),
       ]),
     });
   }
 
-  const unmappedCount = rows.filter(r => !r.auto.matched && !r.auto.usedFallback).length;
+  const unmappedCount = visibleRows.filter(r => !r.auto.matched && !r.auto.usedFallback).length;
+  const yearPillStyle = (active) => ({
+    padding: '6px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', cursor: 'pointer', fontSize: 12, fontWeight: 700,
+    background: active ? 'var(--text)' : 'transparent', color: active ? 'var(--bg)' : 'var(--text2)',
+  });
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
-      div(null, h(Eyebrow, null, 'Front-loaded, by job title + start date'), h(PageTitle, null, 'Eligibility Worksheet')),
+      div(null, h(Eyebrow, null, 'Front-loaded, by job title + start date'), h(PageTitle, null, 'Eligibility Worksheet'),
+        div({ 'data-elig-rule': true, style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 4, maxWidth: 620 } },
+          'Job titles and start dates come from LifeLenz (or from a job title set in Time Off). Time off starts the calendar year after the hire or promotion date, not after a full 365 days.')),
       div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
+        div({ 'data-elig-year': true, role: 'group', 'aria-label': 'Grant year', style: { display: 'flex', gap: 6, alignItems: 'center' } },
+          span({ style: { fontSize: 11, color: 'var(--text3)', fontWeight: 700 } }, 'Grant year'),
+          [thisYear, thisYear + 1].map(y => btn({ key: y, type: 'button', 'aria-pressed': y === year, onClick: () => { setYear(y); setEditing(null); setBulkMsg(''); }, style: yearPillStyle(y === year) }, String(y)))),
         btn({ onClick: applyBulk, disabled: busyKey === 'bulk',
           title: 'Computes a suggested vacation/PTO grant from job title + start date for everyone shown below -- never overwrites a value already on file',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: busyKey === 'bulk' ? .6 : 1 } },
@@ -6689,6 +6743,23 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
         }),
       )),
     bulkMsg && div({ style: { fontSize: 11.5, color: 'var(--text2)', padding: '6px 2px' } }, bulkMsg),
+    titleCounts.length > 0 && div({ 'data-elig-titles': true, style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+      div({ style: { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 } },
+        btn({ type: 'button', onClick: () => setTitlesOpen(!titlesOpen), 'aria-expanded': titlesOpen,
+          style: { padding: '6px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12 } },
+          phLabel(titlesOpen ? 'caret-up' : 'caret-down', hiddenTitles.length ? `Job titles (${hiddenTitles.length} hidden)` : 'Job titles', { trailing: true })),
+        hiddenPeople > 0 && span({ style: { color: 'var(--text3)' } }, `Hiding ${hiddenPeople} ${hiddenPeople === 1 ? 'person' : 'people'}: ${hiddenTitles.join(', ')}`),
+        hiddenTitles.length > 0 && btn({ type: 'button', onClick: () => setHiddenTitles([]),
+          style: { padding: 0, border: 'none', background: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: 12, fontWeight: 700 } }, 'Show all')),
+      titlesOpen && div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+        titleCounts.map(([label, n]) => {
+          const shown = !hiddenSet.has(label);
+          return btn({ key: label, type: 'button', 'data-elig-title': label, 'aria-pressed': shown, onClick: () => toggleTitle(label),
+            title: shown ? 'Click to hide this job title' : 'Click to show this job title',
+            style: { padding: '5px 10px', borderRadius: 999, fontSize: 11.5, cursor: 'pointer', border: '.5px solid var(--bdr)',
+              background: shown ? 'var(--surf2)' : 'transparent', color: shown ? 'var(--text)' : 'var(--text3)', textDecoration: shown ? 'none' : 'line-through' } },
+            `${label} (${n})`);
+        }))),
     unmappedCount > 0 && Banner({ tone: 'info' },
       `${unmappedCount} ${unmappedCount === 1 ? 'person has a' : 'people have'} job title${unmappedCount === 1 ? '' : 's'} not in the per-title benefit guide ` +
       `(e.g. Maintenance, Crew, Crew Trainer) and no org-wide default set -- flagged here, never guessed. ` +
@@ -6700,17 +6771,17 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
           div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
             div({
               style: {
-                display: 'grid', gridTemplateColumns: '2fr 1.3fr 1fr .9fr .8fr .8fr auto', gap: 10, padding: '8px 14px',
-                borderBottom: '.5px solid var(--bdr)', minWidth: 760, fontSize: 10, fontWeight: 700, color: 'var(--text3)',
+                display: 'grid', gridTemplateColumns: '2fr 1.3fr 1fr .9fr .8fr .8fr .7fr auto', gap: 10, padding: '8px 14px',
+                borderBottom: '.5px solid var(--bdr)', minWidth: 840, fontSize: 10, fontWeight: 700, color: 'var(--text3)',
                 textTransform: 'uppercase', letterSpacing: '.04em',
               },
             },
-              span(null, 'Name'), span(null, 'Job Title'), span(null, 'Start Date'), span(null, 'Status'), span(null, 'Vacation'), span(null, 'PTO'), span(null, '')),
+              span(null, 'Name'), span(null, 'Job Title'), span(null, 'Start Date'), span(null, 'Status'), span(null, 'Vacation'), span(null, 'PTO'), span(null, 'Holiday'), span(null, '')),
             g.items.map((item, idx) => {
-              const { row, auto, vacBal, ptoBal, jobTitleLabel, statusLabel, statusTone } = item;
+              const { row, auto, vacBal, ptoBal, holBal, jobTitleLabel, statusLabel, statusTone } = item;
               const isEditing = editing === row.key;
               return div({ key: row.key, style: {
-                display: 'grid', gridTemplateColumns: '2fr 1.3fr 1fr .9fr .8fr .8fr auto', gap: 10, alignItems: 'center', padding: '10px 14px', minWidth: 760,
+                display: 'grid', gridTemplateColumns: '2fr 1.3fr 1fr .9fr .8fr .8fr .7fr auto', gap: 10, alignItems: 'center', padding: '10px 14px', minWidth: 840,
                 borderBottom: idx < g.items.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
               } },
                 btn({
@@ -6732,6 +6803,10 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
                   ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
                       style: { width: '100%', padding: 5, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
                   : div({ style: { fontSize: 12.5, fontWeight: 700 } }, ptoBal ? fmtDaysCount(ptoBal.grantedDays, policies, 'pto') : (auto.eligible ? fmtDaysCount(auto.ptoDaysPerYear, policies, 'pto') + ' (auto)' : '—')),
+                isEditing
+                  ? h('input', { type: 'number', value: form.holiday, 'aria-label': 'Holidays', onChange: e => setForm({ ...form, holiday: e.target.value }),
+                      style: { width: '100%', padding: 5, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
+                  : div({ 'data-elig-holiday': true, style: { fontSize: 12.5, fontWeight: 700 } }, holBal ? fmtDaysCount(holBal.grantedDays, policies, 'holiday') : (auto.eligible && auto.holidaysPerYear > 0 ? fmtDaysCount(auto.holidaysPerYear, policies, 'holiday') + ' (auto)' : '—')),
                 isEditing
                   ? div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
                       btn({ onClick: () => save(item), style: { padding: '5px 10px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Save'),

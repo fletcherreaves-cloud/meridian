@@ -23,10 +23,10 @@ describe('planStagedGrants', () => {
     expect(r.grant).toEqual({ year: 2027, vacationDays: 10, ptoDays: 5, holidayDays: 3 });
   });
   it('an above-store role needs no job title or hire date (matched by role), but still needs a store', () => {
-    const r = plan([inv('b@x.test', 'owner', ['0007'])]).results[0];
+    const r = plan([inv('b@x.test', 'area_supervisor', ['0007'])]).results[0];
     expect(r.outcome).toBe('resolved_by_role');
     expect(r.grant.vacationDays).toBe(10);
-    const none = plan([inv('c@x.test', 'owner', null)]).results[0];
+    const none = plan([inv('c@x.test', 'area_supervisor', null)]).results[0];
     expect(none.outcome).toBe('unresolved');
     expect(none.problems).toContain('NO_STORE');
   });
