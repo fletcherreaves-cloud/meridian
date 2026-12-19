@@ -726,6 +726,15 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
 // via public.my_locs()) are untouched by this function and by the Teams feature built around it
 // -- see memory/plan-time-off-teams-2026-12-07.md for why a mid-build message proposing to make
 // this the real authorization boundary was not acted on without the owner's own direct say.
+// Routing rules whose approver account is disabled or merged away are dropped before any chain is
+// resolved (owner ask 2026-12-19, removing test logins): a request must never be shown as going to,
+// or notify, an account that can no longer sign in. Profiles carry merged_into/disabled_at as loaded.
+export function activeRoutingRows(routingRows = [], profiles = []) {
+  const gone = new Set((profiles || []).filter(p => p && (p.merged_into || p.disabled_at || p.mergedInto || p.disabledAt)).map(p => p.id));
+  if (!gone.size) return routingRows || [];
+  return (routingRows || []).filter(r => !(r && r.approverPersonId && gone.has(r.approverPersonId)));
+}
+
 export function resolveApprovalChain({
   personId, loc, routingRows = [], personKey = null, staffAssignments = [], asOfDate = new Date(),
   patchByLoc = {}, tempCoverageRows = [],

@@ -102,6 +102,18 @@ manage additional access on full app side")
   when the chain is empty, so admins must check the queue.
 - People and Training tier also set to 3 holidays/yr live; its 2 staged invites' 2027 holiday 0 -> 3.
 
+## Test logins disabled (owner: "remove david osei and any other test people")
+- 2026-12-19: the 4 test logins (the GM, OM, area-supervisor and admin-preview test personas; 3 of the 7 profiles
+  were real people) set profiles.disabled_at = now(). Disabled profiles drop out of the Users roster and the
+  sign-in gate refuses them (resolveSessionSecurityGate 'merged' branch). Nothing else referenced them except 10
+  time_off_audit_log rows, 19 app_access_log rows, their user_settings and the one org-wide Teams rule.
+- A hard delete of the auth users was refused by the session's permission check because it would also delete
+  their audit-log rows (both log tables reference them with no ON DELETE action). Audit history is kept.
+- activeRoutingRows() (engine) drops routing rules whose approver is disabled or merged, applied where both
+  Time Off screens load routing, so the remaining test-login Teams rule no longer shows or notifies anyone.
+- RLS verification (CLAUDE.md "Data-access hardening is measured through real RLS") used these test logins; new test
+  accounts are needed before the next RLS measurement.
+
 ## Open
 - PR #2616 (Priya's staging import) overlaps: its DDL adds staged_job_title_code/staged_hire_date and replaces
   handle_new_user() without staged_name. Reconcile before applying it (use staged_job_code, keep staged_name).

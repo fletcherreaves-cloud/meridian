@@ -58,7 +58,7 @@ import {
   managerResponseTimeReport, managerResponseTimeReportCsvRows,
   overlappingAbsencesReport, overlappingAbsencesReportCsvRows,
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
-  isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
+  isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
@@ -2500,7 +2500,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
         const [routeRows, tempRows, profRows, lzRoster, lzContact, assignRows] = await Promise.all([
           loadTimeOffApprovalRouting(), loadTimeOffTempCoverage(), loadTimeOffEligibleProfiles(), loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
         ]);
-        setRouting(routeRows || []);
+        setRouting(activeRoutingRows(routeRows || [], profRows || []));
         setTempCoverage(tempRows || []);
         setStaffAssignments(assignRows || []);
         setRoster(buildEligibleRoster({ profiles: profRows || [], staffAssignments: assignRows || [], lifelenzRoster: lzRoster || [], lifelenzContact: lzContact || [] }));
@@ -8260,7 +8260,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       setBalances(bal);
       setNextYearBalances(balNext || []);
       setRequests(reqs);
-      setRouting(route);
+      setRouting(activeRoutingRows(route || [], profRows || []));
       setTempCoverage(tempCov);
       setBlackouts(black);
       setProfiles(profRows);

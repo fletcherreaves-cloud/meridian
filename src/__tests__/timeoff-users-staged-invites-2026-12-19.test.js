@@ -84,3 +84,19 @@ describe('Invite Status location', () => {
     expect(csv.rows[0].slice(0, 3)).toEqual(['Olive Owner', 'own@x.com', 'Office']);
   });
 });
+
+import { activeRoutingRows } from '../engine/time-off.js';
+describe('activeRoutingRows: never route to a disabled or merged account', () => {
+  const rows = [
+    { id: 'r1', approverPersonId: 'gone', loc: null, personId: null, patch: null, stepOrder: 1 },
+    { id: 'r2', approverPersonId: 'live', loc: '3708', personId: null, patch: null, stepOrder: 1 },
+    { id: 'r3', approverPersonId: 'merged', loc: '3708', personId: null, patch: null, stepOrder: 2 },
+  ];
+  const profiles = [{ id: 'gone', disabled_at: '2026-12-19T00:00:00Z' }, { id: 'live' }, { id: 'merged', merged_into: 'live' }];
+  it('drops rules whose approver is disabled or merged away', () => {
+    expect(activeRoutingRows(rows, profiles).map(r => r.id)).toEqual(['r2']);
+  });
+  it('keeps every rule when no account is disabled', () => {
+    expect(activeRoutingRows(rows, [{ id: 'gone' }, { id: 'live' }, { id: 'merged' }]).length).toBe(3);
+  });
+});

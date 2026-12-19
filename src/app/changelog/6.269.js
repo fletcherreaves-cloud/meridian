@@ -12,5 +12,6 @@ export default {version:'6.269', date:'2026-12-19', headline:'Time Off Users lis
   'Apply Auto Grants and Merge Duplicate Profiles moved under a More menu on Users. Staged people get their allotments automatically at first sign-in, so neither is needed day to day.',
   'Time Off Admins shows each admin\'s name instead of an account id.',
   'Teams is hidden from Time Off Settings until approval routing is decided. With no Teams rules, Time Off admins approve every request, and the request screen says so.',
+  'A request is never routed to, or notifies, an account that has been disabled or merged away.',
   'Office is a new home store for owners, district and office staff, supervisors, maintenance and IT. Time Off super admins can see and manage everyone\'s balances and requests, Office included.',
 ]};
