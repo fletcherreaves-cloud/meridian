@@ -28,8 +28,15 @@ the SAME `rollupSecurityFlags` the full path uses (reason labels are now sorted 
 - Full `auditRows` loaded (Data Manager / Register Audit) -> the engine uses them and ignores the light rows (alternatives, never summed).
 - Tests: `dispatch-register-flag-summary-2026-12-18` runs the REAL SQL in PGlite over random rows and compares to the JS full path (identical per-store flags/counts/severities/reason text,
   padded and unpadded loc mixed); the real tile shows the flags from the rpc with no audit_rows read; no double count.  PGlite is not in package.json, so (1) skips where it is absent (CI).
-- Status: the DDL could not be applied from this session (auto-mode classifier refused the Management API call); it must be applied before the tile works (until then the rpc errors and the tile just shows no Security Events rows).
-  Verification still to run after applying: GM JWT sees only its own store's flags, owner JWT sees all, anon denied; compare live rpc output to the JS full path.
+- Status: applied live 2026-12-18 (HTTP 201) by the coordinator with the owner's OK.  Verified: SECURITY INVOKER + stable; `anon` has no EXECUTE (anon rpc -> 401 `42501`); `authenticated` does.
+- Verified through real RLS (anon key + signed-in JWTs of throwaway users, never service role): an owner-role JWT gets 475 flag rows across 27 stores; a GM JWT scoped to one store gets only that store (28 rows) and
+  can only read that store's audit_rows; anon is denied.  Throwaway users and their app_panel_sessions rows deleted afterwards.
+- Live equivalence on current data with the REAL targets the Home tile passes (captured from the running app): per-employee (risk, flags) multisets are identical for every store in the tile's list
+  (475 = 475, 0 mismatching stores), per-store triggers identical for the owner (27 stores, 27 red) and for the GM (1 store).  The audit rows also contain one store that is not in the tile's store list; the JS
+  full path counts 2 flagged employees there (477 total) and its rollup drops them, the rpc skips that store (p_targets has no entry).  "28 stores" in the earlier estimate was that extra store; the tile shows 27.
+  Default vs real targets produced the same 475 flagged employees here, so the earlier 28 vs 27 gap was the extra store, not targets.  Home's "30 flags" = 27 Security Events stores + 3 tolerance/visit flags.
+- Home tile, base 6.253 (full auditRows) vs this branch (rpc), 3 runs: same 27 stores, same flagged-employee count and metric label set per store in every run, "30 flags" in both.  Light query: 1 request, 60,976 bytes
+  (475 rows), ~0.5 s; the base loaded audit_rows in ~97 requests / ~60 MB.
 
 ## What can change on Home (reported, deliberate)
 - The Scanner Pulse tile no longer lists Manager Meal correlations (they were derived from the audit leg).
