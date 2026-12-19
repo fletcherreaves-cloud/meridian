@@ -83,6 +83,9 @@ export function ModalShell({
   zIndex = Z.modal,
   justify = 'center',
   closeOnBackdrop = false,
+  // Optional replacement for the plain '✕' glyph (e.g. a Phosphor <Ph name="x"/>) -- Time Off's modals
+  // pass one; every other caller keeps the default glyph untouched.
+  closeIcon,
   headerExtra,
   subHeader,
   footer,
@@ -147,7 +150,7 @@ export function ModalShell({
           subtitle != null ? div({ style: { fontSize: '9px', color: 'var(--text3)' } }, subtitle) : null,
         ),
         headerExtra || null,
-        !hideClose && btn({ className: 'btn btn-sm', style: CLOSE_STYLE, onClick: onClose, 'aria-label': 'Close' }, '✕'),
+        !hideClose && btn({ className: 'btn btn-sm', style: CLOSE_STYLE, onClick: onClose, 'aria-label': 'Close' }, closeIcon || '✕'),
       ),
       subHeader || null,
       // On-hold banner (owner ask 2026-12-15) -- shared, driven by PanelHoldContext (see PanelHold.js); renders null

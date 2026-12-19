@@ -77,6 +77,8 @@ import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
+import { Ph, phLabel, registerPhIcons } from '../components/Ph.js';
+import { PH_TIMEOFF } from './time-off-icons.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { exportReportCSV, exportReportPDF, printReportHTML } from '../utils/report-export.js';
 import { printHtml } from '../utils/print-html.js';
@@ -125,6 +127,12 @@ const OVERRIDE_LEVELS = (() => {
 
 const { useState, useEffect, useCallback, useMemo, useRef } = React;
 const h = React.createElement;
+// Phosphor (owner decision 2026-12-17) -- the Time Off icon set rides this panel's lazy chunk; core icons
+// (calendar, bell) are already eager via src/components/Ph.js. One weight (Regular), sizes sm/md/lg.
+registerPhIcons(PH_TIMEOFF);
+// Time Off modals/approve-deny buttons get a Phosphor close/check/x instead of the shared text glyphs.
+const ToModal = (props) => h(ModalShell, { closeIcon: h(Ph, { name: 'x', size: 'md' }), ...props });
+const ToIconButton = (props) => h(IconButton, { ...props, glyph: h(Ph, { name: props.kind, size: 'md' }) });
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
@@ -190,8 +198,7 @@ const PROVENANCE_TITLE = {
 export function TimeOffBrandMark() {
   return div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 } },
     div({ style: { width: 32, height: 32, borderRadius: 10, background: 'var(--text)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } },
-      h('svg', { width: 17, height: 17, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true' },
-        h('path', { d: 'M8 2v4M16 2v4M3 9h18M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z', stroke: 'var(--surf)', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }))),
+      span({ style: { color: 'var(--surf)', display: 'inline-flex' } }, h(Ph, { name: 'calendar-check', size: 'lg' }))),
     span({ style: { fontSize: 16, fontWeight: 900, letterSpacing: '-0.02em', textTransform: 'uppercase', color: 'var(--text)' } }, 'Time Off'));
 }
 
@@ -290,7 +297,7 @@ export function Banner(props = {}, children) {
 // conventions (RequestTab's own note field).
 function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
   const [reason, setReason] = useState('');
-  return h(ModalShell, {
+  return h(ToModal, {
     title: 'Deny this request?',
     subtitle: `${who?.name || who?.email || request.personId} · ${BUCKET_LABEL[request.bucket] || request.bucket} · ${fmtDate(request.startDate)}${request.startDate !== request.endDate ? ` – ${fmtDate(request.endDate)}` : ''}`,
     onClose: onCancel,
@@ -610,7 +617,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
           div(null,
             div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Current balance'),
             div({ style: { fontSize: 16, fontWeight: 800 } }, currentAvail != null ? fmtDaysAmount(currentAvail, policies, bucket) : '—')),
-          span({ style: { fontSize: 18, color: 'var(--text3)' } }, '→'),
+          span({ style: { color: 'var(--text3)', display: 'inline-flex' }, 'aria-hidden': 'true' }, h(Ph, { name: 'arrow-right', size: 'lg' })),
           div(null,
             div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'If approved'),
             div({ style: { fontSize: 16, fontWeight: 800, color: afterApproval != null && afterApproval < 0 ? 'var(--crit)' : 'var(--text)' } },
@@ -746,7 +753,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
       )),
     ),
 
-    requestOpen && h(ModalShell, { title: 'Request Time Off', subtitle: loc ? sName(loc) : undefined, onClose: () => setRequestOpen(false) },
+    requestOpen && h(ToModal, { title: 'Request Time Off', subtitle: loc ? sName(loc) : undefined, onClose: () => setRequestOpen(false) },
       div({ style: { padding: 16 } }, requestForm)),
   );
 }
@@ -869,7 +876,7 @@ export function ApprovalsTab({
             }),
             landing.exceptionCount > 0 && btn({ onClick: onGoToSync, type: 'button',
               style: { textAlign: 'left', background: 'none', border: 'none', padding: '6px 8px', fontSize: 12.5, fontWeight: 700, color: 'var(--warn)', cursor: onGoToSync ? 'pointer' : 'default' } },
-              `${landing.exceptionCount} LifeLenz sync exception${landing.exceptionCount === 1 ? '' : 's'} open →`),
+              phLabel('arrow-right', `${landing.exceptionCount} LifeLenz sync exception${landing.exceptionCount === 1 ? '' : 's'} open`, { trailing: true })),
           ))),
     card(div({ style: { padding: 18, display: 'flex', flexDirection: 'column', gap: 8 } },
       div({ style: { fontSize: 15, fontWeight: 800 } }, 'Coming up'),
@@ -880,7 +887,7 @@ export function ApprovalsTab({
       }),
       landing.atRiskCount > 0 && btn({ onClick: onGoToReports, type: 'button',
         style: { textAlign: 'left', background: 'none', border: 'none', padding: '4px 8px 0', fontSize: 12.5, fontWeight: 700, color: 'var(--warn)', cursor: onGoToReports ? 'pointer' : 'default' } },
-        `${landing.atRiskCount} ${landing.atRiskCount === 1 ? 'person' : 'people'} at risk of forfeiture →`),
+        phLabel('arrow-right', `${landing.atRiskCount} ${landing.atRiskCount === 1 ? 'person' : 'people'} at risk of forfeiture`, { trailing: true })),
       landing.atRiskCount > 0 && landing.carryoverRule !== 'unlimited_carryover' && div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
         'Balances reset Jan 1 -- worth a nudge before year end.'),
     )),
@@ -984,8 +991,8 @@ export function ApprovalsTab({
             div({ style: { fontSize: 11.5, color: 'var(--text2)' } }, changes.join(' · ') || 'No numeric change given'),
             div({ style: { fontSize: 11, color: 'var(--text3)' } }, `Proposed by ${proposer?.name || proposer?.email || r.proposerId}` + (r.reason ? ` · ${r.reason}` : '')))),
         div({ style: { display: 'flex', gap: 8, flex: 'none' } },
-          h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: balanceBusyId === r.id, onClick: () => decideBalance(r.id, 'denied') }),
-          h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: balanceBusyId === r.id, onClick: () => decideBalance(r.id, 'approved') })));
+          h(ToIconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: balanceBusyId === r.id, onClick: () => decideBalance(r.id, 'denied') }),
+          h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: balanceBusyId === r.id, onClick: () => decideBalance(r.id, 'approved') })));
     }))));
 
   if (!pending.length) return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } }, landingSection, balanceChangesSection, kpiRow,
@@ -1021,8 +1028,8 @@ export function ApprovalsTab({
             ),
           ),
           div({ style: { display: 'flex', gap: 10, flex: 'none', alignItems: 'center' } },
-            h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
-            h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
+            h(ToIconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
+            h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
           ),
         ),
         bl && Banner({ tone: 'warn' },
@@ -1095,7 +1102,7 @@ function ProposeBalanceChangeModal({ person, year, balances, onClose, onSaved })
     onClose();
   }
 
-  return h(ModalShell, { title: `Propose a balance change for ${person.name}`, subtitle: 'Goes to an OM/DO (or higher) for approval -- nothing changes until they decide it', onClose },
+  return h(ToModal, { title: `Propose a balance change for ${person.name}`, subtitle: 'Goes to an OM/DO (or higher) for approval -- nothing changes until they decide it', onClose },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, `Vacation days granted, ${year} (today: ${vac ? vac.grantedDays : '—'})`),
         h('input', { type: 'number', value: vacGranted, onChange: e => setVacGranted(e.target.value),
@@ -1320,7 +1327,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
   }
   const [denyTarget, setDenyTarget] = useState(null);
 
-  const navBtnStyle = { width: 32, height: 32, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', cursor: 'pointer', fontSize: 14, fontWeight: 700 };
+  const navBtnStyle = { width: 32, height: 32, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', cursor: 'pointer', fontSize: 14, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0 };
   const selectedCell = selectedDk != null ? month.cells.find(c => c.dk === selectedDk) : null;
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
@@ -1346,9 +1353,9 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
     ),
     card(div({ style: { padding: 18 } },
       div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 } },
-        btn({ onClick: () => navMonth(-1), style: navBtnStyle, 'aria-label': 'Previous month' }, '←'),
+        btn({ onClick: () => navMonth(-1), style: navBtnStyle, 'aria-label': 'Previous month' }, h(Ph, { name: 'caret-left', size: 'md' })),
         div({ style: { fontWeight: 800, fontSize: 14, color: 'var(--text2)' } }, monthLabel),
-        btn({ onClick: () => navMonth(1), style: navBtnStyle, 'aria-label': 'Next month' }, '→'),
+        btn({ onClick: () => navMonth(1), style: navBtnStyle, 'aria-label': 'Next month' }, h(Ph, { name: 'caret-right', size: 'md' })),
       ),
       div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 6, marginBottom: 6 } },
         DOW_LABELS_3.map((l, i) => div({ key: i, style: { textAlign: 'center', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', padding: '2px 0', letterSpacing: '.04em' } }, l))),
@@ -1401,19 +1408,19 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
       padding: '12px 16px', borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--warn)',
     } },
       span({ style: { fontSize: 12.5, color: 'var(--text)' } },
-        '⚠ ', h('b', null, `${fmtDate(monthBlackouts[0].startDate)}–${fmtDate(monthBlackouts[0].endDate)}`), ' is a blackout period',
+        h(Ph, { name: 'warning', size: 'md', style: { color: 'var(--warn)' } }), ' ', h('b', null, `${fmtDate(monthBlackouts[0].startDate)}–${fmtDate(monthBlackouts[0].endDate)}`), ' is a blackout period',
         monthBlackouts[0].reason ? ` (${monthBlackouts[0].reason})` : '',
         monthBlackouts.length > 1 ? ` · +${monthBlackouts.length - 1} more this month` : '', '.'),
       btn({ onClick: () => setConflictInfoOpen(true), type: 'button',
         style: { fontSize: 12.5, fontWeight: 700, color: 'var(--warn)', background: 'none', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap' } },
-        'How conflicts get resolved →')),
-    conflictInfoOpen && h(ModalShell, { title: 'How blackout conflicts get resolved', onClose: () => setConflictInfoOpen(false) },
+        phLabel('arrow-right', 'How conflicts get resolved', { trailing: true }))),
+    conflictInfoOpen && h(ToModal, { title: 'How blackout conflicts get resolved', onClose: () => setConflictInfoOpen(false) },
       div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13, color: 'var(--text2)', lineHeight: 1.6 } },
         div(null, 'Each blackout window names the minimum role level allowed to approve a request that falls inside it -- set in Admin > Policies.'),
         div(null, 'A request inside the window is flagged for its approver, who also sees who else is already off those same dates (never shown to the requester).'),
         div(null, 'If the approver is senior enough, they get an "Override & Approve" option; otherwise the window simply can\'t be overridden by them, and the request needs someone more senior.'),
       )),
-    selectedCell && h(ModalShell, {
+    selectedCell && h(ToModal, {
       // Same UTC-vs-local-format bug as fmtDate() above, same fix -- timeZone:'UTC' pins the
       // rendered weekday/date to the clicked cell's real date key, not the viewer's local zone.
       title: new Date(selectedCell.dk + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }),
@@ -1439,8 +1446,8 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
             ),
             div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
               h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
-              canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
-              canDecide && h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
+              canDecide && h(ToIconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
+              canDecide && h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
             ),
           )));
         }),
@@ -1509,7 +1516,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
   }
   const [denyTarget, setDenyTarget] = useState(null);
 
-  return h(React.Fragment, null, h(ModalShell, {
+  return h(React.Fragment, null, h(ToModal, {
     title: person.name, subtitle: `${titleText}${person.loc ? ' · ' + sName(person.loc) : ''}`,
     icon: h(Avatar, { name: person.name, color: roleColor(person.role) }), onClose,
   },
@@ -1554,8 +1561,8 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
                   span({ style: { marginLeft: 8, fontSize: 10.5, color: 'var(--text3)' } }, fmtDaysCount(r.daysRequested, policies, r.bucket)))),
               div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
                 h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
-                canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
-                canDecide && h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
+                canDecide && h(ToIconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
+                canDecide && h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
               ));
           }))),
       // Reworded from "Account & sync (admin only)" (owner ask, 2026-12-06: "what does that
@@ -1677,7 +1684,7 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
   });
   if (stageRes?.error) return { ok: false, msg: `Could not stage role/store (${stageRes.error}) -- invite NOT sent, to avoid them landing unrestricted.` };
 
-  const { error } = await sendInviteLink(supabase, email, { redirectTo: _inviteRedirectTo(), name: row.name });
+  const { error } = await sendInviteLink(supabase, email, { redirectTo: _inviteRedirectTo(), name: row.name, accessType: timeOffOnly ? 'timeoff_only' : undefined });
   if (error) return { ok: false, msg: 'Could not send: ' + error.message };
   await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
   if (!timeOffOnly && !grantAdmin) return { ok: true, msg: existing.existing ? `Sign-in link sent to ${email}. ${existing.note}${tenantNote(existing)}` : `Sign-in link sent to ${email}. ${existing.limitedViewNote || 'Role/store locked in.'}` };
@@ -1792,7 +1799,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
     if (res.ok) { setEmailPromptKey(null); setEmailDraft(''); onChanged(); }
   }
 
-  return h(ModalShell, {
+  return h(ToModal, {
     title: 'Invite from Employee Roster', subtitle: `${candidates.length} manager-level+`, onClose,
     headerExtra: h(InfoDot, { title: 'Sourced from LifeLenz’s roster + Meridian’s own org assignments + the Organization Structure workbook’s Operator/Supervisor/GM email columns. LifeLenz refreshes daily via the automated pull; the org structure file and assignments update whenever the owner re-uploads/edits them.' }),
   },
@@ -1936,7 +1943,7 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
   const subtitle = pickingPerson
     ? `“${fixedSide.row.name}” is LifeLenz-only, with no Time Off account -- who is this really?`
     : `Pick the LifeLenz-only candidate that is actually “${fixedSide.row.name}”.`;
-  return h(ModalShell, {
+  return h(ToModal, {
     title, subtitle, onClose,
     headerExtra: h(InfoDot, { title: 'For a name mismatch between LifeLenz and Meridian (most often a married/maiden-name change) -- links this LifeLenz identity to the existing person instead of treating them as new. Reversible from "Recently actioned" on Sync Exceptions. Logged to the Time Off audit log either way.' }),
   },
@@ -2010,14 +2017,14 @@ function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose }) {
 
   const movedRowCount = counts => Object.values(counts || {}).reduce((s, n) => s + (Number(n) || 0), 0);
 
-  return h(ModalShell, {
+  return h(ToModal, {
     title: 'Merge Duplicate Profiles', subtitle: 'Combine two accounts for the same person into one -- the other login is disabled',
     onClose, maxWidth: 640,
     headerExtra: h(InfoDot, { title: 'For when someone has a real login from two different paths -- e.g. manually invited AND later picked up by the LifeLenz roster sync. Merging moves every record (Time Off balances/requests, and everything else tied to a profile) onto the account you keep, then disables the other login. The merge itself is logged and reversible only as far as re-enabling the disabled login -- it does not walk every moved record back.' }),
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 18 } },
       result && div({ style: { padding: '10px 12px', borderRadius: 8, background: 'var(--surf2)', border: '.5px solid var(--good)', fontSize: 12, color: 'var(--text)' } },
-        h('strong', null, `✓ Merged "${result.duplicate.name}" into "${result.canonical.name}". `),
+        h('strong', null, phLabel('check', `Merged "${result.duplicate.name}" into "${result.canonical.name}".`)), ' ',
         `${movedRowCount(result.reassignedCounts)} record${movedRowCount(result.reassignedCounts) === 1 ? '' : 's'} moved or combined. `,
         `"${result.duplicate.name}"'s login is now disabled.`),
       msg && div({ style: { fontSize: 11.5, color: 'var(--crit)' } }, msg),
@@ -2055,7 +2062,7 @@ function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose }) {
               col.pick
                 ? div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, padding: '6px 10px', borderRadius: 6, background: 'var(--surf2)' } },
                     div({ style: { fontSize: 12, fontWeight: 700 } }, col.pick.name),
-                    btn({ onClick: () => col.setPick(null), style: { background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 14 } }, '×'))
+                    btn({ onClick: () => col.setPick(null), style: { background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 14, display: 'inline-flex' }, 'aria-label': 'Clear selection' }, h(Ph, { name: 'x', size: 'md' })))
                 : h(React.Fragment, null,
                     h('input', { type: 'text', value: col.search, onChange: e => col.setSearch(e.target.value), placeholder: 'Search by name…',
                       style: { padding: '7px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 } }),
@@ -2242,7 +2249,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
       return;
     }
 
-    const { error: inviteErr } = await sendInviteLink(supabase, emailTrim, { redirectTo: _inviteRedirectTo(), name: name.trim() });
+    const { error: inviteErr } = await sendInviteLink(supabase, emailTrim, { redirectTo: _inviteRedirectTo(), name: name.trim(), accessType: access === 'timeoff_only' ? 'timeoff_only' : undefined });
     if (inviteErr) { setMsg('Could not send invite: ' + inviteErr.message); setSaving(false); return; }
 
     let applyNote = existing.existing
@@ -2282,7 +2289,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
     onChanged();
   }
 
-  return h(ModalShell, { title: 'Add a user manually', subtitle: 'Sends a real sign-in link -- the same invite Admin > Users sends', onClose },
+  return h(ToModal, { title: 'Add a user manually', subtitle: 'Sends a real sign-in link -- the same invite Admin > Users sends', onClose },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Full name'),
         h('input', { type: 'text', value: name, onChange: e => setName(e.target.value),
@@ -2300,7 +2307,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
           MANUAL_ROLE_OPTIONS.map(r => h('option', { key: r.id, value: r.id }, r.label))),
         access === 'timeoff_only' && (role === 'admin' || role === 'owner')
           ? div({ style: { fontSize: 10.5, color: '#ef4444', marginTop: 3, fontWeight: 600 } },
-              '⚠️ Admin/owner are unconditionally un-restrictable (dec-panel-override-admin-bypass-2026-12-05) -- the "Time Off only" lockdown below will NOT actually confine this person. If the goal is "sees only Time Off," pick a lower role instead; use admin/owner here only when the person genuinely needs full access.')
+              phLabel('warning', 'Admin/owner are unconditionally un-restrictable (dec-panel-override-admin-bypass-2026-12-05) -- the "Time Off only" lockdown below will NOT actually confine this person. If the goal is "sees only Time Off," pick a lower role instead; use admin/owner here only when the person genuinely needs full access.', { top: true }))
           : access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Independent of "Time Off only" below -- any role below admin/owner can be combined with the lockdown.')),
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store / scope'),
         // multi: true -- a business owner/operator or patch-spanning hire often needs an arbitrary
@@ -2482,7 +2489,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
       onBack && btn({ onClick: onBack, type: 'button', style: {
         display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 700, color: 'var(--text2)',
         background: 'none', border: 'none', padding: 0, cursor: 'pointer', alignSelf: 'flex-start',
-      } }, '← Back'),
+      } }, phLabel('arrow-left', 'Back', { size: 'md' })),
 
       div({ style: { display: 'flex', alignItems: 'center', gap: 16 } },
         h(Avatar, { name: me?.name || me?.email || '?', color: roleColor(me?.role), size: 58 }),
@@ -2512,7 +2519,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
         div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.05em' } }, 'Notifications'),
         div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: -8, lineHeight: 1.5 } },
           'Saved to your account -- synced across every device you sign in on. Live today: in-app ',
-          'alerts in the 🔔 bell, plus device push and email for new requests and decisions, both ',
+          'alerts in the notification bell, plus device push and email for new requests and decisions, both ',
           'honoring the toggles below. While this app is still owner-only, Time Off emails land in ',
           'the owner\'s own inbox rather than yours -- that changes once other employees are ',
           'actually using it. The weekly digest isn\'t built yet; its toggle is saved and ready.'),
@@ -2583,7 +2590,7 @@ function LogPartialDayModal({ row, onClose, onSaved, me }) {
     onClose();
   }
 
-  return h(ModalShell, { title: `Log Partial Day — ${row.name}`, subtitle: 'Creates a real, already-approved time off entry for a fractional amount of days', onClose },
+  return h(ToModal, { title: `Log Partial Day — ${row.name}`, subtitle: 'Creates a real, already-approved time off entry for a fractional amount of days', onClose },
     div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
       div(null,
         lbl({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, display: 'block', marginBottom: 4 } }, 'Bucket'),
@@ -3052,10 +3059,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           '+ Add User Manually'),
         btn({ onClick: () => setBulkImportOpen(true),
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '📥 Bulk Import'),
+          phLabel('upload-simple', 'Bulk Import')),
         canMergeProfiles && btn({ onClick: () => setDupMergeOpen(true),
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '🔗 Merge Duplicate Profiles')),
+          phLabel('link-simple', 'Merge Duplicate Profiles'))),
     ),
     autoMsg && div({ style: { fontSize: 11.5, color: 'var(--text2)', padding: '6px 2px' } }, autoMsg),
     exceptionCount > 0 && div({ style: {
@@ -3064,14 +3071,14 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     } },
       span({ style: { fontSize: 12, color: 'var(--text)' } },
         span({ style: { fontWeight: 700 } }, 'LifeLenz roster sync'), ` — ${exceptionCount} exception${exceptionCount === 1 ? '' : 's'} found`),
-      onGoToSync && btn({ onClick: onGoToSync, style: { fontSize: 12, fontWeight: 700, color: 'var(--warn)', background: 'none', border: 'none', cursor: 'pointer' } }, 'Review exceptions →')),
+      onGoToSync && btn({ onClick: onGoToSync, style: { fontSize: 12, fontWeight: 700, color: 'var(--warn)', background: 'none', border: 'none', cursor: 'pointer' } }, phLabel('arrow-right', 'Review exceptions', { trailing: true }))),
     canMergeProfiles && duplicatePairs.length > 0 && div({ style: {
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
       borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--warn)',
     } },
       span({ style: { fontSize: 12, color: 'var(--text)' } },
         span({ style: { fontWeight: 700 } }, 'Possible duplicate accounts'), ` — ${duplicatePairs.length} pair${duplicatePairs.length === 1 ? '' : 's'} found`),
-      btn({ onClick: () => setDupMergeOpen(true), style: { fontSize: 12, fontWeight: 700, color: 'var(--warn)', background: 'none', border: 'none', cursor: 'pointer' } }, 'Review →')),
+      btn({ onClick: () => setDupMergeOpen(true), style: { fontSize: 12, fontWeight: 700, color: 'var(--warn)', background: 'none', border: 'none', cursor: 'pointer' } }, phLabel('arrow-right', 'Review', { trailing: true }))),
     div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' } },
       h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { flex: '1 1 220px', padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
@@ -3096,7 +3103,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               cursor: 'pointer', font: 'inherit', textTransform: 'inherit', letterSpacing: 'inherit',
               color: sortCol === col ? 'var(--text)' : 'var(--text3)' } },
             { name: 'Name', status: 'Status' }[col],
-            sortCol === col && span({ 'aria-hidden': true }, sortDir === 'asc' ? '▲' : '▼'))),
+            sortCol === col && span({ 'aria-hidden': true }, h(Ph, { name: sortDir === 'asc' ? 'caret-up' : 'caret-down' })))),
         span(null, ''), // Actions -- not sortable, now sits ahead of the balance columns below
         ...['vacation', 'pto'].map(col =>
           btn({ key: col, onClick: () => toggleSort(col), type: 'button',
@@ -3104,7 +3111,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               cursor: 'pointer', font: 'inherit', textTransform: 'inherit', letterSpacing: 'inherit',
               color: sortCol === col ? 'var(--text)' : 'var(--text3)' } },
             { vacation: 'Vacation', pto: 'PTO' }[col],
-            sortCol === col && span({ 'aria-hidden': true }, sortDir === 'asc' ? '▲' : '▼')))),
+            sortCol === col && span({ 'aria-hidden': true }, h(Ph, { name: sortDir === 'asc' ? 'caret-up' : 'caret-down' }))))),
       !filtered.length
         ? div({ style: { padding: 24, textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No one matches.')
         : groups.map(g => h(React.Fragment, { key: g.tier || 'all' },
@@ -3144,7 +3151,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               )),
               reports && btn({ onClick: () => toggleExpanded(row.key), 'aria-expanded': isOpen,
                 style: { marginTop: 4, marginLeft: 42, fontSize: 11, fontWeight: 700, color: 'var(--text2)', background: 'none', border: 'none', padding: 0, cursor: 'pointer' } },
-                `${isOpen ? '▾' : '▸'} Direct reports (${reports.length})`),
+                phLabel(isOpen ? 'caret-down' : 'caret-right', `Direct reports (${reports.length})`)),
               inviteMsg[row.key] && div({ style: { marginTop: 4, marginLeft: 42, fontSize: 11, color: inviteMsg[row.key].startsWith('Sign-in') ? 'var(--good)' : 'var(--crit)' } }, inviteMsg[row.key]),
               forceReloginMsg[row.key] && div({ style: { marginTop: 4, marginLeft: 42, fontSize: 11, color: forceReloginMsg[row.key].startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, forceReloginMsg[row.key]),
             ),
@@ -3187,7 +3194,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                     inviteBusy === row.key ? 'Sending…' : 'Invite'),
                   row.personId && btn({ onClick: () => toggleAdmin(row),
                     style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: isAdmin ? 'var(--surf2)' : 'transparent', color: isAdmin ? 'var(--good)' : 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' } },
-                    isAdmin ? '✓ Admin' : 'Make admin'),
+                    isAdmin ? phLabel('check', 'Admin') : 'Make admin'),
                   mySuperAdmin && row.personId && btn({ onClick: () => setRoleStoresTarget(row), title: 'Set app Role and Accessible Stores -- the same fields the main Admin app\'s Users tab edits',
                     style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' } },
                     'Role & Stores'),
@@ -3254,7 +3261,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                 ` (from ${_SUGGEST_BASIS[suggestion.basis]}; today: ${_CURRENT_SOURCE[suggestion.currentSource]})`),
               onSuggestRouting && btn({ onClick: () => onSuggestRouting(suggestion),
                 style: { fontSize: 11, fontWeight: 700, padding: '5px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } },
-                'Review in Routing →')),
+                phLabel('arrow-right', 'Review in Routing', { trailing: true }))),
           ));
         }))),
     )),
@@ -3288,7 +3295,7 @@ function AutoGrantPreviewModal({ preview, year, onConfirm, onClose }) {
   const peopleSkipped = rows.length - peopleWithGrants;
   const bucketLabel = { vacation: 'Vacation', pto: 'PTO', holiday: 'Holiday' };
 
-  return h(ModalShell, {
+  return h(ToModal, {
     title: `Review Auto Grants — ${year}`,
     subtitle: busy ? 'Computing…' : `${rows.length} people reviewed, nothing written yet`,
     onClose, maxWidth: 720,
@@ -3369,7 +3376,7 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
     onChanged?.();
   }
 
-  return h(ModalShell, { title: `Role & Stores -- ${row.name}`, subtitle: 'Sets profiles.role, profiles.accessible_locs and profiles.position_tag -- the same fields the main Admin app\'s Users tab edits', onClose },
+  return h(ToModal, { title: `Role & Stores -- ${row.name}`, subtitle: 'Sets profiles.role, profiles.accessible_locs and profiles.position_tag -- the same fields the main Admin app\'s Users tab edits', onClose },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
       div(null,
         lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Role'),
@@ -3421,7 +3428,7 @@ function _syncReasonText(row) {
   // Task 1 (2026-12-07) -- a job-code-assisted match is never shown as a settled identity. Most
   // commonly a married/maiden-name change: LifeLenz's name didn't exact-match, but exactly one
   // person at this store shares the job title (+ hire date, when both sides have one).
-  return row.lifelenzMatchedBy === 'job_code' ? `${base} · ⚠ matched by job title + store, not name — please confirm` : base;
+  return row.lifelenzMatchedBy === 'job_code' ? `${base} · unconfirmed match (job title + store, not name) — please confirm` : base;
 }
 
 const SYNC_COLS = '2.2fr .9fr 2.6fr auto';
@@ -3562,7 +3569,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         h(SegmentedPills, { value: inviteAccess, onChange: setInviteAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
         inviteAccess === 'timeoff_only' && (inviteRole === 'admin' || inviteRole === 'owner')
           ? div({ style: { fontSize: 10.5, color: '#ef4444', marginTop: 4, fontWeight: 600 } },
-              '⚠️ Role above is admin/owner -- unconditionally un-restrictable, so "Time Off only" will NOT actually confine this person.')
+              phLabel('warning', 'Role above is admin/owner -- unconditionally un-restrictable, so "Time Off only" will NOT actually confine this person.', { top: true }))
           : inviteAccess === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
               'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- holds for any role below admin/owner.')),
       div(null,
@@ -3616,7 +3623,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
                 a.kind === 'linked' ? `${sNameC(a.loc)} → ${nameOfPerson(a.linkedPersonId)}` : (a.reason || ''))),
             btn({ onClick: () => a.kind === 'deactivated' ? reactivate(a.personId) : a.kind === 'linked' ? undoLink(a.id) : undoDismiss(a.id),
               style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } },
-              a.kind === 'deactivated' ? '↺ Reactivate' : '↺ Undo'),
+              phLabel('arrow-counter-clockwise', a.kind === 'deactivated' ? 'Reactivate' : 'Undo')),
           ))),
     )),
     linkTarget && h(LinkIdentityModal, { roster, fixedSide: { kind: 'candidate', row: linkTarget }, onChanged, onClose: () => setLinkTarget(null) }),
@@ -3824,7 +3831,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
                 r.escalateAfterHours ? `escalates after ${r.escalateAfterHours}h` : 'never escalates'),
               gap && div({ title: `Accessible Stores doesn't cover: ${gap.missing.map(l => sName(l)).join(', ')}`,
                 style: { fontSize: 9, fontWeight: 700, color: 'var(--warn)', textAlign: 'center', lineHeight: 1.3 } },
-                '⚠ may not have access yet -- check Accessible Stores in Admin > Users'),
+                phLabel('warning', 'may not have access yet -- check Accessible Stores in Admin > Users', { top: true })),
               btn({ onClick: () => removeRow(r.id), style: { fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
             ),
           ]);
@@ -3862,13 +3869,13 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
                 div({ style: { fontSize: 12, fontWeight: 700, color: 'var(--text2)' } }, `${g.label} · ${g.locs.length}`),
                 g.patchId && btn({ onClick: () => prefillPatchGap(g.patchId), 'data-gap-add-patch': g.patchId,
                   style: { fontSize: 10.5, fontWeight: 700, padding: '4px 9px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } },
-                  'Add assignment for patch →')),
+                  phLabel('arrow-right', 'Add assignment for patch', { trailing: true }))),
               div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } },
                 g.locs.map(loc => div({ key: 'gaprow:' + loc, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 10px', borderRadius: 6, background: 'var(--surf2)' } },
                   span({ style: { fontSize: 12, color: 'var(--text)' } }, sName(unpadLoc(loc))),
                   btn({ onClick: () => prefillStoreGap(loc), 'data-gap-add-store': loc,
                     style: { fontSize: 10.5, fontWeight: 700, padding: '4px 9px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } },
-                    'Add assignment →'),
+                    phLabel('arrow-right', 'Add assignment', { trailing: true })),
                 )),
               ),
             )),
@@ -4103,7 +4110,7 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
                 div(null,
                   span({ style: { fontSize: 12.5 } }, nameOf(row.coveringPersonId)),
                   gap && div({ title: `Accessible Stores doesn't cover: ${gap.missing.map(l => sName(l)).join(', ')}`,
-                    style: { fontSize: 9, fontWeight: 700, color: 'var(--warn)' } }, '⚠ may not have access yet'))),
+                    style: { fontSize: 9, fontWeight: 700, color: 'var(--warn)' } }, phLabel('warning', 'may not have access yet')))),
               span({ style: { fontSize: 12, color: 'var(--text2)' } }, `${fmtDate(row.startDate)} – ${fmtDate(row.endDate)}`),
               h(StatusPill, { label: status.label, tone: status.tone }),
               div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
@@ -5358,7 +5365,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
         tier !== 'custom' && !changing && btn({
           onClick: () => setChanging(true), type: 'button',
           style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontWeight: 700, fontSize: 12, cursor: 'pointer', padding: 0 },
-        }, 'change →'),
+        }, phLabel('arrow-right', 'change', { trailing: true })),
       ),
       // Custom tier (owner ask, 2026-12-07) is "build an arbitrary list", not "pick one named
       // instance" -- so it gets the SAME always-visible multi:true LocationSelector picker
@@ -5450,19 +5457,19 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
       div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '⬇ Export CSV'),
+          phLabel('download-simple', 'Export CSV')),
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
-          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'),
+          pdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'PDF')),
         // Balance Detail export (owner ask, 2026-12-07) -- the full granted/carried-in/used/
         // adjusted/available breakdown, both buckets, per person -- a separate, wider file from
         // the Summary export above (see timeOffBalanceDetailRows' own header comment for why).
         btn({ onClick: doExportBalanceDetailCsv, title: 'Full per-person breakdown: granted, carried-in, used, adjusted, available -- Vacation and PTO',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--accent,#f5bc00)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '⬇ Balance Detail (CSV)'),
+          phLabel('download-simple', 'Balance Detail (CSV)')),
         btn({ onClick: doExportBalanceDetailPdf, disabled: detailPdfStatus === 'busy', title: 'Full per-person breakdown: granted, carried-in, used, adjusted, available -- Vacation and PTO',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--accent,#f5bc00)', background: 'transparent', color: 'var(--text)', cursor: detailPdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: detailPdfStatus === 'busy' ? .6 : 1 } },
-          detailPdfStatus === 'busy' ? 'Generating PDF…' : '⬇ Balance Detail (PDF)'))),
+          detailPdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'Balance Detail (PDF)')))),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
       card(div({ style: { padding: 14 } },
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Days granted'),
@@ -5507,7 +5514,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
       `${report.atRiskCount === 1 ? 'is' : 'are'} at risk of losing unused vacation/PTO days.` + (carryoverNote ? ' ' + carryoverNote : '') + ' ',
       btn({ onClick: () => setShowAtRisk(s => !s), type: 'button',
         style: { background: 'none', border: 'none', padding: 0, font: 'inherit', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', color: 'inherit' } },
-        showAtRisk ? 'Hide people' : 'View people →'))),
+        showAtRisk ? 'Hide people' : phLabel('arrow-right', 'View people', { trailing: true })))),
     report.atRiskCount > 0 && showAtRisk && card(div(null,
       div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 12.5, borderBottom: '.5px solid var(--bdr)' } }, 'At risk of forfeiture -- who'),
       div({ style: { display: 'flex', flexDirection: 'column' } }, report.atRisk.map((p, idx) =>
@@ -5530,7 +5537,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
         div({ style: { fontWeight: 700, fontSize: 13 } }, `Per-person balance detail · ${report.peopleCount}`),
         btn({ onClick: () => setShowAllEmployees(s => !s), type: 'button',
           style: { background: 'none', border: 'none', padding: 0, fontWeight: 700, fontSize: 12, textDecoration: 'underline', cursor: 'pointer', color: 'var(--accent,#f5bc00)' } },
-          showAllEmployees ? 'Hide people' : 'View people →')),
+          showAllEmployees ? 'Hide people' : phLabel('arrow-right', 'View people', { trailing: true }))),
       showAllEmployees && (!report.byPerson.length
         ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No balances on file for this scope.')
         // Full granted/carried-in/used/adjusted/available breakdown, both buckets (owner ask,
@@ -5685,10 +5692,10 @@ function AdminAtRiskTab({ report, nameOf, storeLabelOf, scopeLabel, scopeNoun, c
       !!report.atRiskCount && div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '⬇ Export CSV'),
+          phLabel('download-simple', 'Export CSV')),
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
-          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+          pdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'PDF')))),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
       card(div({ style: { padding: 14 } },
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'People at risk'),
@@ -5880,13 +5887,13 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
         );
       }))));
 
-  const navBtnStyle = { width: 28, height: 28, borderRadius: 7, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', cursor: 'pointer', fontSize: 13, fontWeight: 700 };
+  const navBtnStyle = { width: 28, height: 28, borderRadius: 7, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', cursor: 'pointer', fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0 };
   const DOW_1 = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
   const calendarSection = card(div({ style: { padding: 18 } },
     div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 } },
-      btn({ onClick: () => navCalMonth(-1), style: navBtnStyle, 'aria-label': 'Previous month' }, '←'),
+      btn({ onClick: () => navCalMonth(-1), style: navBtnStyle, 'aria-label': 'Previous month' }, h(Ph, { name: 'caret-left', size: 'md' })),
       div({ style: { fontWeight: 800, fontSize: 14, color: 'var(--text2)' } }, calMonthLabel),
-      btn({ onClick: () => navCalMonth(1), style: navBtnStyle, 'aria-label': 'Next month' }, '→')),
+      btn({ onClick: () => navCalMonth(1), style: navBtnStyle, 'aria-label': 'Next month' }, h(Ph, { name: 'caret-right', size: 'md' }))),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4, marginBottom: 4 } },
       DOW_1.map((l, i) => div({ key: i, style: { textAlign: 'center', fontSize: 10, fontWeight: 700, color: 'var(--text3)' } }, l))),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4 } },
@@ -5916,13 +5923,13 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
         h(CapsuleToggle, { options: _DETAIL_VIEW_MODES, value: viewMode, onChange: setViewMode }),
         btn({ onClick: doPrint,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '🖨 Print'),
+          phLabel('printer', 'Print')),
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '⬇ Export CSV'),
+          phLabel('download-simple', 'Export CSV')),
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
-          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+          pdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'PDF')))),
     card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 8 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Status'),
       div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } }, _DETAIL_STATUS_OPTIONS.map(o => {
@@ -5994,10 +6001,10 @@ function AdminResponseTimeTab({ requests, auditLog, loadingLog, nameOf, scopeLoc
       !loadingLog && !!report.byApprover.length && div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '⬇ Export CSV'),
+          phLabel('download-simple', 'Export CSV')),
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
-          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+          pdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'PDF')))),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
       card(div({ style: { padding: 14 } },
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Requests decided'),
@@ -6077,10 +6084,10 @@ function AdminCoverageRiskTab({ requests, nameOf, storeLabelOf, scopeLocs, scope
       !!report.flaggedDays.length && div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '⬇ Export CSV'),
+          phLabel('download-simple', 'Export CSV')),
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
-          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+          pdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'PDF')))),
     card(div({ style: { padding: 14, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' } },
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'From'),
         h('input', { type: 'date', value: dateFrom, onChange: e => setDateFrom(e.target.value),
@@ -6311,10 +6318,10 @@ function AdminComprehensiveReportTab({ report, nameOf, storeLabelOf, scopeLabel,
       div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '⬇ Export CSV'),
+          phLabel('download-simple', 'Export CSV')),
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
-          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+          pdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'PDF')))),
     Banner({ tone: (report.atRiskCount || report.deniedCount) ? 'warn' : 'info' }, actionLine),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 12 } },
       card(div({ style: { padding: 14 } },
@@ -6492,7 +6499,7 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
           title: 'Computes a suggested vacation/PTO grant from job title + start date for everyone shown below -- never overwrites a value already on file',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: busyKey === 'bulk' ? .6 : 1 } },
           busyKey === 'bulk' ? 'Applying…' : 'Apply Auto Grants'),
-        btn({ onClick: doPrint, style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } }, '🖶 Print'),
+        btn({ onClick: doPrint, style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } }, phLabel('printer', 'Print')),
         h(SegmentedPills, {
           value: groupByLoc ? 'loc' : 'flat', onChange: v => setGroupByLoc(v === 'loc'),
           options: [{ id: 'loc', label: 'By location' }, { id: 'flat', label: 'Flat list' }],
@@ -6628,7 +6635,7 @@ function AdminDenialsTab({ requests, roster, nameOf, policies, onChanged, onOpen
             : !loadingLog && div({ style: { fontSize: 11.5, color: 'var(--text3)', fontStyle: 'italic' } }, 'No reason was given.'),
         ), { key: r.id });
       })),
-    undoTarget && h(ModalShell, {
+    undoTarget && h(ToModal, {
       title: 'Reopen this request?',
       subtitle: `${nameOf(undoTarget.personId)} · ${BUCKET_LABEL[undoTarget.bucket] || undoTarget.bucket} · ${fmtDate(undoTarget.startDate)}`,
       onClose: () => setUndoTarget(null),
@@ -6818,13 +6825,13 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
       div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '⬇ Export CSV'),
+          phLabel('download-simple', 'Export CSV')),
         canRemove && notSentEmails.length ? btn({ type: 'button', onClick: () => setConfirmAll(true), disabled: removeBusy || confirmAll,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--crit)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } },
           `Remove all staged, not sent (${notSentEmails.length})`) : null,
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
-          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+          pdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'PDF')))),
     confirmAll ? card(div({ role: 'alert', style: { padding: 14, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', borderLeft: '3px solid var(--crit)' } },
       div({ style: { flex: 1, minWidth: 220, fontSize: 12.5, color: 'var(--text)' } },
         `Remove ${notSentEmails.length} staged invite${notSentEmails.length === 1 ? '' : 's'}? Nobody has been emailed. This discards the role and store access staged for each address, and it cannot be undone (stage them again to restore).`),
@@ -7057,10 +7064,10 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profil
       !!list.rows.length && div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '⬇ Export CSV'),
+          phLabel('download-simple', 'Export CSV')),
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
-          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+          pdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'PDF')))),
     card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
       // Three-way state (owner ask, 2026-12-14/15): real QSRSoft-sourced periods / anchor-
       // computed periods (payrollStartDate set, no real data) / neither (plain manual only).
@@ -7342,10 +7349,10 @@ function AdminActionAuditTab({ requests, roster, nameOf, storeLabelOf, onOpenPer
       !loadingLog && !!rows.length && div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '⬇ Export CSV'),
+          phLabel('download-simple', 'Export CSV')),
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
-          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+          pdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'PDF')))),
     card(div({ style: { padding: 14, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' } },
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'From'),
         h('input', { type: 'date', value: dateFrom, onChange: e => setDateFrom(e.target.value),
@@ -7590,12 +7597,12 @@ export function TimeOffHelpModal({ me, onClose }) {
     setSent(true);
   }
 
-  return h(ModalShell, { title: 'Help & Support', subtitle: 'Browse help topics, or send a question straight to the team', onClose, maxWidth: 640 },
+  return h(ToModal, { title: 'Help & Support', subtitle: 'Browse help topics, or send a question straight to the team', onClose, maxWidth: 640 },
     // Self-serve first (topics tab default) — a self-serve answer beats waiting on a reply,
     // and this is the ONE help surface a Time-Off-only locked-down account can ever reach.
     h(SegmentedPills, { fill: true, value: helpTab, onChange: setHelpTab, options: [
-      { id: 'topics', label: '📖 Help Topics' },
-      { id: 'contact', label: '✉️ Contact Us' },
+      { id: 'topics', label: phLabel('book-open', 'Help Topics') },
+      { id: 'contact', label: phLabel('envelope-simple', 'Contact Us') },
     ] }),
     div({ style: { marginTop: 14 } },
       helpTab === 'topics' ? h(TimeOffHelpTopics, null)
@@ -7805,7 +7812,7 @@ function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
     onSent?.();
   }
 
-  return h(ModalShell, {
+  return h(ToModal, {
     title: 'New Announcement', subtitle: 'Admin only -- forces a splash on next login for everyone it resolves to', onClose,
     maxWidth: 640,
     footer: div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
@@ -8324,7 +8331,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
           border: demoMode ? 'none' : '.5px solid var(--bdr)',
           background: demoMode ? 'var(--crit,#dc2626)' : 'transparent', color: demoMode ? '#fff' : 'var(--text)',
         },
-      }, demoMode ? '◉ Demo Data — tap to exit' : '◎ Demo Data'),
+      }, phLabel('flask', demoMode ? 'Demo Data — tap to exit' : 'Demo Data')),
       // Help & Support entry point (see TimeOffHelpModal's own header comment) -- always
       // rendered, every role, every tab, with zero gate: this is the one control in this header
       // row that is NOT admin-only, since it's exactly as needed by a plain employee locked to
@@ -8332,11 +8339,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       btn({
         onClick: () => setHelpOpen(true), type: 'button', title: 'Help & Support',
         style: { padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: 'pointer', border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)' },
-      }, '? Help'),
+      }, phLabel('question', 'Help')),
     ),
     demoMode && Banner({ tone: 'warn' }, div(null,
-      '🧪 Showing invented demo data -- not real employees or balances. ',
-      'Browsing every tab is safe; an action button (Approve/Deny/etc.) still calls the real backend and will fail harmlessly against these fake ids, so prefer looking over clicking during a demo.')),
+      phLabel('flask', 'Showing invented demo data -- not real employees or balances. Browsing every tab is safe; an action button (Approve/Deny/etc.) still calls the real backend and will fail harmlessly against these fake ids, so prefer looking over clicking during a demo.', { top: true }))),
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
       tab === 'request' && h(RequestTab, { me, balances, nextYearBalances, policies, requests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),

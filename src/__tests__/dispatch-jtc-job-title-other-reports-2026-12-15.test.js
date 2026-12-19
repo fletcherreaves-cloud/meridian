@@ -52,7 +52,7 @@ function clickTab(container, label) {
   return act(async () => { b.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 }
 function clickExport(container) {
-  const b = [...container.querySelectorAll('button')].find(x => x.textContent.trim().startsWith('⬇ Export CSV'));
+  const b = [...container.querySelectorAll('button')].find(x => x.textContent.trim().startsWith('Export CSV'));
   expect(b).toBeTruthy();
   return act(async () => { b.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 }
