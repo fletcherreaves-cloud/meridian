@@ -1,4 +1,4 @@
-# Lever 5: identity-keyed vs-ly indexes + memo, metric-source index (v6.257, 2026-12-19)
+# Lever 5: identity-keyed vs-ly indexes + memo, metric-source index (v6.260, 2026-12-19)
 
 ## Measured first (6.255, prod build, iPhone profile, 3 runs, CPU profile + counters)
 - The suspected cause (metric-source's per-ds day index rebuilt on every setDs) is real but small: each source indexed 10-15x per open, ~0.35-0.42 s of 9-14 s longtasks.

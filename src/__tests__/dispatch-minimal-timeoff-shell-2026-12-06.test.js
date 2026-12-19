@@ -149,7 +149,9 @@ describe('MinimalTimeOffShell — real render, right content, no full-shell leak
     const html = ReactDOMServer.renderToStaticMarkup(
       h(MinimalTimeOffShell, { seesPanel: () => false, onOpenModal: () => {} }, 'x'),
     );
-    expect(html).toContain('🔔');
+    // Phosphor bell (owner decision 2026-12-17) with an accessible name, not the emoji.
+    expect(html).toContain('data-ph="bell"');
+    expect(html).toContain('aria-label="Notifications"');
   });
 
   it('renders the owner-confirmed icon tile (an svg glyph, not an emoji) using real theme tokens, never a literal hex', () => {
@@ -157,9 +159,8 @@ describe('MinimalTimeOffShell — real render, right content, no full-shell leak
       h(MinimalTimeOffShell, { perm: () => false, onOpenModal: () => {} }, 'x'),
     );
     expect(html).toContain('<svg');
-    // The calendar glyph's own path data (same path as the mockup's SVG) -- confirms the real
-    // icon markup is present, not a placeholder.
-    expect(html).toContain('M8 2v4M16 2v4M3 9h18');
+    // The Phosphor calendar-check glyph (replaced the mockup's hand-drawn calendar path, 2026-12-17).
+    expect(html).toContain('data-ph="calendar-check"');
     expect(html).not.toMatch(/#0a0a0a|#fff(?!f)|#ffffff/i);
   });
 

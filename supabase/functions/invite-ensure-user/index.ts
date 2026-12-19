@@ -13,6 +13,9 @@
 //
 // Body:     { email: string, name?: string }
 // Response: { ok: true, created: boolean, existed: boolean }  |  { error: string }
+//   Optional body field `access_type: 'timeoff_only'`: before returning, writes the Time Off-only sentinel override row for the
+//   (new or existing) account with the service role, so the restriction exists before any sign-in link does. A failure to write it
+//   returns 502 and the browser sends nothing (retrying is safe: the write is an upsert).
 //   This function NEVER sends an email. Sending the sign-in link stays the browser's signInWithOtp call.
 //
 // Gates, in order (all fail closed):
@@ -21,7 +24,7 @@
 //   3. an UN-CONSUMED pending_invites row exists for that exact email -- or the account already exists (idempotent).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { planInvite, normEmail } from './gate.js';
+import { planInvite, normEmail, wantsTimeOffOnly, timeOffOnlySentinelRow, canRestrictRole } from './gate.js';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -61,10 +64,10 @@ Deno.serve(async (req: Request) => {
 
   // 2 + 3 -- lookups with the service role (the caller's RLS session has no guaranteed read path to these).
   const [{ data: caller, error: e1 }, { data: adminRows, error: e2 }, { data: stagedRows, error: e3 }, { data: existing, error: e4 }] = await Promise.all([
-    svc.from('profiles').select('id, role').eq('id', callerId).maybeSingle(),
+    svc.from('profiles').select('id, role, tenant_id').eq('id', callerId).maybeSingle(),
     svc.from('time_off_admins').select('person_id'),
     svc.from('pending_invites').select('email, consumed_at').ilike('email', likeEscape(email)),
-    svc.from('profiles').select('id, email').ilike('email', likeEscape(email)),
+    svc.from('profiles').select('id, email, role').ilike('email', likeEscape(email)),
   ]);
   if (e1 || e2 || e3 || e4) {
     console.error('[invite-ensure-user] lookup error:', e1?.message || e2?.message || e3?.message || e4?.message);
@@ -73,11 +76,26 @@ Deno.serve(async (req: Request) => {
 
   const plan = planInvite({ email, caller, adminRows, existingUser: (existing || []).some((p: any) => String(p?.email || '').trim().toLowerCase() === email), stagedRows });
   if (plan.action === 'forbidden') return json({ error: 'Forbidden' }, 403);
-  if (plan.action === 'exists') return json({ ok: true, created: false, existed: true });
+  const restrict = wantsTimeOffOnly(body);
+  // Upsert on the table's unique (scope_type, scope_id, panel_id); idempotent, so a retry after a failure is safe.
+  const writeSentinel = async (userId: string | null) => {
+    const row = timeOffOnlySentinelRow({ userId, callerId, tenantId: (caller as any)?.tenant_id });
+    if (!row) return false;
+    const { error: oe } = await svc.from('panel_access_overrides').upsert(row, { onConflict: 'scope_type,scope_id,panel_id' });
+    if (oe) console.error('[invite-ensure-user] sentinel write error:', oe.message);
+    return !oe;
+  };
+  if (plan.action === 'exists') {
+    if (restrict) {
+      const prof = (existing || []).find((p: any) => String(p?.email || '').trim().toLowerCase() === email);
+      if (prof && canRestrictRole(prof.role) && !(await writeSentinel(prof.id))) return json({ error: 'Could not save the Time Off only restriction -- nothing was sent' }, 502);
+    }
+    return json({ ok: true, created: false, existed: true });
+  }
   if (plan.action === 'no_staged_invite') return json({ error: 'No staged invite for that email -- stage the role and stores first' }, 409);
   if (plan.action !== 'create') return json({ error: 'Bad request' }, 400);
 
-  const { error } = await svc.auth.admin.createUser({
+  const { data: made, error } = await svc.auth.admin.createUser({
     email,
     email_confirm: true,                                  // account is usable by magic link; NO email is sent by this call
     user_metadata: name ? { name } : undefined,           // handle_new_user() reads raw_user_meta_data->>'name'
@@ -85,9 +103,18 @@ Deno.serve(async (req: Request) => {
   if (error) {
     // A race with a concurrent create (or an auth user with no profile row) reads as "already registered" -- that is fine.
     const already = (error as any).code === 'email_exists' || /already (been )?registered|already exists/i.test(error.message || '');
-    if (already) return json({ ok: true, created: false, existed: true });
+    if (already) {
+      if (restrict) {
+        const { data: again } = await svc.from('profiles').select('id, role').ilike('email', likeEscape(email)).maybeSingle();
+        if (again && canRestrictRole(again.role) && !(await writeSentinel(again.id))) return json({ error: 'Could not save the Time Off only restriction -- nothing was sent' }, 502);
+      }
+      return json({ ok: true, created: false, existed: true });
+    }
     console.error('[invite-ensure-user] createUser error:', error.message);
     return json({ error: 'Could not create the account' }, 502);
   }
+  // The new account's profile row (handle_new_user) shares its id with the auth user. The restriction is written BEFORE returning,
+  // so before the browser sends any link.
+  if (restrict && !(await writeSentinel(made?.user?.id ?? null))) return json({ error: 'Account created but the Time Off only restriction could not be saved -- nothing was sent; try again' }, 502);
   return json({ ok: true, created: true, existed: false });
 });

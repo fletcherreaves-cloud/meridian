@@ -1034,6 +1034,17 @@ export function resolvePanelOverride(overrides, { panelId, roleId, userId } = {}
 //      load-bearing choice for ask #2: "grant additional panel access... beyond the fixed ladder"
 //      is meaningless if ALLOW can only ever narrow, the way disabledPanels does today.
 //   5. No override at all → fall through to exactly today's role-template logic, unchanged.
+// "Time Off only" is a persisted INTENT, not a snapshot of which panels existed when it was applied. One user-scoped override row with
+// this panel_id and mode 'deny' marks the person restricted; canSeePanel then shows them the Time Off panel and nothing else, whatever
+// the registry holds today or later.  It uses the existing panel_access_overrides table (panel_id is free text), so there is no schema
+// change.  The per-panel rows buildTimeOffOnlyOverrideRows still writes remain for backward compatibility (and for older clients).
+// Admin/owner are unaffected (the level-1 bypass in canSeePanel runs first, same as every other override).
+export const TIMEOFF_ONLY_SENTINEL = '__timeoff_only__';
+export function hasTimeOffOnlySentinel(overrides, userId) {
+  if (!userId || !Array.isArray(overrides)) return false;
+  return overrides.some(o => o && o.scope_type === 'user' && o.scope_id === userId && o.panel_id === TIMEOFF_ONLY_SENTINEL && o.mode === 'deny');
+}
+
 export function canSeePanel(panel, { roleId, userId, roles, overrides, globalList } = {}) {
   if (!panel) return false;
   const role = getRoleById(roleId, roles);
@@ -1044,6 +1055,11 @@ export function canSeePanel(panel, { roleId, userId, roles, overrides, globalLis
   // hold -> DENY -> ALLOW -> role (bundles, or legacy perm + disabledPanels).
   if (role && role.level <= 1) return true; // admin/owner — unconditionally un-restrictable
   if (!isPanelGloballyEnabled(panel.id, globalList)) return false;
+  if (hasTimeOffOnlySentinel(overrides, userId)) {
+    // Fail closed: only Time Off (unless that panel itself is explicitly denied for this person); every other panel, including
+    // ones added to the registry after the restriction was written, is hidden.
+    return panel.id === 'time-off' && resolvePanelOverride(overrides, { panelId: panel.id, roleId, userId }) !== 'deny';
+  }
   const override = resolvePanelOverride(overrides, { panelId: panel.id, roleId, userId });
   if (override === 'deny') return false;
   if (override === 'allow') return true;
@@ -1122,6 +1138,8 @@ export function isPanelKilledForRole(panelId, roleId, roles, globalList) {
 // would mean a schema-level default-deny flag on the profile (a genuine product-judgment call —
 // Tier C, not something to add unattended) rather than more rows, and is left as that explicit
 // follow-on decision, not built here.
+// ✅ CLOSED 2026-12-19 (v6.257) without schema: buildTimeOffOnlyOverrideRows now also writes the TIMEOFF_ONLY_SENTINEL row, which
+// canSeePanel honours on its own (Time Off only, whatever the registry holds). The per-panel rows above stay for older clients.
 export function timeOffLockdownPanelIds(panels) {
   return (panels || PANELS).map(p => p.id).filter(id => id !== 'time-off');
 }
@@ -1138,9 +1156,11 @@ export function timeOffLockdownPanelIds(panels) {
 export function buildTimeOffOnlyOverrideRows(userId, { panels, note } = {}) {
   if (!userId) return [];
   const theNote = note || 'Time Off only lockdown';
-  const rows = timeOffLockdownPanelIds(panels).map(panelId => ({
+  // The sentinel row first: it is the row that actually makes the restriction durable (see TIMEOFF_ONLY_SENTINEL).
+  const rows = [{ scope_type: 'user', scope_id: userId, panel_id: TIMEOFF_ONLY_SENTINEL, mode: 'deny', note: theNote }];
+  rows.push(...timeOffLockdownPanelIds(panels).map(panelId => ({
     scope_type: 'user', scope_id: userId, panel_id: panelId, mode: 'deny', note: theNote,
-  }));
+  })));
   rows.push({ scope_type: 'user', scope_id: userId, panel_id: 'time-off', mode: 'allow', note: theNote });
   return rows;
 }
