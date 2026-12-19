@@ -232,7 +232,7 @@ describe('AdminReportsTab -- capsule tier row', () => {
     const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change');
     expect(changeLink).toBeTruthy();
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const select = container.querySelector('select');
+    const select = container.querySelector('select:not([data-report-year])');
     const optionLabels = [...select.querySelectorAll('option')].map(o => o.textContent);
     expect(optionLabels).toContain('All (combined)');
     expect(optionLabels.some(l => l.includes('MCDOK'))).toBe(true);
@@ -246,7 +246,7 @@ describe('AdminReportsTab -- capsule tier row', () => {
     const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change');
     expect(changeLink).toBeTruthy();
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.querySelector('select')).toBeTruthy();
+    expect(container.querySelector('select:not([data-report-year])')).toBeTruthy();
   });
 
   // 2026-12-06 (Reports org-tier fix, owner ask: "operator should map to the operators, not
@@ -338,13 +338,13 @@ describe('AdminReportsTab -- capsule tier row', () => {
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const searchInput = container.querySelector('input[type="text"]');
     expect(searchInput).toBeTruthy();
-    const before = container.querySelector('select').querySelectorAll('option').length;
+    const before = container.querySelector('select:not([data-report-year])').querySelectorAll('option').length;
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
       setter.call(searchInput, 'zzzznomatch');
       searchInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const after = container.querySelector('select').querySelectorAll('option').length;
+    const after = container.querySelector('select:not([data-report-year])').querySelectorAll('option').length;
     expect(after).toBeLessThan(before);
     expect(container.textContent).toContain('No matches.');
   });
