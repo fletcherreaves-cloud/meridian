@@ -50,3 +50,6 @@ contact-directory-seed*.json
 # nightly drift alert output (scripts/drift-alert.mjs)
 drift-out/
 .tmpx/
+
+# Time Off backup bundles (encrypted exports of real data): never commit
+*.tar.enc

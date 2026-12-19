@@ -95,6 +95,7 @@ on:
       - Supabase Health Check
       - Time Off Escalation Timers
       - Time Off Holiday Reminders
+      - Time Off Nightly Backup
       - Weekly Cycle Digest Send (roll-up email)
       - Weekly Platform Digest
       - YouTube Mentions Pull
