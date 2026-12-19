@@ -271,3 +271,17 @@ describe('S9 (4): bookkeeping', () => {
     for (const x of p) { expect(x.permissive).toBe('RESTRICTIVE'); expect(x.cmd).toBe('SELECT'); expect(x.r).toBe('{authenticated}'); }
   });
 });
+
+// Runs without the fixture: the tables the Time-Off-only lean startup actually requests (measured with the real <App/> and a recording
+// client in dispatch-timeoff-lean-app-2026-12-19.test.js, 29 requests, 2026-12-19) must never get a blanket "no read" policy.
+describe('S9: the lean Time Off startup keeps what it reads', () => {
+  const LEAN_TABLES = ['app_access_log', 'app_notifications', 'lifelenz_employee_contact', 'lifelenz_employee_roster', 'org_config', 'org_email_directory', 'panel_access_overrides', 'profiles', 'staff_assignments',
+    'time_off_account_status', 'time_off_admins', 'time_off_announcement_reads', 'time_off_approval_routing', 'time_off_balance_change_requests', 'time_off_balances', 'time_off_benefit_tiers', 'time_off_blackout_dates',
+    'time_off_exception_dismissals', 'time_off_policies', 'time_off_requests', 'time_off_temp_coverage'];
+  it('none of them is in the blanket deny list; the two people tables it reads are Time Off-admin-only, org_config/app_notifications are narrowed', () => {
+    for (const tbl of LEAN_TABLES) expect(CLASSES.deny, tbl).not.toContain(tbl);
+    expect(CLASSES.scoped.sort()).toEqual(['app_notifications', 'org_config']);
+    expect(CLASSES.admin).toEqual(expect.arrayContaining(['lifelenz_employee_contact', 'lifelenz_employee_roster']));
+    expect(MIGRATION).toMatch(/key in \('org_roles', 'org_roles_preset_snapshot', 'globally_disabled_panels'\)/);   // the two keys the lean effect reads
+  });
+});
