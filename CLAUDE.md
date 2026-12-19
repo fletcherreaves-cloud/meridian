@@ -701,23 +701,21 @@ actual code — this note nearly caused a duplicate reimplementation.
   prescribed fix would have paved over. A wrong call reproduced and found wrong is worth more
   than a plausible call implemented unverified.
   Full evidence in `memory/feedback-measure-dont-reason.md`.
-- **Docs-only commits do not deploy, and NO preview branch builds — both deliberate, not a broken
-  pipeline.** `vercel.json`'s `ignoreCommand` is:
+- **Docs-only commits do not deploy; code commits deploy on main AND build a preview on every
+  branch (previews turned back ON 2026-12-19 for Time Off go-live, see the release rule below).**
+  `vercel.json`'s `ignoreCommand` is:
   ```
-  if [ "$VERCEL_ENV" = "preview" ]; then exit 0; fi; git diff --quiet HEAD^ HEAD -- . ':(exclude)memory/*' ':(exclude)*.md'
+  git diff --quiet HEAD^ HEAD -- . ':(exclude)memory/*' ':(exclude)*.md'
   ```
-  Two skips in one command: **any preview (branch) build**, and **any production commit touching
-  nothing outside `memory/` and `*.md`** (those produce a byte-identical site). Exit 0 skips,
-  non-zero builds — **do not invert that**, since backwards means real code silently never
-  deploying.
-  **⚠️ The preview test is `= "preview"`, NOT `!= "production"`. Do not "simplify" it.** Measured
-  2026-08-21: with `VERCEL_ENV` empty or unset, `!= "production"` skips a **code** commit — real
-  code silently never deploying, the exact failure this rule exists to prevent. `= "preview"` falls
-  through to the diff and builds. Verified across all six cases (production/preview/empty ×
-  code/docs) by executing the literal string from `vercel.json`.
-  It fails SAFE elsewhere too: a `.sql`, script, or `src/` change on main always builds, and if
-  `HEAD^` is unreachable in Vercel's shallow clone the command errors (exit 128) and builds anyway.
-  If you merge a docs PR and the site doesn't rebuild, that is this rule working.
+  It skips any commit touching nothing outside `memory/` and `*.md` (those produce a byte-identical
+  site), on main and on branches alike. Exit 0 skips, non-zero builds — **do not invert that**,
+  since backwards means real code silently never deploying. It fails SAFE: if `HEAD^` is
+  unreachable in Vercel's shallow clone the command errors (exit 128) and builds anyway. If you
+  merge a docs PR and the site doesn't rebuild, that is this rule working.
+  (History: until 2026-12-19 the command also began `if [ "$VERCEL_ENV" = "preview" ]; then exit 0;
+  fi;` to stop every branch push building on the Hobby plan's 100/day cap. If a preview skip is
+  ever wanted again, test `= "preview"`, never `!= "production"` — with `VERCEL_ENV` unset the
+  latter skips real code, measured 2026-08-21.)
 - **⚠️ The `ignoreCommand` optimizes BUILD TIME, and build time is NOT the constraint. Do not
   reach for it again when a deploy cap bites (measured 2026-08-21).** It was added that morning in
   response to the free-tier `api-deployments-free-per-day` cap, on the assumption it would relieve
@@ -750,26 +748,27 @@ actual code — this note nearly caused a duplicate reimplementation.
   a live constraint; re-measure if a cap error ever fires again, don't assume the old 100/day number
   still applies.** The "push less often" discipline below is still good practice on its own merits
   (batching, not pushing WIP) but is no longer urgent the way a scarce-100/day budget made it.
-- **Preview deployments are OFF by design — main is the deploy path (owner-stated 2026-08-21).**
-  *"As long as we are pushing to main, no… not necessary."* Nobody opens the preview URL before
-  merging, so every `claude/**` push was spending a scarce daily deployment on an artifact no one
-  looked at. **Re-enable previews only for a specific, named need** — chiefly when someone outside
-  this workflow is reviewing — and turn them back off afterwards. Treat a preview deploy as
-  emergency/exception use, not the default.
-  **⚠️ Nothing in the repo or the dashboard actually stops preview DEPLOYMENTS on Hobby. Both known
-  levers were checked and neither works — do not re-litigate this (2026-08-21):**
-  - `vercel.json`'s **`git.deploymentEnabled`** takes either `false` (which also kills main's
-    auto-deploy) or a map of **exact branch names** (`{"gh-pages": false}`). No glob support is
-    documented, and this project's branches are `claude/<slug>-<random>`, new every session.
-  - The dashboard's **Ignored Build Step** (Settings → **Build and Deployment**, *not* Settings →
-    Git — Vercel moved it) offers "Only build production". But its own description says Vercel
-    *"skips **builds**"*, and per the creation-ordering evidence above a skipped build still spends
-    a deployment. It also risks conflicting with `vercel.json`'s `ignoreCommand`, and if the
-    dropdown won it would build **every** main commit including docs-only ones, undoing the
-    docs-skip. **Left on "Automatic" deliberately.**
-
-  **So the only real lever on deployment count is workflow: FEWER PUSHES.** See the next rule —
-  that is where the actual instruction lives, deliberately lifted out of this platform archaeology.
+- **Release rule once real employees are on the app (owner-stated 2026-12-19, in force from the
+  Dec 23 Time Off test invite on).** *"Once we go live and send out invites, we have to go the
+  preview route for new builds and I can evaluate on separate link before pushing to main."*
+  1. **Anything users will see gets a preview link and the owner's go before it merges.** Push the
+     branch, wait for Vercel's preview to finish, send the owner the preview URL with what to click.
+     This replaces "merge without asking" (below) for user-facing changes; docs, memory, tests-only
+     and back-office-only changes still merge on verification alone.
+  2. **Merge in off-hours, 10pm–5am Central,** unless the change fixes something already broken.
+     The window is a starting guess: `app_access_log` had too little real usage to measure in
+     Dec 2026 — re-measure by hour (`created_at at time zone 'America/Chicago'`, excluding
+     `is_dev_or_test`) in mid-January and move it.
+  3. **Broken on arrival → roll back first, fix second.** Vercel's instant rollback puts the previous
+     production deployment back in seconds; do that, then fix on a branch and preview it.
+  **Previews read and write the LIVE database** — there is one Supabase project, and the preview
+  env vars point at it. A preview is a place to look, not a sandbox: write tests only on the
+  owner's own row or a test account. **Sign in on a preview by typing the 6-digit code** from the
+  email (the email's link always goes to production). Do not add preview hosts to Supabase's
+  allowed redirect URLs: leaving them out is what keeps an invite sent from a preview page pointing
+  employees at production rather than at a preview behind Vercel's login. Preview URLs require the
+  owner's Vercel login (Vercel Authentication on everything but the production domain).
+  Full notes: `memory/plan-preview-release-flow-2026-12-19.md`.
 - **How to push, so the deploy budget survives the day — `memory/standard-deploy-budget.md`.**
   Every push to any branch creates a deployment, and the 100/day limiter counts at CREATION,
   before `ignoreCommand`. **`git commit` is free; `git push` is not.**
@@ -788,7 +787,7 @@ actual code — this note nearly caused a duplicate reimplementation.
   ones. It is a numbered rule of its own now because buried at the end of a "here is why the
   platform is like this" block, it read as background rather than instruction.
 - **Merge without asking, once verified (owner-stated 2026-08-21: *"You don't have to ask me to
-  merge"*).** Do not stop and request permission for each PR. The standing bar is verification, not
+  merge"*) — except user-facing changes after go-live, which follow the preview release rule above.** Do not stop and request permission for each PR. The standing bar is verification, not
   approval: independently check the diff (never a relayed summary), confirm the gating check is
   green, and for a code change run the suite and build **on the merged result** — a local merge does
   this in a way the merge button cannot. Then merge and say what landed.
