@@ -67,16 +67,27 @@ describe('resolveAccessType', () => {
 });
 
 describe('buildInviteCsvTemplateRows', () => {
-  it('returns headers detectColumns itself recognizes, and example rows parseInviteCsv round-trips correctly', () => {
+  it('is the owner\'s 14-column staging layout, blank, and the importer still finds its six columns in it', () => {
     const { headers, rows } = buildInviteCsvTemplateRows();
+    expect(headers).toEqual(['Name', 'Email', 'Role', 'Position Tag', 'Store(s)', 'Account Access',
+      'Home Store', 'First Email Approver', 'Second Email Approver', 'Third Email Approver',
+      'Job Code or Job Title', 'Hire Date', '2027 PTO Override', '2027 Vacation Override']);
+    expect(rows).toEqual([]);
     const cols = detectColumns(headers);
     expect(Object.values(cols).every(i => i >= 0)).toBe(true);
-    const csvText = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    const { rows: parsed } = parseInviteCsv(csvText);
-    expect(parsed).toHaveLength(2);
+    expect(cols).toMatchObject({ name: 0, email: 1, role: 2, positionTag: 3, store: 4, accessType: 5 });
+  });
+  it('a filled-in row in the new layout parses the six importer columns and ignores the rest', () => {
+    const { headers } = buildInviteCsvTemplateRows();
+    const row = ['Dana Lee', 'dana@example.com', 'gm', 'GM', 'Ardmore', 'Time Off only',
+      '3708', 'Approver One', 'Approver Two', 'Approver Three', 'GM', '2020-01-01', '', ''];
+    const { rows: parsed } = parseInviteCsv([headers.join(','), row.join(',')].join('\n'));
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].email).toBe('dana@example.com');
     expect(parsed[0].roleRaw).toBe('gm');
-    expect(parsed[0].accessTypeRaw).toBe('Full access');
-    expect(parsed[1].accessTypeRaw).toBe('Time Off only');
+    expect(parsed[0].positionTagRaw).toBe('GM');
+    expect(parsed[0].storeRaw).toBe('Ardmore');
+    expect(parsed[0].accessTypeRaw).toBe('Time Off only');
   });
 });
 
