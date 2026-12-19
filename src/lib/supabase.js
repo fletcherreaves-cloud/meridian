@@ -10986,7 +10986,8 @@ export async function loadLifelenzHireDates() {
   const data = await fetchAll((from, to) => supabase.from('lifelenz_employee_roster')
     .select('person_key, hire_date')
     .order('loc').order('person_key').range(from, to), 1000, 'lifelenz_employee_roster hire_date');
-  return (data || []).map(r => ({ personKey: r.person_key, hireDate: r.hire_date }));
+  const rows = (data && data.length) ? data : await _timeOffRosterDirectory();
+  return (rows || []).map(r => ({ personKey: r.person_key, hireDate: r.hire_date }));
 }
 
 // ── profiles.hire_date / job_title_code / job_title_started_at (owner ask, 2026-12-07) ───────────
@@ -11682,7 +11683,8 @@ export async function dismissTimeOffException({ loc, candidateKey, reason }) {
   if (!supabase) return { error: 'Supabase not configured' };
   const uid = await _currentUid();
   const row = {
-    loc: String(loc || '').replace(/^0+/, '') || String(loc || ''), candidate_key: candidateKey,
+    // Same normalization detectSyncExceptions matches on (exceptionDismissLoc): a no-store person saves loc ''.
+    loc: String(loc ?? '').trim().replace(/^0+/, '') || String(loc ?? '').trim(), candidate_key: candidateKey,
     reason: reason || null, dismissed_by: uid, dismissed_at: new Date().toISOString(), undone_by: null, undone_at: null,
   };
   const { error } = await supabase.from('time_off_exception_dismissals').upsert(row, { onConflict: 'loc,candidate_key' });
@@ -11826,7 +11828,27 @@ export async function loadLifelenzEmployeeRoster() {
   const data = await fetchAll((from, to) => supabase.from('lifelenz_employee_roster')
     .select(cols)
     .order('loc').order('person_key').range(from, to), 1000, 'lifelenz_employee_roster');
-  return (data || []).map(r => ({ loc: r.loc, personKey: r.person_key, fullName: r.full_name, jobTitleCode: r.job_title_code, status: r.status, matchedBy: r.matched_by || null }));
+  const rows = (data && data.length) ? data : await _timeOffRosterDirectory();
+  return (rows || []).map(r => ({ loc: r.loc, personKey: r.person_key, fullName: r.full_name, jobTitleCode: r.job_title_code, status: r.status, matchedBy: r.matched_by || null }));
+}
+
+// Pay-free roster for Time Off admins (2026-12-19, owner: "fix that role permission as she is who is
+// managing this"). lifelenz_employee_roster carries pay_rate/termination_reason, so its RLS lets only
+// admin/owner/vp/do read it -- which left a Time Off super admin with an office_staff role (the person
+// actually staging every employee) with an empty Users list. time_off_roster_directory() is a
+// SECURITY DEFINER function (supabase/schema-timeoff-admin-roster-access-2026-12-19.sql) that returns
+// only loc/person_key/full_name/job_title_code/status/matched_by/hire_date/restaurant_start_date,
+// for Time Off admins and the wage roles, limited to the caller's own stores. Used only when the
+// direct read comes back empty, so admin/owner/vp/do keep the exact read they had. Returns [] if the
+// function is not installed or the caller isn't allowed (it returns no rows for anyone else).
+async function _timeOffRosterDirectory() {
+  try {
+    const data = await fetchAll((from, to) => supabase.rpc('time_off_roster_directory').range(from, to), 1000, 'time_off_roster_directory');
+    return data || [];
+  } catch (e) {
+    console.warn('[time_off_roster_directory] unavailable:', e?.message || e);
+    return [];
+  }
 }
 
 export async function loadLifelenzEmployeeContact() {
