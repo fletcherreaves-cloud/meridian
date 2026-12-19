@@ -1,0 +1,43 @@
+name: Time Off Nightly Backup
+
+# Encrypted nightly copy of the Time Off data into the private Supabase Storage bucket
+# `timeoff-backups`, keeping the newest 30. Script: scripts/timeoff-backup-export.mjs.
+# Plan, restore steps and owner steps: memory/plan-timeoff-nightly-backup-2026-12-19.md.
+#
+# The repo is public: this job never uploads an Actions artifact, never writes the export into
+# the repo, and logs only table names and row counts. Without TIMEOFF_BACKUP_PASSPHRASE the run
+# fails; it never writes an unencrypted copy.
+
+on:
+  schedule:
+    # 08:41 UTC = 2:41 AM CT / 12:41 AM PT: overnight, outside the 6-9 AM Pacific busy window, off
+    # the top of the hour, and well clear of Supabase's own daily backup (~06:06 UTC).
+    - cron: '41 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: timeoff-nightly-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # No npm install: the backup script uses only Node built-ins.
+      - name: Export, encrypt, upload, prune
+        run: node scripts/timeoff-backup-export.mjs
+        env:
+          VITE_SUPABASE_URL:          ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY:  ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TIMEOFF_BACKUP_PASSPHRASE:  ${{ secrets.TIMEOFF_BACKUP_PASSPHRASE }}
