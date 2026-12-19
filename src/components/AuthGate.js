@@ -6,6 +6,7 @@ import { TOUR_PENDING_FLAG_KEY } from './OnboardingTour.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
 import { canSeePanel, getOrgRoles, getGloballyDisabledPanels } from '../engine/permissions.js';
 import { isRestrictedToTimeOffOnly } from '../app/panel-registry.js';
+import { setLeanTimeOffStartup } from '../lib/lean-startup.js';
 
 const { useState, useEffect } = React;
 const h = React.createElement;
@@ -166,6 +167,7 @@ export function hasFreshLoginProof(userId) {
 // two things this gates are both additive security tightening, not availability-critical reads.
 export async function resolveSessionSecurityGate(userId) {
   if (!supabase || !userId) return { mustReauth: false };
+  setLeanTimeOffStartup(userId, false);   // decided again below, only once the profile + overrides are read
   try {
     const { data: prof } = await supabase.from('profiles').select('role, force_relogin_at, merged_into, disabled_at').eq('id', userId).maybeSingle();
     if (!prof) return { mustReauth: false };
@@ -193,7 +195,9 @@ export async function resolveSessionSecurityGate(userId) {
     const overrides = await loadPanelAccessOverrides(supabase, { userId, roleIds });
     const globalList = getGloballyDisabledPanels();
     const sees = (panel) => canSeePanel(panel, { roleId: prof.role, userId, roles, overrides, globalList });
-    if (isRestrictedToTimeOffOnly(sees) && !hasFreshLoginProof(userId)) {
+    const _timeOffOnly = isRestrictedToTimeOffOnly(sees);
+    setLeanTimeOffStartup(userId, _timeOffOnly);   // App skips every operational data stage for this user (lib/lean-startup.js)
+    if (_timeOffOnly && !hasFreshLoginProof(userId)) {
       return { mustReauth: true, reason: 'timeoff_only' };
     }
     return { mustReauth: false };
