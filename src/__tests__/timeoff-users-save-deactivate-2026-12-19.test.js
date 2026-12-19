@@ -181,3 +181,11 @@ describe('Demo button', () => {
     expect(src).not.toContain("'Demo Data — tap to exit' : 'Demo Data'");
   });
 });
+
+describe('App version in the Time Off header', () => {
+  it('shows the current version from the changelog', () => {
+    const src = readFileSync(resolve(process.cwd(), 'src/views/time-off.js'), 'utf8');
+    expect(src).toContain("'data-timeoff-version': true");
+    expect(src).toContain('`v${window.__MERIDIAN_VERSION__}`');
+  });
+});

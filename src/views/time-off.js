@@ -62,8 +62,7 @@ import {
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
-  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave,
-} from '../engine/time-off.js';
+  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear,} from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
@@ -166,7 +165,12 @@ const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 const lbl = (p, ...c) => h('label', p, ...c);
 
-const YEAR = () => new Date().getFullYear();
+// Time Off's first balance year is 2027 (owner, 2026-12-19: "2026 is not being used"), so the
+// "current year" every balance screen shows is never earlier than that. From 2027 on it is
+// simply the calendar year.
+// (TIME_OFF_FIRST_YEAR / timeOffCurrentYear live in engine/time-off.js so tests and reports share them.)
+const YEAR = () => timeOffCurrentYear();
+export { TIME_OFF_FIRST_YEAR, timeOffCurrentYear };
 // Owner-reported 2026-12-06 (screenshot: requested Dec 15, Team Calendar's day-click modal read
 // "Monday, December 14, 2026"): both this function and the modal title below built a UTC-midnight
 // Date from a date-only string (`iso + 'T00:00:00Z'`) but then called .toLocaleDateString() with
@@ -185,8 +189,15 @@ function fmtDate(iso) {
 // formats), so it reuses fmtDate() off its own date slice -- same `.slice(0, 10)`-before-fmtDate
 // pattern this file already uses for other full timestamps (e.g. `r.createdAt` above). 'Never' for
 // null/missing is the fallback; the exact timestamp is still available via the caller's `title=`.
-function fmtLastLogin(iso) {
-  return iso ? fmtDate(String(iso).slice(0, 10)) : 'Never';
+// Date and time in the viewer's own time zone (owner, 2026-12-19: "add time to last login").
+// hourCycle is pinned so the output doesn't vary by runtime (see CLAUDE.md's Intl note).
+export function fmtLastLogin(iso) {
+  if (!iso) return 'Never';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Never';
+  const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hourCycle: 'h12' });
+  return `${fmtDate(ymd)}, ${time}`;
 }
 const BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid', holiday: 'Holiday' };
 // Shown when the request form finds no balance row for the start date's year (see balanceForRequest).
@@ -5468,7 +5479,10 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
   // above; report.byPerson (engine/time-off.js) already has the full list, this just surfaces it.
   const [showAllEmployees, setShowAllEmployees] = useState(false);
   useEffect(() => { setShowAllEmployees(false); }, [scopeValue, individualPersonId]);
+  // YEAR() is never earlier than 2027 (TIME_OFF_FIRST_YEAR); allBalances also carries next year's
+  // rows so a report never comes up empty for want of the right list (2026-12-19).
   const year = YEAR();
+  const allBalances = useMemo(() => [...balances, ...nextYearBalances], [balances, nextYearBalances]);
   // JTC + Job Title (owner ask, 2026-12-14/15: "add the Job Title Code of the employee (JTC) and
   // Job Title if we know it, else, list job title for supervisors and above... to Payroll Entry
   // report and other reports as well") -- computed once here and threaded into every report tab
@@ -5604,8 +5618,8 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
 
   const scopeLocs = useMemo(() => _reportsScopeLocs(scopeValue), [scopeValue]);
   const report = useMemo(() => timeOffUtilizationReport({
-    balances, policies, year, scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
-  }), [balances, policies, year, scopeLocs, individualPersonId]);
+    balances: allBalances, policies, year, scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
+  }), [allBalances, policies, year, scopeLocs, individualPersonId]);
 
   // PTO Summary report (backlog item, built 2026-12-08 -- see
   // memory/finding-pto-comprehensive-report-2026-12-08.md). Needs no audit log (upcoming/denied
@@ -5613,8 +5627,8 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
   // has loaded yet), so unlike detailReport below it's cheap to compute unconditionally rather
   // than gating on `section === 'comprehensive'`.
   const comprehensiveReport = useMemo(() => timeOffComprehensiveReport({
-    balances, policies, requests, year, scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
-  }), [balances, policies, requests, year, scopeLocs, individualPersonId]);
+    balances: allBalances, policies, requests, year, scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
+  }), [allBalances, policies, requests, year, scopeLocs, individualPersonId]);
 
   // Detail report (owner ask, 2026-12-07: per-individual, per-request detail with requested/
   // decided dates and who decided/cancelled) -- audit log loaded only once the Detail tab is
@@ -5809,12 +5823,12 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
     (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage') && scopeCard,
     (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage') && scopeStructureCard,
     section === 'snapshot' && h(AdminSnapshotTab, {
-      requests, balances, policies, roster,
+      requests, balances: allBalances, policies, roster,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
       scopeLabel, onOpenPerson,
     }),
     section === 'eligibility' && h(AdminEligibilityTab, {
-      roster, balances: [...balances, ...nextYearBalances], policies, hireDates, profileRosterDates, onChanged, benefitTiers,
+      roster, balances: allBalances, policies, hireDates, profileRosterDates, onChanged, benefitTiers,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
       scopeLabel, onOpenPerson,
     }),
@@ -8848,6 +8862,13 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         onClick: () => setHelpOpen(true), type: 'button', title: 'Help & Support',
         style: { padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: 'pointer', border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)' },
       }, phLabel('question', 'Help')),
+      // App version (owner, 2026-12-19: "add a small app version number to time off panel"), so
+      // anyone reporting a problem can say which build they are on.
+      // window.__MERIDIAN_VERSION__ is set by App.js from changelog-latest.js (the only module
+      // allowed to import changelog data).
+      typeof window !== 'undefined' && window.__MERIDIAN_VERSION__ && span({ 'data-timeoff-version': true, title: `Meridian version ${window.__MERIDIAN_VERSION__}`,
+        style: { fontSize: 10.5, color: 'var(--text3)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' } },
+        `v${window.__MERIDIAN_VERSION__}`),
     ),
     demoMode && Banner({ tone: 'warn' }, div(null,
       phLabel('flask', 'Showing invented demo data -- not real employees or balances. Browsing every tab is safe; an action button (Approve/Deny/etc.) still calls the real backend and will fail harmlessly against these fake ids, so prefer looking over clicking during a demo.', { top: true }))),

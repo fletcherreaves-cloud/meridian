@@ -111,6 +111,7 @@ describe('teamCalendarMonth (pure)', () => {
 });
 
 import { TeamCalendarTab, ApprovalsTab, PersonDrilldownModal } from '../views/time-off.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 describe('TeamCalendarTab render', () => {
   const requests = [
@@ -190,7 +191,7 @@ describe('TeamCalendarTab render', () => {
 
 describe('PersonDrilldownModal', () => {
   const balances = [
-    { personId: 'p1', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+    { personId: 'p1', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
   ];
   const requests = [
     { id: 'r1', personId: 'p1', status: 'approved', bucket: 'vacation', startDate: '2026-12-10', endDate: '2026-12-11', daysRequested: 2 },

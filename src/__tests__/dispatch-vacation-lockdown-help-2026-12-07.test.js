@@ -106,6 +106,7 @@ vi.mock('../lib/supabase.js', () => ({
 import { RequestTab, AdminGrantCarryoverTab, TimeOffHelpModal, TimeOffPanel } from '../views/time-off.js';
 import { canSeePanel, buildTimeOffOnlyOverrideRows, DEFAULT_ROLES } from '../engine/permissions.js';
 import { PANELS } from '../app/panel-registry.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 const h = React.createElement;
 
@@ -209,8 +210,8 @@ describe('AdminGrantCarryoverTab -- vacation self-service lockdown toggle', () =
 describe('RequestTab -- vacation self-service lockdown (bucket-scoped)', () => {
   const me = { id: 'me', name: 'Test Person', role: 'manager', accessible_locs: ['0003708'] };
   const balances = [
-    { personId: 'me', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
-    { personId: 'me', loc: '3708', bucket: 'pto', year: new Date().getFullYear(), grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
+    { personId: 'me', loc: '3708', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+    { personId: 'me', loc: '3708', bucket: 'pto', year: timeOffCurrentYear(), grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
   ];
   const lockedPolicies = { vacationSelfServiceLocked: true, displayUnit: 'days', hoursPerDay: 8 };
 
@@ -254,7 +255,7 @@ describe('RequestTab -- vacation self-service lockdown (bucket-scoped)', () => {
     await openRequestModal(container);
     expect(document.querySelectorAll('input[type="date"]').length).toBe(2);
     expect(document.body.textContent).not.toContain('Contact your supervisor');
-    await setDates('2026-12-20', '2026-12-20');
+    await setDates(`${timeOffCurrentYear()}-12-20`, `${timeOffCurrentYear()}-12-20`);
     const submitBtn = [...document.querySelectorAll('button')].find(b => b.textContent === 'Submit request');
     expect(submitBtn).toBeTruthy();
     await act(async () => { submitBtn.click(); });
@@ -266,8 +267,8 @@ describe('RequestTab -- vacation self-service lockdown (bucket-scoped)', () => {
 describe('RequestTab -- PTO is never affected by the vacation lockdown', () => {
   const me = { id: 'me', name: 'Test Person', role: 'manager', accessible_locs: ['0003708'] };
   const balances = [
-    { personId: 'me', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
-    { personId: 'me', loc: '3708', bucket: 'pto', year: new Date().getFullYear(), grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
+    { personId: 'me', loc: '3708', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
+    { personId: 'me', loc: '3708', bucket: 'pto', year: timeOffCurrentYear(), grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
   ];
   const lockedPolicies = { vacationSelfServiceLocked: true };
 
@@ -279,7 +280,7 @@ describe('RequestTab -- PTO is never affected by the vacation lockdown', () => {
     await act(async () => { ptoPill.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(document.body.textContent).not.toContain('Contact your supervisor');
     expect(document.querySelectorAll('input[type="date"]').length).toBe(2);
-    await setDates('2026-12-21', '2026-12-21');
+    await setDates(`${timeOffCurrentYear()}-12-21`, `${timeOffCurrentYear()}-12-21`);
     const submitBtn = [...document.querySelectorAll('button')].find(b => b.textContent === 'Submit request');
     expect(submitBtn).toBeTruthy();
     expect(submitBtn.disabled).toBe(false);

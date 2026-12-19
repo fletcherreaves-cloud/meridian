@@ -59,6 +59,7 @@ vi.mock('../lib/supabase.js', () => ({
 }));
 
 import { ApprovalsTab, TeamBalancesTab, visibleTimeOffTabs } from '../views/time-off.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 beforeEach(() => {
   proposeBalanceChange.mockClear();
@@ -102,7 +103,7 @@ describe('visibleTimeOffTabs -- "My Team" (iManageDirectReports)', () => {
 
 // ============================================================================
 describe('TeamBalancesTab -- GM+ proposes a balance change for a direct report', () => {
-  const year = new Date().getFullYear();
+  const year = timeOffCurrentYear();
   const directReports = [
     { key: 'p2', personId: 'p2', name: 'Jordan Casey', role: 'sm_am_dm', loc: '3708' },
   ];

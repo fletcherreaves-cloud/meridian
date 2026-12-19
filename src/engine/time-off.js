@@ -2747,3 +2747,11 @@ export function reportingChainForStore(loc, roster = [], { excludeName = null } 
   if (dOp) chain.push({ person: dOp, role: 'do' });
   return excludeName ? chain.filter(c => norm(c.person) !== norm(excludeName)) : chain;
 }
+
+// Time Off's first balance year (owner, 2026-12-19: "2026 is not being used"). Every "current
+// year" balance view uses timeOffCurrentYear(), which is never earlier than this; from 2027 on
+// it is simply the calendar year.
+export const TIME_OFF_FIRST_YEAR = 2027;
+export function timeOffCurrentYear(now = new Date()) {
+  return Math.max(now.getFullYear(), TIME_OFF_FIRST_YEAR);
+}

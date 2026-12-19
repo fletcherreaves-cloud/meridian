@@ -33,6 +33,7 @@ vi.mock('../utils/report-export.js', async (importOriginal) => {
 
 import { AdminReportsTab, setTimeOffEnabledStates } from '../views/time-off.js';
 import { beforeEach as _beforeEachStates } from 'vitest';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 // These tests use Florida stores as sample data; Time Off is Oklahoma-only by default (2026-12-19).
 _beforeEachStates(() => setTimeOffEnabledStates(['OK', 'FL']));
 
@@ -44,7 +45,7 @@ async function mount(el) {
   return { container };
 }
 
-const year = new Date().getFullYear();
+const year = timeOffCurrentYear();
 const policies = { carryoverRule: 'use_it_or_lose_it' };
 
 // Alex: Certified Shift Manager (00647), hired 3 years ago -- clearly eligible, 1 week vacation.

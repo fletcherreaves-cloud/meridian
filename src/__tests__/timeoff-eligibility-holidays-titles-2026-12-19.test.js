@@ -26,8 +26,9 @@ vi.mock('../utils/report-export.js', async (importOriginal) => {
 });
 
 import { AdminReportsTab, defaultEligibilityYear } from '../views/time-off.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
-const year = new Date().getFullYear();
+const year = timeOffCurrentYear();
 const policies = { carryoverRule: 'use_it_or_lose_it' };
 const hireDates = [
   { personKey: 'lz-gm', hireDate: `${year}-03-01` },       // GM, started this year
