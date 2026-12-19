@@ -91,7 +91,7 @@ vi.mock('../lib/supabase.js', () => ({
 
 
 
-import { AdminUsersTab, defaultEligibilityYear } from '../views/time-off.js';
+import { AdminUsersTab, AdminReportsTab, defaultEligibilityYear, timeOffCurrentYear } from '../views/time-off.js';
 
 const h = React.createElement;
 const Y = defaultEligibilityYear();
@@ -187,5 +187,25 @@ describe('App version in the Time Off header', () => {
     const src = readFileSync(resolve(process.cwd(), 'src/views/time-off.js'), 'utf8');
     expect(src).toContain("'data-timeoff-version': true");
     expect(src).toContain('`v${window.__MERIDIAN_VERSION__}`');
+  });
+});
+
+describe('Reports year selector', () => {
+  it('Balances Report shows the selected year', async () => {
+    const Y0 = timeOffCurrentYear();
+    const roster2 = [{ key: 'p1', personId: 'p1', name: 'Alex Rivera', role: 'gm', loc: '3708' }];
+    const balances = [bal('p1', 'vacation', 10, Y0)];
+    const nextYearBalances = [bal('p1', 'vacation', 25, Y0 + 1)];
+    const { container } = await mount(h(AdminReportsTab, { balances, nextYearBalances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster: roster2, me: { id: 'me1', role: 'admin' } }));
+    const sel = container.querySelector('[data-report-year]');
+    expect(sel).toBeTruthy();
+    expect(Number(sel.value)).toBe(Y0);
+    expect(container.textContent).toContain(`FY${Y0}`);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, String(Y0 + 1)); sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.textContent).toContain(`FY${Y0 + 1}`);
+    expect(container.textContent).toContain('25');
   });
 });

@@ -5479,10 +5479,23 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
   // above; report.byPerson (engine/time-off.js) already has the full list, this just surfaces it.
   const [showAllEmployees, setShowAllEmployees] = useState(false);
   useEffect(() => { setShowAllEmployees(false); }, [scopeValue, individualPersonId]);
-  // YEAR() is never earlier than 2027 (TIME_OFF_FIRST_YEAR); allBalances also carries next year's
-  // rows so a report never comes up empty for want of the right list (2026-12-19).
-  const year = YEAR();
-  const allBalances = useMemo(() => [...balances, ...nextYearBalances], [balances, nextYearBalances]);
+  // Year selector (owner ask, 2026-12-19: "for the reports lets add a year selector so it shows
+  // data for the year selected"). Defaults to Time Off's current year (never before 2027). This
+  // year and next are already loaded by the panel; any other year is fetched on demand.
+  const [year, setYear] = useState(() => YEAR());
+  const yearOptions = useMemo(() => {
+    const out = [];
+    for (let y = TIME_OFF_FIRST_YEAR; y <= YEAR() + 1; y++) out.push(y);
+    return out;
+  }, []);
+  const [otherYearBalances, setOtherYearBalances] = useState({}); // { [year]: rows }
+  useEffect(() => {
+    if (year === YEAR() || year === YEAR() + 1 || otherYearBalances[year]) return undefined;
+    let alive = true;
+    Promise.resolve(loadTimeOffBalances({ year })).then(rows => { if (alive) setOtherYearBalances(m => ({ ...m, [year]: rows || [] })); });
+    return () => { alive = false; };
+  }, [year]);
+  const allBalances = useMemo(() => [...balances, ...nextYearBalances, ...(otherYearBalances[year] || [])], [balances, nextYearBalances, otherYearBalances, year]);
   // JTC + Job Title (owner ask, 2026-12-14/15: "add the Job Title Code of the employee (JTC) and
   // Job Title if we know it, else, list job title for supervisors and above... to Payroll Entry
   // report and other reports as well") -- computed once here and threaded into every report tab
@@ -5820,6 +5833,11 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Reports')),
     h(UnderlineTabs, { tabs: REPORTS_SECTIONS, value: section, onChange: setSection }),
+    (section === 'utilization' || section === 'comprehensive' || section === 'atrisk') && div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
+      h('label', { htmlFor: 'timeoff-report-year', style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Year'),
+      h('select', { id: 'timeoff-report-year', 'data-report-year': true, value: year, onChange: e => setYear(Number(e.target.value)),
+        style: { fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+        yearOptions.map(y => h('option', { key: y, value: y }, String(y))))),
     (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage') && scopeCard,
     (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage') && scopeStructureCard,
     section === 'snapshot' && h(AdminSnapshotTab, {
