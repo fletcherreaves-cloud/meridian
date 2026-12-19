@@ -136,3 +136,22 @@ describe('Eligibility Worksheet: hide job titles', () => {
     expect(container.textContent).toContain('Mo Tran');
   });
 });
+
+describe('Eligibility Worksheet: location scope', () => {
+  it('narrowing to a store keeps a supervisor who covers it (no home store of their own)', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const withSup = [...roster,
+      { key: 'p-sup', personId: 'p-sup', name: 'Sam Ortiz', role: 'area_supervisor', loc: null, accessibleLocs: ['3708', '6178'] },
+      { key: 'p-far', personId: 'p-far', name: 'Far Away', role: 'area_supervisor', loc: null, accessibleLocs: ['6178'] },
+    ];
+    await act(async () => { root.render(React.createElement(AdminReportsTab, { balances: [], policies, roster: withSup, hireDates, onChanged: vi.fn() })); });
+    await click([...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Eligibility'));
+    await click([...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Custom'));
+    await click([...container.querySelectorAll('[role="checkbox"][data-kind="store"]')].find(r => r.textContent.includes('3708')));
+    expect(container.textContent).toContain('Sam Ortiz');
+    expect(container.textContent).not.toContain('Far Away');
+    expect(container.textContent).toContain('Gale Morton');
+  });
+});
