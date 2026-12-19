@@ -1,4 +1,4 @@
--- DRAFT -- NOT RUN.  SQL NOT APPLIED, needs owner go.  (S9, 2026-12-19)
+-- ✅ APPLIED LIVE 2026-12-19 (owner go in the Mise chat). Verified with real sign-ins: see memory/finding-timeoff-only-data-scope-2026-12-19.md, "Live results".  (S9)
 --
 -- RULING (owner, via The Pass): "Time Off-only users only read what's gated to them in Time Off."
 -- This adds the database half of that boundary (the app already enforces it in the UI).
@@ -23,7 +23,7 @@
 -- NOT COVERED (listed in the PR): SECURITY DEFINER RPCs that return data (reveal_employee_identity*, get_or_create_employee_token, ...) carry their
 -- own role checks and are out of scope here.
 --
--- Idempotent; rollback: supabase/DRAFT-NOT-RUN-rollback-timeoff-only-data-scope-2026-12-19.sql.
+-- Idempotent; rollback: supabase/rollback-timeoff-only-data-scope-2026-12-19.sql.
 -- Apply in one transaction; verify afterwards as a real Time Off-only JWT (anon key + that user's token, never service role).
 
 begin;

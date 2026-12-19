@@ -1,4 +1,4 @@
--- DRAFT -- NOT RUN.  Rollback for DRAFT-NOT-RUN-schema-timeoff-only-data-scope-2026-12-19.sql: removes every policy and the helper it added.
+-- Rollback for schema-timeoff-only-data-scope-2026-12-19.sql: removes every policy and the helper it added.
 -- Restores exactly today's read access (the forward file edited no existing object).
 begin;
 drop policy if exists "app_notifications: timeoff_only scope" on public.app_notifications;

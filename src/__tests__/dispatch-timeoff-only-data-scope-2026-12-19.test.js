@@ -1,7 +1,7 @@
 // @vitest-environment node
 // @ts-nocheck
 // S9 (2026-12-19): "Time Off-only users only read what's gated to them in Time Off", enforced in the database.
-// supabase/DRAFT-NOT-RUN-schema-timeoff-only-data-scope-2026-12-19.sql proven in PGlite against a copy of the live public-schema access rules
+// supabase/schema-timeoff-only-data-scope-2026-12-19.sql proven in PGlite against a copy of the live public-schema access rules
 // (TIMEOFF_SCOPE_FIXTURE: tables, policies and the functions they call, read through the Management API, read-only), as simulated Supabase roles (SET ROLE authenticated + request.jwt.claims = real RLS, not a service-role bypass).
 //  (0) the fixture is faithful, and the baseline (before the migration) is measured so the later zeros mean something;
 //  (1) AFTER: a Time Off-only user reads 0 rows from every operational table, for every role they could hold;
@@ -18,8 +18,8 @@ import { readFileSync } from 'fs';
 // memory/finding-timeoff-only-data-scope-2026-12-19.md.
 const FIXTURE_PATH = process.env.TIMEOFF_SCOPE_FIXTURE || '';
 const FIXTURE = FIXTURE_PATH ? readFileSync(FIXTURE_PATH, 'utf8') : '';
-const MIGRATION = readFileSync('supabase/DRAFT-NOT-RUN-schema-timeoff-only-data-scope-2026-12-19.sql', 'utf8');
-const ROLLBACK = readFileSync('supabase/DRAFT-NOT-RUN-rollback-timeoff-only-data-scope-2026-12-19.sql', 'utf8');
+const MIGRATION = readFileSync('supabase/schema-timeoff-only-data-scope-2026-12-19.sql', 'utf8');
+const ROLLBACK = readFileSync('supabase/rollback-timeoff-only-data-scope-2026-12-19.sql', 'utf8');
 
 const T1 = '00000000-0000-0000-0000-000000000001', T2 = '00000000-0000-0000-0000-000000000002';
 const ROLES = ['manager', 'gm', 'sm_am_dm', 'om', 'area_supervisor', 'do', 'vp'];

@@ -1,4 +1,4 @@
--- DRAFT -- NOT YET RUN (written 2026-12-07, Task 2: Sync Exceptions "match to existing user")
+-- ✅ LIVE (applied 2026-12-19, owner go in the Mise chat; real-login check 9/9). Originally written 2026-12-07, Task 2: Sync Exceptions "match to existing user"
 -- Depends on schema-time-off.sql (✅ LIVE) for public.is_time_off_admin() and time_off_audit_log.
 --
 -- ── time_off_identity_links -- "this LifeLenz roster identity is actually this existing person,
@@ -54,6 +54,7 @@ create policy "time_off_identity_links: admin only" on public.time_off_identity_
 create or replace function public.log_time_off_identity_link()
 returns trigger
 language plpgsql
+set search_path to 'public', 'pg_temp'
 as $$
 begin
   insert into public.time_off_audit_log (actor_id, action, target_type, target_id, before_data, after_data)
@@ -75,3 +76,11 @@ create trigger time_off_identity_links_audit
 
 comment on table public.time_off_identity_links is
   'Admin-confirmed "this LifeLenz identity (loc + lifelenz_person_key) is this existing Meridian person (linked_person_id), not a new one" -- Sync Exceptions "Match to existing user" / "Link LifeLenz identity" actions (2026-12-07). Read by buildEligibleRoster() as a 4th union source. Never deleted; undone_by/undone_at record a reversal in place, same convention as time_off_account_status/time_off_exception_dismissals.';
+
+-- Added at live apply (2026-12-19), matching the live sibling time_off_exception_dismissals:
+-- a restrictive store-scope policy, and no table rights for the anonymous key.
+drop policy if exists time_off_identity_links_loc_scope on public.time_off_identity_links;
+create policy time_off_identity_links_loc_scope on public.time_off_identity_links as restrictive for all
+  using ( (select public.my_locs()) is null or ltrim(loc, '0') in (select unnest((select public.my_locs()))) )
+  with check ( (select public.my_locs()) is null or ltrim(loc, '0') in (select unnest((select public.my_locs()))) );
+revoke select, insert, update, delete, truncate on public.time_off_identity_links from anon;

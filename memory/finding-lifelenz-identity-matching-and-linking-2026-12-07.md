@@ -68,7 +68,7 @@ roster snapshot's value when both exist. `src/views/time-off.js`'s `_syncReasonT
 
 ## Task 2 -- "Match to existing user" / "Link LifeLenz identity"
 
-New table (also a DRAFT, same reason as above): `supabase/schema-time-off-identity-links.sql`'s
+New table (✅ applied live 2026-12-19 with a store-scope policy and anon grants revoked; see the SQL file header): `supabase/schema-time-off-identity-links.sql`'s
 `time_off_identity_links` -- `{loc, lifelenz_person_key, linked_person_id, linked_by/at,
 undone_by/at}`, unique on `(loc, lifelenz_person_key)`, same reversibility + DB-trigger-audit
 convention as `time_off_account_status`/`time_off_exception_dismissals`
