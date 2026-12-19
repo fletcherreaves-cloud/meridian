@@ -36,7 +36,7 @@ import {
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
-  saveFeatureRequest, stagePendingInvite, loadPendingInvites, deletePendingInvites, loadQsrPayPeriods,
+  saveFeatureRequest, stagePendingInvite, loadPendingInvites, deletePendingInvites, loadQsrPayPeriods, setTimeOffPersonActive,
   loadQsrGeidLinks, loadQsrPayPeriodHistoryForGeids,
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
   loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
@@ -2733,7 +2733,40 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // People listed here: accounts plus staged invites (owner, 2026-12-19). `roster` stays the full list for
   // Sync Exceptions, duplicates, identity linking and approver suggestions.
   const stagedRows = useMemo(() => buildStagedInviteRows(pendingInvites, { profiles }), [pendingInvites, profiles]);
-  const listRows = useMemo(() => usersPanelRows(roster, stagedRows), [roster, stagedRows]);
+  // Deactivated people (owner, 2026-12-19: "deactivate and hide or move to a new section") leave
+  // the main list and show in the collapsed Deactivated section at the bottom instead.
+  const deactivatedIds = useMemo(() => new Set((accountStatus || []).filter(s => s.status === 'deactivated').map(s => s.personId)), [accountStatus]);
+  const allUserRows = useMemo(() => usersPanelRows(roster, stagedRows), [roster, stagedRows]);
+  const listRows = useMemo(() => allUserRows.filter(r => !(r.personId && deactivatedIds.has(r.personId))), [allUserRows, deactivatedIds]);
+  const deactivatedRows = useMemo(() => (accountStatus || []).filter(s => s.status === 'deactivated').map(s => {
+    const row = allUserRows.find(r => r.personId === s.personId);
+    const prof = profiles.find(p => p.id === s.personId);
+    return { personId: s.personId, name: row?.name || prof?.name || prof?.email || 'Unknown account', loc: row?.loc || null, reason: s.reason, changedAt: s.changedAt };
+  }).sort((a, b) => String(b.changedAt || '').localeCompare(String(a.changedAt || ''))), [accountStatus, allUserRows, profiles]);
+  const [savedFlash, setSavedFlash] = useState(null); // { key, text } shown on a row right after a save
+  function flashSaved(key, text) {
+    setSavedFlash({ key, text });
+    setTimeout(() => setSavedFlash(f => (f && f.key === key ? null : f)), 5000);
+  }
+  const [removeTarget, setRemoveTarget] = useState(null); // row key being confirmed for Deactivate / Remove invite
+  const [removeReason, setRemoveReason] = useState('');
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [showDeactivated, setShowDeactivated] = useState(false);
+  async function confirmRemove(row) {
+    setRemoveBusy(true);
+    const res = row.staged
+      ? await deletePendingInvites([row.email])
+      : await setTimeOffPersonActive({ personId: row.personId, active: false, reason: removeReason.trim() || 'Left the company' });
+    setRemoveBusy(false);
+    if (res?.error) { if (typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(`Could not ${row.staged ? 'remove the invite for' : 'deactivate'} ${row.name}: ${res.error}`); return; }
+    setRemoveTarget(null); setRemoveReason('');
+    onChanged();
+  }
+  async function reactivatePerson(d) {
+    const res = await setTimeOffPersonActive({ personId: d.personId, active: true, reason: 'Reactivated' });
+    if (res?.error && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(`Could not reactivate ${d.name}: ${res.error}`);
+    onChanged();
+  }
   const [editing, setEditing] = useState(null); // key of row being edited
   // Role & Accessible Stores, from inside Time Off (owner ask, 2026-12-07): a Time Off Super
   // Admin who is locked to "Time Off only" (Molly's case) has no way to reach the main Admin
@@ -3034,6 +3067,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       const res = await updatePendingInviteStaging(row.email, { stagedLoc: form.home, grantYear: form.year, vacation: form.vacation, pto: form.pto, holiday: form.holiday });
       if (res?.error && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(`Could not save ${row.name}: ${res.error}`);
       setEditing(null);
+      if (!res?.error) flashSaved(row.key, 'Saved');
       onChanged();
       return;
     }
@@ -3049,6 +3083,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     const failed = results.find(r => r && r.error);
     if (failed && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(`Could not save ${row.name}: ${failed.error}`);
     setEditing(null);
+    // Visible confirmation on the row (owner, 2026-12-19: "just need it to display on her screen that it saved").
+    if (!failed) flashSaved(row.key, `Saved ${y}`);
     onChanged();
   }
 
@@ -3379,6 +3415,19 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               ? div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, justifySelf: 'start' } },
                   btn({ onClick: () => save(row), style: { padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Save'),
                   btn({ onClick: () => setEditing(null), style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Cancel'))
+              : removeTarget === row.key
+              ? div({ 'data-remove-confirm': row.key, style: { display: 'flex', flexDirection: 'column', gap: 6, justifySelf: 'start', minWidth: 0 } },
+                  div({ style: { fontSize: 12, fontWeight: 700, color: 'var(--text)' } },
+                    row.staged ? `Remove ${row.name}'s invite? Nothing has been sent if it was never invited.` : `Deactivate ${row.name}? They can no longer sign in. Balances and history are kept.`),
+                  !row.staged && h('input', { type: 'text', value: removeReason, placeholder: 'Reason (optional), e.g. Quit 12/19', 'aria-label': 'Reason',
+                    onChange: e => setRemoveReason(e.target.value),
+                    style: { padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 } }),
+                  div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                    btn({ onClick: () => confirmRemove(row), disabled: removeBusy, 'data-remove-go': row.key,
+                      style: { padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--crit)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer', opacity: removeBusy ? .6 : 1 } },
+                      removeBusy ? 'Working…' : row.staged ? 'Remove invite' : 'Deactivate'),
+                    btn({ onClick: () => { setRemoveTarget(null); setRemoveReason(''); },
+                      style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Cancel')))
               : div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, justifySelf: 'start' } },
                   row.staged && !inviteEmailProblem(row.email) && btn({ onClick: () => sendStagedRow(row), disabled: inviteBusy === row.key,
                     title: `Email a sign-in link to ${row.email}. Their staged role, stores and allotments stay as set.`,
@@ -3402,7 +3451,12 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   // person's own row rather than from the Sync Exceptions candidate list.
                   row.personId && btn({ onClick: () => setLinkFromPerson(row), title: 'Pick a LifeLenz-only candidate that is actually this person',
                     style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' } },
-                    'Link LifeLenz identity…')),
+                    'Link LifeLenz identity…'),
+                  ((row.personId && row.personId !== me?.id && (mySuperAdmin || iOverseeRow(row))) || row.staged) && btn({
+                    onClick: () => { setRemoveTarget(row.key); setRemoveReason(''); }, 'data-remove': row.key,
+                    title: row.staged ? 'Remove this staged invite' : 'For someone who has left: switches off their sign-in and moves them to Deactivated. Nothing is deleted.',
+                    style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' } },
+                    row.staged ? 'Remove invite' : 'Deactivate')),
             // Vacation/PTO -- secondary, glance-style now: smaller/lighter than the account
             // actions above, never removed or hidden (same Adjust editor, same GrantSourceBadge).
             // "Adjust" moved here (owner ask, live, 2026-12-08: "move Adjust button over to the
@@ -3438,7 +3492,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                     // amount, visible on the Team Calendar like any other entry.
                     row.personId && btn({ onClick: () => setPartialDayTarget(row), title: 'Log a dated, fractional-day time off entry (e.g. half a day)',
                       style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, '½ Day')),
-                  sg ? div({ style: { fontSize: 10, color: 'var(--text3)' } }, sg.year ? `${sg.year} staged` : 'staged') : h(GrantSourceBadge, { grantSource: vac?.grantSource })),
+                  sg ? div({ style: { fontSize: 10, color: 'var(--text3)' } }, sg.year ? `${sg.year} staged` : 'staged') : h(GrantSourceBadge, { grantSource: vac?.grantSource }),
+                  savedFlash && savedFlash.key === row.key && div({ 'data-saved-flash': row.key, role: 'status',
+                    style: { marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, background: 'var(--good)', color: '#fff', fontSize: 10.5, fontWeight: 700 } },
+                    phLabel('check', savedFlash.text))),
             isEditing
               ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
@@ -3485,6 +3542,22 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       preview: autoPreview, year,
       onConfirm: confirmAutoGrantsFromPreview, onClose: () => setAutoPreview(null),
     }),
+    deactivatedRows.length > 0 && div({ 'data-deactivated-section': true, style: { borderRadius: 10, border: '.5px solid var(--bdr)', background: 'var(--surf)', overflow: 'hidden' } },
+      btn({ type: 'button', onClick: () => setShowDeactivated(v => !v), 'data-deactivated-toggle': true,
+        style: { width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '10px 14px', border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--text2)', fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' } },
+        span(null, `Deactivated · ${deactivatedRows.length}`),
+        span({ style: { textTransform: 'none', letterSpacing: 0, color: 'var(--text3)' } }, showDeactivated ? 'Hide' : 'Show')),
+      showDeactivated && div({ style: { display: 'flex', flexDirection: 'column' } },
+        deactivatedRows.map((d, i) => div({ key: d.personId, 'data-deactivated-row': d.personId,
+          style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', borderTop: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent', flexWrap: 'wrap' } },
+          h(Avatar, { name: d.name, color: 'var(--text3)', size: 26 }),
+          div({ style: { flex: 1, minWidth: 160 } },
+            div({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--text2)' } }, d.name),
+            div({ style: { fontSize: 11, color: 'var(--text3)' } },
+              [d.loc ? sName(d.loc) : null, d.changedAt ? `Deactivated ${fmtDate(String(d.changedAt).slice(0, 10))}` : 'Deactivated', d.reason || null].filter(Boolean).join(' · '))),
+          btn({ onClick: () => reactivatePerson(d), 'data-reactivate': d.personId,
+            style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12 } },
+            'Reactivate'))))),
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false), hireDateByKey, profileDatesByPersonId, jobCodeTable }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
     bulkImportOpen && h(BulkImportTool, { profiles, onChanged, onClose: () => setBulkImportOpen(false), createdBy: me?.id }),
@@ -3748,7 +3821,12 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
     if (res?.error && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(`Could not dismiss ${row.name || 'this person'}: ${res.error}`);
     onChanged();
   }
-  async function deactivate(row) { await setTimeOffAccountStatus({ personId: row.personId, status: 'deactivated', reason: `LifeLenz shows ${row.newStatus || 'inactive'}${row.changedAt ? ` as of ${row.changedAt}` : ''}, no transfer confirmed` }); onChanged(); }
+  // Same one-step deactivate as Users (2026-12-19): records the status AND switches off the login.
+  async function deactivate(row) {
+    const res = await setTimeOffPersonActive({ personId: row.personId, active: false, reason: `LifeLenz shows ${row.newStatus || 'inactive'}${row.changedAt ? ` as of ${row.changedAt}` : ''}, no transfer confirmed` });
+    if (res?.error && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(`Could not deactivate ${row.name || 'this person'}: ${res.error}`);
+    onChanged();
+  }
   // No account_status/exception_dismissals row makes sense for "transfer" (the person isn't
   // deactivated and isn't a dismissed candidate) -- the DB triggers that auto-log those two
   // tables don't cover this action, so it needs an explicit audit write of its own, same as the
@@ -3758,7 +3836,11 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
     await writeTimeOffAuditLog({ action: 'account.mark_transfer', targetType: 'time_off_account_status', targetId: row.personId, after: { loc: row.loc, name: row.name } });
     onChanged();
   }
-  async function reactivate(personId) { await setTimeOffAccountStatus({ personId, status: 'active', reason: 'reactivated' }); onChanged(); }
+  async function reactivate(personId) {
+    const res = await setTimeOffPersonActive({ personId, active: true, reason: 'Reactivated' });
+    if (res?.error && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(`Could not reactivate: ${res.error}`);
+    onChanged();
+  }
   async function undoDismiss(id) { await undoTimeOffExceptionDismissal(id); onChanged(); }
   async function undoLink(id) { await undoTimeOffIdentityLink(id); onChanged(); }
 
@@ -5351,7 +5433,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
 // unrestricted admin Reports tab. When set, this component starts ON that scope, hides the tier
 // picker/"change →" affordance entirely (nothing here ever widens past it), and shows only
 // SCOPED_REPORT_SECTION_IDS' three sections -- "nothing more," not just "defaults to less."
-export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [], scopeLock = null }) {
+export function AdminReportsTab({ balances, nextYearBalances = [], policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [], scopeLock = null }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -5732,7 +5814,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
       scopeLabel, onOpenPerson,
     }),
     section === 'eligibility' && h(AdminEligibilityTab, {
-      roster, balances, policies, hireDates, profileRosterDates, onChanged, benefitTiers,
+      roster, balances: [...balances, ...nextYearBalances], policies, hireDates, profileRosterDates, onChanged, benefitTiers,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
       scopeLabel, onOpenPerson,
     }),
@@ -8447,6 +8529,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   setTimeOffEnabledStates(policies?.enabledStates);
   const [balances, setBalances] = useState([]);
   const [nextYearBalances, setNextYearBalances] = useState([]);
+  // This year's and next year's balances together, for the admin screens that edit next year's
+  // allotments during December (Users, the person card, the Eligibility Worksheet). `balances`
+  // alone is this calendar year only, so a saved 2027 adjustment never showed (2026-12-19).
+  const balancesBothYears = useMemo(() => [...balances, ...nextYearBalances], [balances, nextYearBalances]);
   const [requests, setRequests] = useState([]);
   const [routing, setRouting] = useState([]);
   // Every routing row, prewired (waiting) ones included -- only the Teams screen shows these;
@@ -8752,18 +8838,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         value: viewingAsEmployee ? 'employee' : 'admin',
         onChange: v => setViewingAsEmployee(v === 'employee'),
       }),
-      // Demo Mode toggle (owner ask, 2026-12-07) -- admin-only, same as every other control in
-      // this header row. Deliberately NOT hidden while simulating a role: the two compose (demo
-      // data + "View as GM" together is exactly how you'd show the employee-facing experience
-      // over an invented, screenshot-safe cast instead of real balances).
-      isAdmin && btn({
-        onClick: () => toggleDemoMode(!demoMode), type: 'button',
-        style: {
-          padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: 'pointer',
-          border: demoMode ? 'none' : '.5px solid var(--bdr)',
-          background: demoMode ? 'var(--crit,#dc2626)' : 'transparent', color: demoMode ? '#fff' : 'var(--text)',
-        },
-      }, phLabel('flask', demoMode ? 'Demo Data — tap to exit' : 'Demo Data')),
+      // The Demo Data button was removed before go-live (owner, 2026-12-19). Demo mode itself
+      // stays in the code (demoMode state, the synthetic data set) but nothing turns it on.
       // Help & Support entry point (see TimeOffHelpModal's own header comment) -- always
       // rendered, every role, every tab, with zero gate: this is the one control in this header
       // row that is NOT admin-only, since it's exactly as needed by a plain employee locked to
@@ -8799,12 +8875,12 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // admin gate on this line, same "additive, every employee-visible tab is still valid under
       // Admin view" posture 'team-balances' just above already has.
       tab === 'my-people' && h(MyPeopleTab, { roster: myHierarchyRoster }),
-      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, pendingInvites, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
+      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, pendingInvites, balances: balancesBothYears, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: TEAMS_SETTINGS_ENABLED ? (s => { setRoutingPrefill({ ...s }); setTab('settings'); }) : undefined, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
       // `scopeLock` is null for a real admin (full, unrestricted Reports, unchanged) and the
       // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
-      tab === 'reports' && (effectiveAdmin || scopedReportsAccess) && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock }),
+      tab === 'reports' && (effectiveAdmin || scopedReportsAccess) && h(AdminReportsTab, { balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster }),
       // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but
       // read-only and restricted to Grant & Carryover / Blackout Dates -- see visibleTimeOffTabs'
@@ -8814,7 +8890,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'settings' && (effectiveAdmin || iOversee) && h(AdminSettingsTab, { policies, routing: allRouting, tempCoverage, blackouts, admins, roster: eligibleRoster, profiles, onChanged: loadAll, staffAssignments, prefill: routingPrefill, benefitTiers, readOnly: !effectiveAdmin, pendingInvites }),
     ),
     personModal && h(PersonDrilldownModal, {
-      person: personModal, me: meView, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, roster: eligibleRoster, policies,
+      person: personModal, me: meView, isAdmin: effectiveAdmin, balances: balancesBothYears, requests, accountStatus, statusChanges, staffAssignments, roster: eligibleRoster, policies,
       onClose: () => setPersonModal(null), onPersonSaved: loadAll,
       onDecide: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }
