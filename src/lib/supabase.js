@@ -11726,6 +11726,22 @@ export async function setTimeOffAccountStatus({ personId, status, reason }) {
   return { error: error ? error.message : null };
 }
 
+// Deactivate / reactivate a person (owner ask 2026-12-19: "when someone quits they can be removed").
+// One server call does both halves: switches off the login (profiles.disabled_at) and records the
+// 'deactivated' status. Nothing is deleted. See schema-timeoff-deactivate-person-2026-12-19.sql for
+// who may call it.
+export async function setTimeOffPersonActive({ personId, active, reason }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { error } = await supabase.rpc('time_off_set_person_active', { p_person: personId, p_active: !!active, p_reason: reason || null });
+  // Until the server function is installed, fall back to recording the status alone (the old
+  // Sync Exceptions behaviour) rather than failing outright; the login switch then needs the
+  // function to be installed.
+  if (error && (error.code === 'PGRST202' || /could not find the function/i.test(error.message || ''))) {
+    return setTimeOffAccountStatus({ personId, status: active ? 'active' : 'deactivated', reason });
+  }
+  return { error: error ? error.message : null };
+}
+
 export async function loadTimeOffExceptionDismissals() {
   if (!supabase) return [];
   const { data, error } = await supabase.from('time_off_exception_dismissals')
