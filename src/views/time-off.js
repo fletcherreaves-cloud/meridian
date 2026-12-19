@@ -1769,6 +1769,10 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
 // of account status, with the control itself telling the two cases apart (an already-invited
 // person gets a disabled, differently-worded pill instead of an active "Invite" button) -- a
 // person is never simply missing from this list once they qualify as manager-level+.
+// Invites sent from inside Time Off are Time Off only (owner, 2026-12-19: "remove Full Meridian Access from the
+// options here"). Full app access is granted from the main Admin app's own invite, not from Time Off.
+const TIME_OFF_INVITE_ACCESS_OPTIONS = [{ id: 'timeoff_only', label: 'Time Off only' }];
+
 export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, profileDatesByPersonId, jobCodeTable }) {
   const customGroups = useCustomLocationGroups();
   const [search, setSearch] = useState('');
@@ -1789,7 +1793,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
   // an admin noticed and switched it back, the opposite failure from the one this fix closes. An
   // admin who specifically wants "Time Off only" now has the toggle to reach for -- it just isn't
   // sprung on everyone by default.
-  const [access, setAccess] = useState('full');
+  const [access, setAccess] = useState('timeoff_only');
   const [grantAdmin, setGrantAdmin] = useState(false);
   const [superAdmin, setSuperAdmin] = useState(false);
   useEffect(() => { if (!grantAdmin) setSuperAdmin(false); }, [grantAdmin]);
@@ -1868,7 +1872,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
           h('datalist', { id: 'roster-invite-position-tag-options' }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
         div(null,
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- applies to whoever you invite below'),
-          h(SegmentedPills, { value: access, onChange: setAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
+          h(SegmentedPills, { value: access, onChange: setAccess, options: TIME_OFF_INVITE_ACCESS_OPTIONS }),
           access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
             'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- holds for any role below admin/owner. Does nothing for an admin/owner role, who always see everything.')),
         div(null,
@@ -2200,7 +2204,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
   const [role, setRole] = useState('manager');
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
   const [positionTag, setPositionTag] = useState('');
-  const [access, setAccess] = useState('full');
+  const [access, setAccess] = useState('timeoff_only');
   // Roster-match hint (owner ask, 2026-12-07: "add eligible employees by searching and importing
   // rather than manual entry, or use manual entry and auto match somehow to full roster") -- most
   // of this ask was already built (RosterInviteModal's search; LinkIdentityModal's name matching
@@ -2367,7 +2371,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
         // Renamed from "App access" (owner ask, 2026-12-06) -- unchanged underneath, still the
         // same real panel-access-lockdown toggle described in this component's own header comment.
         div({ style: { fontSize: 11, color: 'var(--text2)', marginBottom: 4 } }, 'Account Access Type'),
-        h(SegmentedPills, { value: access, onChange: setAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
+        h(SegmentedPills, { value: access, onChange: setAccess, options: TIME_OFF_INVITE_ACCESS_OPTIONS }),
         access === 'timeoff_only' && div({ style: { fontSize: 11, color: 'var(--text2)', marginTop: 6, lineHeight: 1.4 } },
           '"Time Off only" writes an explicit Deny for every other panel in the app (not just a role-based narrowing) plus a guaranteed Allow for Time Off -- holds through any later role change, EXCEPT a promotion to admin/owner specifically, which is always unconditionally un-restrictable (dec-panel-override-admin-bypass-2026-12-05) and overrides the lockdown. One other known limit: a panel added to the app after this is applied isn\'t covered until the lockdown is re-applied (Admin > Users > 🧩 Panel Access).')),
       div(null,
@@ -2919,7 +2923,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
 
   async function inviteRow(row) {
     setInviteBusy(row.key);
-    const res = await sendRosterInvite(row);
+    // Time Off only, like every invite sent from Time Off (owner, 2026-12-19).
+    const res = await sendRosterInvite(row, undefined, { timeOffOnly: true });
     setInviteMsg(m => ({ ...m, [row.key]: res.msg }));
     setInviteBusy(null);
     if (res.ok) onChanged();
@@ -3582,7 +3587,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   // modal-level Account Access Type / Time Off Admin / Super Admin options RosterInviteModal has
   // (a picklist of many rows, not a single-person form) -- defaults to Full Meridian access, same
   // convention as every other invite surface.
-  const [inviteAccess, setInviteAccess] = useState('full');
+  const [inviteAccess, setInviteAccess] = useState('timeoff_only');
   const [inviteGrantAdmin, setInviteGrantAdmin] = useState(false);
   const [inviteSuperAdmin, setInviteSuperAdmin] = useState(false);
   useEffect(() => { if (!inviteGrantAdmin) setInviteSuperAdmin(false); }, [inviteGrantAdmin]);
@@ -3698,7 +3703,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         h('datalist', { id: 'sync-invite-position-tag-options' }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
       div(null,
         div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- set BEFORE inviting, applies to whoever you invite below'),
-        h(SegmentedPills, { value: inviteAccess, onChange: setInviteAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
+        h(SegmentedPills, { value: inviteAccess, onChange: setInviteAccess, options: TIME_OFF_INVITE_ACCESS_OPTIONS }),
         inviteAccess === 'timeoff_only' && (inviteRole === 'admin' || inviteRole === 'owner')
           ? div({ style: { fontSize: 10.5, color: '#ef4444', marginTop: 4, fontWeight: 600 } },
               phLabel('warning', 'Role above is admin/owner -- unconditionally un-restrictable, so "Time Off only" will NOT actually confine this person.', { top: true }))

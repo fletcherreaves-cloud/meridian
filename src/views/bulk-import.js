@@ -38,7 +38,6 @@ import {
   supabase, stagePendingInvite, loadPendingInvites, loadOrgEmailDirectory, savePanelAccessOverridesBatch,
   markPendingInviteSent,
 } from '../lib/supabase.js';
-import { sendInviteLink } from '../lib/invite-send.js';
 import { sendStagedInvite } from '../lib/staged-invite-send.js';
 import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';

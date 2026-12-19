@@ -64,26 +64,33 @@ const roster = [{
 
 describe('AdminSyncTab "New or possibly eligible": Invite sends a real sign-in link', () => {
   it('previously-broken behavior is gone: clicking Invite calls the real sendRosterInvite, not just a silent dismiss', async () => {
+    vi.useFakeTimers();
+    try {
+      fromMock.mockImplementation((table) => {
+        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }) };
+        throw new Error('unexpected table ' + table);
+      });
     const onChanged = vi.fn();
     const { container } = await mount(React.createElement(AdminSyncTab, {
       roster, accountStatus: [], dismissals: [], statusChanges: null, onChanged,
     }));
     expect(container.textContent).toContain('Ashley Podraza');
     await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
     expect(signInWithOtp.mock.calls[0][0].email).toBe('u01@meridian.test');
     expect(dismissTimeOffException).toHaveBeenCalledWith({ loc: '6972', candidateKey: 'org-ash1', reason: 'invited' });
     expect(container.textContent).toContain('Sign-in link sent to u01@meridian.test');
     expect(onChanged).toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
   });
 
-  it('defaults to Full Meridian access -- no lockdown unless explicitly switched', async () => {
+  // 2026-12-19 (owner: "In Time Off, only allow Time Off Access as options everywhere").
+  it('offers only "Time Off only" -- no Full Meridian access choice', async () => {
     const { container } = await mount(React.createElement(AdminSyncTab, {
       roster, accountStatus: [], dismissals: [], statusChanges: null, onChanged: vi.fn(),
     }));
-    await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(savePanelAccessOverridesBatch).not.toHaveBeenCalled();
-    expect(grantTimeOffAdmin).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Full Meridian access');
   });
 
   it('"Time Off only" set BEFORE inviting applies the real lockdown once the new profile is found (owner: "will need to edit their permissions prior to sending the invite")', async () => {

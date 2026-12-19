@@ -159,12 +159,11 @@ describe('AdminAdminsListTab: promote/demote Super Admin', () => {
 describe('RosterInviteModal: Account Access Type + Time Off Admin (previously missing entirely)', () => {
   const roster = [{ key: 'r1', personKey: 'lz1', name: 'Pat Taylor', role: 'gm', loc: '3708', jobTitleCode: '00647', preferredEmail: 'u02@meridian.test' }];
 
-  it('defaults to "Full Meridian access" -- no lockdown unless explicitly switched (matches AddUserManuallyModal\'s own default)', async () => {
+  // 2026-12-19 (owner: "In Time Off, only allow Time Off Access as options everywhere").
+  it('offers only "Time Off only" -- no Full Meridian access choice', async () => {
     const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));
-    await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(signInWithOtp).toHaveBeenCalledTimes(1);
-    expect(savePanelAccessOverridesBatch).not.toHaveBeenCalled();
-    expect(grantTimeOffAdmin).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Full Meridian access');
+    expect(container.textContent).toContain('Time Off only');
   });
 
   it('switching to "Time Off only" writes the real lockdown rows once the new profile is found', async () => {

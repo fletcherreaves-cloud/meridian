@@ -52,6 +52,18 @@ lists or sales panels.
 - Deleted the waiting staged invite for Zükarr's company email (owner: keep his active login). His account is the
   other email. No other same-name account/invite pairs found.
 
+## Time Off invites are Time Off only (owner: "In Time Off, only allow Time Off Access as options everywhere. I can
+manage additional access on full app side")
+- Invite from Employee Roster, Add User Manually and the Sync Exceptions invite offer only "Time Off only"
+  (TIME_OFF_INVITE_ACCESS_OPTIONS) and default to it; the Users tab's legacy per-row invite passes timeOffOnly: true.
+  Role & Stores never had an access choice. Full app access stays in the main Admin app's invite.
+- Tests that assumed a Full Meridian access default were rewritten; two "defaults to Full" tests had been passing
+  only because they ended before the 1.5s post-send wait.
+
+## Test balances cleared
+- Owner asked to clear the PTO Summary: deleted all 9 time_off_balances rows (FY2026, the owner's account plus the
+  three test logins; no requests referenced them). time_off_balances is empty; the nightly backup holds the copy.
+
 ## Open
 - PR #2616 (Priya's staging import) overlaps: its DDL adds staged_job_title_code/staged_hire_date and replaces
   handle_new_user() without staged_name. Reconcile before applying it (use staged_job_code, keep staged_name).
