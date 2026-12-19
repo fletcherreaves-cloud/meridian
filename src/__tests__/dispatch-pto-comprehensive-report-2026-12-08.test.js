@@ -180,7 +180,7 @@ describe('AdminReportsTab > PTO Summary tab (rendered)', () => {
     const { container } = await mount(React.createElement(AdminReportsTab, { balances, policies, roster, requests }));
     await openSummaryTab(container);
     const buttons = [...container.querySelectorAll('button')].map(b => b.textContent.trim());
-    expect(buttons).toContain('⬇ Export CSV');
+    expect(buttons).toContain('Export CSV');
     expect(buttons.some(t => t.includes('PDF'))).toBe(true);
   });
 

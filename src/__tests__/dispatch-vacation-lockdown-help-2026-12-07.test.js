@@ -413,7 +413,7 @@ describe('Help entry point survives the real "Time Off only" lockdown', () => {
     const { container } = await mount(h(TimeOffPanel, {}));
     // Let the async loadAll() resolve past the initial "Loading…" state.
     await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
-    const helpBtn = [...container.querySelectorAll('button')].find(b => b.textContent === '? Help');
+    const helpBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Help');
     expect(helpBtn).toBeTruthy();
     await act(async () => { helpBtn.click(); });
     expect(document.body.textContent).toContain('Help & Support');
