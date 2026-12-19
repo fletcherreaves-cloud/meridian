@@ -58,7 +58,7 @@ import {
   managerResponseTimeReport, managerResponseTimeReportCsvRows,
   overlappingAbsencesReport, overlappingAbsencesReportCsvRows,
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
-  isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows,
+  isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows, isWaitingRoutingRow, inviteEmailProblem, roleForStagedJobCode,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
@@ -1490,7 +1490,7 @@ export function PersonCardEditor({ person, balances = [], onSaved }) {
   const bal = bucket => balances.find(b => b.personId === person.personId && b.bucket === bucket && b.year === year);
   const str = v => v == null ? '' : String(v);
   const [f, setF] = useState(() => staged
-    ? { name: person.name === person.email ? '' : (person.name || ''), home: person.loc || '', vacation: str(sg.vacation), pto: str(sg.pto), holiday: str(sg.holiday) }
+    ? { name: person.name === person.email ? '' : (person.name || ''), home: person.loc || '', jobCode: person.jobTitleCode || '', vacation: str(sg.vacation), pto: str(sg.pto), holiday: str(sg.holiday) }
     : { vacation: str(bal('vacation')?.grantedDays), pto: str(bal('pto')?.grantedDays), holiday: str(bal('holiday')?.grantedDays) });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
@@ -1499,7 +1499,9 @@ export function PersonCardEditor({ person, balances = [], onSaved }) {
     setBusy(true); setMsg(null);
     let err = null;
     if (staged) {
-      const res = await updatePendingInviteStaging(person.email, { name: f.name, stagedLoc: f.home, grantYear, vacation: f.vacation, pto: f.pto, holiday: f.holiday });
+      const jobChanged = (f.jobCode || '') !== (person.jobTitleCode || '');
+      const res = await updatePendingInviteStaging(person.email, { name: f.name, stagedLoc: f.home, grantYear, vacation: f.vacation, pto: f.pto, holiday: f.holiday,
+        ...(jobChanged ? { jobCode: f.jobCode, role: roleForStagedJobCode(f.jobCode, person.role) } : {}) });
       err = res?.error || null;
     } else {
       const writes = ['vacation', 'pto', 'holiday']
@@ -1523,7 +1525,18 @@ export function PersonCardEditor({ person, balances = [], onSaved }) {
       field('Home store', h('select', { value: f.home, 'aria-label': 'Home store', onChange: e => setF({ ...f, home: e.target.value }), style: inputStyle },
         h('option', { value: '' }, 'Choose…'),
         h('option', { value: OFFICE_LOC }, 'Office'),
-        ALL_LOCS.map(l => h('option', { key: l, value: l }, sName(l)))))),
+        ALL_LOCS.map(l => h('option', { key: l, value: l }, sName(l))))),
+      field('Job title', h('select', { value: f.jobCode, 'aria-label': 'Job title', onChange: e => setF({ ...f, jobCode: e.target.value }), style: inputStyle },
+        h('option', { value: '' }, 'No job title'),
+        Object.keys(GRANT_TABLE_BY_JOB_CODE).sort().map(c => h('option', { key: c, value: c }, `${resolveJobTitleByCode(c) || GRANT_TABLE_BY_JOB_CODE[c].label} (${c})`))))),
+    staged && f.jobCode && GRANT_TABLE_BY_JOB_CODE[f.jobCode] && (() => {
+      const g = GRANT_TABLE_BY_JOB_CODE[f.jobCode];
+      const vac = (g.vacationSchedule || []).map(v => `${v.weeks} wk${v.weeks === 1 ? '' : 's'} after ${v.afterYears} yr${v.afterYears === 1 ? '' : 's'}`).join(', then ');
+      return div({ 'data-job-guide': '', style: { fontSize: 11, color: 'var(--text3)' } },
+        `Benefit guide for this title: vacation ${vac} · ${g.ptoDaysPerYear} PTO · ${g.holidaysPerYear || 0} holidays. Changing the title does not change the numbers below; set them to match.`);
+    })(),
+    !staged && div({ style: { fontSize: 11, color: 'var(--text3)' } },
+      `Job title: ${resolveJobTitleByCode(person.jobTitleCode) || 'not on file'}. For people with an account it comes from LifeLenz and updates nightly.`),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 } },
       field('Vacation days', num('vacation')), field('PTO days', num('pto')), field('Holiday days', num('holiday'))),
     staged && div({ style: { fontSize: 11, color: 'var(--text3)' } }, 'These become their real balances the first time they sign in.'),
@@ -3287,6 +3300,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
             div({ className: 'to-status-cell', style: { minWidth: 0 } },
               h(StatusPill, row.personId ? { label: 'Active', tone: 'good' } : row.staged ? { label: 'Staged', tone: 'warn', title: row.invitedAt ? 'Invite emailed; not signed in yet' : 'Ready to invite; no email sent yet' } : { label: 'No login yet', tone: 'muted' }),
               row.staged && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, row.invitedAt ? 'Invite sent' : 'Not invited yet'),
+              row.staged && inviteEmailProblem(row.email) && div({ 'data-needs-email': row.key, style: { marginTop: 4 } },
+                h(StatusPill, { label: 'Needs a real email', tone: 'warn' }),
+                span({ style: { fontSize: 10.5, color: 'var(--text3)', marginLeft: 6 } }, inviteEmailProblem(row.email) + '. A personal email is needed before this invite can go out.')),
               // bl-20 (2026-12-07): last-login date next to the Active/No-login-yet pill. Only a
               // row with a real personId can have ever logged in at all; lastLogins is keyed by
               // profile id (same id as row.personId), fed from the service-role-backed
@@ -3305,7 +3321,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   btn({ onClick: () => save(row), style: { padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Save'),
                   btn({ onClick: () => setEditing(null), style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Cancel'))
               : div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, justifySelf: 'start' } },
-                  row.staged && btn({ onClick: () => sendStagedRow(row), disabled: inviteBusy === row.key,
+                  row.staged && !inviteEmailProblem(row.email) && btn({ onClick: () => sendStagedRow(row), disabled: inviteBusy === row.key,
                     title: `Email a sign-in link to ${row.email}. Their staged role, stores and allotments stay as set.`,
                     style: { padding: '7px 14px', borderRadius: 6, border: row.invitedAt ? '.5px solid var(--bdr)' : 'none', background: row.invitedAt ? 'transparent' : 'var(--good)', color: row.invitedAt ? 'var(--text2)' : '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', opacity: inviteBusy === row.key ? .6 : 1 } },
                     inviteBusy === row.key ? 'Sending…' : row.invitedAt ? 'Resend invite' : 'Send invite'),
@@ -3799,7 +3815,10 @@ const STORE_OPTIONS = lazyRoster(() => activeStoreLocs().sort((a, b) => sNameC(a
 // the owner's own explicit sign-off (also restated in this dispatch's prompt): it never blocks a
 // save, and it does NOT gate who can actually decide a request -- that stays `canDecide` (below)
 // and the RLS policies on time_off_requests/time_off_approval_steps, untouched by this feature.
-export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles = [], onChanged, staffAssignments = [], prefill = null }) {
+export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles = [], onChanged, staffAssignments = [], prefill = null, pendingInvites = [] }) {
+  // `routing` here includes prewired rules still waiting for a first sign-in (shown in the lists);
+  // suggestions and coverage gaps read only the live ones, the same rows requests resolve against.
+  const liveRouting = useMemo(() => activeRoutingRows(routing, profiles), [routing, profiles]);
   const [scope, setScope] = useState('org');
   const [loc, setLoc] = useState(STORE_OPTIONS[0] || '');
   const [patch, setPatch] = useState(_locTree.patches[0]?.id || '');
@@ -3812,9 +3831,9 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
 
   const suggestions = useMemo(() => roster
     .filter(r => r.personId)
-    .map(r => ({ row: r, s: suggestApprovalRouting(r, { roster, routingRows: routing, staffAssignments }) }))
+    .map(r => ({ row: r, s: suggestApprovalRouting(r, { roster, routingRows: liveRouting, staffAssignments }) }))
     .filter(x => x.s)
-    .sort((a, b) => (a.row.name || '').localeCompare(b.row.name || '')), [roster, routing, staffAssignments]);
+    .sort((a, b) => (a.row.name || '').localeCompare(b.row.name || '')), [roster, liveRouting, staffAssignments]);
 
   function applySuggestion(s) {
     setScope('person'); setPersonId(s.personId); setApproverPersonId(s.approverPersonId);
@@ -3825,8 +3844,17 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
 
   const approverOptions = roster.filter(r => r.personId); // only a real login can be an approver
   const requesterOptions = roster.filter(r => r.personId);
-  const nameOf = pid => roster.find(r => r.personId === pid)?.name || pid;
-  const roleOf = pid => roster.find(r => r.personId === pid)?.role || null;
+  const profileOf = pid => (profiles || []).find(p => p.id === pid) || null;
+  const nameOf = pid => roster.find(r => r.personId === pid)?.name || profileOf(pid)?.name || profileOf(pid)?.email || 'Unknown account';
+  const roleOf = pid => roster.find(r => r.personId === pid)?.role || profileOf(pid)?.role || null;
+  // A prewired rule names someone by email until their first sign-in; show their staged name.
+  const inviteOf = email => (pendingInvites || []).find(i => String(i.email || '').toLowerCase() === String(email || '').toLowerCase()) || null;
+  const stepName = r => r.approverPersonId ? nameOf(r.approverPersonId) : (inviteOf(r.approverEmail)?.stagedName || r.approverEmail || 'Unknown');
+  const stepRole = r => r.approverPersonId ? roleOf(r.approverPersonId) : (inviteOf(r.approverEmail)?.role || null);
+  const personKeyOf = r => r.personId || (r.personEmail ? 'email:' + String(r.personEmail).toLowerCase() : null);
+  const personLabel = key => String(key).startsWith('email:')
+    ? (inviteOf(key.slice(6))?.stagedName || key.slice(6))
+    : nameOf(key);
   const accessibleLocsById = useMemo(() => {
     const m = {};
     for (const p of profiles) m[p.id] = p.accessible_locs ?? null;
@@ -3847,8 +3875,8 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
   // -- real coverage, so NOT in the primary "no coverage at all" gap list (`gaps.noCoverage`), but
   // worth its own visible bucket since a brand-new system with zero specific assignments would
   // otherwise read as either "100% gapped" or "100% fine" depending on which the UI silently chose.
-  const gaps = useMemo(() => computeCoverageGaps(ALL_LOCS, { routingRows: routing, tempCoverageRows: tempCoverage, patchByLoc: _patchByLoc }),
-    [routing, tempCoverage]);
+  const gaps = useMemo(() => computeCoverageGaps(ALL_LOCS, { routingRows: liveRouting, tempCoverageRows: tempCoverage, patchByLoc: _patchByLoc }),
+    [liveRouting, tempCoverage]);
   const [gapView, setGapView] = useState('none'); // 'none' | 'default'
   const gapLocs = gapView === 'default' ? gaps.defaultOnly : gaps.noCoverage;
   const groupedGaps = useMemo(() => {
@@ -3915,10 +3943,11 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
     onChanged();
   }
 
-  const orgRows = routing.filter(r => !r.loc && !r.personId && !r.patch);
+  const orgRows = routing.filter(r => !r.loc && !personKeyOf(r) && !r.patch);
   const storeRows = routing.filter(r => r.loc);
   const patchRows = routing.filter(r => r.patch);
-  const personRows = routing.filter(r => r.personId);
+  const personRows = routing.filter(r => personKeyOf(r));
+  const waitingCount = routing.filter(r => isWaitingRoutingRow(r)).length;
 
   // Group each scope's rows into its own ordered chain -- a store/patch/person override can
   // itself be multiple steps (step 1 approves first, step 2 escalates to, etc.), and each
@@ -3936,7 +3965,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
   const orgChains = groupChains(orgRows, () => 'org');
   const storeChains = groupChains(storeRows, r => r.loc);
   const patchChains = groupChains(patchRows, r => r.patch);
-  const personChains = groupChains(personRows, r => r.personId);
+  const personChains = groupChains(personRows, personKeyOf);
 
   // The stores a chain's own scope actually covers, for the accessible_locs consistency check
   // below -- org = every store the app knows about, store = itself, patch = that patch's real
@@ -3957,15 +3986,17 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 10 } }, heading),
       div({ style: { display: 'flex', alignItems: 'flex-start', overflowX: 'auto', overflowY: 'hidden', paddingBottom: 4 } },
         chain.steps.map((r, i) => {
-          const gap = approverAccessGap({ approverPersonId: r.approverPersonId, storesInScope, accessibleLocsById });
+          const gap = r.approverPersonId ? approverAccessGap({ approverPersonId: r.approverPersonId, storesInScope, accessibleLocsById }) : null;
           return ([
             i > 0 && div({ key: 'line' + r.id, style: { height: 2, background: 'var(--bdr2)', flex: '1 0 20px', marginTop: 14, minWidth: 20 } }),
             div({ key: 'step' + r.id, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, width: 120, flexShrink: 0 } },
               h(StepCircle, { n: i + 1, state: i === 0 ? 'active' : 'pending' }),
               h(StatusPill, { label: rankLabelForStep(r.stepOrder), tone: r.stepOrder === 1 ? 'good' : r.stepOrder === 2 ? 'muted' : 'warn' }),
-              h(Avatar, { name: nameOf(r.approverPersonId), color: roleColor(roleOf(r.approverPersonId)), size: 26 }),
-              div({ style: { fontSize: 11, fontWeight: 700, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 120 } }, nameOf(r.approverPersonId)),
-              div({ style: { fontSize: 9.5, color: 'var(--text3)', textAlign: 'center' } }, roleLabelOf(roleOf(r.approverPersonId))),
+              h(Avatar, { name: stepName(r), color: roleColor(stepRole(r)), size: 26 }),
+              div({ style: { fontSize: 11, fontWeight: 700, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 120 } }, stepName(r)),
+              div({ style: { fontSize: 9.5, color: 'var(--text3)', textAlign: 'center' } }, roleLabelOf(stepRole(r))),
+              isWaitingRoutingRow(r) && div({ 'data-routing-waiting': '', style: { fontSize: 9.5, fontWeight: 700, color: 'var(--warn)', textAlign: 'center', lineHeight: 1.3 } },
+                'Starts at first sign-in'),
               div({ style: { fontSize: 9.5, color: r.escalateAfterHours ? 'var(--warn)' : 'var(--text3)', textAlign: 'center' } },
                 r.escalateAfterHours ? `escalates after ${r.escalateAfterHours}h` : 'never escalates'),
               gap && div({ title: `Accessible Stores doesn't cover: ${gap.missing.map(l => sName(l)).join(', ')}`,
@@ -3981,6 +4012,8 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Who approves what'), h(PageTitle, null, 'Teams')),
+    waitingCount > 0 && Banner({ tone: 'info' },
+      `${waitingCount} approval step${waitingCount === 1 ? ' is' : 's are'} set up for people who haven't signed in yet. Each one starts working the moment that person first signs in; until then the next live rule, or the org-wide default, covers the request.`),
     Banner({ tone: orgRows.length ? 'info' : 'warn' },
       orgRows.length
         ? 'Resolution order for a new request: active temporary coverage, then an individual override, then a store override, then a patch override, then this org-wide default.'
@@ -4093,7 +4126,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
     div(null,
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Individual teams · ${personChains.length}`),
       !personChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, personChains.map(c => renderChain(c, nameOf(c.key), 'person')))),
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, personChains.map(c => renderChain(c, personLabel(c.key), 'person')))),
     h(AdminTempCoverageSection, { tempCoverage, roster, onChanged, accessibleLocsById }),
   );
 }
@@ -4890,7 +4923,7 @@ export function AdminAdminsListTab({ admins, roster, profiles = [], onChanged })
 // (owner ask 2026-12-19: "Hide teams from settings until we can figure out it works or will be
 // needed"). With no routing rules, Time Off admins decide every request. Flip this to bring the
 // tab, and the Users "Suggested approver" shortcut into it, back.
-export const TEAMS_SETTINGS_ENABLED = false;
+export const TEAMS_SETTINGS_ENABLED = true;
 const SETTINGS_SECTIONS = [
   { id: 'grant', label: 'Grant & Carryover' },
   { id: 'blackouts', label: 'Blackout Dates' },
@@ -4911,7 +4944,7 @@ const APPROVER_SETTINGS_SECTIONS = SETTINGS_SECTIONS.filter(s => s.id === 'grant
 // hidden from the tab bar here but never rendered at all for this viewer, even if `section` state
 // somehow held one of those ids (defensive -- the sub-nav itself never offers them). Admin
 // behavior (readOnly omitted/false) is unchanged: same sections, same editable tabs as before.
-function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, admins, roster, profiles = [], onChanged, staffAssignments, prefill, benefitTiers = [], readOnly = false }) {
+function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, admins, roster, profiles = [], onChanged, staffAssignments, prefill, benefitTiers = [], readOnly = false, pendingInvites = [] }) {
   const [section, setSection] = useState('grant');
   useEffect(() => { if (prefill && !readOnly && TEAMS_SETTINGS_ENABLED) setSection('routing'); }, [prefill, readOnly]);
   const sections = readOnly ? APPROVER_SETTINGS_SECTIONS : SETTINGS_SECTIONS;
@@ -4925,7 +4958,7 @@ function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, adm
     activeSection === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers, readOnly }),
     activeSection === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged, readOnly }),
     !readOnly && section === 'admins' && h(AdminAdminsListTab, { admins, roster, profiles, onChanged }),
-    !readOnly && TEAMS_SETTINGS_ENABLED && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill }),
+    !readOnly && TEAMS_SETTINGS_ENABLED && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill, pendingInvites }),
   );
 }
 
@@ -8171,6 +8204,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   const [nextYearBalances, setNextYearBalances] = useState([]);
   const [requests, setRequests] = useState([]);
   const [routing, setRouting] = useState([]);
+  // Every routing row, prewired (waiting) ones included -- only the Teams screen shows these;
+  // everything that resolves an approver reads `routing` (live rows only).
+  const [allRouting, setAllRouting] = useState([]);
   const [tempCoverage, setTempCoverage] = useState([]);
   const [blackouts, setBlackouts] = useState([]);
   const [admins, setAdmins] = useState([]);
@@ -8261,6 +8297,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       setNextYearBalances(balNext || []);
       setRequests(reqs);
       setRouting(activeRoutingRows(route || [], profRows || []));
+      setAllRouting(route || []);
       setTempCoverage(tempCov);
       setBlackouts(black);
       setProfiles(profRows);
@@ -8529,7 +8566,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // own comment and AdminSettingsTab's `readOnly` prop above. `onChanged` is intentionally
       // still `loadAll` even for a read-only viewer: nothing in that render path ever calls it
       // (no Save button exists there), so it's a no-op prop, not a live write path.
-      tab === 'settings' && (effectiveAdmin || iOversee) && h(AdminSettingsTab, { policies, routing, tempCoverage, blackouts, admins, roster: eligibleRoster, profiles, onChanged: loadAll, staffAssignments, prefill: routingPrefill, benefitTiers, readOnly: !effectiveAdmin }),
+      tab === 'settings' && (effectiveAdmin || iOversee) && h(AdminSettingsTab, { policies, routing: allRouting, tempCoverage, blackouts, admins, roster: eligibleRoster, profiles, onChanged: loadAll, staffAssignments, prefill: routingPrefill, benefitTiers, readOnly: !effectiveAdmin, pendingInvites }),
     ),
     personModal && h(PersonDrilldownModal, {
       person: personModal, me: meView, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,

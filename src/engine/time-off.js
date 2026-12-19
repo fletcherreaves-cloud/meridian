@@ -587,8 +587,31 @@ export function isAboveStoreRow(row) {
 // The wave the Users panel's "Send invites" button sends to: every staged row the current filters show (role pill,
 // Office / Above Store, store/patch/group selection, search) that has not been emailed yet. Already-sent rows are
 // re-sent one at a time from their own row instead, so a wave never emails anyone twice.
+// An invite email nobody can receive (owner 2026-12-19: "unless the email is a junk email, then use one i
+// have or make it clear we need a good email"). LifeLenz writes <uuid>@noop.lifelenz.net when an employee has no
+// email; a store-numbered inbox (mcdonalds12345@...) reaches the store, not the person. Returns a short reason or null.
+export function inviteEmailProblem(email) {
+  const e = String(email || '').trim().toLowerCase();
+  if (!e) return 'No email';
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(e)) return 'Not a valid email';
+  const [local, domain] = e.split('@');
+  if (/(^|\.)noop\.lifelenz\.net$/.test(domain) || /(^|\.)example\.(com|org|net)$/.test(domain)) return 'Placeholder email';
+  if (/^(mcd|mcdonalds?|store|restaurant)[._-]?\d{3,}$/.test(local)) return 'Store inbox, not a personal email';
+  return null;
+}
+// Job title on a staged invite (owner 2026-12-19: "lets make sure job title is editable as well in time off").
+// GM codes make the person a GM; another store-management code makes a GM or SM/AM/DM an SM/AM/DM. Any other
+// role (office, above-store) keeps its role, since the job code alone does not say what that should become.
+export const GM_JOB_CODES = new Set(['00045', '00541', '00641']);
+export function roleForStagedJobCode(jobCode, currentRole) {
+  const code = String(jobCode || '').trim();
+  if (!code) return currentRole || null;
+  if (GM_JOB_CODES.has(code)) return (currentRole === 'gm' || currentRole === 'sm_am_dm' || !currentRole) ? 'gm' : currentRole;
+  if (currentRole === 'gm' || currentRole === 'sm_am_dm' || !currentRole) return 'sm_am_dm';
+  return currentRole;
+}
 export function stagedInviteWave(rows = []) {
-  return (rows || []).filter(r => r && r.staged && r.email && !r.invitedAt);
+  return (rows || []).filter(r => r && r.staged && r.email && !r.invitedAt && !inviteEmailProblem(r.email));
 }
 
 // The Users panel lists people who have an account plus staged invites (owner, 2026-12-19: remove anyone without
@@ -729,10 +752,19 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
 // Routing rules whose approver account is disabled or merged away are dropped before any chain is
 // resolved (owner ask 2026-12-19, removing test logins): a request must never be shown as going to,
 // or notify, an account that can no longer sign in. Profiles carry merged_into/disabled_at as loaded.
+// Prewired rules (owner ask 2026-12-19: "prewire it") are stored before the people in them have an
+// account: approverEmail / personEmail hold the address, and the profile id is filled in by the
+// database the moment that person first signs in. Until then a rule is WAITING and is dropped here,
+// so it can never shadow a live rule (e.g. the org-wide catch-all) or look like an org-wide row.
+export function isWaitingRoutingRow(r) {
+  if (!r) return true;
+  if (!r.approverPersonId) return true;
+  if (r.personEmail && !r.personId) return true;
+  return false;
+}
 export function activeRoutingRows(routingRows = [], profiles = []) {
   const gone = new Set((profiles || []).filter(p => p && (p.merged_into || p.disabled_at || p.mergedInto || p.disabledAt)).map(p => p.id));
-  if (!gone.size) return routingRows || [];
-  return (routingRows || []).filter(r => !(r && r.approverPersonId && gone.has(r.approverPersonId)));
+  return (routingRows || []).filter(r => !isWaitingRoutingRow(r) && !(r.approverPersonId && gone.has(r.approverPersonId)));
 }
 
 export function resolveApprovalChain({
@@ -744,6 +776,9 @@ export function resolveApprovalChain({
   const temp = activeTempCoverage({ personId, loc, patch, tempCoverageRows, asOfDate });
   if (temp) return [{ stepOrder: 1, approverPersonId: temp.coveringPersonId, approverPersonKey: null, escalateAfterHours: null }];
 
+  // Nobody approves their own request: a store or patch chain that names the requester (a GM at
+  // their own store) skips that step and starts at the next approver.
+  routingRows = personId ? routingRows.filter(r => r.approverPersonId !== personId) : routingRows;
   const personRows = routingRows.filter(r => r.personId && r.personId === personId);
   if (personRows.length) return sortChainRows(personRows);
 

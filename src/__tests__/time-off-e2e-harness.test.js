@@ -393,7 +393,7 @@ describe('adversarial edge cases', () => {
     expect(blackoutConflicts({ startDate: remodel.startDate, endDate: remodel.startDate, loc: flStore, blackoutRows: fx.blackouts })).toHaveLength(0);
   });
 
-  it('FINDING: the engine will route a requester to THEMSELVES when a store override names them', async () => {
+  it('FIXED 2026-12-19: a requester named on their own store chain skips their own step (no self-approval)', async () => {
     // e.g. a GM whose store's step 1 is that GM. resolveApprovalChain() never skips the requester;
     // ApprovalsTab hides your own request from you, so step 1 can never be decided by its named
     // approver -- the STEP chain just waits out the escalation window (or forever, if
@@ -404,10 +404,10 @@ describe('adversarial edge cases', () => {
     const gm = fx.roles.storeStaff[loc][0];
     await lib.saveTimeOffApprovalRoutingRow({ loc, stepOrder: 1, approverPersonId: gm.id, escalateAfterHours: null });
     await lib.saveTimeOffApprovalRoutingRow({ loc, stepOrder: 2, approverPersonId: fx.roles.vp.id, escalateAfterHours: null });
-    const { id, chain } = await submitAs(gm, { startDate: '2026-12-24', endDate: '2026-12-24' });
-    expect(chain[0].approverPersonId).toBe(gm.id);
-    const plan = await runEscalationJob(hoursAfter(NOW, 24 * 365));
-    expect(plan.find(a => a.requestId === id)).toBeUndefined(); // stuck on self, never escalates
+    const { chain } = await submitAs(gm, { startDate: '2026-12-24', endDate: '2026-12-24' });
+    // resolveApprovalChain now drops the requester's own step, so the chain starts at the next approver.
+    expect(chain.map(s => s.approverPersonId)).not.toContain(gm.id);
+    expect(chain[0].approverPersonId).toBe(fx.roles.vp.id);
   });
 });
 

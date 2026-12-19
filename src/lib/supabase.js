@@ -11128,7 +11128,7 @@ export async function deletePendingInvites(emails) {
 // Edits a staged (not yet signed-up) invite's home store and allotments from the Time Off Users panel
 // (2026-12-19). These become real time_off_balances rows at first sign-in (handle_new_user). A blank
 // allotment clears that bucket; any filled bucket sets staged_grant_year so the trigger applies it.
-export async function updatePendingInviteStaging(email, { stagedLoc, grantYear, vacation, pto, holiday, name } = {}) {
+export async function updatePendingInviteStaging(email, { stagedLoc, grantYear, vacation, pto, holiday, name, jobCode, role } = {}) {
   if (!supabase) return { error: 'Supabase not configured' };
   const num = v => (v === '' || v == null || isNaN(Number(v))) ? null : Number(v);
   const vac = num(vacation), p = num(pto), hol = num(holiday);
@@ -11138,6 +11138,8 @@ export async function updatePendingInviteStaging(email, { stagedLoc, grantYear, 
     staged_grant_year: anyGrant ? (Number(grantYear) || null) : null,
     staged_vacation_days: vac, staged_pto_days: p, staged_holiday_days: hol,
     ...(name !== undefined ? { staged_name: String(name || '').trim() || null } : {}),
+    ...(jobCode !== undefined ? { staged_job_code: String(jobCode || '').trim() || null } : {}),
+    ...(role ? { role: String(role) } : {}),
   }).eq('email', String(email || '').trim().toLowerCase()).is('consumed_at', null);
   return { error: error ? error.message : null };
 }
@@ -11452,12 +11454,15 @@ export async function loadTimeOffApprovalRouting() {
   // mutually-exclusive scope tier alongside loc/person_id; see engine/time-off.js's
   // resolveApprovalChain for how it's resolved.
   const { data, error } = await supabase.from('time_off_approval_routing')
-    .select('id, loc, person_id, patch, patch_locs, step_order, approver_person_id, escalate_after_hours')
+    .select('id, loc, person_id, patch, patch_locs, step_order, approver_person_id, escalate_after_hours, approver_email, person_email')
     .order('step_order', { ascending: true });
   if (error) { console.warn('[time_off_approval_routing] load error:', error.message); return []; }
+  // approver_email / person_email: prewired rules waiting for that person's first sign-in
+  // (schema-timeoff-routing-prewire-2026-12-19.sql).
   return (data || []).map(r => ({
     id: r.id, loc: r.loc, personId: r.person_id, patch: r.patch, patchLocs: r.patch_locs || null, stepOrder: r.step_order,
     approverPersonId: r.approver_person_id, escalateAfterHours: r.escalate_after_hours,
+    approverEmail: r.approver_email || null, personEmail: r.person_email || null,
   }));
 }
 
