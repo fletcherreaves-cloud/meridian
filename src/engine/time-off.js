@@ -11,7 +11,7 @@
 //      both read the SAME "how many days are actually left" / "does this overlap a blackout"
 //      logic rather than two copies that can drift (CLAUDE.md's standing "two files that
 //      disagree" caution).
-import { unpadLoc, OFFICE_LOC } from '../constants.js';
+import { unpadLoc, OFFICE_LOC, supervisorOf, omGroups, doGroups } from '../constants.js';
 import { DEFAULT_ROLES, UNASSIGNED_SIGNUP_ROLE } from './permissions.js';
 import { singleRealLoc } from './accessible-locs.js';
 import { currentHolderOfTarget, directTargetsOf, whoOversees, personOversees, personOverseesPerson, AssignmentCycleError } from './assignment-graph.js';
@@ -2699,4 +2699,29 @@ export function overlappingAbsencesReportCsvRows(report, { nameOf = (id) => id, 
     rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
   }
   return { headers, rows };
+}
+
+// "Reports to" for a store-level person (owner ask, 2026-12-19: "include their GM, and for stores
+// where Ashley is supervisor, note Ashley as supervisor, then Ashley as OM"). Built from the same
+// org maps the rest of the app reads (supervisor patches, OM groups, DO groups) plus the store's GM
+// from the roster, so it is complete even where staff_assignments has no store rows. A person who
+// holds two rungs (supervisor and OM of the same store) appears at both. The person themselves is
+// left out (a GM's own card starts at their supervisor). Display only: who approves a request is
+// decided by the approval rules, not this.
+export function reportingChainForStore(loc, roster = [], { excludeName = null } = {}) {
+  const l = loc == null ? '' : unpadLoc(String(loc));
+  if (!l || l === OFFICE_LOC) return [];
+  const norm = v => String(v || '').trim().toLowerCase();
+  const groupOf = groups => (Object.entries(groups || {}).find(([, locs]) => (locs || []).map(x => unpadLoc(String(x))).includes(l)) || [])[0] || null;
+  const gm = (roster || []).filter(r => r && r.role === 'gm' && r.loc != null && unpadLoc(String(r.loc)) === l)
+    .sort((a, b) => (b.personId ? 1 : 0) - (a.personId ? 1 : 0))[0];
+  const chain = [];
+  if (gm) chain.push({ person: gm.name, role: 'gm' });
+  const sup = supervisorOf(l);
+  if (sup) chain.push({ person: sup, role: 'area_supervisor' });
+  const om = groupOf(omGroups());
+  if (om) chain.push({ person: om, role: 'om' });
+  const dOp = groupOf(doGroups());
+  if (dOp) chain.push({ person: dOp, role: 'do' });
+  return excludeName ? chain.filter(c => norm(c.person) !== norm(excludeName)) : chain;
 }

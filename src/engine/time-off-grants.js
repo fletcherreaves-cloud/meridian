@@ -381,7 +381,16 @@ export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear
     hireDate: profDates?.hireDate || fallbackHireDate,
     jobTitleStartedAt: profDates?.jobTitleStartedAt || null,
   });
-  return { ...computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback, jobCodeTable, role: row.role, roleTable }), hireDate };
+  // hireDate stays the eligibility anchor (job-title start when known, else hire date). The two
+  // dates the Eligibility Worksheet shows separately (owner, 2026-12-19): orgStartDate is the
+  // LifeLenz hire date, jobTitleStartDate the date the current job title began (tracked since
+  // 2026-12-07, so for most people it equals the hire date until their next title change).
+  return {
+    ...computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback, jobCodeTable, role: row.role, roleTable }),
+    hireDate,
+    orgStartDate: profDates?.hireDate || fallbackHireDate || null,
+    jobTitleStartDate: profDates?.jobTitleStartedAt || null,
+  };
 }
 
 // ── Eligibility anchor date (owner ask, 2026-12-07: "job title start dates... keep track of

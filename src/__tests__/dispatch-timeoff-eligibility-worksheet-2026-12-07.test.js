@@ -31,7 +31,10 @@ vi.mock('../utils/report-export.js', async (importOriginal) => {
   return { ...actual, printReportHTML: (...a) => printReportHTML(...a) };
 });
 
-import { AdminReportsTab } from '../views/time-off.js';
+import { AdminReportsTab, setTimeOffEnabledStates } from '../views/time-off.js';
+import { beforeEach as _beforeEachStates } from 'vitest';
+// These tests use Florida stores as sample data; Time Off is Oklahoma-only by default (2026-12-19).
+_beforeEachStates(() => setTimeOffEnabledStates(['OK', 'FL']));
 
 async function mount(el) {
   const container = document.createElement('div');

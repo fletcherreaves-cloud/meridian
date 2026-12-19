@@ -54,8 +54,10 @@ import { CapsuleToggle } from '../components/PersonBadge.js';
 import { buildLocationHierarchy } from '../components/PanelControls.js';
 import {
   viewerOwnLocationScope, reportsTierScope, AdminReportsTab, visibleTimeOffTabs,
-  adminLandingSignals, ApprovalsTab, TimeOffProfileScreen, TimeOffBrandMark,
-} from '../views/time-off.js';
+  adminLandingSignals, ApprovalsTab, TimeOffProfileScreen, TimeOffBrandMark, setTimeOffEnabledStates } from '../views/time-off.js';
+import { beforeEach as _beforeEachStates } from 'vitest';
+// These tests use Florida stores as sample data; Time Off is Oklahoma-only by default (2026-12-19).
+_beforeEachStates(() => setTimeOffEnabledStates(['OK', 'FL']));
 import { isManagerCandidate, MANAGER_JOB_CODES } from '../engine/time-off.js';
 
 const h = React.createElement;

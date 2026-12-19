@@ -112,9 +112,21 @@ describe('encryption: no passphrase, no backup', () => {
     expect(enc.includes(Buffer.from('example.com'))).toBe(false);
     expect(L.decryptBundle(enc, PASS, { iter: 1000 }).equals(plain)).toBe(true);
   });
+  // A fixed salt keeps this deterministic: AES-CBC (the openssl format) has no integrity check,
+  // so for about 1 random salt in 256 a wrong key still yields valid padding and decryptBundle
+  // returns garbage instead of throwing. That made this test flake. The next test proves the
+  // property that matters: a wrong passphrase never opens as a backup.
   it('a wrong passphrase fails instead of returning garbage', () => {
-    const enc = L.encryptBundle(Buffer.from('x'.repeat(100)), PASS, { iter: 1000 });
+    const enc = L.encryptBundle(Buffer.from('x'.repeat(100)), PASS, { iter: 1000, salt: Buffer.from('0123456789abcdef', 'hex') });
     expect(() => L.decryptBundle(enc, 'the-wrong-passphrase-123', { iter: 1000 })).toThrow();
+  });
+  it('a wrong passphrase never opens as a backup, whatever the salt', () => {
+    const { tar } = L.buildBundle([{ table: 'time_off_policies', columns: [], rows: 0, json: '[]' }]);
+    expect(L.openBundle(L.decryptBundle(L.encryptBundle(tar, PASS, { iter: 1 }), PASS, { iter: 1 })).manifest.tables).toHaveLength(1);
+    for (let i = 0; i < 300; i++) {
+      const enc = L.encryptBundle(tar, PASS, { iter: 1 });
+      expect(() => L.openBundle(L.decryptBundle(enc, 'the-wrong-passphrase-123', { iter: 1 }))).toThrow();
+    }
   });
   it('the export script exits before reading anything when the passphrase is missing', () => {
     const src = readFileSync('scripts/timeoff-backup-export.mjs', 'utf8');
