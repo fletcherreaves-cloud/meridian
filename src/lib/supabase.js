@@ -11094,13 +11094,16 @@ export async function stagePendingInvite({ email, role, accessibleLocs, position
 export async function loadPendingInvites() {
   if (!supabase) return [];
   const { data, error } = await supabase.from('pending_invites')
-    .select('email, role, accessible_locs, position_tag, access_type, grant_admin, super_admin, created_by, created_at, consumed_at, invited_at')
+    .select('email, role, accessible_locs, position_tag, access_type, grant_admin, super_admin, created_by, created_at, consumed_at, invited_at, staged_name, staged_loc, staged_grant_year, staged_vacation_days, staged_pto_days, staged_holiday_days, staged_job_code')
     .order('created_at', { ascending: false });
   if (error) { console.warn('[pending_invites] load error:', error.message); return []; }
   return (data || []).map(r => ({
     email: r.email, role: r.role, accessibleLocs: r.accessible_locs, positionTag: r.position_tag,
     accessType: r.access_type, grantAdmin: r.grant_admin, superAdmin: r.super_admin,
     createdBy: r.created_by, createdAt: r.created_at, consumedAt: r.consumed_at, invitedAt: r.invited_at,
+    stagedName: r.staged_name || null, stagedLoc: r.staged_loc || null, stagedGrantYear: r.staged_grant_year ?? null,
+    stagedVacationDays: r.staged_vacation_days ?? null, stagedPtoDays: r.staged_pto_days ?? null, stagedHolidayDays: r.staged_holiday_days ?? null,
+    stagedJobCode: r.staged_job_code || null,
   }));
 }
 
@@ -11120,6 +11123,23 @@ export async function deletePendingInvites(emails) {
     removed += (data || []).length;
   }
   return { removed, error: null };
+}
+
+// Edits a staged (not yet signed-up) invite's home store and allotments from the Time Off Users panel
+// (2026-12-19). These become real time_off_balances rows at first sign-in (handle_new_user). A blank
+// allotment clears that bucket; any filled bucket sets staged_grant_year so the trigger applies it.
+export async function updatePendingInviteStaging(email, { stagedLoc, grantYear, vacation, pto, holiday, name } = {}) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const num = v => (v === '' || v == null || isNaN(Number(v))) ? null : Number(v);
+  const vac = num(vacation), p = num(pto), hol = num(holiday);
+  const anyGrant = vac != null || p != null || hol != null;
+  const { error } = await supabase.from('pending_invites').update({
+    staged_loc: stagedLoc ? String(stagedLoc) : null,
+    staged_grant_year: anyGrant ? (Number(grantYear) || null) : null,
+    staged_vacation_days: vac, staged_pto_days: p, staged_holiday_days: hol,
+    ...(name !== undefined ? { staged_name: String(name || '').trim() || null } : {}),
+  }).eq('email', String(email || '').trim().toLowerCase()).is('consumed_at', null);
+  return { error: error ? error.message : null };
 }
 
 // Marks a pending_invites row as actually emailed -- see schema-pending-invites-invited-at-

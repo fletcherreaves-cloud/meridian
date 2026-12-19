@@ -66,10 +66,15 @@ describe('AdminUsersTab -- bl-20 last-login column', () => {
     expect(row.textContent).toContain('Last login: Never');
   });
 
-  it('shows no last-login line at all for a "No login yet" row (no personId)', async () => {
-    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, lastLogins }));
-    const row = container.querySelector('[data-roster-row="dm"]');
-    expect(row.textContent).toContain('No login yet');
+  // 2026-12-19: the Users list shows accounts plus staged invites only. A LifeLenz-only person
+  // (no account, not staged) is no longer listed; a staged invite shows "Staged" and no last login.
+  it('shows no last-login line at all for a staged invite, and leaves out a LifeLenz-only person', async () => {
+    const pendingInvites = [{ email: 'dee@x.com', role: 'sm_am_dm', stagedName: 'Dee Dept', stagedLoc: '3708', consumedAt: null }];
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, lastLogins, pendingInvites }));
+    expect(container.querySelector('[data-roster-row="dm"]')).toBeNull();
+    const row = container.querySelector('[data-roster-row="invite:dee@x.com"]');
+    expect(row.textContent).toContain('Staged');
+    expect(row.textContent).toContain('Not invited yet');
     expect(row.textContent).not.toContain('Last login');
   });
 

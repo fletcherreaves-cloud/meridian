@@ -57,9 +57,14 @@ const baseProps = { balances: [], admins: [], onChanged: () => {}, onGoToSync: (
 // Mgr. (SM tier), '00739' Shift Manager Trainee (SM tier), '10001' Dept Mgr I (DM tier).
 const roster = [
   { key: 'gm', personId: 'p-gm', personKey: 'geid-gm', name: 'Gina GM', role: 'gm', loc: '3708', jobTitleCode: '00641' },
-  { key: 'sm-lifelenz-only', personId: null, personKey: 'geid-sm', name: 'Sam Swing', role: null, loc: '3708', jobTitleCode: '00647' },
-  { key: 'dm-lifelenz-only', personId: null, personKey: 'geid-dm', name: 'Dee Dept', role: null, loc: '3708', jobTitleCode: '10001' },
   { key: 'as', personId: 'p-as', personKey: 'geid-as', name: 'Alex Supervisor', role: 'area_supervisor', loc: null, jobTitleCode: null },
+];
+
+// 2026-12-19: the Users list is accounts plus staged invites, so the SM/DM-tier people here are staged
+// invites carrying their job code (pending_invites.staged_job_code), not LifeLenz-only roster rows.
+const pendingInvites = [
+  { email: 'sam@x.com', role: 'sm_am_dm', stagedName: 'Sam Swing', stagedLoc: '3708', stagedJobCode: '00647', consumedAt: null },
+  { email: 'dee@x.com', role: 'sm_am_dm', stagedName: 'Dee Dept', stagedLoc: '3708', stagedJobCode: '10001', consumedAt: null },
 ];
 
 const rosterNoTierPeople = [
@@ -68,7 +73,7 @@ const rosterNoTierPeople = [
 
 describe('AdminUsersTab -- DM/SM tier filter pills (2026-12-08)', () => {
   it('shows a "Dept. Mgr / Asst. Mgr" pill and a "Shift Mgr (Cert. Swing Mgr)" pill when the roster has people in those tiers', async () => {
-    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster }));
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, pendingInvites }));
     const pillLabels = [...container.querySelectorAll('button')].map(b => b.textContent);
     expect(pillLabels).toContain('Dept. Mgr / Asst. Mgr');
     expect(pillLabels).toContain('Shift Mgr (Cert. Swing Mgr)');
@@ -81,8 +86,8 @@ describe('AdminUsersTab -- DM/SM tier filter pills (2026-12-08)', () => {
     expect(pillLabels).not.toContain('Shift Mgr (Cert. Swing Mgr)');
   });
 
-  it('clicking the "Dept. Mgr / Asst. Mgr" pill filters to only the DM-tier LifeLenz-only row (role: null)', async () => {
-    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster }));
+  it('clicking the "Dept. Mgr / Asst. Mgr" pill filters to only the DM-tier staged invite', async () => {
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, pendingInvites }));
     const dmBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Dept. Mgr / Asst. Mgr');
     await act(async () => { dmBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Dee Dept');
@@ -91,8 +96,8 @@ describe('AdminUsersTab -- DM/SM tier filter pills (2026-12-08)', () => {
     expect(container.textContent).not.toContain('Alex Supervisor');
   });
 
-  it('clicking the "Shift Mgr (Cert. Swing Mgr)" pill filters to only the SM-tier LifeLenz-only row (role: null)', async () => {
-    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster }));
+  it('clicking the "Shift Mgr (Cert. Swing Mgr)" pill filters to only the SM-tier staged invite', async () => {
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, pendingInvites }));
     const smBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Shift Mgr (Cert. Swing Mgr)');
     await act(async () => { smBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Sam Swing');
@@ -102,7 +107,7 @@ describe('AdminUsersTab -- DM/SM tier filter pills (2026-12-08)', () => {
   });
 
   it('existing role pills (e.g. "AS (Area Supervisor)") still work unchanged alongside the new tier pills', async () => {
-    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster }));
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, pendingInvites }));
     const asBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'AS (Area Supervisor)');
     expect(asBtn, 'AS role pill not found').toBeTruthy();
     await act(async () => { asBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });

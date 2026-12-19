@@ -127,6 +127,18 @@ describe('Merge Duplicate Profiles -- gated to admin/owner only', () => {
     expect(container.textContent).toContain('1 pair');
   });
 
+  it('Apply Auto Grants and Merge Duplicate Profiles sit under the Users "More" menu, not on the main toolbar (owner ask 2026-12-19)', async () => {
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, me: { id: 'me1', role: 'admin' } }));
+    const more = container.querySelector('details[data-users-more]');
+    expect(more).toBeTruthy();
+    expect(more.querySelector('summary').textContent).toContain('More');
+    const inMenu = [...more.querySelectorAll('button')].map(b => b.textContent);
+    expect(inMenu.some(t => t.includes('Apply Auto Grants'))).toBe(true);
+    expect(inMenu.some(t => t.includes('Merge Duplicate Profiles'))).toBe(true);
+    const outside = [...container.querySelectorAll('button')].filter(b => !more.contains(b)).map(b => b.textContent);
+    expect(outside.some(t => t.includes('Apply Auto Grants') || t.includes('Merge Duplicate Profiles'))).toBe(false);
+  });
+
   it('owner (not just admin) also sees it', async () => {
     const { container } = await mount(h(AdminUsersTab, { ...baseProps, me: { id: 'me1', role: 'owner' } }));
     expect([...container.querySelectorAll('button')].some(b => b.textContent.includes('Merge Duplicate Profiles'))).toBe(true);

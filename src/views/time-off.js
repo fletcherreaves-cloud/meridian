@@ -40,9 +40,10 @@ import {
   loadQsrGeidLinks, loadQsrPayPeriodHistoryForGeids,
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
   loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
-  mergeProfiles,
+  mergeProfiles, updatePendingInviteStaging,
 } from '../lib/supabase.js';
 import { sendInviteLink } from '../lib/invite-send.js';
+import { sendStagedInvite, sendStagedInvites } from '../lib/staged-invite-send.js';
 import { findDuplicateProfiles, describeDuplicateReason, validateMergePair } from '../engine/profile-dedup.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { ChangeEmailBtn } from '../components/AuthGate.js';
@@ -57,10 +58,11 @@ import {
   managerResponseTimeReport, managerResponseTimeReportCsvRows,
   overlappingAbsencesReport, overlappingAbsencesReportCsvRows,
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
-  isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
+  isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
+  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave,
 } from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
@@ -71,7 +73,7 @@ import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/time-off-announcements.js';
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
-import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
+import { sName, sNameC, unpadLoc, STORE_NAMES, OFFICE_LOC, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { realLocs, isNoStoresScope, singleRealLoc, NO_STORES_LOC } from '../engine/accessible-locs.js';
 import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
@@ -1478,7 +1480,59 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
 // per CLAUDE.md's "Employee NAME visibility..." rule drawing the line at sensitive status/sync
 // data rather than at names themselves.
 // ============================================================================
-export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], policies, onClose, onDecide }) {
+// Edit controls on the person card (owner, 2026-12-19: "when i click on a name in the user list ... no editing
+// abilities"). Admin-only. A staged invite edits its name, home store and staged allotments (applied at first
+// sign-in); a person with an account edits this year's granted vacation/PTO/holiday, same as the row's Adjust.
+export function PersonCardEditor({ person, balances = [], onSaved }) {
+  const year = YEAR();
+  const staged = !!person.staged;
+  const sg = person.stagedGrant || {};
+  const bal = bucket => balances.find(b => b.personId === person.personId && b.bucket === bucket && b.year === year);
+  const str = v => v == null ? '' : String(v);
+  const [f, setF] = useState(() => staged
+    ? { name: person.name === person.email ? '' : (person.name || ''), home: person.loc || '', vacation: str(sg.vacation), pto: str(sg.pto), holiday: str(sg.holiday) }
+    : { vacation: str(bal('vacation')?.grantedDays), pto: str(bal('pto')?.grantedDays), holiday: str(bal('holiday')?.grantedDays) });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const grantYear = staged ? (sg.year || year + 1) : year;
+  async function save() {
+    setBusy(true); setMsg(null);
+    let err = null;
+    if (staged) {
+      const res = await updatePendingInviteStaging(person.email, { name: f.name, stagedLoc: f.home, grantYear, vacation: f.vacation, pto: f.pto, holiday: f.holiday });
+      err = res?.error || null;
+    } else {
+      const writes = ['vacation', 'pto', 'holiday']
+        .filter(b => String(f[b] ?? '').trim() !== '' || bal(b))
+        .map(b => saveTimeOffBalance({ personId: person.personId, loc: person.loc, bucket: b, year, grantedDays: Number(f[b]) || 0 }));
+      const results = await Promise.all(writes);
+      err = (results.find(r => r && r.error) || {}).error || null;
+    }
+    setBusy(false);
+    if (err) { setMsg({ ok: false, text: `Could not save: ${err}` }); return; }
+    setMsg({ ok: true, text: 'Saved.' });
+    onSaved && onSaved();
+  }
+  const inputStyle = { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 };
+  const field = (label, el) => h('label', { style: { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em', minWidth: 0 } }, label, el);
+  const num = key => h('input', { type: 'number', min: 0, step: 0.5, value: f[key], 'aria-label': key, onChange: e => setF({ ...f, [key]: e.target.value }), style: inputStyle });
+  return div({ 'data-person-editor': person.key || person.personId || person.email, style: { display: 'flex', flexDirection: 'column', gap: 10, padding: 12, borderRadius: 10, border: '.5px solid var(--bdr)', background: 'var(--surf2)' } },
+    div({ style: { fontSize: 13, fontWeight: 700 } }, staged ? `Edit staged setup · ${grantYear} allotment` : `Edit ${year} balances`),
+    staged && div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 } },
+      field('Name', h('input', { type: 'text', value: f.name, placeholder: person.email, 'aria-label': 'Name', onChange: e => setF({ ...f, name: e.target.value }), style: inputStyle })),
+      field('Home store', h('select', { value: f.home, 'aria-label': 'Home store', onChange: e => setF({ ...f, home: e.target.value }), style: inputStyle },
+        h('option', { value: '' }, 'Choose…'),
+        h('option', { value: OFFICE_LOC }, 'Office'),
+        ALL_LOCS.map(l => h('option', { key: l, value: l }, sName(l)))))),
+    div({ style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 } },
+      field('Vacation days', num('vacation')), field('PTO days', num('pto')), field('Holiday days', num('holiday'))),
+    staged && div({ style: { fontSize: 11, color: 'var(--text3)' } }, 'These become their real balances the first time they sign in.'),
+    div({ style: { display: 'flex', alignItems: 'center', gap: 10 } },
+      btn({ onClick: save, disabled: busy, style: { padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer', opacity: busy ? .6 : 1 } }, busy ? 'Saving…' : 'Save'),
+      msg && span({ style: { fontSize: 11.5, color: msg.ok ? 'var(--good)' : 'var(--crit)' } }, msg.text)));
+}
+
+export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], policies, onClose, onDecide, onPersonSaved }) {
   const [busyId, setBusyId] = useState(null);
   if (!person) return null;
   const year = YEAR();
@@ -1486,9 +1540,6 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
   const ptoBal = person.personId ? balances.find(b => b.personId === person.personId && b.bucket === 'pto' && b.year === year) : null;
   const history = person.personId ? requests.filter(r => r.personId === person.personId).sort((a, b) => (b.startDate || '').localeCompare(a.startDate || '')) : [];
   const myStatus = person.personId ? accountStatus.find(s => s.personId === person.personId) : null;
-  const myChanges = isAdmin && Array.isArray(statusChanges) && person.personKey
-    ? statusChanges.filter(e => e.personKey === person.personKey).sort((a, b) => (b.detectedAt || '').localeCompare(a.detectedAt || ''))
-    : [];
 
   // Job title / location / reporting hierarchy (owner ask, 2026-12-06: "this needs to be more
   // clear as well. add job title and location and hierarchy for reporting") -- the header used to
@@ -1522,7 +1573,9 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
       !person.personId && div({ style: { fontSize: 12, color: 'var(--text3)' } },
-        'No Time Off account yet' + (person.lifelenzStatus ? ` -- LifeLenz shows them ${person.lifelenzStatus}.` : '.')),
+        person.staged ? (person.invitedAt ? 'Staged -- invite sent, not signed in yet.' : 'Staged -- not invited yet.')
+          : 'No Time Off account yet' + (person.lifelenzStatus ? ` -- LifeLenz shows them ${person.lifelenzStatus}.` : '.')),
+      isAdmin && (person.personId || person.staged) && h(PersonCardEditor, { key: person.key || person.personId, person, balances, onSaved: onPersonSaved }),
       (jobTitle || person.loc || reportChain.length > 0 || person.preferredEmail || person.email) && div({ style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text2)' } },
         jobTitle && div(null, h('b', null, 'Job title: '), jobTitle),
         person.loc && div(null, h('b', null, 'Location: '), sName(person.loc)),
@@ -1565,19 +1618,8 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
                 canDecide && h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
               ));
           }))),
-      // Reworded from "Account & sync (admin only)" (owner ask, 2026-12-06: "what does that
-      // mean") -- the old label didn't say WHAT it held or WHY only admins see it. Now it does:
-      // a plain title naming the actual content (LifeLenz roster-sync status + history), with the
-      // visibility rule stated as its own line instead of a cryptic parenthetical.
-      isAdmin && (myChanges.length > 0 || person.lifelenzStatus) && div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
-        div({ style: { fontSize: 13, fontWeight: 700 } }, 'LifeLenz Roster Sync'),
-        div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 8 } }, 'Visible to admins only'),
-        person.lifelenzStatus && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginBottom: 6 } }, `LifeLenz status: ${person.lifelenzStatus}`),
-        !myChanges.length ? div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'No sync-exception history on file.')
-          : div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } }, myChanges.slice(0, 8).map((e, i) =>
-            div({ key: i, style: { fontSize: 11, color: 'var(--text3)' } },
-              `${e.changedAt || '?'} -- ${e.priorStatus || '?'} → ${e.newStatus || '?'}`))),
-      ),
+      // The "LifeLenz Roster Sync" section was removed from this card (owner, 2026-12-19: "hide the lifelenz roster sync
+      // from the user card"). Roster status changes stay on the Sync Exceptions tab.
     ),
   ),
     denyTarget && h(DenyReasonModal, {
@@ -1727,6 +1769,10 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
 // of account status, with the control itself telling the two cases apart (an already-invited
 // person gets a disabled, differently-worded pill instead of an active "Invite" button) -- a
 // person is never simply missing from this list once they qualify as manager-level+.
+// Invites sent from inside Time Off are Time Off only (owner, 2026-12-19: "remove Full Meridian Access from the
+// options here"). Full app access is granted from the main Admin app's own invite, not from Time Off.
+const TIME_OFF_INVITE_ACCESS_OPTIONS = [{ id: 'timeoff_only', label: 'Time Off only' }];
+
 export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, profileDatesByPersonId, jobCodeTable }) {
   const customGroups = useCustomLocationGroups();
   const [search, setSearch] = useState('');
@@ -1747,7 +1793,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
   // an admin noticed and switched it back, the opposite failure from the one this fix closes. An
   // admin who specifically wants "Time Off only" now has the toggle to reach for -- it just isn't
   // sprung on everyone by default.
-  const [access, setAccess] = useState('full');
+  const [access, setAccess] = useState('timeoff_only');
   const [grantAdmin, setGrantAdmin] = useState(false);
   const [superAdmin, setSuperAdmin] = useState(false);
   useEffect(() => { if (!grantAdmin) setSuperAdmin(false); }, [grantAdmin]);
@@ -1826,7 +1872,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
           h('datalist', { id: 'roster-invite-position-tag-options' }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
         div(null,
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- applies to whoever you invite below'),
-          h(SegmentedPills, { value: access, onChange: setAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
+          h(SegmentedPills, { value: access, onChange: setAccess, options: TIME_OFF_INVITE_ACCESS_OPTIONS }),
           access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
             'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- holds for any role below admin/owner. Does nothing for an admin/owner role, who always see everything.')),
         div(null,
@@ -2158,7 +2204,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
   const [role, setRole] = useState('manager');
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
   const [positionTag, setPositionTag] = useState('');
-  const [access, setAccess] = useState('full');
+  const [access, setAccess] = useState('timeoff_only');
   // Roster-match hint (owner ask, 2026-12-07: "add eligible employees by searching and importing
   // rather than manual entry, or use manual entry and auto match somehow to full roster") -- most
   // of this ask was already built (RosterInviteModal's search; LinkIdentityModal's name matching
@@ -2325,7 +2371,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
         // Renamed from "App access" (owner ask, 2026-12-06) -- unchanged underneath, still the
         // same real panel-access-lockdown toggle described in this component's own header comment.
         div({ style: { fontSize: 11, color: 'var(--text2)', marginBottom: 4 } }, 'Account Access Type'),
-        h(SegmentedPills, { value: access, onChange: setAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
+        h(SegmentedPills, { value: access, onChange: setAccess, options: TIME_OFF_INVITE_ACCESS_OPTIONS }),
         access === 'timeoff_only' && div({ style: { fontSize: 11, color: 'var(--text2)', marginTop: 6, lineHeight: 1.4 } },
           '"Time Off only" writes an explicit Deny for every other panel in the app (not just a role-based narrowing) plus a guaranteed Allow for Time Off -- holds through any later role change, EXCEPT a promotion to admin/owner specifically, which is always unconditionally un-restrictable (dec-panel-override-admin-bypass-2026-12-05) and overrides the lockdown. One other known limit: a panel added to the app after this is applied isn\'t covered until the lockdown is re-applied (Admin > Users > 🧩 Panel Access).')),
       div(null,
@@ -2454,7 +2500,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
         const [routeRows, tempRows, profRows, lzRoster, lzContact, assignRows] = await Promise.all([
           loadTimeOffApprovalRouting(), loadTimeOffTempCoverage(), loadTimeOffEligibleProfiles(), loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
         ]);
-        setRouting(routeRows || []);
+        setRouting(activeRoutingRows(routeRows || [], profRows || []));
         setTempCoverage(tempRows || []);
         setStaffAssignments(assignRows || []);
         setRoster(buildEligibleRoster({ profiles: profRows || [], staffAssignments: assignRows || [], lifelenzRoster: lzRoster || [], lifelenzContact: lzContact || [] }));
@@ -2502,7 +2548,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
       card(div({ style: { padding: 20, display: 'flex', flexDirection: 'column', gap: 12 } },
         div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.05em' } }, 'Who approves your requests'),
         loadError ? div({ style: { fontSize: 12.5, color: 'var(--text3)' } }, 'Could not load your approval chain right now.')
-          : !chain || !chain.length ? div({ style: { fontSize: 12.5, color: 'var(--text3)' } }, 'No approver is configured for you yet -- an admin needs to set up Routing.')
+          : !chain || !chain.length ? div({ style: { fontSize: 12.5, color: 'var(--text3)' } }, 'Your request goes to your Time Off admins for approval.')
           : div(null,
               div({ style: { display: 'flex', alignItems: 'center', gap: 12 } },
                 h(Avatar, { name: chain[0].name, color: roleColor(chain[0].role), size: 34 }),
@@ -2622,7 +2668,11 @@ const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', repor
 const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
 
 export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, identityLinks = [], onOpenPerson,
-  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], profileRosterDates = [], policies, lastLogins = {}, benefitTiers = [], me, profiles = [] }) {
+  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], profileRosterDates = [], policies, lastLogins = {}, benefitTiers = [], me, profiles = [], pendingInvites = [] }) {
+  // People listed here: accounts plus staged invites (owner, 2026-12-19). `roster` stays the full list for
+  // Sync Exceptions, duplicates, identity linking and approver suggestions.
+  const stagedRows = useMemo(() => buildStagedInviteRows(pendingInvites, { profiles }), [pendingInvites, profiles]);
+  const listRows = useMemo(() => usersPanelRows(roster, stagedRows), [roster, stagedRows]);
   const [editing, setEditing] = useState(null); // key of row being edited
   // Role & Accessible Stores, from inside Time Off (owner ask, 2026-12-07): a Time Off Super
   // Admin who is locked to "Time Off only" (Molly's case) has no way to reach the main Admin
@@ -2687,6 +2737,25 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [expanded, setExpanded] = useState(() => new Set());
   const [inviteMsg, setInviteMsg] = useState({});
   const [inviteBusy, setInviteBusy] = useState(null);
+  // Sending staged invites from this page (owner, 2026-12-19: "as simple as humanly possible", waves by
+  // group/patch/store). A wave = the staged, not-yet-emailed rows the current filters show.
+  const [waveConfirm, setWaveConfirm] = useState(false);
+  const [waveProgress, setWaveProgress] = useState(null); // { done, total, sent, failed } while sending / after
+  async function sendStagedRow(row) {
+    setInviteBusy(row.key);
+    const res = await sendStagedInvite(supabase, { email: row.email, accessType: row.accessType, stagedName: row.name !== row.email ? row.name : null });
+    setInviteMsg(m => ({ ...m, [row.key]: res.ok ? res.msg : res.msg }));
+    setInviteBusy(null);
+    if (res.ok) onChanged();
+  }
+  async function sendWave(rows) {
+    setWaveConfirm(false);
+    setWaveProgress({ done: 0, total: rows.length, sent: 0, failed: 0 });
+    const { results } = await sendStagedInvites(supabase, rows.map(r => ({ email: r.email, accessType: r.accessType, stagedName: r.name !== r.email ? r.name : null })),
+      { onProgress: p => setWaveProgress(p) });
+    setInviteMsg(m => { const n = { ...m }; for (const r of rows) { const x = results[r.email]; if (x && !x.ok) n[r.key] = x.msg; } return n; });
+    onChanged();
+  }
   const [form, setForm] = useState({ vacation: '', pto: '', holiday: '', year: YEAR() });
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -2729,9 +2798,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // a role this district has nobody in.
   const presentRoles = useMemo(() => {
     const s = new Set();
-    for (const r of roster) if (r.role) s.add(r.role);
+    for (const r of listRows) if (r.role) s.add(r.role);
     return ['gm', 'area_supervisor', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'om', 'do', 'vp', 'owner'].filter(id => s.has(id));
-  }, [roster]);
+  }, [listRows]);
   // Tier pills (owner ask, 2026-12-08: "need to add sort pill for department manager/assistant
   // manager and one for shift manager (cert. swing manager)") -- these are NOT the Meridian
   // `role` pills above. The real DM/SM population is almost entirely LifeLenz-only roster rows
@@ -2749,9 +2818,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     { id: '__tier_sm__', tier: JOB_TIER.SM, label: 'Shift Mgr (Cert. Swing Mgr)' },
   ];
   const presentTierPills = useMemo(() => {
-    const present = new Set(roster.map(rosterTierOf));
+    const present = new Set(listRows.map(rosterTierOf));
     return TIER_PILLS.filter(tp => present.has(tp.tier));
-  }, [roster]);
+  }, [listRows]);
   const roleLabel = id => {
     const tp = TIER_PILLS.find(t => t.id === id);
     if (tp) return tp.label;
@@ -2766,16 +2835,17 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // header makes for the Reports tab) -- visible again under "All Stores".
   const scopeLocs = useMemo(() => locValue.level === 'all' ? null : locationSelectorLocs(locValue, _locTree), [locValue]);
 
-  const filtered = useMemo(() => roster.filter(r => {
-    if (roleFilter !== 'all') {
+  const filtered = useMemo(() => listRows.filter(r => {
+    if (roleFilter === 'office') { if (!isAboveStoreRow(r)) return false; }
+    else if (roleFilter !== 'all') {
       const tp = TIER_PILLS.find(t => t.id === roleFilter);
       if (tp) { if (rosterTierOf(r) !== tp.tier) return false; }
       else if (r.role !== roleFilter) return false;
     }
-    if (search && !r.name.toLowerCase().includes(search.toLowerCase())) return false;
+    if (search && !(r.name || '').toLowerCase().includes(search.toLowerCase()) && !(r.staged && (r.email || '').includes(search.toLowerCase()))) return false;
     if (scopeLocs && (!r.loc || !scopeLocs.includes(unpadLoc(r.loc)))) return false;
     return true;
-  }), [roster, roleFilter, search, scopeLocs]);
+  }), [listRows, roleFilter, search, scopeLocs]);
 
   // Column-header sort (owner ask, 2026-12-07: "add sort to the column headers... get them all
   // together that way") -- a row with no value for the clicked column (no login yet for Status,
@@ -2801,7 +2871,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     const dir = sortDir === 'asc' ? 1 : -1;
     const valueOf = row => {
       if (sortCol === 'name') return row.name || '';
-      if (sortCol === 'status') return row.personId ? 1 : null; // "Active" sorts as a value; "No login yet" sorts last
+      if (sortCol === 'status') return row.personId ? 1 : row.staged ? 0 : null; // Active, then Staged; "No login yet" sorts last
+      // A staged invite sorts by the allotment it will get at first sign-in (2026-12-19).
+      if (row.staged && (sortCol === 'vacation' || sortCol === 'pto' || sortCol === 'holiday')) return row.stagedGrant?.[sortCol] ?? null;
       if (sortCol === 'vacation') return balanceVal(row.personId, 'vacation');
       if (sortCol === 'pto') return balanceVal(row.personId, 'pto');
       if (sortCol === 'holiday') return balanceVal(row.personId, 'holiday');
@@ -2851,7 +2923,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
 
   async function inviteRow(row) {
     setInviteBusy(row.key);
-    const res = await sendRosterInvite(row);
+    // Time Off only, like every invite sent from Time Off (owner, 2026-12-19).
+    const res = await sendRosterInvite(row, undefined, { timeOffOnly: true });
     setInviteMsg(m => ({ ...m, [row.key]: res.msg }));
     setInviteBusy(null);
     if (res.ok) onChanged();
@@ -2864,6 +2937,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // selected in `form.year` so switching years mid-edit re-populates the right numbers instead of
   // showing stale ones from the year previously open.
   function balancesForYear(row, y) {
+    if (row.staged) {
+      const g = row.stagedGrant || {};
+      const v = x => x == null ? '' : String(x);
+      return { vacation: v(g.vacation), pto: v(g.pto), holiday: v(g.holiday), home: row.loc || '' };
+    }
     const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === y);
     const pto = balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === y);
     // Holiday (owner ask 2026-12-19, "under Users, i need a column to assign holidays"): blank when
@@ -2873,7 +2951,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   }
 
   function openEdit(row) {
-    setForm({ ...balancesForYear(row, year), year });
+    setForm({ ...balancesForYear(row, year), year: row.staged ? (row.stagedGrant?.year || year + 1) : year });
     setEditing(row.key);
   }
 
@@ -2882,6 +2960,13 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   }
 
   async function save(row) {
+    if (row.staged) {
+      const res = await updatePendingInviteStaging(row.email, { stagedLoc: form.home, grantYear: form.year, vacation: form.vacation, pto: form.pto, holiday: form.holiday });
+      if (res?.error && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(`Could not save ${row.name}: ${res.error}`);
+      setEditing(null);
+      onChanged();
+      return;
+    }
     if (!row.personId) { setEditing(null); return; }
     const y = form.year || year;
     await Promise.all([
@@ -3047,16 +3132,6 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         // own grant_source guard) -- never a bulk overwrite. Title says so explicitly so this
         // isn't mistaken for a reset-everything action.
         div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
-          btn({ onClick: previewAutoGrants, disabled: !!autoPreview,
-            title: 'Computes a suggested vacation/PTO grant from job title + hire date for everyone shown below -- never overwrites a value an admin already set by hand. Shows a preview to review before anything is written.',
-            style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: autoPreview ? .6 : 1 } },
-            'Apply Auto Grants'),
-          // Owner ask, 2026-12-08: a reachable how-to for the onboarding sequence itself (stage
-          // vs invite vs logged-in, and when Apply Auto Grants actually takes effect) --
-          // KB_ARTICLES' 'timeoff_onboarding_guide' (src/engine/forecast.js), same InfoIcon every
-          // other panel already uses, not a new help mechanism.
-          h(InfoIcon, { articleKey: 'timeoff_onboarding_guide' })),
-        div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
           btn({ onClick: () => setRosterInviteOpen(true),
             style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
             'Invite from Employee Roster'),
@@ -3067,9 +3142,21 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         btn({ onClick: () => setBulkImportOpen(true),
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           phLabel('upload-simple', 'Bulk Import')),
-        canMergeProfiles && btn({ onClick: () => setDupMergeOpen(true),
-          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          phLabel('link-simple', 'Merge Duplicate Profiles'))),
+        // Owner ask 2026-12-19: Apply Auto Grants and Merge Duplicate Profiles are rarely needed once
+        // everyone is staged (staged allotments are written at first sign-in), so they sit under
+        // "More" to keep the Users page simple. Still in the page, still the same handlers.
+        h('details', { 'data-users-more': '', style: { position: 'relative' } },
+          h('summary', { style: { listStyle: 'none', padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } }, phLabel('caret-down', 'More', { trailing: true })),
+          div({ onClick: e => { const d = e.currentTarget.closest('details'); if (d && e.target.closest('button')) d.open = false; },
+            style: { position: 'absolute', right: 0, top: 'calc(100% + 4px)', zIndex: 20, minWidth: 230, padding: 4, borderRadius: 10, background: 'var(--surf)', border: '.5px solid var(--bdr)', boxShadow: '0 8px 24px rgba(0,0,0,.18)' } },
+            div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
+              btn({ onClick: previewAutoGrants, disabled: !!autoPreview,
+                title: 'Computes a suggested vacation/PTO grant from job title + hire date for everyone shown below -- never overwrites a value an admin already set by hand. Shows a preview to review before anything is written. Staged people get their allotments automatically at first sign-in.',
+                style: { ...{ display: 'block', width: '100%', textAlign: 'left', padding: '9px 12px', borderRadius: 6, border: 'none', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 600, fontSize: 12.5, whiteSpace: 'nowrap' }, opacity: autoPreview ? .6 : 1 } },
+                'Apply Auto Grants'),
+              h(InfoIcon, { articleKey: 'timeoff_onboarding_guide' })),
+            canMergeProfiles && btn({ onClick: () => setDupMergeOpen(true), style: { display: 'block', width: '100%', textAlign: 'left', padding: '9px 12px', borderRadius: 6, border: 'none', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 600, fontSize: 12.5, whiteSpace: 'nowrap' } },
+              phLabel('link-simple', 'Merge Duplicate Profiles'))))),
     ),
     autoMsg && div({ style: { fontSize: 11.5, color: 'var(--text2)', padding: '6px 2px' } }, autoMsg),
     exceptionCount > 0 && div({ style: {
@@ -3091,16 +3178,34 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         style: { flex: '1 1 220px', padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
       h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, collapsed: true, value: locValue, onChange: setLocValue }),
       div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-        ['all', ...presentRoles, ...presentTierPills.map(tp => tp.id)].map(id => btn({
+        ['all', ...(listRows.some(isAboveStoreRow) ? ['office'] : []), ...presentRoles, ...presentTierPills.map(tp => tp.id)].map(id => btn({
           key: id, onClick: () => setRoleFilter(id),
           style: { padding: '6px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', cursor: 'pointer', fontSize: 11.5, fontWeight: 700,
             background: roleFilter === id ? 'var(--surf2)' : 'transparent', color: roleFilter === id ? 'var(--text)' : 'var(--text2)' },
-        }, id === 'all' ? 'All Roles' : roleLabel(id)))),
+        }, id === 'all' ? 'All Roles' : id === 'office' ? 'Office / Above Store' : roleLabel(id)))),
       h(SegmentedPills, {
         value: viewMode, onChange: setViewMode,
         options: [{ id: 'name', label: 'Name A–Z' }, { id: 'tier', label: 'Group by tier' }],
       }),
     ),
+    (() => {
+      const wave = stagedInviteWave(filtered);
+      if (!wave.length && !waveProgress) return null;
+      const sending = waveProgress && waveProgress.done < waveProgress.total;
+      const pill = { padding: '7px 14px', borderRadius: 6, fontWeight: 700, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' };
+      return div({ 'data-invite-wave': '', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '10px 14px', borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--bdr)' } },
+        span({ style: { fontSize: 12.5, color: 'var(--text)' } },
+          sending ? `Sending invites… ${waveProgress.done} of ${waveProgress.total}`
+            : waveProgress ? `Sent ${waveProgress.sent} invite${waveProgress.sent === 1 ? '' : 's'}${waveProgress.failed ? `, ${waveProgress.failed} could not be sent (see their rows)` : ''}.`
+            : waveConfirm ? `Email a sign-in link to ${wave.length} ${wave.length === 1 ? 'person' : 'people'}? Each keeps their staged role, stores and allotments.`
+            : `${wave.length} staged ${wave.length === 1 ? 'person' : 'people'} in this view ${wave.length === 1 ? "hasn't" : "haven't"} been invited yet. Narrow the view by store, patch, group or role to send a smaller wave.`),
+        div({ style: { display: 'flex', gap: 8 } },
+          !sending && waveProgress && btn({ onClick: () => setWaveProgress(null), style: { ...pill, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)' } }, 'Done'),
+          !waveProgress && !waveConfirm && btn({ onClick: () => setWaveConfirm(true), style: { ...pill, border: 'none', background: 'var(--good)', color: '#fff' } },
+            `Send invites (${wave.length})`),
+          !waveProgress && waveConfirm && btn({ onClick: () => sendWave(wave), style: { ...pill, border: 'none', background: 'var(--good)', color: '#fff' } }, `Yes, send ${wave.length}`),
+          !waveProgress && waveConfirm && btn({ onClick: () => setWaveConfirm(false), style: { ...pill, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)' } }, 'Cancel')));
+    })(),
     card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
       div({ className: 'to-users-grid', style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 600,
         fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
@@ -3130,12 +3235,15 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year);
           const pto = balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === year);
           const hol = balances.find(b => b.personId === row.personId && b.bucket === 'holiday' && b.year === year);
+          // A staged invite shows the allotments it will get at first sign-in.
+          const sg = row.staged ? (row.stagedGrant || {}) : null;
+          const stagedCell = x => x == null ? '—' : `${x} d`;
           const isAdmin = row.personId && admins.some(a => a.personId === row.personId);
           const isEditing = editing === row.key;
           const tier = rosterTierOf(row);
           const reports = directReports.get(row.key);
           const isOpen = expanded.has(row.key);
-          const suggestion = isOpen ? suggestApprovalRouting(row, { roster, routingRows: routing, staffAssignments }) : null;
+          const suggestion = isOpen && onSuggestRouting ? suggestApprovalRouting(row, { roster, routingRows: routing, staffAssignments }) : null;
           const contact = [row.preferredEmail || row.email, row.phone].filter(Boolean).join(' · ');
           return h(React.Fragment, { key: row.key }, div({ 'data-roster-row': row.key, className: 'to-users-grid', style: {
             display: 'grid', gridTemplateColumns: COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 600,
@@ -3153,7 +3261,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   span({ style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name),
                   h(InfoDot, { title: PROVENANCE_TITLE[row.provenance] })),
                 div({ style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                  (row.loc ? sName(row.loc) : 'District/patch') + ' · ' + tier),
+                  (row.loc ? sName(row.loc) : (row.staged ? 'No home store yet' : 'District/patch')) + ' · ' + tier),
                 div({ 'data-contact': '', style: { fontSize: 11, color: contact ? 'var(--text2)' : 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
                   contact || 'No email or phone on file'),
               )),
@@ -3177,7 +3285,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
             // what actually lets this column shrink on mobile -- the grid-template-columns share
             // alone was never sufficient without this.
             div({ className: 'to-status-cell', style: { minWidth: 0 } },
-              h(StatusPill, row.personId ? { label: 'Active', tone: 'good' } : { label: 'No login yet', tone: 'muted' }),
+              h(StatusPill, row.personId ? { label: 'Active', tone: 'good' } : row.staged ? { label: 'Staged', tone: 'warn', title: row.invitedAt ? 'Invite emailed; not signed in yet' : 'Ready to invite; no email sent yet' } : { label: 'No login yet', tone: 'muted' }),
+              row.staged && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, row.invitedAt ? 'Invite sent' : 'Not invited yet'),
               // bl-20 (2026-12-07): last-login date next to the Active/No-login-yet pill. Only a
               // row with a real personId can have ever logged in at all; lastLogins is keyed by
               // profile id (same id as row.personId), fed from the service-role-backed
@@ -3196,7 +3305,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   btn({ onClick: () => save(row), style: { padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Save'),
                   btn({ onClick: () => setEditing(null), style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Cancel'))
               : div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, justifySelf: 'start' } },
-                  !row.personId && btn({ onClick: () => inviteRow(row), disabled: inviteBusy === row.key,
+                  row.staged && btn({ onClick: () => sendStagedRow(row), disabled: inviteBusy === row.key,
+                    title: `Email a sign-in link to ${row.email}. Their staged role, stores and allotments stay as set.`,
+                    style: { padding: '7px 14px', borderRadius: 6, border: row.invitedAt ? '.5px solid var(--bdr)' : 'none', background: row.invitedAt ? 'transparent' : 'var(--good)', color: row.invitedAt ? 'var(--text2)' : '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', opacity: inviteBusy === row.key ? .6 : 1 } },
+                    inviteBusy === row.key ? 'Sending…' : row.invitedAt ? 'Resend invite' : 'Send invite'),
+                  !row.personId && !row.staged && btn({ onClick: () => inviteRow(row), disabled: inviteBusy === row.key,
                     title: (row.preferredEmail || row.email) ? `Send a sign-in link to ${row.preferredEmail || row.email}` : 'No email on file -- use "Invite from Employee Roster" to add one, or "+ Add User Manually"',
                     style: { padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', opacity: inviteBusy === row.key ? .6 : 1 } },
                     inviteBusy === row.key ? 'Sending…' : 'Invite'),
@@ -3227,6 +3340,13 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   // current year on open; switching it re-reads that year's existing balance via
                   // retargetEditYear so an admin correcting last year's missed grant sees last
                   // year's real number, not a blank/default.
+                  row.staged && h('select', { value: form.home || '', 'aria-label': 'Home store', title: 'Home store',
+                      onChange: e => setForm({ ...form, home: e.target.value }),
+                      style: { fontSize: 10, padding: '2px 4px', borderRadius: 4, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text2)' } },
+                    h('option', { value: '' }, 'Home store…'),
+                    h('option', { value: OFFICE_LOC }, 'Office'),
+                    ALL_LOCS.map(l => h('option', { key: l, value: l }, sName(l)))),
+                  row.staged ? div({ style: { fontSize: 10, color: 'var(--text3)' } }, `${form.year} allotment`) :
                   h('select', { value: form.year, onChange: e => retargetEditYear(row, Number(e.target.value)), title: 'Grant year',
                       style: { fontSize: 10, padding: '2px 4px', borderRadius: 4, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text3)' } },
                     [year - 2, year - 1, year, year + 1].map(y => h('option', { key: y, value: y }, String(y)))),
@@ -3234,8 +3354,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                       style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }))
               : div(null,
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
-                    div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, vac ? fmtDaysAmount(availableDays(vac), policies, 'vacation') : '—'),
-                    row.personId && btn({ onClick: () => openEdit(row), title: 'Adjust Vacation/PTO/Holiday',
+                    div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.vacation) : vac ? fmtDaysAmount(availableDays(vac), policies, 'vacation') : '—'),
+                    (row.personId || row.staged) && btn({ onClick: () => openEdit(row), title: row.staged ? 'Edit home store and staged Vacation/PTO/Holiday' : 'Adjust Vacation/PTO/Holiday',
                       style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust'),
                     // "Log Partial Day" (owner ask, 2026-12-08) -- distinct from "Adjust" just to
                     // its left: Adjust edits the raw balance total with no date or audit trail;
@@ -3243,18 +3363,18 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                     // amount, visible on the Team Calendar like any other entry.
                     row.personId && btn({ onClick: () => setPartialDayTarget(row), title: 'Log a dated, fractional-day time off entry (e.g. half a day)',
                       style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, '½ Day')),
-                  h(GrantSourceBadge, { grantSource: vac?.grantSource })),
+                  sg ? div({ style: { fontSize: 10, color: 'var(--text3)' } }, sg.year ? `${sg.year} staged` : 'staged') : h(GrantSourceBadge, { grantSource: vac?.grantSource })),
             isEditing
               ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
               : div(null,
-                  div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, pto ? fmtDaysAmount(availableDays(pto), policies, 'pto') : '—'),
+                  div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.pto) : pto ? fmtDaysAmount(availableDays(pto), policies, 'pto') : '—'),
                   h(GrantSourceBadge, { grantSource: pto?.grantSource })),
             isEditing
               ? h('input', { type: 'number', min: 0, value: form.holiday, placeholder: '0', 'aria-label': 'Holiday days', onChange: e => setForm({ ...form, holiday: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
               : div({ 'data-holiday-cell': row.key },
-                  div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, hol ? fmtDaysAmount(availableDays(hol), policies, 'holiday') : '—'),
+                  div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.holiday) : hol ? fmtDaysAmount(availableDays(hol), policies, 'holiday') : '—'),
                   h(GrantSourceBadge, { grantSource: hol?.grantSource })),
           ),
           isOpen && reports && div({ 'data-direct-reports': row.key, style: {
@@ -3469,7 +3589,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   // modal-level Account Access Type / Time Off Admin / Super Admin options RosterInviteModal has
   // (a picklist of many rows, not a single-person form) -- defaults to Full Meridian access, same
   // convention as every other invite surface.
-  const [inviteAccess, setInviteAccess] = useState('full');
+  const [inviteAccess, setInviteAccess] = useState('timeoff_only');
   const [inviteGrantAdmin, setInviteGrantAdmin] = useState(false);
   const [inviteSuperAdmin, setInviteSuperAdmin] = useState(false);
   useEffect(() => { if (!inviteGrantAdmin) setInviteSuperAdmin(false); }, [inviteGrantAdmin]);
@@ -3585,7 +3705,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         h('datalist', { id: 'sync-invite-position-tag-options' }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
       div(null,
         div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- set BEFORE inviting, applies to whoever you invite below'),
-        h(SegmentedPills, { value: inviteAccess, onChange: setInviteAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
+        h(SegmentedPills, { value: inviteAccess, onChange: setInviteAccess, options: TIME_OFF_INVITE_ACCESS_OPTIONS }),
         inviteAccess === 'timeoff_only' && (inviteRole === 'admin' || inviteRole === 'owner')
           ? div({ style: { fontSize: 10.5, color: '#ef4444', marginTop: 4, fontWeight: 600 } },
               phLabel('warning', 'Role above is admin/owner -- unconditionally un-restrictable, so "Time Off only" will NOT actually confine this person.', { top: true }))
@@ -4714,9 +4834,13 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
 // AdminAdminsListTab -- "who has Time Off admin rights", also extracted out of the former
 // AdminPoliciesTab for the same reason as AdminGrantCarryoverTab above: its own bounded section
 // instead of a trailing card nobody expects on a "Policies" screen.
-export function AdminAdminsListTab({ admins, roster, onChanged }) {
-  const nameOf = personId => roster.find(r => r.personId === personId)?.name || personId;
-  const roleOf = personId => roster.find(r => r.personId === personId)?.role || null;
+export function AdminAdminsListTab({ admins, roster, profiles = [], onChanged }) {
+  // Owner report 2026-12-19: rows showed raw account ids. Accounts that aren't on the Users roster
+  // (no LifeLenz match yet) still have a profile, so fall back to its name, then its email.
+  const profOf = personId => (profiles || []).find(p => p.id === personId) || null;
+  const nameOf = personId => roster.find(r => r.personId === personId)?.name
+    || profOf(personId)?.name || profOf(personId)?.email || 'Unknown account';
+  const roleOf = personId => roster.find(r => r.personId === personId)?.role || profOf(personId)?.role || null;
   // Super Admin promote/demote (owner ask, 2026-12-07) -- grantTimeOffAdmin() already upserts by
   // person_id, so re-calling it on an already-admin row with the opposite superAdmin value is a
   // clean toggle, not a separate write path. Previously time_off_admins.super_admin had no UI
@@ -4762,11 +4886,16 @@ export function AdminAdminsListTab({ admins, roster, onChanged }) {
 // the Routing sub-section -- same prefill object AdminRoutingTab itself already knows how to
 // consume; this component only decides WHICH sub-section to land on.
 // ============================================================================
+// Teams (approval routing) is hidden until the owner decides how approvals should be routed
+// (owner ask 2026-12-19: "Hide teams from settings until we can figure out it works or will be
+// needed"). With no routing rules, Time Off admins decide every request. Flip this to bring the
+// tab, and the Users "Suggested approver" shortcut into it, back.
+export const TEAMS_SETTINGS_ENABLED = false;
 const SETTINGS_SECTIONS = [
   { id: 'grant', label: 'Grant & Carryover' },
   { id: 'blackouts', label: 'Blackout Dates' },
   { id: 'admins', label: 'Time Off Admins' },
-  { id: 'routing', label: 'Teams' },
+  ...(TEAMS_SETTINGS_ENABLED ? [{ id: 'routing', label: 'Teams' }] : []),
 ];
 
 // A non-admin approver only gets the two policy-reference sections -- never Time Off Admins
@@ -4784,7 +4913,7 @@ const APPROVER_SETTINGS_SECTIONS = SETTINGS_SECTIONS.filter(s => s.id === 'grant
 // behavior (readOnly omitted/false) is unchanged: same sections, same editable tabs as before.
 function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, admins, roster, profiles = [], onChanged, staffAssignments, prefill, benefitTiers = [], readOnly = false }) {
   const [section, setSection] = useState('grant');
-  useEffect(() => { if (prefill && !readOnly) setSection('routing'); }, [prefill, readOnly]);
+  useEffect(() => { if (prefill && !readOnly && TEAMS_SETTINGS_ENABLED) setSection('routing'); }, [prefill, readOnly]);
   const sections = readOnly ? APPROVER_SETTINGS_SECTIONS : SETTINGS_SECTIONS;
   const activeSection = readOnly && section !== 'grant' && section !== 'blackouts' ? 'grant' : section;
 
@@ -4795,8 +4924,8 @@ function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, adm
     h(UnderlineTabs, { tabs: sections, value: activeSection, onChange: setSection }),
     activeSection === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers, readOnly }),
     activeSection === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged, readOnly }),
-    !readOnly && section === 'admins' && h(AdminAdminsListTab, { admins, roster, onChanged }),
-    !readOnly && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill }),
+    !readOnly && section === 'admins' && h(AdminAdminsListTab, { admins, roster, profiles, onChanged }),
+    !readOnly && TEAMS_SETTINGS_ENABLED && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill }),
   );
 }
 
@@ -6715,10 +6844,12 @@ function _inviteRow(r, idx, isLast, onOpenPerson, removal = null) {
         h(Avatar, { name: r.name || r.email, color: roleColor(r.role), size: 22 }),
         div({ style: { minWidth: 0, overflow: 'hidden' } },
           div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.name || r.email),
-          r.name ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.email) : null))
+          (r.name || r.loc) ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [r.name ? r.email : null, r.loc ? sName(r.loc) : null].filter(Boolean).join(' · ')) : null))
     : div({ style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
-        h(Avatar, { name: r.email, color: roleColor(r.role), size: 22 }),
-        div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.email));
+        h(Avatar, { name: r.name || r.email, color: roleColor(r.role), size: 22 }),
+        div({ style: { minWidth: 0, overflow: 'hidden' } },
+          div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.name || r.email),
+          (r.name || r.loc) ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [r.name ? r.email : null, r.loc ? sName(r.loc) : null].filter(Boolean).join(' · ')) : null));
   const statusCell = div(null,
     h(StatusPill, { label: _INVITE_STATUS_LABEL[r.status] || r.status, tone: _INVITE_STATUS_TONE[r.status] || 'muted' }),
     r.daysSinceInvite != null
@@ -6778,7 +6909,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
   const fileBase = `time-off-invite-status_${new Date().toISOString().slice(0, 10)}`;
   function doExportCsv() {
     const { headers, rows } = inviteAcceptanceReportCsvRows(report, {
-      statusLabelOf: s => _INVITE_STATUS_LABEL[s] || s, generatedAt: new Date().toLocaleString(),
+      statusLabelOf: s => _INVITE_STATUS_LABEL[s] || s, locLabelOf: sName, generatedAt: new Date().toLocaleString(),
     });
     exportReportCSV({ filename: fileBase, headers, rows });
   }
@@ -6787,7 +6918,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
     setPdfStatus('busy');
     try {
       const generatedAt = new Date().toLocaleString();
-      const { headers, rows } = inviteAcceptanceReportCsvRows(report, { statusLabelOf: s => _INVITE_STATUS_LABEL[s] || s, generatedAt });
+      const { headers, rows } = inviteAcceptanceReportCsvRows(report, { statusLabelOf: s => _INVITE_STATUS_LABEL[s] || s, locLabelOf: sName, generatedAt });
       await exportReportPDF({ filename: fileBase, title: 'Invite Status', subtitle: `Generated ${generatedAt}`, headers, rows });
     } finally {
       setPdfStatus('idle');
@@ -6797,7 +6928,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
     const term = search.trim().toLowerCase();
     return report.rows
       .filter(r => !statusFilter || r.status === statusFilter)
-      .filter(r => !term || (r.name || '').toLowerCase().includes(term) || r.email.toLowerCase().includes(term));
+      .filter(r => !term || (r.name || '').toLowerCase().includes(term) || r.email.toLowerCase().includes(term) || (r.loc ? sName(r.loc).toLowerCase().includes(term) : false));
   }, [report.rows, statusFilter, search]);
   const chips = [
     { id: null, label: `All · ${report.counts.total}` },
@@ -6828,7 +6959,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
       display: 'grid', gridTemplateColumns: _INVITE_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 720,
       fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em',
     },
-  }, span(null, 'Name / email'), span(null, 'Invited'), span(null, 'Accepted'), span(null, 'Last login'), span(null, 'Status'), span(null, ''));
+  }, span(null, 'Name / email / location'), span(null, 'Invited'), span(null, 'Accepted'), span(null, 'Last login'), span(null, 'Status'), span(null, ''));
   const listBody = !rows.length
     ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
         report.rows.length ? 'No invites match these filters.' : 'No invites staged yet.')
@@ -8129,7 +8260,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       setBalances(bal);
       setNextYearBalances(balNext || []);
       setRequests(reqs);
-      setRouting(route);
+      setRouting(activeRoutingRows(route || [], profRows || []));
       setTempCoverage(tempCov);
       setBlackouts(black);
       setProfiles(profRows);
@@ -8386,8 +8517,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // admin gate on this line, same "additive, every employee-visible tab is still valid under
       // Admin view" posture 'team-balances' just above already has.
       tab === 'my-people' && h(MyPeopleTab, { roster: myHierarchyRoster }),
-      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
-        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
+      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, pendingInvites, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
+        staffAssignments, routing, onSuggestRouting: TEAMS_SETTINGS_ENABLED ? (s => { setRoutingPrefill({ ...s }); setTab('settings'); }) : undefined, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
       // `scopeLock` is null for a real admin (full, unrestricted Reports, unchanged) and the
       // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
@@ -8402,7 +8533,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
     ),
     personModal && h(PersonDrilldownModal, {
       person: personModal, me: meView, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,
-      onClose: () => setPersonModal(null),
+      onClose: () => setPersonModal(null), onPersonSaved: loadAll,
       onDecide: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }
         // Same silent-failure trap as ApprovalsTab's decide() (that function's own comment has

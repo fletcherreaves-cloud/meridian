@@ -195,7 +195,8 @@ describe('inviteAcceptanceReportCsvRows / payrollManualEntryListCsvRows / timeOf
     const report = { rows: [{ name: 'Alice', email: 'alice@x.com', role: 'gm', invitedAt: '2026-12-01T00:00:00Z', acceptedAt: null, lastLogin: null, status: 'stale', daysSinceInvite: 10 }] };
     const { headers, rows } = inviteAcceptanceReportCsvRows(report, { statusLabelOf: s => ({ stale: 'Overdue' }[s] || s) });
     expect(headers).toContain('Status');
-    expect(rows[0]).toEqual(['Alice', 'alice@x.com', 'gm', '2026-12-01', '', '', 'Overdue', 10]);
+    // + Location column after Email (2026-12-19); this row has no location, so it is blank.
+    expect(rows[0]).toEqual(['Alice', 'alice@x.com', '', 'gm', '2026-12-01', '', '', 'Overdue', 10]);
   });
 
   it('payrollManualEntryListCsvRows includes the chosen pay period and a flat row per request', () => {

@@ -553,6 +553,51 @@ export function suggestApprovalRouting(row, { roster = [], routingRows = [], sta
   return { personId: row.personId, approverPersonId: approver.personId, approverName: approver.name, basis, currentApproverPersonId, currentSource };
 }
 
+// Staged invites as Users-panel rows (owner, 2026-12-19: "see them on one page with their vacation/pto/holiday
+// allotments"). A staged invite has no account yet, so its allotments live on the invite (staged_*) and become
+// real balances at first sign-in. Only invites still waiting (not consumed) and not already matching an account's
+// email are listed, so a person never shows twice. Pure: the caller passes the loaded invites and profiles.
+export function buildStagedInviteRows(pendingInvites = [], { profiles = [] } = {}) {
+  const accountEmails = new Set((profiles || []).map(p => String(p?.email || '').trim().toLowerCase()).filter(Boolean));
+  const out = [];
+  for (const inv of pendingInvites || []) {
+    if (!inv || inv.consumedAt) continue;
+    const email = String(inv.email || '').trim().toLowerCase();
+    if (!email || accountEmails.has(email)) continue;
+    out.push({
+      key: `invite:${email}`, personId: null, staged: true, provenance: 'invite',
+      name: inv.stagedName || email, email, preferredEmail: email,
+      role: inv.role || null, positionTag: inv.positionTag || null, accessibleLocs: inv.accessibleLocs ?? null,
+      loc: inv.stagedLoc || null, invitedAt: inv.invitedAt || null, jobTitleCode: inv.stagedJobCode || null, accessType: inv.accessType || null,
+      stagedGrant: { year: inv.stagedGrantYear ?? null, vacation: inv.stagedVacationDays ?? null, pto: inv.stagedPtoDays ?? null, holiday: inv.stagedHolidayDays ?? null },
+    });
+  }
+  return out.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+}
+
+// "Office / Above Store" filter on the Users panel (owner, 2026-12-19): anyone whose home store is Office (99999)
+// or whose role sits above a single store -- owners, DO/OM, supervisors, office, maintenance, IT, people/training.
+export const ABOVE_STORE_ROLES = new Set(['admin', 'owner', 'vp', 'do', 'om', 'area_supervisor', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support']);
+export function isAboveStoreRow(row) {
+  if (!row) return false;
+  if (row.loc != null && String(row.loc).replace(/^0+/, '') === '99999') return true;
+  return ABOVE_STORE_ROLES.has(String(row.role || ''));
+}
+
+// The wave the Users panel's "Send invites" button sends to: every staged row the current filters show (role pill,
+// Office / Above Store, store/patch/group selection, search) that has not been emailed yet. Already-sent rows are
+// re-sent one at a time from their own row instead, so a wave never emails anyone twice.
+export function stagedInviteWave(rows = []) {
+  return (rows || []).filter(r => r && r.staged && r.email && !r.invitedAt);
+}
+
+// The Users panel lists people who have an account plus staged invites (owner, 2026-12-19: remove anyone without
+// an active account, then show everyone staged). LifeLenz-only people with neither stay out of this list; they
+// still feed Sync Exceptions, duplicate detection and identity linking, which read the full roster.
+export function usersPanelRows(roster = [], stagedRows = []) {
+  return [...(roster || []).filter(r => r && r.personId), ...(stagedRows || [])];
+}
+
 // One key for a Sync Exceptions dismissal, used on both the save side (dismissTimeOffException) and the
 // match side (detectSyncExceptions below). A store number with leading zeros and one without are the
 // same store, and a person with no single store (a DO or supervisor held by name, loc null) is saved
@@ -681,6 +726,15 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
 // via public.my_locs()) are untouched by this function and by the Teams feature built around it
 // -- see memory/plan-time-off-teams-2026-12-07.md for why a mid-build message proposing to make
 // this the real authorization boundary was not acted on without the owner's own direct say.
+// Routing rules whose approver account is disabled or merged away are dropped before any chain is
+// resolved (owner ask 2026-12-19, removing test logins): a request must never be shown as going to,
+// or notify, an account that can no longer sign in. Profiles carry merged_into/disabled_at as loaded.
+export function activeRoutingRows(routingRows = [], profiles = []) {
+  const gone = new Set((profiles || []).filter(p => p && (p.merged_into || p.disabled_at || p.mergedInto || p.disabledAt)).map(p => p.id));
+  if (!gone.size) return routingRows || [];
+  return (routingRows || []).filter(r => !(r && r.approverPersonId && gone.has(r.approverPersonId)));
+}
+
 export function resolveApprovalChain({
   personId, loc, routingRows = [], personKey = null, staffAssignments = [], asOfDate = new Date(),
   patchByLoc = {}, tempCoverageRows = [],
@@ -1667,7 +1721,10 @@ export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], las
     const stale = daysSinceInvite != null && daysSinceInvite > staleDays;
     const status = accepted ? 'accepted' : stale ? 'stale' : inv.invitedAt ? 'pending' : 'not_sent';
     rows.push({
-      email: inv.email, profileId: profile?.id || null, name: profile?.name || null,
+      // Staged name when there is no account yet (owner, 2026-12-19: "add the name, then email").
+      email: inv.email, profileId: profile?.id || null, name: profile?.name || inv.stagedName || null,
+      // Location (owner, 2026-12-19: "and location"): the staged home store, else an account's single store.
+      loc: inv.stagedLoc || (Array.isArray(profile?.accessible_locs) && profile.accessible_locs.length === 1 ? profile.accessible_locs[0] : null),
       role: inv.role || null, hasInviteRecord: true,
       invitedAt: inv.invitedAt || null, acceptedAt: inv.consumedAt || null,
       lastLogin: profile?.id ? (lastLogins[profile.id] ?? null) : null,
@@ -2237,10 +2294,10 @@ export function timeOffAuditFieldDiff(entry, { nameOf = String, storeLabelOf = S
 // (views/time-off.js's own _INVITE_STATUS_LABEL) so this stays a pure data transform with no
 // display-label table of its own, same dependency-injection convention every other CsvRows
 // function in this file already uses for bucket/status labels.
-export function inviteAcceptanceReportCsvRows(report, { statusLabelOf = (s) => s, generatedAt = null } = {}) {
-  const headers = ['Name', 'Email', 'Role', 'Invited', 'Accepted', 'Last login', 'Status', 'Days since invite'];
+export function inviteAcceptanceReportCsvRows(report, { statusLabelOf = (s) => s, locLabelOf = (l) => l, generatedAt = null } = {}) {
+  const headers = ['Name', 'Email', 'Location', 'Role', 'Invited', 'Accepted', 'Last login', 'Status', 'Days since invite'];
   const rows = (report?.rows || []).map(r => [
-    r.name || '', r.email, r.role || '',
+    r.name || '', r.email, r.loc ? locLabelOf(r.loc) : '', r.role || '',
     r.invitedAt ? String(r.invitedAt).slice(0, 10) : '',
     r.acceptedAt ? String(r.acceptedAt).slice(0, 10) : '',
     r.lastLogin ? String(r.lastLogin).slice(0, 10) : '',

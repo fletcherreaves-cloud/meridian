@@ -222,6 +222,34 @@ export async function onFreshSignIn(userId) {
   } catch {}
 }
 
+// ── Password required after an emailed-link sign-in (owner ask, 2026-12-19) ───────────────────
+// An invite or magic link signs the person straight in with no password, so they could never use
+// the email + password login screen afterwards. A session that came from an emailed link (or a
+// one-time code) and whose account has never set a password through this app goes to the
+// set-password screen before anything else, with no skip. How the session was signed in comes from
+// the access token's own `amr` claim (Supabase writes 'password', 'otp', 'magiclink', 'invite',
+// 'recovery'), so a password sign-in is never stopped, even for an account that predates the
+// marker. The marker is user_metadata.password_set, written with every password this app sets.
+const LINK_SIGN_IN_METHODS = new Set(['otp', 'magiclink', 'invite', 'recovery', 'email/signup', 'email_signup']);
+export function sessionAuthMethods(session) {
+  try {
+    const part = String(session?.access_token || '').split('.')[1];
+    if (!part) return [];
+    const b64 = part.replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(decodeURIComponent(Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)),
+      c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0')).join('')));
+    return (Array.isArray(json?.amr) ? json.amr : []).map(m => String(m?.method || m || '').toLowerCase()).filter(Boolean);
+  } catch { return []; }
+}
+export function mustSetPasswordAfterSignIn(session) {
+  if (!session?.user) return false;
+  if (session.user.user_metadata?.password_set === true) return false;
+  const methods = sessionAuthMethods(session);
+  if (methods.includes('password')) return false;
+  return methods.some(m => LINK_SIGN_IN_METHODS.has(m));
+}
+export const PASSWORD_SET_METADATA = { password_set: true };
+
 // ── Screen A: Email + password login ───────────────────────────────────────────
 function LoginScreen({ onForgot }) {
   const [email,   setEmail]   = useState('');
@@ -332,7 +360,7 @@ function ForgotOTPScreen({ email, onVerified, onBack }) {
 }
 
 // ── Screen B3: Set new password (shown after OTP verify, before app access) ────
-function SetPasswordScreen({ onDone }) {
+function SetPasswordScreen({ onDone, required = false }) {
   const [pass,    setPass]    = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
@@ -343,7 +371,7 @@ function SetPasswordScreen({ onDone }) {
     if (pass.length < 8) { setError('Password must be at least 8 characters.'); return; }
     if (pass !== confirm) { setError('Passwords do not match.'); return; }
     setLoading(true); setError('');
-    const { error: err } = await supabase.auth.updateUser({ password: pass });
+    const { error: err } = await supabase.auth.updateUser({ password: pass, data: PASSWORD_SET_METADATA });
     setLoading(false);
     if (err) setError(friendlyAuthError(err));
     else     onDone(); // clear the interstitial — app loads
@@ -351,14 +379,16 @@ function SetPasswordScreen({ onDone }) {
 
   return h('form', { onSubmit: submit, style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.6 } },
-      'Identity verified. Set a password now so you can sign in directly next time.'),
+      required
+        ? 'Set a password to continue. From now on, sign in with your email and this password.'
+        : 'Identity verified. Set a password now so you can sign in directly next time.'),
     h(TextInput, { label: 'New Password', type: 'password', value: pass, onChange: setPass,
       placeholder: 'Min. 8 characters', autoFocus: true, autoComplete: 'new-password' }),
     h(TextInput, { label: 'Confirm Password', type: 'password', value: confirm, onChange: setConfirm,
       placeholder: 'Re-enter password', autoComplete: 'new-password' }),
     h(ErrBox, { msg: error }),
     h(PrimaryBtn, { loading, disabled: !pass || !confirm }, 'Set Password & Enter'),
-    div({ style: { textAlign: 'center', fontSize: 11, color: TEXT3 } },
+    required ? null : div({ style: { textAlign: 'center', fontSize: 11, color: TEXT3 } },
       'You can also skip this and set a password later in Settings.')
   );
 }
@@ -504,6 +534,8 @@ export function AuthGate({ children }) {
   // pendingPasswordSet: true while user has just verified OTP and still needs to set a password.
   // Kept separate so we can show the Set Password screen even though session is now active.
   const [pendingPwSet,      setPendingPwSet] = useState(false);
+  // pwRequired: the set-password screen was forced by an emailed-link sign-in (no skip text).
+  const [pwRequired,        setPwRequired]   = useState(false);
   // pendingConsent: true for the one screen right after a brand-new user sets their first
   // password — the notification-consent prompt (task #91 follow-on, 2026-11-07). Deliberately
   // NOT shown on every login — only this exact first-sign-in path, which is how new accounts
@@ -583,10 +615,15 @@ export function AuthGate({ children }) {
           onFreshSignIn(s.user.id);
         }
         if (cancelled) return;
+        // Signed in from an emailed link with no password yet: set one before entering the app.
+        if ((_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN') && mustSetPasswordAfterSignIn(s)) {
+          setPwRequired(true);
+          setPendingPwSet(true);
+        }
         setSession(s);
         setLoading(false);
         // If sign-out happens while pendingPwSet/pendingConsent, clear those too
-        if (!s) { setPendingPwSet(false); setPendingConsent(false); setScreen('login'); }
+        if (!s) { setPendingPwSet(false); setPwRequired(false); setPendingConsent(false); setScreen('login'); }
         // Owner request 2026-10-17 (app_access_log) — log only a REAL credential-based sign-in,
         // never INITIAL_SESSION (an already-persisted session restored on page load/refresh) or
         // TOKEN_REFRESHED (a silent background renewal). Best-effort, never blocks auth.
@@ -628,7 +665,8 @@ export function AuthGate({ children }) {
   if (session && pendingPwSet) {
     return h(LoginCard, null,
       h(SetPasswordScreen, {
-        onDone: () => { setPendingPwSet(false); setPendingConsent(true); setScreen('login'); }
+        required: pwRequired,
+        onDone: () => { setPendingPwSet(false); setPwRequired(false); setPendingConsent(true); setScreen('login'); }
       })
     );
   }
@@ -685,7 +723,7 @@ export function ChangePasswordBtn({ style = {} }) {
     if (pass.length < 6)  { setError('Password must be at least 6 characters.'); return; }
     if (pass !== confirm)  { setError('Passwords do not match.'); return; }
     setLoading(true); setError('');
-    const { error: err } = await supabase.auth.updateUser({ password: pass });
+    const { error: err } = await supabase.auth.updateUser({ password: pass, data: PASSWORD_SET_METADATA });
     setLoading(false);
     if (err) setError(friendlyAuthError(err));
     else     setSuccess(true);
