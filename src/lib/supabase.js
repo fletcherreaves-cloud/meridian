@@ -10692,6 +10692,8 @@ export async function loadTimeOffPolicies() {
     // src/engine/time-off-grants.js's classifyPayBasis(). Same "map missing/empty is not an
     // error, just nobody overridden yet" shape as unitsByBucket above.
     payBasisOverrides: data.pay_basis_overrides || {},
+    // States Time Off runs in (2026-12-19). Oklahoma when the column is empty or missing.
+    enabledStates: Array.isArray(data.enabled_states) && data.enabled_states.length ? data.enabled_states : ['OK'],
     // Vacation self-service lockdown (owner ask, 2026-12-07) -- "the eligible employees are
     // required to commit to their vacations prior to the year beginning... lock down the
     // ability to a user to actually use this app to request a vacation day, rather notify them
@@ -10730,6 +10732,7 @@ export async function saveTimeOffPolicies(patch) {
   // convention as unitsByBucket just above (the admin UI, once built, would edit the full map
   // client-side and send it back whole on every Save).
   if (patch.payBasisOverrides !== undefined) row.pay_basis_overrides = patch.payBasisOverrides || {};
+  if (Array.isArray(patch.enabledStates) && patch.enabledStates.length) row.enabled_states = patch.enabledStates.map(String);
   if (patch.vacationSelfServiceLocked != null) row.vacation_self_service_locked = !!patch.vacationSelfServiceLocked;
   if (patch.vacationLockedMessage !== undefined) row.vacation_locked_message = patch.vacationLockedMessage?.trim() || null;
   const { error } = await supabase.from('time_off_policies').upsert(row, { onConflict: 'id' });
@@ -11142,6 +11145,34 @@ export async function updatePendingInviteStaging(email, { stagedLoc, grantYear, 
     ...(role ? { role: String(role) } : {}),
   }).eq('email', String(email || '').trim().toLowerCase()).is('consumed_at', null);
   return { error: error ? error.message : null };
+}
+
+// Changes a staged person's invite email (owner ask, 2026-12-19: "make the email editable" for
+// anyone staged, e.g. a store inbox). pending_invites is keyed by email, and approval rules that are
+// waiting for someone's first sign-in (time_off_approval_routing.approver_email / person_email) are
+// keyed by that same email, so those rules move with it or they would never turn on. invited_at is
+// cleared: any invite already sent went to the old address. Refuses an address that already has an
+// account or another staged invite. Returns { error } or { error: null, rulesMoved }.
+export async function changePendingInviteEmail(oldEmail, newEmail) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const from = String(oldEmail || '').trim().toLowerCase();
+  const to = String(newEmail || '').trim().toLowerCase();
+  if (!from || !to) return { error: 'Enter an email' };
+  if (from === to) return { error: null, rulesMoved: 0 };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return { error: 'Not a valid email' };
+  const { data: acct } = await supabase.from('profiles').select('id').ilike('email', to).limit(1);
+  if (acct && acct.length) return { error: 'That email already has an account' };
+  const { data: moved, error } = await supabase.from('pending_invites')
+    .update({ email: to, invited_at: null }).eq('email', from).is('consumed_at', null).select('email');
+  if (error) return { error: /duplicate|unique/i.test(error.message) ? 'Another staged person already uses that email' : error.message };
+  if (!moved || !moved.length) return { error: 'That staged invite was not found (already signed in?)' };
+  let rulesMoved = 0;
+  for (const col of ['approver_email', 'person_email']) {
+    const { data, error: rErr } = await supabase.from('time_off_approval_routing').update({ [col]: to }).ilike(col, from).select('id');
+    if (rErr) return { error: `Email changed, but approval rules could not be moved: ${rErr.message}` };
+    rulesMoved += (data || []).length;
+  }
+  return { error: null, rulesMoved };
 }
 
 // Marks a pending_invites row as actually emailed -- see schema-pending-invites-invited-at-
@@ -11694,11 +11725,12 @@ export async function setTimeOffAccountStatus({ personId, status, reason }) {
 export async function loadTimeOffExceptionDismissals() {
   if (!supabase) return [];
   const { data, error } = await supabase.from('time_off_exception_dismissals')
-    .select('id, loc, candidate_key, reason, dismissed_by, dismissed_at, undone_by, undone_at');
+    .select('id, loc, candidate_key, reason, dismissed_by, dismissed_at, undone_by, undone_at, hidden_from_recent_at');
   if (error) { console.warn('[time_off_exception_dismissals] load error:', error.message); return []; }
   return (data || []).map(r => ({
     id: r.id, loc: r.loc, candidateKey: r.candidate_key, reason: r.reason,
     dismissedBy: r.dismissed_by, dismissedAt: r.dismissed_at, undoneBy: r.undone_by, undoneAt: r.undone_at,
+    hiddenFromRecentAt: r.hidden_from_recent_at || null,
   }));
 }
 
@@ -11711,9 +11743,21 @@ export async function dismissTimeOffException({ loc, candidateKey, reason }) {
     // Same normalization detectSyncExceptions matches on (exceptionDismissLoc): a no-store person saves loc ''.
     loc: String(loc ?? '').trim().replace(/^0+/, '') || String(loc ?? '').trim(), candidate_key: candidateKey,
     reason: reason || null, dismissed_by: uid, dismissed_at: new Date().toISOString(), undone_by: null, undone_at: null,
+    hidden_from_recent_at: null,
   };
   const { error } = await supabase.from('time_off_exception_dismissals').upsert(row, { onConflict: 'loc,candidate_key' });
   return { error: error ? error.message : null };
+}
+
+// Sync Exceptions "Recently actioned" -> Clear list (owner ask 2026-12-19). Hides dismissals from
+// that list only; they still keep the person off Sync Exceptions. `hidden` false brings them back.
+export async function setTimeOffDismissalsHiddenFromRecent(ids, hidden = true) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const list = (ids || []).filter(Boolean);
+  if (!list.length) return { error: null, count: 0 };
+  const { data, error } = await supabase.from('time_off_exception_dismissals')
+    .update({ hidden_from_recent_at: hidden ? new Date().toISOString() : null }).in('id', list).select('id');
+  return { error: error ? error.message : null, count: (data || []).length };
 }
 
 export async function undoTimeOffExceptionDismissal(id) {

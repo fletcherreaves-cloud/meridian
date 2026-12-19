@@ -26,7 +26,7 @@ import {
   loadTimeOffBalances, saveTimeOffBalance, loadTimeOffRequests, submitTimeOffRequest, decideTimeOffRequest,
   cancelTimeOffRequest, awardTimeOff, getTimeOffOverlapCount, loadTimeOffApprovalRouting, loadTimeOffBlackoutDates,
   loadTimeOffRequestDraft, saveTimeOffRequestDraft, clearTimeOffRequestDraft, loadTimeOffAccountStatus,
-  setTimeOffAccountStatus, loadTimeOffExceptionDismissals, dismissTimeOffException, undoTimeOffExceptionDismissal,
+  setTimeOffAccountStatus, loadTimeOffExceptionDismissals, dismissTimeOffException, undoTimeOffExceptionDismissal, setTimeOffDismissalsHiddenFromRecent,
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
   loadLifelenzRosterStatusChanges,
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
@@ -40,7 +40,7 @@ import {
   loadQsrGeidLinks, loadQsrPayPeriodHistoryForGeids,
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
   loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
-  mergeProfiles, updatePendingInviteStaging,
+  mergeProfiles, updatePendingInviteStaging, changePendingInviteEmail,
 } from '../lib/supabase.js';
 import { sendInviteLink } from '../lib/invite-send.js';
 import { sendStagedInvite, sendStagedInvites } from '../lib/staged-invite-send.js';
@@ -48,7 +48,7 @@ import { findDuplicateProfiles, describeDuplicateReason, validateMergePair } fro
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { ChangeEmailBtn } from '../components/AuthGate.js';
 import {
-  buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, balanceForRequest, blackoutConflicts,
+  buildEligibleRoster, detectSyncExceptions, exceptionDismissLoc, resolveApprovalChain, availableDays, balanceForRequest, blackoutConflicts,
   daysRequested, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
@@ -58,7 +58,7 @@ import {
   managerResponseTimeReport, managerResponseTimeReportCsvRows,
   overlappingAbsencesReport, overlappingAbsencesReportCsvRows,
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
-  isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows, isWaitingRoutingRow, inviteEmailProblem, roleForStagedJobCode, rowInLocationScope,
+  isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows, isWaitingRoutingRow, inviteEmailProblem, roleForStagedJobCode, rowInLocationScope, reportingChainForStore,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
@@ -94,13 +94,37 @@ import { InfoIcon } from '../engine/forecast.js';
 // LocationSelector consumer in this app uses (composite-indices.js, above-store-onepager.js),
 // built once over every store the app knows about, not re-derived per render.
 const ALL_LOCS = lazyRoster(() => activeStoreLocs());
-const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
+const _fullLocTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
+// States Time Off runs in (owner, 2026-12-19: Oklahoma only for now, Florida back on later with one
+// switch). time_off_policies.enabled_states drives it; TimeOffPanel sets it once policies load.
+// Every location picker, store list and scope tree in this view reads timeOffLocs()/locTree(), so
+// Florida stores simply are not offered while it is off. Patch membership (_patchByLoc) still uses
+// the full tree: it describes the org, not what is offered.
+let _enabledStates = ['OK'];
+let _treeCache = null;
+export function setTimeOffEnabledStates(states) {
+  const next = Array.isArray(states) && states.length ? states.map(String) : ['OK'];
+  if (next.join(',') !== _enabledStates.join(',')) { _enabledStates = next; _treeCache = null; }
+}
+export function timeOffEnabledStates() { return _enabledStates.slice(); }
+export function timeOffLocs() { return ALL_LOCS.filter(l => _enabledStates.includes(INV_ORG_COORDS[unpadLoc(l)]?.state)); }
+// "All" while a state is switched off means every store in the enabled states, not "no filter":
+// otherwise roster-only people at a switched-off state's stores would still show. Null (no filter)
+// only when every state is on.
+function allScopeLocs() {
+  const allStates = new Set(ALL_LOCS.map(l => INV_ORG_COORDS[unpadLoc(l)]?.state).filter(Boolean));
+  return [...allStates].every(st => _enabledStates.includes(st)) ? null : timeOffLocs();
+}
+function locTree() {
+  if (!_treeCache) _treeCache = buildLocationHierarchy(timeOffLocs().map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
+  return _treeCache;
+}
 // Oklahoma stores: where Office people and anyone with no store count when the Users list is narrowed (rowScopeLocs).
 const _OK_LOCS = ALL_LOCS.filter(l => INV_ORG_COORDS[unpadLoc(l)]?.state === 'OK');
 // Teams' patch scope (2026-12-07) resolves through this SAME tree -- never a second patch
 // definition -- so it can't silently disagree with the Patch tier every other LocationSelector
 // consumer already shows. See engine/time-off.js's buildPatchByLoc/resolveApprovalChain.
-const _patchByLoc = buildPatchByLoc(_locTree.patches);
+const _patchByLoc = buildPatchByLoc(_fullLocTree.patches);
 
 // Supabase's magic-link redirect target -- byte-identical to src/views/admin.js's own sendInvite()
 // computation (not extracted into a shared helper for a 2-line, 2-call-site expression). Kept here
@@ -1492,7 +1516,7 @@ export function PersonCardEditor({ person, balances = [], onSaved }) {
   const bal = bucket => balances.find(b => b.personId === person.personId && b.bucket === bucket && b.year === year);
   const str = v => v == null ? '' : String(v);
   const [f, setF] = useState(() => staged
-    ? { name: person.name === person.email ? '' : (person.name || ''), home: person.loc || '', jobCode: person.jobTitleCode || '', vacation: str(sg.vacation), pto: str(sg.pto), holiday: str(sg.holiday) }
+    ? { name: person.name === person.email ? '' : (person.name || ''), email: person.email || '', home: person.loc || '', jobCode: person.jobTitleCode || '', vacation: str(sg.vacation), pto: str(sg.pto), holiday: str(sg.holiday) }
     : { vacation: str(bal('vacation')?.grantedDays), pto: str(bal('pto')?.grantedDays), holiday: str(bal('holiday')?.grantedDays) });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
@@ -1501,8 +1525,18 @@ export function PersonCardEditor({ person, balances = [], onSaved }) {
     setBusy(true); setMsg(null);
     let err = null;
     if (staged) {
+      // Email first: the invite is keyed by it, so the rest of the save targets the new address.
+      let email = person.email;
+      const newEmail = String(f.email || '').trim().toLowerCase();
+      if (newEmail && newEmail !== String(person.email || '').toLowerCase()) {
+        const problem = inviteEmailProblem(newEmail);
+        if (problem) { setBusy(false); setMsg({ ok: false, text: `Could not save: ${problem}` }); return; }
+        const moved = await changePendingInviteEmail(person.email, newEmail);
+        if (moved?.error) { setBusy(false); setMsg({ ok: false, text: `Could not save: ${moved.error}` }); return; }
+        email = newEmail;
+      }
       const jobChanged = (f.jobCode || '') !== (person.jobTitleCode || '');
-      const res = await updatePendingInviteStaging(person.email, { name: f.name, stagedLoc: f.home, grantYear, vacation: f.vacation, pto: f.pto, holiday: f.holiday,
+      const res = await updatePendingInviteStaging(email, { name: f.name, stagedLoc: f.home, grantYear, vacation: f.vacation, pto: f.pto, holiday: f.holiday,
         ...(jobChanged ? { jobCode: f.jobCode, role: roleForStagedJobCode(f.jobCode, person.role) } : {}) });
       err = res?.error || null;
     } else {
@@ -1524,10 +1558,11 @@ export function PersonCardEditor({ person, balances = [], onSaved }) {
     div({ style: { fontSize: 13, fontWeight: 700 } }, staged ? `Edit staged setup · ${grantYear} allotment` : `Edit ${year} balances`),
     staged && div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 } },
       field('Name', h('input', { type: 'text', value: f.name, placeholder: person.email, 'aria-label': 'Name', onChange: e => setF({ ...f, name: e.target.value }), style: inputStyle })),
+      field('Invite email', h('input', { type: 'email', value: f.email, 'aria-label': 'Invite email', onChange: e => setF({ ...f, email: e.target.value }), style: inputStyle })),
       field('Home store', h('select', { value: f.home, 'aria-label': 'Home store', onChange: e => setF({ ...f, home: e.target.value }), style: inputStyle },
         h('option', { value: '' }, 'Choose…'),
         h('option', { value: OFFICE_LOC }, 'Office'),
-        ALL_LOCS.map(l => h('option', { key: l, value: l }, sName(l))))),
+        timeOffLocs().map(l => h('option', { key: l, value: l }, sName(l))))),
       field('Job title', h('select', { value: f.jobCode, 'aria-label': 'Job title', onChange: e => setF({ ...f, jobCode: e.target.value }), style: inputStyle },
         h('option', { value: '' }, 'No job title'),
         Object.keys(GRANT_TABLE_BY_JOB_CODE).sort().map(c => h('option', { key: c, value: c }, `${resolveJobTitleByCode(c) || GRANT_TABLE_BY_JOB_CODE[c].label} (${c})`))))),
@@ -1547,7 +1582,7 @@ export function PersonCardEditor({ person, balances = [], onSaved }) {
       msg && span({ style: { fontSize: 11.5, color: msg.ok ? 'var(--good)' : 'var(--crit)' } }, msg.text)));
 }
 
-export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], policies, onClose, onDecide, onPersonSaved }) {
+export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], roster = [], policies, onClose, onDecide, onPersonSaved }) {
   const [busyId, setBusyId] = useState(null);
   if (!person) return null;
   const year = YEAR();
@@ -1570,8 +1605,10 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
   // was, just never surfaced in this modal before. A cyclic or malformed graph throws
   // AssignmentCycleError (assignment-graph.js) -- caught here so a bad row elsewhere in the org
   // chart degrades this one section quietly rather than crashing the whole modal.
-  let reportChain = [];
-  if (person.loc) {
+  // Store people: GM -> supervisor -> OM -> DO from the org maps (reportingChainForStore). Falls
+  // back to the staff_assignments walk when the maps know nothing about the store.
+  let reportChain = person.loc ? reportingChainForStore(person.loc, roster, { excludeName: person.name }) : [];
+  if (person.loc && !reportChain.length) {
     try { reportChain = whoOversees(person.loc, new Date(), staffAssignments); } catch { reportChain = []; }
   }
 
@@ -1835,7 +1872,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
     setBusyKey(row.key);
     const accessibleLocs = storeScope === 'own' ? undefined
       : storeScope === 'all' ? null
-      : locationSelectorLocs(customLocValue, _locTree);
+      : locationSelectorLocs(customLocValue, locTree());
     // Front-loaded grant (owner ask, 2026-12-08: "why can't we front load grants prior to them
     // logging in") -- compute the SAME auto-grant entitlement "Apply Auto Grants" already
     // computes post-login, but stage it now so it lands atomically the instant this person's
@@ -1879,7 +1916,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
           storeScope === 'own' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'Recommended -- each person is scoped to the store on their roster record, not the whole district.'),
           storeScope === 'all' && div({ style: { fontSize: 10.5, color: 'var(--warn)', marginTop: 4 } }, 'Unrestricted -- every store\'s data. Only for a DO/OM/VP-tier invite that genuinely needs it.'),
           storeScope === 'custom' && div({ style: { marginTop: 6 } },
-            h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: customLocValue, onChange: setCustomLocValue }))),
+            h(LocationSelector, { stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: customLocValue, onChange: setCustomLocValue }))),
         div(null,
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Position tag (optional) -- applies to whoever you invite below'),
           h('input', { type: 'text', list: 'roster-invite-position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
@@ -2291,7 +2328,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
     if (!name.trim() || !email.trim()) { setMsg('Full name and email are both required.'); return; }
     setSaving(true); setMsg('');
     const emailTrim = email.trim();
-    const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, _locTree);
+    const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, locTree());
 
     const existing = await applyInviteToExistingProfile(supabase, emailTrim, {
       role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null });
@@ -2377,7 +2414,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
         // pick individual stores freely, or use "+ Add group…" to bulk-add/remove a whole
         // State/Patch at once as a shortcut, never a constraint -- any store can still be added or
         // dropped on its own regardless of which groups it belongs to.
-        h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: locValue, onChange: setLocValue })),
+        h(LocationSelector, { stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: locValue, onChange: setLocValue })),
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Position tag (optional)'),
         h('input', { type: 'text', list: 'position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
@@ -2848,7 +2885,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // (loc===null -- AS/OM/DO) has no single store to test, so it's excluded once a specific
   // State/Patch/Store scope is picked (same documented tradeoff timeOffUtilizationReport's own
   // header makes for the Reports tab) -- visible again under "All Stores".
-  const scopeLocs = useMemo(() => locValue.level === 'all' ? null : locationSelectorLocs(locValue, _locTree), [locValue]);
+  const scopeLocs = useMemo(() => locValue.level === 'all' ? allScopeLocs() : locationSelectorLocs(locValue, locTree()), [locValue, _enabledStates.join(',')]);
 
   const filtered = useMemo(() => listRows.filter(r => {
     if (roleFilter === 'office') { if (!isAboveStoreRow(r)) return false; }
@@ -3191,7 +3228,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' } },
       h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { flex: '1 1 220px', padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
-      h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, collapsed: true, value: locValue, onChange: setLocValue }),
+      h(LocationSelector, { stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, collapsed: true, value: locValue, onChange: setLocValue }),
       div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
         ['all', ...(listRows.some(isAboveStoreRow) ? ['office'] : []), ...presentRoles, ...presentTierPills.map(tp => tp.id)].map(id => btn({
           key: id, onClick: () => setRoleFilter(id),
@@ -3363,7 +3400,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                       style: { fontSize: 10, padding: '2px 4px', borderRadius: 4, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text2)' } },
                     h('option', { value: '' }, 'Home store…'),
                     h('option', { value: OFFICE_LOC }, 'Office'),
-                    ALL_LOCS.map(l => h('option', { key: l, value: l }, sName(l)))),
+                    timeOffLocs().map(l => h('option', { key: l, value: l }, sName(l)))),
                   row.staged ? div({ style: { fontSize: 10, color: 'var(--text3)' } }, `${form.year} allotment`) :
                   h('select', { value: form.year, onChange: e => retargetEditYear(row, Number(e.target.value)), title: 'Grant year',
                       style: { fontSize: 10, padding: '2px 4px', borderRadius: 4, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text3)' } },
@@ -3386,13 +3423,20 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
               : div(null,
-                  div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.pto) : pto ? fmtDaysAmount(availableDays(pto), policies, 'pto') : '—'),
+                  // Adjust on PTO and Holiday too (owner ask, 2026-12-19); it opens the same editor as Vacation's.
+                  div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                    div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.pto) : pto ? fmtDaysAmount(availableDays(pto), policies, 'pto') : '—'),
+                    (row.personId || row.staged) && btn({ onClick: () => openEdit(row), 'data-adjust': 'pto', title: 'Adjust Vacation/PTO/Holiday',
+                      style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust')),
                   h(GrantSourceBadge, { grantSource: pto?.grantSource })),
             isEditing
               ? h('input', { type: 'number', min: 0, value: form.holiday, placeholder: '0', 'aria-label': 'Holiday days', onChange: e => setForm({ ...form, holiday: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
               : div({ 'data-holiday-cell': row.key },
-                  div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.holiday) : hol ? fmtDaysAmount(availableDays(hol), policies, 'holiday') : '—'),
+                  div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                    div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.holiday) : hol ? fmtDaysAmount(availableDays(hol), policies, 'holiday') : '—'),
+                    (row.personId || row.staged) && btn({ onClick: () => openEdit(row), 'data-adjust': 'holiday', title: 'Adjust Vacation/PTO/Holiday',
+                      style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust')),
                   h(GrantSourceBadge, { grantSource: hol?.grantSource })),
           ),
           isOpen && reports && div({ 'data-direct-reports': row.key, style: {
@@ -3518,7 +3562,7 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
     const accessLocs = staysZeroStore ? [NO_STORES_LOC]
       : locValue.level === 'all' ? null
       : locValue.level === 'multi' ? (realLocs(locValue.ids).length ? realLocs(locValue.ids) : null)
-      : locationSelectorLocs(locValue, _locTree);
+      : locationSelectorLocs(locValue, locTree());
     const { error, tenantError } = await updateProfileAsAdmin(supabase, row.personId,
       { role, accessible_locs: accessLocs, position_tag: positionTag.trim() || null });
     setSaving(false);
@@ -3542,7 +3586,7 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
         // by screenshot, a plain native <select multiple> listbox under variant:'dropdown'.
         // 'checklist' (new in PanelControls.js) replaces it with a per-store row + selection
         // circle, keeping the same quick-add-group/All/Clear toolbar.
-        h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: locValue, onChange: setLocValue })),
+        h(LocationSelector, { stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: locValue, onChange: setLocValue })),
       div(null,
         lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Position tag (optional)'),
         h('input', { type: 'text', list: 'position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
@@ -3623,11 +3667,29 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   const [inviteBusyKey, setInviteBusyKey] = useState(null);
   const [inviteMsgByKey, setInviteMsgByKey] = useState({});
   const nameOfPerson = pid => roster.find(r => r.personId === pid)?.name || pid;
+  // "Clear list" (owner ask 2026-12-19) hides dismissals from this list without undoing them;
+  // "Show cleared" brings them back so any of them can still be undone.
+  const [showCleared, setShowCleared] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
+  const activeDismissals = dismissals.filter(d => !d.undoneAt);
+  const clearedCount = activeDismissals.filter(d => d.hiddenFromRecentAt).length;
   const recentlyActioned = [
     ...accountStatus.filter(s => s.status === 'deactivated').map(s => ({ kind: 'deactivated', ...s })),
-    ...dismissals.filter(d => !d.undoneAt).map(d => ({ kind: 'dismissed', ...d })),
+    ...activeDismissals.filter(d => showCleared || !d.hiddenFromRecentAt).map(d => ({ kind: 'dismissed', ...d })),
     ...identityLinks.filter(l => !l.undoneAt).map(l => ({ kind: 'linked', ...l })),
   ];
+  const visibleDismissalIds = recentlyActioned.filter(a => a.kind === 'dismissed' && !a.hiddenFromRecentAt).map(a => a.id);
+  const dismissedNameOf = a => {
+    const hit = roster.find(r => String(r.personKey || '') === String(a.candidateKey || '') && exceptionDismissLoc(r.loc) === exceptionDismissLoc(a.loc))
+      || roster.find(r => String(r.personKey || '') === String(a.candidateKey || ''));
+    if (hit?.name) return hit.name;
+    return /^\d+$/.test(String(a.candidateKey || '')) ? '' : String(a.candidateKey || '');
+  };
+  async function clearRecent() {
+    setClearBusy(true);
+    await setTimeOffDismissalsHiddenFromRecent(visibleDismissalIds, true);
+    setClearBusy(false); setShowCleared(false); onChanged();
+  }
   // "Last compared" -- the real most-recent detectedAt out of the change log we actually have,
   // never a fabricated precise time. Snapshot mode has no log at all, so it can only say "today"
   // (this comparison IS running right now, against whatever the roster loaders just returned).
@@ -3645,7 +3707,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
     setInviteBusyKey(row.key);
     const accessibleLocs = inviteStoreScope === 'own' ? undefined
       : inviteStoreScope === 'all' ? null
-      : locationSelectorLocs(inviteCustomLocValue, _locTree);
+      : locationSelectorLocs(inviteCustomLocValue, locTree());
     const res = await sendRosterInvite(row, undefined, {
       role: inviteRole, accessibleLocs, positionTag: invitePositionTag.trim() || null,
       timeOffOnly: inviteAccess === 'timeoff_only', grantAdmin: inviteGrantAdmin, superAdmin: inviteSuperAdmin,
@@ -3715,7 +3777,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         inviteStoreScope === 'own' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'Recommended -- each person is scoped to the store on their roster record, not the whole district.'),
         inviteStoreScope === 'all' && div({ style: { fontSize: 10.5, color: 'var(--warn)', marginTop: 4 } }, 'Unrestricted -- every store\'s data. Only for a DO/OM/VP-tier invite that genuinely needs it.'),
         inviteStoreScope === 'custom' && div({ style: { marginTop: 6 } },
-          h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: inviteCustomLocValue, onChange: setInviteCustomLocValue }))),
+          h(LocationSelector, { stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: inviteCustomLocValue, onChange: setInviteCustomLocValue }))),
       div(null,
         div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Position tag (optional) -- applies to whoever you invite below'),
         h('input', { type: 'text', list: 'sync-invite-position-tag-options', value: invitePositionTag, onChange: e => setInvitePositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
@@ -3766,8 +3828,17 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
           ]))),
     )),
     card(div({ style: { padding: 14 } },
-      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 4 } }, 'Recently actioned'),
-      div({ style: { fontSize: 11.5, color: 'var(--text3)', marginBottom: 8 } }, 'Everything here can be reversed -- mistakes aren’t permanent.'),
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 4 } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'Recently actioned'),
+        div({ style: { display: 'flex', gap: 6 } },
+          clearedCount > 0 && btn({ 'data-show-cleared': '1', onClick: () => setShowCleared(v => !v),
+            style: { fontSize: 11, padding: '5px 9px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } },
+            showCleared ? 'Hide cleared' : `Show cleared (${clearedCount})`),
+          visibleDismissalIds.length > 0 && btn({ 'data-clear-recent': '1', disabled: clearBusy, onClick: clearRecent,
+            title: 'Hides these dismissals from this list. They stay dismissed, and Show cleared brings them back.',
+            style: { fontSize: 11, padding: '5px 9px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: clearBusy ? 'wait' : 'pointer' } },
+            clearBusy ? 'Clearing…' : 'Clear list'))),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)', marginBottom: 8 } }, 'Everything here can be reversed -- mistakes aren’t permanent. Clear list hides dismissals from here; they stay dismissed.'),
       !recentlyActioned.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'Nothing actioned yet.')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, recentlyActioned.map((a, i) =>
           div({ key: i, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
@@ -3777,7 +3848,8 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
                 tone: a.kind === 'deactivated' ? 'crit' : a.kind === 'linked' ? 'good' : 'muted',
               }),
               span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } },
-                a.kind === 'linked' ? `${sNameC(a.loc)} → ${nameOfPerson(a.linkedPersonId)}` : (a.reason || ''))),
+                a.kind === 'linked' ? `${sNameC(a.loc)} → ${nameOfPerson(a.linkedPersonId)}`
+                  : a.kind === 'dismissed' ? [dismissedNameOf(a), a.reason].filter(Boolean).join(' · ') : (a.reason || ''))),
             btn({ onClick: () => a.kind === 'deactivated' ? reactivate(a.personId) : a.kind === 'linked' ? undoLink(a.id) : undoDismiss(a.id),
               style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } },
               phLabel('arrow-counter-clockwise', a.kind === 'deactivated' ? 'Reactivate' : 'Undo')),
@@ -3796,6 +3868,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
 // request.
 // ============================================================================
 const STORE_OPTIONS = lazyRoster(() => activeStoreLocs().sort((a, b) => sNameC(a).localeCompare(sNameC(b))));
+const storeOptions = () => { const on = new Set(timeOffLocs()); return STORE_OPTIONS.filter(l => on.has(l)); };
 
 // ── Teams (2026-12-07 build, extends the original Routing tab) ───────────────────────────────
 // `prefill` / the "Suggested from org structure" card (2026-12-06): suggestApprovalRouting()
@@ -3822,8 +3895,8 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
   // suggestions and coverage gaps read only the live ones, the same rows requests resolve against.
   const liveRouting = useMemo(() => activeRoutingRows(routing, profiles), [routing, profiles]);
   const [scope, setScope] = useState('org');
-  const [loc, setLoc] = useState(STORE_OPTIONS[0] || '');
-  const [patch, setPatch] = useState(_locTree.patches[0]?.id || '');
+  const [loc, setLoc] = useState(storeOptions()[0] || '');
+  const [patch, setPatch] = useState(locTree().patches[0]?.id || '');
   const [personId, setPersonId] = useState('');
   const [stepOrder, setStepOrder] = useState('1');
   const [approverPersonId, setApproverPersonId] = useState('');
@@ -3877,7 +3950,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
   // -- real coverage, so NOT in the primary "no coverage at all" gap list (`gaps.noCoverage`), but
   // worth its own visible bucket since a brand-new system with zero specific assignments would
   // otherwise read as either "100% gapped" or "100% fine" depending on which the UI silently chose.
-  const gaps = useMemo(() => computeCoverageGaps(ALL_LOCS, { routingRows: liveRouting, tempCoverageRows: tempCoverage, patchByLoc: _patchByLoc }),
+  const gaps = useMemo(() => computeCoverageGaps(timeOffLocs(), { routingRows: liveRouting, tempCoverageRows: tempCoverage, patchByLoc: _patchByLoc }),
     [liveRouting, tempCoverage]);
   const [gapView, setGapView] = useState('none'); // 'none' | 'default'
   const gapLocs = gapView === 'default' ? gaps.defaultOnly : gaps.noCoverage;
@@ -3892,7 +3965,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
     return [...m.entries()]
       .map(([key, locs]) => ({
         patchId: key === '__none__' ? null : key,
-        label: key === '__none__' ? 'No patch assigned' : ((_locTree.patches.find(p => p.id === key) || {}).label || key),
+        label: key === '__none__' ? 'No patch assigned' : ((locTree().patches.find(p => p.id === key) || {}).label || key),
         locs: locs.slice().sort((a, b) => sName(unpadLoc(a)).localeCompare(sName(unpadLoc(b)))),
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
@@ -3911,7 +3984,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
   function prefillPatchGap(patchId) {
     setScope('patch'); setPatch(patchId); setPersonId(''); setApproverPersonId('');
     setStepOrder('1'); setEscalateAfterHours('');
-    const label = (_locTree.patches.find(p => p.id === patchId) || {}).label || patchId;
+    const label = (locTree().patches.find(p => p.id === patchId) || {}).label || patchId;
     setMsg(`Pre-filled for the ${label} patch -- pick an approver below, then click "Add step".`);
   }
 
@@ -3924,11 +3997,11 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
     const { error } = await saveTimeOffApprovalRoutingRow({
       loc: scope === 'store' ? loc : null,
       patch: scope === 'patch' ? patch : null,
-      // Resolved store list for a patch-scoped row, same _locTree every patch picker in this
+      // Resolved store list for a patch-scoped row, same locTree() every patch picker in this
       // panel already reads -- public.is_active_time_off_approver() has no server-side copy of
       // patch membership to resolve this on its own (schema-time-off-teams-enforcement-
       // 2026-12-07.sql's own header explains why), so it travels with the row.
-      patchLocs: scope === 'patch' ? (_locTree.patches.find(p => p.id === patch)?.locs || null) : null,
+      patchLocs: scope === 'patch' ? (locTree().patches.find(p => p.id === patch)?.locs || null) : null,
       personId: scope === 'person' ? personId : null,
       stepOrder: Number(stepOrder) || 1,
       approverPersonId,
@@ -3971,13 +4044,13 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
 
   // The stores a chain's own scope actually covers, for the accessible_locs consistency check
   // below -- org = every store the app knows about, store = itself, patch = that patch's real
-  // store list (same _locTree every LocationSelector reads), person = that person's own loc, if
+  // store list (same locTree() every LocationSelector reads), person = that person's own loc, if
   // they have a single one (a district/patch-tier person has no single store to check against,
   // so the warning simply doesn't fire for them -- nothing wrong to flag).
   function storesInScopeFor(chainType, key) {
-    if (chainType === 'org') return ALL_LOCS;
+    if (chainType === 'org') return timeOffLocs();
     if (chainType === 'store') return [key];
-    if (chainType === 'patch') return (_locTree.patches.find(p => p.id === key)?.locs) || [];
+    if (chainType === 'patch') return (locTree().patches.find(p => p.id === key)?.locs) || [];
     const row = roster.find(r => r.personId === key);
     return row?.loc ? [row.loc] : [];
   }
@@ -4071,12 +4144,12 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
       scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
         h('select', { value: loc, onChange: e => setLoc(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
-          STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sName(l))))),
+          storeOptions().map(l => h('option', { key: l, value: l }, sName(l))))),
       scope === 'patch' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Patch'),
         h('select', { value: patch, onChange: e => setPatch(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
-          _locTree.patches.length
-            ? _locTree.patches.map(p => h('option', { key: p.id, value: p.id }, `${p.label} (${p.locs.length} stores)`))
+          locTree().patches.length
+            ? locTree().patches.map(p => h('option', { key: p.id, value: p.id }, `${p.label} (${p.locs.length} stores)`))
             : h('option', { value: '' }, 'No patches defined yet'))),
       scope === 'person' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'For this specific person'),
         h('select', { value: personId, onChange: e => setPersonId(e.target.value),
@@ -4124,7 +4197,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
     div(null,
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Patch teams · ${patchChains.length}`),
       !patchChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, patchChains.map(c => renderChain(c, (_locTree.patches.find(p => p.id === c.key)?.label) || c.key, 'patch')))),
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, patchChains.map(c => renderChain(c, (locTree().patches.find(p => p.id === c.key)?.label) || c.key, 'patch')))),
     div(null,
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Individual teams · ${personChains.length}`),
       !personChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
@@ -4139,8 +4212,8 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
 // isTempCoverageActive/activeTempCoverage for the window + precedence logic this feeds.
 function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleLocsById }) {
   const [scopeType, setScopeType] = useState('store');
-  const [loc, setLoc] = useState(STORE_OPTIONS[0] || '');
-  const [patch, setPatch] = useState(_locTree.patches[0]?.id || '');
+  const [loc, setLoc] = useState(storeOptions()[0] || '');
+  const [patch, setPatch] = useState(locTree().patches[0]?.id || '');
   const [personId, setPersonId] = useState('');
   const [coveringPersonId, setCoveringPersonId] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -4156,14 +4229,14 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
   const today = dKey(new Date());
 
   function resetForm() {
-    setEditingId(null); setScopeType('store'); setLoc(STORE_OPTIONS[0] || ''); setPatch(_locTree.patches[0]?.id || '');
+    setEditingId(null); setScopeType('store'); setLoc(storeOptions()[0] || ''); setPatch(locTree().patches[0]?.id || '');
     setPersonId(''); setCoveringPersonId(''); setStartDate(''); setEndDate(''); setReason(''); setMsg('');
   }
 
   function startEdit(row) {
     setEditingId(row.id); setScopeType(row.scopeType);
-    setLoc(row.loc ? unpadLoc(row.loc) : (STORE_OPTIONS[0] || ''));
-    setPatch(row.patch || _locTree.patches[0]?.id || '');
+    setLoc(row.loc ? unpadLoc(row.loc) : (storeOptions()[0] || ''));
+    setPatch(row.patch || locTree().patches[0]?.id || '');
     setPersonId(row.personId || ''); setCoveringPersonId(row.coveringPersonId || '');
     setStartDate(row.startDate || ''); setEndDate(row.endDate || ''); setReason(row.reason || ''); setMsg('');
   }
@@ -4178,7 +4251,7 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
     setSaving(true); setMsg('');
     const { error } = await saveTimeOffTempCoverageRow({
       id: editingId || undefined, scopeType, loc, patch,
-      patchLocs: scopeType === 'patch' ? (_locTree.patches.find(p => p.id === patch)?.locs || null) : null,
+      patchLocs: scopeType === 'patch' ? (locTree().patches.find(p => p.id === patch)?.locs || null) : null,
       personId, coveringPersonId, startDate, endDate, reason,
     });
     setSaving(false);
@@ -4197,7 +4270,7 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
 
   function scopeLabel(row) {
     if (row.scopeType === 'store') return row.loc ? sName(unpadLoc(row.loc)) : '—';
-    if (row.scopeType === 'patch') return (_locTree.patches.find(p => p.id === row.patch)?.label) || row.patch || '—';
+    if (row.scopeType === 'patch') return (locTree().patches.find(p => p.id === row.patch)?.label) || row.patch || '—';
     return nameOf(row.personId);
   }
 
@@ -4224,12 +4297,12 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
       scopeType === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
         h('select', { value: loc, onChange: e => setLoc(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
-          STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sName(l))))),
+          storeOptions().map(l => h('option', { key: l, value: l }, sName(l))))),
       scopeType === 'patch' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Patch'),
         h('select', { value: patch, onChange: e => setPatch(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
-          _locTree.patches.length
-            ? _locTree.patches.map(p => h('option', { key: p.id, value: p.id }, `${p.label} (${p.locs.length} stores)`))
+          locTree().patches.length
+            ? locTree().patches.map(p => h('option', { key: p.id, value: p.id }, `${p.label} (${p.locs.length} stores)`))
             : h('option', { value: '' }, 'No patches defined yet'))),
       scopeType === 'person' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Whose requests are covered'),
         h('select', { value: personId, onChange: e => setPersonId(e.target.value),
@@ -4268,7 +4341,7 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
           sorted.map((row, idx) => {
             const status = windowStatus(row);
             const storesInScope = row.scopeType === 'store' ? [row.loc]
-              : row.scopeType === 'patch' ? ((_locTree.patches.find(p => p.id === row.patch)?.locs) || [])
+              : row.scopeType === 'patch' ? ((locTree().patches.find(p => p.id === row.patch)?.locs) || [])
               : (roster.find(r => r.personId === row.personId)?.loc ? [roster.find(r => r.personId === row.personId).loc] : []);
             const gap = approverAccessGap({ approverPersonId: row.coveringPersonId, storesInScope, accessibleLocsById });
             return div({ key: row.id, style: {
@@ -4316,7 +4389,7 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
 // changes for that path.
 export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
   const [scope, setScope] = useState('org');
-  const [loc, setLoc] = useState(STORE_OPTIONS[0] || '');
+  const [loc, setLoc] = useState(storeOptions()[0] || '');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
@@ -4358,14 +4431,14 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
   }
 
   function resetForm() {
-    setEditingId(null); setScope('org'); setLoc(STORE_OPTIONS[0] || '');
+    setEditingId(null); setScope('org'); setLoc(storeOptions()[0] || '');
     setStartDate(''); setEndDate(''); setReason(''); setRequiresLevel('');
   }
 
   function startEdit(b) {
     setEditingId(b.id);
     setScope(b.loc ? 'store' : 'org');
-    setLoc(b.loc ? unpadLoc(b.loc) : (STORE_OPTIONS[0] || ''));
+    setLoc(b.loc ? unpadLoc(b.loc) : (storeOptions()[0] || ''));
     setStartDate(b.startDate); setEndDate(b.endDate);
     setReason(b.reason || ''); setRequiresLevel(b.requiresLevel == null ? '' : String(b.requiresLevel));
     setMsg('');
@@ -4412,7 +4485,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
     scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
       h('select', { value: loc, onChange: e => setLoc(e.target.value),
         style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
-        STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sName(l))))),
+        storeOptions().map(l => h('option', { key: l, value: l }, sName(l))))),
     div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
         h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
@@ -4641,6 +4714,16 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
     // `form`/`save()` round trip as every other field on this tab (carryover rule, proration,
     // display units) rather than its own immediate-save control, since it belongs with the rest
     // of the org-wide policy defaults this screen already edits as one unit.
+    // States Time Off runs in (owner, 2026-12-19: Oklahoma only for now; Florida back on later with
+    // one switch, no code change). Saved with the rest of this form as time_off_policies.enabled_states.
+    card(div({ 'data-florida-switch': true, style: { padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
+      div(null,
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'Florida stores in Time Off'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2, maxWidth: 480 } },
+          'Off: Time Off is Oklahoma only. Florida stores are left out of every location picker, store list and "All". ' +
+          'Turn it on when Florida joins the program. Nothing is deleted either way.')),
+      h(ToggleSwitch, { on: (form.enabledStates || ['OK']).includes('FL'), label: 'Florida stores in Time Off',
+        onChange: v => setForm({ ...form, enabledStates: v ? ['OK', 'FL'] : ['OK'] }) }))),
     card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
         div(null,
@@ -5045,7 +5128,7 @@ function _reportsScopeLabel(scopeValue, individualPersonId, nameOf) {
   if (scopeValue.level === 'operator') return `Operator: ${scopeValue.id || '(none assigned yet)'}`;
   if (scopeValue.level === 'do') return `DO: ${scopeValue.id || '(none assigned yet)'}`;
   if (scopeValue.level === 'om') return `OM: ${scopeValue.id || '(none assigned yet)'}`;
-  if (scopeValue.level === 'patch') return `Patch: ${(_locTree.patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id}`;
+  if (scopeValue.level === 'patch') return `Patch: ${(locTree().patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id}`;
   if (scopeValue.level === 'store') return `Location: ${sName(scopeValue.id)}`;
   if (scopeValue.level === 'multi') {
     const ids = scopeValue.ids || [];
@@ -5143,7 +5226,7 @@ export const SCOPED_REPORT_SECTION_IDS = new Set(['utilization', 'detail', 'cove
 export function scopedReportsLock(me) {
   const tier = me?.role && SCOPED_REPORT_ROLE_TIER[me.role];
   if (!tier) return null;
-  const own = viewerOwnLocationScope(me, _locTree);
+  const own = viewerOwnLocationScope(me, locTree());
   return { tier, scopeValue: { level: tier, id: own[tier] ?? null } };
 }
 
@@ -5177,11 +5260,11 @@ export function reportsTierScope(tier, { me, tree, roster } = {}) {
 // locationSelectorLocs() for every level it DOES understand (all/state/patch/store/multi), so
 // this is the one place AdminReportsTab needs to call, not two.
 function _reportsScopeLocs(scopeValue) {
-  if (!scopeValue || scopeValue.level === 'all') return null;
+  if (!scopeValue || scopeValue.level === 'all') return allScopeLocs();
   if (scopeValue.level === 'operator') return (operatorGroups()[scopeValue.id] || []).map(unpadLoc);
   if (scopeValue.level === 'do') return (doGroups()[scopeValue.id] || []).map(unpadLoc);
   if (scopeValue.level === 'om') return (omGroups()[scopeValue.id] || []).map(unpadLoc);
-  return locationSelectorLocs(scopeValue, _locTree);
+  return locationSelectorLocs(scopeValue, locTree());
 }
 
 // Approval authority genuinely cascades past the first level shown below for these three tiers
@@ -5361,7 +5444,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     if (scopeLock) return; // locked -- a scoped viewer never widens past their own group
     setTier(nextTier);
     setChanging(false);
-    const next = reportsTierScope(nextTier, { me, tree: _locTree, roster });
+    const next = reportsTierScope(nextTier, { me, tree: locTree(), roster });
     setScopeValue(next.scopeValue);
     setIndividualPersonId(next.individualPersonId);
   }
@@ -5369,12 +5452,12 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // The secondary "change →" picker's own option list for the CURRENT tier -- a plain <select>,
   // per this component's own header comment on why that beats wiring LocationSelector's
   // progressive mode for a single flat list.
-  const changeOptions = tier === 'organization' ? [{ id: '__all__', label: 'All (combined)' }, ..._locTree.states.map(s => ({ id: s.id, label: _ORG_LABEL[s.id] || s.id }))]
+  const changeOptions = tier === 'organization' ? [{ id: '__all__', label: 'All (combined)' }, ...locTree().states.map(s => ({ id: s.id, label: _ORG_LABEL[s.id] || s.id }))]
     : tier === 'operator' ? Object.keys(operatorGroups()).sort().map(name => ({ id: name, label: name }))
     : tier === 'do' ? Object.keys(doGroups()).sort().map(name => ({ id: name, label: name }))
     : tier === 'om' ? Object.keys(omGroups()).sort().map(name => ({ id: name, label: name }))
-    : tier === 'patch' ? _locTree.patches.map(p => ({ id: p.id, label: p.label }))
-    : tier === 'location' ? _locTree.locs.map(l => ({ id: l, label: storeLabelOf(l) }))
+    : tier === 'patch' ? locTree().patches.map(p => ({ id: p.id, label: p.label }))
+    : tier === 'location' ? locTree().locs.map(l => ({ id: l, label: storeLabelOf(l) }))
     : tier === 'individual' ? roster.filter(r => r.personId).slice().sort((a, b) => a.name.localeCompare(b.name)).map(r => ({ id: r.personId, label: r.name }))
     : [];
   // Only filter once a list is actually long enough to need it -- a 2-3 entry Organization/DO
@@ -5444,7 +5527,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     : scopeValue.level === 'operator' ? (scopeValue.id ? `the ${scopeValue.id} operator group` : 'this scope')
     : scopeValue.level === 'do' ? (scopeValue.id ? `${scopeValue.id}'s DO district` : 'this scope')
     : scopeValue.level === 'om' ? (scopeValue.id ? `${scopeValue.id}'s OM district` : 'this scope')
-    : scopeValue.level === 'patch' ? `the ${(_locTree.patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id} patch`
+    : scopeValue.level === 'patch' ? `the ${(locTree().patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id} patch`
     : scopeValue.level === 'store' ? sName(scopeValue.id)
     : 'this scope';
 
@@ -5556,7 +5639,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
       // tier uses. scopeValue is already {level:'multi', ids:[...]} (reportsTierScope's default
       // for this tier), so setScopeValue is a drop-in onChange.
       tier === 'custom' && h(LocationSelector, {
-        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+        stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
         mode: 'full', variant: 'checklist', multi: true, value: scopeValue, onChange: setScopeValue,
       }),
       tier !== 'custom' && changing && div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
@@ -6574,6 +6657,11 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
     try { localStorage.setItem(ELIG_HIDDEN_TITLES_KEY, JSON.stringify(next)); } catch { /* view preference only */ }
   };
   const [groupByLoc, setGroupByLoc] = useState(true);
+  // Newest job-title start first (owner ask, 2026-12-19: "see new promotions as they land").
+  const [sortByTitleStart, setSortByTitleStart] = useState(false);
+  // Invite-status filter (owner ask, 2026-12-19: "active/inactive based on their invite status"):
+  // signed in = has an account; invited = invite sent, not signed in yet; not invited = everyone else.
+  const [statusFilter, setStatusFilter] = useState('all');
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({ vacation: '0', pto: '0', holiday: '0' });
   const [bulkMsg, setBulkMsg] = useState('');
@@ -6637,13 +6725,16 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [rows]);
   const hiddenSet = useMemo(() => new Set(hiddenTitles), [hiddenTitles]);
-  const visibleRows = useMemo(() => rows.filter(r => !hiddenSet.has(r.jobTitleLabel)), [rows, hiddenSet]);
+  const statusOf = r => r.row.personId ? 'signedin' : (r.row.staged && r.row.invitedAt) ? 'invited' : 'notinvited';
+  const visibleRows = useMemo(() => rows.filter(r => !hiddenSet.has(r.jobTitleLabel)
+    && (statusFilter === 'all' || statusOf(r) === statusFilter)), [rows, hiddenSet, statusFilter]);
   const hiddenPeople = rows.length - visibleRows.length;
   const [titlesOpen, setTitlesOpen] = useState(false);
   const toggleTitle = (label) => setHiddenTitles(hiddenSet.has(label) ? hiddenTitles.filter(t => t !== label) : [...hiddenTitles, label]);
 
-  const sorted = useMemo(() => visibleRows.slice().sort((a, b) =>
-    (a.row.loc || '').localeCompare(b.row.loc || '') || a.row.name.localeCompare(b.row.name)), [visibleRows]);
+  const sorted = useMemo(() => visibleRows.slice().sort((a, b) => sortByTitleStart
+    ? (String(b.auto.jobTitleStartDate || '').localeCompare(String(a.auto.jobTitleStartDate || '')) || a.row.name.localeCompare(b.row.name))
+    : ((a.row.loc || '').localeCompare(b.row.loc || '') || a.row.name.localeCompare(b.row.name))), [visibleRows, sortByTitleStart]);
   const groups = useMemo(() => {
     if (!groupByLoc) return [{ loc: undefined, items: sorted }];
     const byLoc = new Map();
@@ -6706,10 +6797,11 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
   function doPrint() {
     printReportHTML({
       title: 'Time Off Eligibility Worksheet', subtitle: `${scopeLabel} · FY${year} · Generated: ${new Date().toLocaleString()}`,
-      headers: ['Name', 'Location', 'Job Title', 'Start Date', 'Status', 'Vacation', 'PTO', 'Holiday'],
+      headers: ['Name', 'Location', 'Job Title', 'Org Start Date', 'Job Title Start Date', 'Status', 'Vacation', 'PTO', 'Holiday'],
       rows: sorted.map(({ row, auto, vacBal, ptoBal, holBal, jobTitleLabel, statusLabel }) => [
         row.name, row.loc ? sName(row.loc) : 'District/patch', jobTitleLabel,
-        auto.hireDate ? fmtDate(String(auto.hireDate).slice(0, 10)) : '—', statusLabel,
+        auto.orgStartDate ? fmtDate(String(auto.orgStartDate).slice(0, 10)) : '—',
+        auto.jobTitleStartDate ? fmtDate(String(auto.jobTitleStartDate).slice(0, 10)) : '—', statusLabel,
         vacBal ? fmtDaysCount(vacBal.grantedDays, policies, 'vacation') : (auto.eligible ? fmtDaysCount(auto.vacationDays, policies, 'vacation') : '—'),
         ptoBal ? fmtDaysCount(ptoBal.grantedDays, policies, 'pto') : (auto.eligible ? fmtDaysCount(auto.ptoDaysPerYear, policies, 'pto') : '—'),
         holBal ? fmtDaysCount(holBal.grantedDays, policies, 'holiday') : (auto.eligible && auto.holidaysPerYear > 0 ? fmtDaysCount(auto.holidaysPerYear, policies, 'holiday') : '—'),
@@ -6738,8 +6830,13 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
           busyKey === 'bulk' ? 'Applying…' : 'Apply Auto Grants'),
         btn({ onClick: doPrint, style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } }, phLabel('printer', 'Print')),
         h(SegmentedPills, {
-          value: groupByLoc ? 'loc' : 'flat', onChange: v => setGroupByLoc(v === 'loc'),
-          options: [{ id: 'loc', label: 'By location' }, { id: 'flat', label: 'Flat list' }],
+          value: sortByTitleStart ? 'titleStart' : (groupByLoc ? 'loc' : 'flat'),
+          onChange: v => { setSortByTitleStart(v === 'titleStart'); setGroupByLoc(v === 'loc'); },
+          options: [{ id: 'loc', label: 'By location' }, { id: 'flat', label: 'Flat list' }, { id: 'titleStart', label: 'Newest title start' }],
+        }),
+        h(SegmentedPills, {
+          value: statusFilter, onChange: setStatusFilter,
+          options: [{ id: 'all', label: 'All' }, { id: 'signedin', label: 'Signed in' }, { id: 'invited', label: 'Invited' }, { id: 'notinvited', label: 'Not invited' }],
         }),
       )),
     bulkMsg && div({ style: { fontSize: 11.5, color: 'var(--text2)', padding: '6px 2px' } }, bulkMsg),
@@ -6771,17 +6868,17 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
           div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
             div({
               style: {
-                display: 'grid', gridTemplateColumns: '2fr 1.3fr 1fr .9fr .8fr .8fr .7fr auto', gap: 10, padding: '8px 14px',
-                borderBottom: '.5px solid var(--bdr)', minWidth: 840, fontSize: 10, fontWeight: 700, color: 'var(--text3)',
+                display: 'grid', gridTemplateColumns: '2fr 1.3fr .9fr .9fr .9fr .8fr .8fr .7fr auto', gap: 10, padding: '8px 14px',
+                borderBottom: '.5px solid var(--bdr)', minWidth: 940, fontSize: 10, fontWeight: 700, color: 'var(--text3)',
                 textTransform: 'uppercase', letterSpacing: '.04em',
               },
             },
-              span(null, 'Name'), span(null, 'Job Title'), span(null, 'Start Date'), span(null, 'Status'), span(null, 'Vacation'), span(null, 'PTO'), span(null, 'Holiday'), span(null, '')),
+              span(null, 'Name'), span(null, 'Job Title'), span(null, 'Org Start Date'), span(null, 'Job Title Start Date'), span(null, 'Status'), span(null, 'Vacation'), span(null, 'PTO'), span(null, 'Holiday'), span(null, '')),
             g.items.map((item, idx) => {
               const { row, auto, vacBal, ptoBal, holBal, jobTitleLabel, statusLabel, statusTone } = item;
               const isEditing = editing === row.key;
               return div({ key: row.key, style: {
-                display: 'grid', gridTemplateColumns: '2fr 1.3fr 1fr .9fr .8fr .8fr .7fr auto', gap: 10, alignItems: 'center', padding: '10px 14px', minWidth: 840,
+                display: 'grid', gridTemplateColumns: '2fr 1.3fr .9fr .9fr .9fr .8fr .8fr .7fr auto', gap: 10, alignItems: 'center', padding: '10px 14px', minWidth: 940,
                 borderBottom: idx < g.items.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
               } },
                 btn({
@@ -6793,7 +6890,8 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
                     div({ style: { fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name),
                     !groupByLoc && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, row.loc ? sName(row.loc) : 'District/patch'))),
                 span({ style: { fontSize: 12, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, jobTitleLabel),
-                span({ style: { fontSize: 12, color: 'var(--text2)' } }, auto.hireDate ? fmtDate(String(auto.hireDate).slice(0, 10)) : '—'),
+                span({ 'data-org-start': true, style: { fontSize: 12, color: 'var(--text2)' } }, auto.orgStartDate ? fmtDate(String(auto.orgStartDate).slice(0, 10)) : '—'),
+                span({ 'data-title-start': true, style: { fontSize: 12, color: 'var(--text2)' } }, auto.jobTitleStartDate ? fmtDate(String(auto.jobTitleStartDate).slice(0, 10)) : '—'),
                 h(StatusPill, { label: statusLabel, tone: statusTone }),
                 isEditing
                   ? h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
@@ -8052,7 +8150,7 @@ function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
   const audienceValue = useMemo(() => {
     if (audienceType === 'bulk') return null;
     if (audienceType === 'individual') return { personIds: [...individualSelected] };
-    const locs = groupLocValue.level === 'all' ? null : locationSelectorLocs(groupLocValue, _locTree);
+    const locs = groupLocValue.level === 'all' ? null : locationSelectorLocs(groupLocValue, locTree());
     return { roles: groupRoles.size ? [...groupRoles] : null, locs: locs?.length ? locs : null };
   }, [audienceType, individualSelected, groupRoles, groupLocValue]);
 
@@ -8118,7 +8216,7 @@ function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
               }))),
           div(null,
             div({ style: { fontSize: 10.5, color: 'var(--text3)', marginBottom: 4 } }, 'Store(s) -- leave on "All Stores" to match every store'),
-            h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, collapsed: true, value: groupLocValue, onChange: setGroupLocValue })),
+            h(LocationSelector, { stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, collapsed: true, value: groupLocValue, onChange: setGroupLocValue })),
           !groupRoles.size && groupLocValue.level === 'all' && div({ style: { fontSize: 10.5, color: 'var(--warn)' } },
             'Neither axis is set -- this will match nobody. Pick at least a role or a store, or switch to "Everyone".')),
         audienceType === 'individual' && div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
@@ -8277,6 +8375,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   const [loading, setLoading] = useState(true);
 
   const [policies, setPolicies] = useState(null);
+  // Oklahoma-only until the Florida switch is on (time_off_policies.enabled_states). Set during
+  // render, before any child reads timeOffLocs(); idempotent.
+  setTimeOffEnabledStates(policies?.enabledStates);
   const [balances, setBalances] = useState([]);
   const [nextYearBalances, setNextYearBalances] = useState([]);
   const [requests, setRequests] = useState([]);
@@ -8646,7 +8747,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'settings' && (effectiveAdmin || iOversee) && h(AdminSettingsTab, { policies, routing: allRouting, tempCoverage, blackouts, admins, roster: eligibleRoster, profiles, onChanged: loadAll, staffAssignments, prefill: routingPrefill, benefitTiers, readOnly: !effectiveAdmin, pendingInvites }),
     ),
     personModal && h(PersonDrilldownModal, {
-      person: personModal, me: meView, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,
+      person: personModal, me: meView, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, roster: eligibleRoster, policies,
       onClose: () => setPersonModal(null), onPersonSaved: loadAll,
       onDecide: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }

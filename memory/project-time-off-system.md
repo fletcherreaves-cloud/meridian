@@ -833,3 +833,23 @@ with zero console/page errors (only the expected harmless `favicon.ico` 404). A 
 screenshot (`html[data-mode]` set to `dark` at runtime) confirms the Time Off subtree stays
 white/light throughout, proving point 9's token override actually holds under the app's own dark
 mode, not just in isolation.
+
+## 2026-12-19 — Oklahoma-only default, Sync Exceptions clean-up (v6.272)
+
+- **Florida is off by default.** `time_off_policies.enabled_states` (text[], default `{OK}`) drives `timeOffLocs()`
+  in `src/views/time-off.js`; Settings > Grant & Carryover has the "Florida stores in Time Off" switch. Office and
+  no-store people still count as Oklahoma (`rowInLocationScope` with the OK list), so the Time Off super admin keeps
+  showing under OK. Florida staged invites were deleted (owner decision); a JSON backup lives only in that day's
+  session scratchpad, never in the repo.
+- **Sync Exceptions sort (44 → 5).** Every open entry was checked against `pending_invites` (by email, then name)
+  and `profiles`. Dismissed with plain reasons: already staged in Users, already has a login, Florida (not in Time
+  Off yet), left off on purpose (working notice), LifeLenz placeholder account. The 5 left are Oklahoma people
+  with no invite and no login — they need an owner decision, not a dismissal.
+- **"Recently actioned" can be cleared without undoing.** New column
+  `time_off_exception_dismissals.hidden_from_recent_at` (`schema-timeoff-dismissal-hide-recent-2026-12-19.sql`).
+  Clear list sets it; Show cleared brings rows back with their Undo button. The audit trigger logs this as
+  `exception.recent_hide` / `exception.recent_unhide`, not as a new dismissal. That day's 39 dismissals were hidden.
+- **Measuring the list outside the app:** import the engine + loaders from a CURRENT checkout. An old checkout
+  (v6.255) lacked the no-store dismissal key fix and showed two district-level people as still open.
+- **Queued follow-up (owner ask):** each Sync Exceptions entry should show a suggested match and why (same email,
+  same name at the same store, matching LifeLenz id), or say "No likely match".

@@ -2,7 +2,7 @@
 import * as React from 'react';
 import { sendInviteLink } from '../lib/invite-send.js';
 import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact, loadOrgEmailDirectory, loadAllAnnouncements, saveAnnouncement, setAnnouncementActive, deleteAnnouncement } from '../lib/supabase.js';
-import { realLocs, isNoStoresScope, locsToPersist } from '../engine/accessible-locs.js';
+import { realLocs, isNoStoresScope, locsToPersist, allStoresAccessFor } from '../engine/accessible-locs.js';
 import { ADMIN_USER_PROFILE_COLUMNS } from '../lib/profile-columns.js';
 import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
@@ -911,7 +911,8 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
     if (!emailValid) { setStep(1); return; }
     setSaving(true); setSendError('');
     const emailTrim = email.trim();
-    const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, ALL_LOCS_TREE);
+    // 'All stores' = NULL only for admin/owner; an explicit active-store list for every other role (NULL = no stores for them).
+    const accessLocs = locValue.level === 'all' ? allStoresAccessFor(role) : locationSelectorLocs(locValue, ALL_LOCS_TREE);
 
     // An email that ALREADY has an account never reads a staged invite (handle_new_user() only runs on account creation), so
     // the role/stores go straight onto that profile instead of into a pending_invites row nobody will ever consume.
@@ -975,8 +976,9 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
     onInvited?.();
   }
 
-  const accessLocsPreview = locValue.level === 'all' ? null : locationSelectorLocs(locValue, ALL_LOCS_TREE);
+  const accessLocsPreview = locValue.level === 'all' ? allStoresAccessFor(role) : locationSelectorLocs(locValue, ALL_LOCS_TREE);
   const storesSummary = accessLocsPreview == null ? 'All stores'
+    : locValue.level === 'all' ? `All ${accessLocsPreview.length} active stores (listed)`
     : accessLocsPreview.length === 1 ? (STORE_NAMES[accessLocsPreview[0]] || accessLocsPreview[0])
     : accessLocsPreview.length + ' stores';
 

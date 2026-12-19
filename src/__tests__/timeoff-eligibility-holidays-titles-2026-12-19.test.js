@@ -122,7 +122,7 @@ describe('Eligibility Worksheet: hide job titles', () => {
     const maintChip = [...container.querySelectorAll('[data-elig-title]')].find(b => /Maintenance/.test(b.textContent));
     expect(maintChip).toBeTruthy();
     await click(maintChip);
-    expect(container.textContent).not.toContain('Mo Tran');
+    expect(rowOf('Mo Tran')).toBeUndefined();
     expect(container.textContent).toMatch(/Hiding 1 person/);
     // Remembered in this browser for next time.
     expect(JSON.parse(localStorage.getItem('mf_to_elig_hidden_titles_v1'))).toEqual([maintChip.getAttribute('data-elig-title')]);
@@ -133,7 +133,7 @@ describe('Eligibility Worksheet: hide job titles', () => {
     expect(applyAutoGrant).not.toHaveBeenCalledWith(expect.objectContaining({ personId: 'p-maint' }));
 
     await click([...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Show all'));
-    expect(container.textContent).toContain('Mo Tran');
+    expect(rowOf('Mo Tran')).toBeTruthy();
   });
 });
 
@@ -177,5 +177,48 @@ describe('Owners are exempt from allotments; admins are not', () => {
     expect(rowOf('Olive Owner').textContent).toContain('Exempt');
     await click([...container.querySelectorAll('button')].find(b => b.textContent.includes('Apply Auto Grants')));
     expect(applyAutoGrant).not.toHaveBeenCalledWith(expect.objectContaining({ personId: 'p-own' }));
+  });
+});
+
+describe('Eligibility Worksheet: start dates, invite status, newest promotions', () => {
+  const rosterX = [
+    { key: 'a', personId: 'a', personKey: 'pa', name: 'Ann Account', role: 'gm', loc: '3708', jobTitleCode: '00641' },
+    { key: 'i', personId: null, staged: true, invitedAt: '2026-12-18T10:00:00Z', name: 'Ivy Invited', role: 'sm_am_dm', loc: '3708', jobTitleCode: '00647' },
+    { key: 'n', personId: null, staged: true, invitedAt: null, name: 'Nat Notyet', role: 'sm_am_dm', loc: '3708', jobTitleCode: '00647' },
+  ];
+  const profileRosterDates = [{ personId: 'a', hireDate: `${year - 6}-02-01`, jobTitleStartedAt: `${year}-12-10`, jobTitleCode: '00641' }];
+  async function mountX() {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(React.createElement(AdminReportsTab, { balances: [], policies, roster: rosterX, hireDates: [], profileRosterDates, onChanged: vi.fn() })); });
+    await click([...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Eligibility'));
+  }
+  const pill = label => [...container.querySelectorAll('button')].find(b => b.textContent.trim() === label);
+
+  it('shows Org Start Date and Job Title Start Date as separate columns', async () => {
+    await mountX();
+    const ann = rowOf('Ann Account');
+    expect(ann.querySelector('[data-org-start]').textContent).toMatch(String(year - 6));
+    expect(ann.querySelector('[data-title-start]').textContent).toMatch(String(year));
+    expect(container.textContent).toContain('Org Start Date');
+    expect(container.textContent).toContain('Job Title Start Date');
+  });
+
+  it('filters by invite status: signed in, invited, not invited', async () => {
+    await mountX();
+    await click(pill('Signed in'));
+    expect(rowOf('Ann Account')).toBeTruthy(); expect(rowOf('Ivy Invited')).toBeUndefined(); expect(rowOf('Nat Notyet')).toBeUndefined();
+    await click(pill('Invited'));
+    expect(rowOf('Ivy Invited')).toBeTruthy(); expect(rowOf('Ann Account')).toBeUndefined();
+    await click(pill('Not invited'));
+    expect(rowOf('Nat Notyet')).toBeTruthy(); expect(rowOf('Ivy Invited')).toBeUndefined();
+  });
+
+  it('"Newest title start" puts the most recent promotion first', async () => {
+    await mountX();
+    await click(pill('Newest title start'));
+    const names = [...container.querySelectorAll('[data-title-start]')].map(el => el.parentElement.textContent);
+    expect(names[0]).toContain('Ann Account');
   });
 });

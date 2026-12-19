@@ -7,7 +7,21 @@
 // that list AS-IS in App state (every membership filter -- announcements' loc scope, the shell's
 // store lists -- then naturally yields zero stores) and reads it through these helpers wherever a
 // list is COUNTED or LISTED, so '__none__' is never shown as a store name and never counted as one.
+import { activeStoreLocs } from '../constants.js';
+
 export const NO_STORES_LOC = '__none__';
+
+// "All stores" picked at invite time (2026-12-19, lifted from PR #2616). public.my_locs() returns
+// NULL (every store) ONLY for admin and owner; for any other role a NULL or empty accessible_locs
+// means NO stores. So saving "All stores" as NULL for a GM/AS/office person silently gave them
+// nothing. Below admin/owner this returns the explicit list of active stores (closed stores left
+// out via the store lifecycle). Trade-off: a store opened later is not added to that list
+// automatically; an admin adds it, same as any custom list.
+export const UNRESTRICTED_STORE_ROLES = ['admin', 'owner'];
+export function allStoresAccessFor(roleId, activeLocs) {
+  if (UNRESTRICTED_STORE_ROLES.includes(roleId)) return null;
+  return [...(activeLocs || activeStoreLocs())].map(String);
+}
 
 export function isNoStoresScope(locs) {
   return Array.isArray(locs) && locs.length > 0 && locs.every(l => l === NO_STORES_LOC);
