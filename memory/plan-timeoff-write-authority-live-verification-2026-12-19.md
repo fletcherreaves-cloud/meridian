@@ -43,7 +43,7 @@ Seed with the service key: one pending 3-day vacation request for `smb` (call it
 
 ## 2. After applying: what each call must return (anon key + that user's JWT)
 
-"0 rows" = HTTP 200 with an empty array on a PATCH with `Prefer: return=representation`; "403" = HTTP 403 / 42501; "409" = HTTP 409 / 40001.
+"0 rows" = HTTP 200 with an empty array on a PATCH with `Prefer: return=representation`; "403" = HTTP 403 / 42501; "409" = HTTP 409 / PT409. (The migration deliberately raises PT409, never 40001/40P01: PostgREST treats those as serialization failures and retries the transaction in a loop, so the losing decision would never return.)
 
 | # | actor | call | must return |
 |---|---|---|---|

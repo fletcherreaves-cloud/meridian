@@ -111,6 +111,10 @@ describe('static checks on the migration text (run everywhere, no engine needed)
     const wrapped = (policyText.match(/select auth\.uid\(\)/g) || []).length;
     expect(bare).toBe(wrapped);
   });
+  it('never raises 40001 or 40P01 (PostgREST auto-retries those forever); the lost-decision error is PT409', () => {
+    expect(MIGRATION).not.toMatch(/40001|40P01/);
+    expect(MIGRATION).toMatch(/errcode = 'PT409'/);
+  });
   it('is marked as not applied, creates no table, and the rollback restores the three original policy names', () => {
     expect(MIGRATION).toMatch(/NOT APPLIED/);
     expect(MIGRATION).not.toMatch(/create table/i);
@@ -177,10 +181,10 @@ describe('(1) after the migration every audited gap is closed', () => {
     await reseed(db());
     expect(accepted(await decide(db(), U.APPR, REQ_B, 'approved'))).toBe(true);
     const second = await decide(db(), U.TADM, REQ_B, 'denied');
-    expect(denied(second)).toBe(true); expect(code(second)).toBe('40001');
+    expect(denied(second)).toBe(true); expect(code(second)).toBe('PT409');
     expect(await statusOf(db(), REQ_B)).toBe('approved');
     const again = await decide(db(), U.TADM, REQ_B, 'approved');
-    expect(denied(again)).toBe(true); expect(code(again)).toBe('40001');
+    expect(denied(again)).toBe(true); expect(code(again)).toBe('PT409');
     expect(await used(db(), U.SMB)).toBe(3);                       // booked exactly once
 
     const r2 = (await insReq(db(), U.SMB, { start: '2027-07-01', end: '2027-07-01', days: 1 })).rows[0].id;
@@ -194,7 +198,7 @@ describe('(1) after the migration every audited gap is closed', () => {
     // cancel lands first, approve second -> approve loses, request stays cancelled, nothing booked
     expect(accepted(await decide(db(), U.SMB, REQ_B, 'cancelled'))).toBe(true);
     const late = await decide(db(), U.APPR, REQ_B, 'approved');
-    expect(denied(late)).toBe(true); expect(code(late)).toBe('40001');
+    expect(denied(late)).toBe(true); expect(code(late)).toBe('PT409');
     expect(await statusOf(db(), REQ_B)).toBe('cancelled');
     expect(await used(db(), U.SMB)).toBe(0);
     // approve first, cancel second -> both are legitimate in that order and the days come back

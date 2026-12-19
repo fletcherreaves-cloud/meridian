@@ -12,7 +12,7 @@
 --   2. BEFORE trigger time_off_requests_a_authority (named so it fires before the balance-floor trigger):
 --        - state machine  pending -> approved|denied|cancelled, approved -> cancelled, denied|cancelled -> pending
 --          (admin reopen only); everything else is rejected.  A decision on a row that already moved (the losing
---          racer) fails with SQLSTATE 40001 (PostgREST: 409) because the BEFORE trigger sees the committed row.
+--          racer) fails with SQLSTATE PT409 (PostgREST returns HTTP 409 directly; the serialization-failure codes are auto-retried by PostgREST and must not be used) because the BEFORE trigger sees the committed row.
 --        - requester: may cancel own pending/approved, or edit own PENDING bucket/dates/days/note; never loc,
 --          paid, current_step, awarded_by, person_id.  Decider: status (+ bucket at approval) only.
 --        - validation for non-admins: days <= date range, max span, note length, no overlapping active request
@@ -174,14 +174,14 @@ begin
       end if;
       if not v_ok then
         if OLD.status in ('approved', 'denied', 'cancelled') then
-          raise exception 'time off: this request was already % and cannot become %', OLD.status, NEW.status using errcode = '40001';
+          raise exception 'time off: this request was already % and cannot become %', OLD.status, NEW.status using errcode = 'PT409';
         end if;
         raise exception 'time off: you are not allowed to set this request to %', NEW.status using errcode = '42501';
       end if;
       NEW.decided_at := now();
     elsif OLD.status in ('approved', 'denied', 'cancelled') and NEW.decided_at is distinct from OLD.decided_at then
       -- same-status "decision" on an already-decided row (two approvers both approving, double cancel): one winner
-      raise exception 'time off: this request was already %', OLD.status using errcode = '40001';
+      raise exception 'time off: this request was already %', OLD.status using errcode = 'PT409';
     end if;
 
     -- ---- which columns each party may change ----
