@@ -294,6 +294,8 @@ describe('AdminReportsTab -- capsule tier row', () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster: structureRoster, me }));
     const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');
     await act(async () => { locationBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    // The Structure card starts collapsed (2026-12-19); open it to read the names.
+    await act(async () => { container.querySelector('[data-structure-toggle]')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Structure · 1 location');
     expect(container.textContent).toContain('Ardmore-Broadway');
     expect(container.textContent).toContain('Pat GM');
@@ -308,6 +310,8 @@ describe('AdminReportsTab -- capsule tier row', () => {
 
     const doBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'DO');
     await act(async () => { doBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    // The Structure card starts collapsed (2026-12-19); open it to read the names.
+    await act(async () => { container.querySelector('[data-structure-toggle]')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain(note);
 
     const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');

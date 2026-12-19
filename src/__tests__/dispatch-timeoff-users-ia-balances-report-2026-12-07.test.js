@@ -50,7 +50,7 @@ vi.mock('../utils/report-export.js', () => ({
   exportReportPDF: (...a) => exportReportPDF(...a),
 }));
 
-import { AdminUsersTab, AdminReportsTab, setTimeOffEnabledStates } from '../views/time-off.js';
+import { AdminUsersTab, AdminReportsTab, setTimeOffEnabledStates, defaultEligibilityYear } from '../views/time-off.js';
 import { beforeEach as _beforeEachStates } from 'vitest';
 // These tests use Florida stores as sample data; Time Off is Oklahoma-only by default (2026-12-19).
 _beforeEachStates(() => setTimeOffEnabledStates(['OK', 'FL']));
@@ -80,7 +80,7 @@ describe('AdminUsersTab -- IA pass: "Users" label + account-actions-first row la
     { key: 'dm', personId: null, personKey: 'geid-dm', name: 'Dee Dept', role: null, loc: '3708' },
   ];
   const balances = [
-    { personId: 'p-gm', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+    { personId: 'p-gm', loc: '3708', bucket: 'vacation', year: defaultEligibilityYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
   ];
 
   it('renders "Users", not "Users & Balances", as the page title', async () => {
@@ -149,7 +149,7 @@ describe('AdminUsersTab -- IA pass: "Users" label + account-actions-first row la
 
   it('column sort headers (Name/Status/Vacation/PTO) are all still present and clickable', async () => {
     const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, balances }));
-    const headerButtons = [...container.querySelectorAll('button')].map(b => b.textContent.replace(/[▲▼]/g, '').trim());
+    const headerButtons = [...container.querySelectorAll('button')].map(b => b.textContent.replace(/[▲▼]/g, '').trim().replace(/ \d{4}$/, ''));
     expect(headerButtons).toContain('Name');
     expect(headerButtons).toContain('Status');
     expect(headerButtons).toContain('Vacation');

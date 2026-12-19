@@ -30,7 +30,7 @@ vi.mock('../lib/supabase.js', () => {
   };
 });
 
-import { PersonDrilldownModal } from '../views/time-off.js';
+import { PersonDrilldownModal, defaultEligibilityYear } from '../views/time-off.js';
 import * as sb from '../lib/supabase.js';
 
 const h = React.createElement;
@@ -86,7 +86,7 @@ describe('Person card editing', () => {
   });
 
   it('an account edits this year\'s balances through saveTimeOffBalance', async () => {
-    const year = new Date().getFullYear();
+    const year = defaultEligibilityYear();
     const person = { key: 'gm', personId: 'p-gm', name: 'Gina GM', role: 'gm', loc: '3708' };
     const balances = [{ personId: 'p-gm', bucket: 'vacation', year, grantedDays: 10, usedDays: 0 }];
     const { container } = await mount(h(PersonDrilldownModal, { ...base, person, balances }));

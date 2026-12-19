@@ -1433,6 +1433,8 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
       // same identity availableDays() already uses per-row.
       vacationGrantedRaw: 0, vacationCarriedIn: 0, vacationAdjusted: 0,
       ptoGrantedRaw: 0, ptoCarriedIn: 0, ptoAdjusted: 0,
+      // Holiday bucket (owner ask, 2026-12-19: "add holidays to the balances report") -- same shape as PTO.
+      holidayGranted: 0, holidayUsed: 0, holidayGrantedRaw: 0, holidayCarriedIn: 0, holidayAdjusted: 0,
     };
     const granted = (b.grantedDays || 0) + (b.carriedInDays || 0) + (b.adjustedDays || 0);
     const used = b.usedDays || 0;
@@ -1444,12 +1446,16 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
     } else if (b.bucket === 'pto') {
       cur.ptoGranted += granted; cur.ptoUsed += used;
       cur.ptoGrantedRaw += (b.grantedDays || 0); cur.ptoCarriedIn += (b.carriedInDays || 0); cur.ptoAdjusted += (b.adjustedDays || 0);
+    } else if (b.bucket === 'holiday') {
+      cur.holidayGranted += granted; cur.holidayUsed += used;
+      cur.holidayGrantedRaw += (b.grantedDays || 0); cur.holidayCarriedIn += (b.carriedInDays || 0); cur.holidayAdjusted += (b.adjustedDays || 0);
     }
     byPerson.set(b.personId, cur);
   }
   const people = [...byPerson.values()].map(p => ({
     ...p, available: p.granted - p.used,
     vacationAvailable: p.vacationGranted - p.vacationUsed, ptoAvailable: p.ptoGranted - p.ptoUsed,
+    holidayAvailable: p.holidayGranted - p.holidayUsed,
   }));
 
   const totalGrantedDays = people.reduce((s, p) => s + p.granted, 0);
@@ -1461,6 +1467,9 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
   const ptoGrantedDays = people.reduce((s, p) => s + p.ptoGranted, 0);
   const ptoUsedDays = people.reduce((s, p) => s + p.ptoUsed, 0);
   const ptoUtilizationPct = ptoGrantedDays > 0 ? ptoUsedDays / ptoGrantedDays : null;
+  const holidayGrantedDays = people.reduce((s, p) => s + p.holidayGranted, 0);
+  const holidayUsedDays = people.reduce((s, p) => s + p.holidayUsed, 0);
+  const holidayUtilizationPct = holidayGrantedDays > 0 ? holidayUsedDays / holidayGrantedDays : null;
 
   // At-risk-of-forfeiture -- driven by the real, already-editable carryover policy, not a
   // standalone guess: use_it_or_lose_it forfeits every unused day at year-end; capped_carryover
@@ -1488,12 +1497,15 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
       // Adjusted/Available) instead of just the existing granted/used/utilizationPct bar.
       vacationGrantedRaw: 0, vacationCarriedIn: 0, vacationAdjusted: 0,
       ptoGrantedRaw: 0, ptoCarriedIn: 0, ptoAdjusted: 0,
+      holidayGranted: 0, holidayUsed: 0, holidayGrantedRaw: 0, holidayCarriedIn: 0, holidayAdjusted: 0,
     };
     cur.granted += p.granted; cur.used += p.used; cur.peopleCount += 1;
     cur.vacationGranted += p.vacationGranted; cur.vacationUsed += p.vacationUsed;
     cur.ptoGranted += p.ptoGranted; cur.ptoUsed += p.ptoUsed;
     cur.vacationGrantedRaw += p.vacationGrantedRaw; cur.vacationCarriedIn += p.vacationCarriedIn; cur.vacationAdjusted += p.vacationAdjusted;
     cur.ptoGrantedRaw += p.ptoGrantedRaw; cur.ptoCarriedIn += p.ptoCarriedIn; cur.ptoAdjusted += p.ptoAdjusted;
+    cur.holidayGranted += p.holidayGranted; cur.holidayUsed += p.holidayUsed;
+    cur.holidayGrantedRaw += p.holidayGrantedRaw; cur.holidayCarriedIn += p.holidayCarriedIn; cur.holidayAdjusted += p.holidayAdjusted;
     byLocMap.set(lk, cur);
   }
   const byStore = [...byLocMap.values()]
@@ -1513,6 +1525,7 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
     // combined fields above keep their exact prior meaning for every existing caller.
     vacationGrantedDays, vacationUsedDays, vacationUtilizationPct,
     ptoGrantedDays, ptoUsedDays, ptoUtilizationPct,
+    holidayGrantedDays, holidayUsedDays, holidayUtilizationPct,
     atRiskCount: atRisk.length, atRisk, byStore, byPerson: peopleSorted,
   };
 }
@@ -1620,12 +1633,14 @@ export function timeOffBalanceDetailRows(report, {
       });
       rows.push(bucketRow(nameOf(p.personId), storeLabel, 'Vacation', p.vacationGrantedRaw, p.vacationCarriedIn, p.vacationUsed, p.vacationAdjusted, p.vacationAvailable, jtc || '', jobTitle || ''));
       rows.push(bucketRow('', '', 'PTO', p.ptoGrantedRaw, p.ptoCarriedIn, p.ptoUsed, p.ptoAdjusted, p.ptoAvailable));
+      rows.push(bucketRow('', '', 'Holiday', p.holidayGrantedRaw || 0, p.holidayCarriedIn || 0, p.holidayUsed || 0, p.holidayAdjusted || 0, p.holidayAvailable || 0));
     }
     if (showSubtotals) {
       const agg = storeAgg.get(g.loc || '__district');
       if (agg) {
         rows.push(bucketRow('Subtotal', storeLabel, 'Vacation', agg.vacationGrantedRaw, agg.vacationCarriedIn, agg.vacationUsed, agg.vacationAdjusted, agg.vacationGranted - agg.vacationUsed));
         rows.push(bucketRow('', '', 'PTO', agg.ptoGrantedRaw, agg.ptoCarriedIn, agg.ptoUsed, agg.ptoAdjusted, agg.ptoGranted - agg.ptoUsed));
+        rows.push(bucketRow('', '', 'Holiday', agg.holidayGrantedRaw || 0, agg.holidayCarriedIn || 0, agg.holidayUsed || 0, agg.holidayAdjusted || 0, (agg.holidayGranted || 0) - (agg.holidayUsed || 0)));
       }
     }
   }
@@ -2054,6 +2069,7 @@ const _AUDIT_ACTION_LABEL = {
   'admin.grant': 'Admin access granted', 'admin.revoke': 'Admin access revoked', 'admin.force_relogin': 'Forced fresh sign-in',
   'account.mark_transfer': 'Marked as store transfer', 'account.deactivate': 'Account deactivated', 'account.reactivate': 'Account reactivated',
   'exception.dismiss': 'Sync exception dismissed', 'exception.dismiss_undo': 'Sync exception un-dismissed',
+  'exception.recent_hide': 'Cleared from Recently actioned', 'exception.recent_unhide': 'Restored to Recently actioned',
   'routing.edit': 'Approval routing edited', 'routing.mass_edit': 'Approval routing mass-edited',
   'temp_coverage.edit': 'Temporary coverage edited', 'blackout.edit': 'Blackout date edited',
   'benefit_tier.edit': 'Benefit tier edited', 'policy.edit': 'Policy edited',
@@ -2163,6 +2179,10 @@ export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf 
       return 'Dismissed a roster sync exception' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
     case 'exception.dismiss_undo':
       return 'Un-dismissed a roster sync exception' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
+    case 'exception.recent_hide':
+      return 'Cleared a dismissal from Recently actioned (it stays dismissed)' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
+    case 'exception.recent_unhide':
+      return 'Put a dismissal back on Recently actioned' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
     case 'routing.edit':
     case 'routing.mass_edit':
       if (_fld(after, 'deleted')) return 'Deleted an approval routing step';
@@ -2216,7 +2236,7 @@ export function auditEntrySubjectPersonId(entry) {
       return String(targetId || '').split(':')[0] || null;
     case 'routing.edit': case 'routing.mass_edit': case 'temp_coverage.edit':
     case 'blackout.edit': case 'benefit_tier.edit': case 'policy.edit':
-    case 'exception.dismiss': case 'exception.dismiss_undo':
+    case 'exception.dismiss': case 'exception.dismiss_undo': case 'exception.recent_hide': case 'exception.recent_unhide':
       return null;
     default:
       return _fld(before, 'person_id', 'personId', 'target_person_id', 'targetPersonId')

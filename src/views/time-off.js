@@ -1510,7 +1510,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
 // abilities"). Admin-only. A staged invite edits its name, home store and staged allotments (applied at first
 // sign-in); a person with an account edits this year's granted vacation/PTO/holiday, same as the row's Adjust.
 export function PersonCardEditor({ person, balances = [], onSaved }) {
-  const year = YEAR();
+  const year = defaultEligibilityYear();
   const staged = !!person.staged;
   const sg = person.stagedGrant || {};
   const bal = bucket => balances.find(b => b.personId === person.personId && b.bucket === bucket && b.year === year);
@@ -2817,7 +2817,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     setInviteMsg(m => { const n = { ...m }; for (const r of rows) { const x = results[r.email]; if (x && !x.ok) n[r.key] = x.msg; } return n; });
     onChanged();
   }
-  const [form, setForm] = useState({ vacation: '', pto: '', holiday: '', year: YEAR() });
+  const [form, setForm] = useState({ vacation: '', pto: '', holiday: '', year: defaultEligibilityYear() });
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
@@ -2853,7 +2853,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     setForceReloginBusy(null);
     setForceReloginMsg(m => ({ ...m, [row.key]: error ? `Could not force: ${error}` : 'Will require fresh sign-in on next load.' }));
   }
-  const year = YEAR();
+  // Same grant year as the Eligibility Worksheet: next year during December, when the coming
+  // year's allotments are being set up (owner, 2026-12-19: adjustments "not saving on her screen" --
+  // they saved to 2027 while this list still showed 2026, which had no rows at all).
+  const year = defaultEligibilityYear();
 
   // Role filter pills only show roles actually present in the roster -- never a dead filter for
   // a role this district has nobody in.
@@ -3036,13 +3039,15 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     }
     if (!row.personId) { setEditing(null); return; }
     const y = form.year || year;
-    await Promise.all([
+    const results = await Promise.all([
       saveTimeOffBalance({ personId: row.personId, loc: row.loc, bucket: 'vacation', year: y, grantedDays: Number(form.vacation) || 0 }),
       saveTimeOffBalance({ personId: row.personId, loc: row.loc, bucket: 'pto', year: y, grantedDays: Number(form.pto) || 0 }),
       ...(String(form.holiday ?? '').trim() !== '' || balances.some(b => b.personId === row.personId && b.bucket === 'holiday' && b.year === y)
         ? [saveTimeOffBalance({ personId: row.personId, loc: row.loc, bucket: 'holiday', year: y, grantedDays: Number(form.holiday) || 0 })]
         : []),
     ]);
+    const failed = results.find(r => r && r.error);
+    if (failed && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(`Could not save ${row.name}: ${failed.error}`);
     setEditing(null);
     onChanged();
   }
@@ -3289,7 +3294,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
             style: { display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', padding: 0,
               cursor: 'pointer', font: 'inherit', textTransform: 'inherit', letterSpacing: 'inherit',
               color: sortCol === col ? 'var(--text)' : 'var(--text3)' } },
-            { vacation: 'Vacation', pto: 'PTO', holiday: 'Holiday' }[col],
+            `${{ vacation: 'Vacation', pto: 'PTO', holiday: 'Holiday' }[col]} ${year}`,
             sortCol === col && span({ 'aria-hidden': true }, h(Ph, { name: sortDir === 'asc' ? 'caret-up' : 'caret-down' }))))),
       !filtered.length
         ? div({ style: { padding: 24, textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No one matches.')
@@ -5308,13 +5313,26 @@ const _CASCADE_TIERS = new Set(['do', 'om', 'patch']);
 // tier alike: who's actually assigned (roster-wise) to the stores in scope, tier-grouped the
 // SAME way Users & Balances' own "Group by tier" view already does (groupRosterByTier) -- one
 // list, reused, not a second org-chart implementation.
+// Collapsed to one line by default (owner ask, 2026-12-19: "it takes away from the prime view of the page") --
+// the full store list and tier-grouped names open on demand.
 function ScopeStructureCard({ scopeLocs, roster, tier }) {
+  const [open, setOpen] = useState(false);
   if (!scopeLocs || !scopeLocs.length) return null;
   const inScope = roster.filter(r => r.loc && scopeLocs.includes(unpadLoc(r.loc)));
   const groups = groupRosterByTier(inScope);
+  const headline = `Structure · ${scopeLocs.length} location${scopeLocs.length === 1 ? '' : 's'} · ${inScope.length} ${inScope.length === 1 ? 'person' : 'people'}`;
+  const toggle = btn({ 'data-structure-toggle': '1', onClick: () => setOpen(v => !v), type: 'button',
+    style: { fontSize: 11, padding: '4px 10px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } },
+    open ? 'Hide' : 'Show');
+  if (!open) {
+    return card(div({ 'data-structure-collapsed': '1', style: { padding: '8px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 } },
+      div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, headline),
+      toggle));
+  }
   return card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 8 } },
-    div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } },
-      `Structure · ${scopeLocs.length} location${scopeLocs.length === 1 ? '' : 's'}`),
+    div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 } },
+      div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, headline),
+      toggle),
     div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 64, overflowY: 'auto' } },
       scopeLocs.slice().sort((a, b) => sNameC(a).localeCompare(sNameC(b))).map(loc =>
         span({ key: loc, style: { fontSize: 11, padding: '2px 8px', borderRadius: 999, background: 'var(--surf2)', color: 'var(--text2)' } }, sName(loc)))),
@@ -5752,10 +5770,10 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
         // Balance Detail export (owner ask, 2026-12-07) -- the full granted/carried-in/used/
         // adjusted/available breakdown, both buckets, per person -- a separate, wider file from
         // the Summary export above (see timeOffBalanceDetailRows' own header comment for why).
-        btn({ onClick: doExportBalanceDetailCsv, title: 'Full per-person breakdown: granted, carried-in, used, adjusted, available -- Vacation and PTO',
+        btn({ onClick: doExportBalanceDetailCsv, title: 'Full per-person breakdown: granted, carried-in, used, adjusted, available -- Vacation, PTO and Holiday',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--accent,#f5bc00)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           phLabel('download-simple', 'Balance Detail (CSV)')),
-        btn({ onClick: doExportBalanceDetailPdf, disabled: detailPdfStatus === 'busy', title: 'Full per-person breakdown: granted, carried-in, used, adjusted, available -- Vacation and PTO',
+        btn({ onClick: doExportBalanceDetailPdf, disabled: detailPdfStatus === 'busy', title: 'Full per-person breakdown: granted, carried-in, used, adjusted, available -- Vacation, PTO and Holiday',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--accent,#f5bc00)', background: 'transparent', color: 'var(--text)', cursor: detailPdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: detailPdfStatus === 'busy' ? .6 : 1 } },
           detailPdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'Balance Detail (PDF)')))),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
@@ -5779,7 +5797,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     // card-table-with-header-row style every other list in this file uses (Users & Balances,
     // Eligibility Worksheet), not a literal HTML <table> -- consistent with the rest of the app.
     card(div(null,
-      div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, 'Vacation vs. PTO'),
+      div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, 'Vacation, PTO and Holiday'),
       div({ style: {
         display: 'grid', gridTemplateColumns: '1.1fr 1fr 1fr 1fr', gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
         fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em',
@@ -5787,9 +5805,10 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
       [
         { label: 'Vacation', granted: report.vacationGrantedDays, used: report.vacationUsedDays, pct: report.vacationUtilizationPct },
         { label: 'PTO', granted: report.ptoGrantedDays, used: report.ptoUsedDays, pct: report.ptoUtilizationPct },
-      ].map((b, idx) => div({ key: b.label, style: {
+        { label: 'Holiday', granted: report.holidayGrantedDays || 0, used: report.holidayUsedDays || 0, pct: report.holidayUtilizationPct ?? null },
+      ].map((b, idx) => div({ key: b.label, 'data-bucket-summary': b.label, style: {
         display: 'grid', gridTemplateColumns: '1.1fr 1fr 1fr 1fr', gap: 12, alignItems: 'center', padding: '10px 14px',
-        borderBottom: idx === 0 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+        borderBottom: idx < 2 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
       } },
         span({ style: { fontSize: 12.5, fontWeight: 700 } }, b.label),
         span({ style: { fontSize: 12.5, fontWeight: 700 } }, b.granted.toFixed(1)),
@@ -5867,8 +5886,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
                   onClick: () => onOpenPerson && onOpenPerson(p.personId), type: 'button',
                   style: {
                     display: 'grid', gridTemplateColumns: BAL_DETAIL_COLS, gap: 10, alignItems: 'center', width: '100%', minWidth: 760,
-                    padding: '2px 14px 7px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
-                    borderBottom: (idx < g.people.length - 1 || agg) ? '.5px solid var(--bdr)' : 'none',
+                    padding: '2px 14px 2px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
                     cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
                   },
                 },
@@ -5878,7 +5896,23 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
                   span({ style: { fontSize: 12, color: 'var(--text2)' } }, p.ptoCarriedIn.toFixed(1)),
                   span({ style: { fontSize: 12, color: 'var(--text2)' } }, p.ptoUsed.toFixed(1)),
                   span({ style: { fontSize: 12, color: 'var(--text2)' } }, p.ptoAdjusted.toFixed(1)),
-                  span({ style: { fontSize: 12.5, fontWeight: 700, color: p.ptoAvailable > 0 ? 'var(--text)' : 'var(--text3)' } }, p.ptoAvailable.toFixed(1))))),
+                  span({ style: { fontSize: 12.5, fontWeight: 700, color: p.ptoAvailable > 0 ? 'var(--text)' : 'var(--text3)' } }, p.ptoAvailable.toFixed(1))),
+                btn({
+                  onClick: () => onOpenPerson && onOpenPerson(p.personId), type: 'button', 'data-holiday-row': p.personId,
+                  style: {
+                    display: 'grid', gridTemplateColumns: BAL_DETAIL_COLS, gap: 10, alignItems: 'center', width: '100%', minWidth: 760,
+                    padding: '2px 14px 7px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+                    borderBottom: (idx < g.people.length - 1 || agg) ? '.5px solid var(--bdr)' : 'none',
+                    cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+                  },
+                },
+                  span(null), span(null),
+                  span({ style: { fontSize: 11.5, color: 'var(--text2)' } }, 'Holiday'),
+                  span({ style: { fontSize: 12, color: 'var(--text2)' } }, (p.holidayGrantedRaw || 0).toFixed(1)),
+                  span({ style: { fontSize: 12, color: 'var(--text2)' } }, (p.holidayCarriedIn || 0).toFixed(1)),
+                  span({ style: { fontSize: 12, color: 'var(--text2)' } }, (p.holidayUsed || 0).toFixed(1)),
+                  span({ style: { fontSize: 12, color: 'var(--text2)' } }, (p.holidayAdjusted || 0).toFixed(1)),
+                  span({ style: { fontSize: 12.5, fontWeight: 700, color: (p.holidayAvailable || 0) > 0 ? 'var(--text)' : 'var(--text3)' } }, (p.holidayAvailable || 0).toFixed(1))))),
               agg && h(React.Fragment, { key: `${g.loc || '__district'}-subtotal` },
                 div({ 'data-subtotal': storeLabel, style: {
                   display: 'grid', gridTemplateColumns: BAL_DETAIL_COLS, gap: 10, alignItems: 'center', width: '100%', minWidth: 760,
@@ -5894,7 +5928,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
                   span({ style: { fontSize: 12.5, fontWeight: 800 } }, (agg.vacationGranted - agg.vacationUsed).toFixed(1))),
                 div({ style: {
                   display: 'grid', gridTemplateColumns: BAL_DETAIL_COLS, gap: 10, alignItems: 'center', width: '100%', minWidth: 760,
-                  padding: '2px 14px 7px', background: 'var(--surf2)', borderBottom: '.5px solid var(--bdr)',
+                  padding: '2px 14px 2px', background: 'var(--surf2)',
                 } },
                   span(null), span(null),
                   span({ style: { fontSize: 11.5, fontWeight: 700, color: 'var(--text2)' } }, 'PTO'),
@@ -5902,7 +5936,18 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
                   span({ style: { fontSize: 12, fontWeight: 700 } }, agg.ptoCarriedIn.toFixed(1)),
                   span({ style: { fontSize: 12, fontWeight: 700 } }, agg.ptoUsed.toFixed(1)),
                   span({ style: { fontSize: 12, fontWeight: 700 } }, agg.ptoAdjusted.toFixed(1)),
-                  span({ style: { fontSize: 12.5, fontWeight: 800 } }, (agg.ptoGranted - agg.ptoUsed).toFixed(1)))));
+                  span({ style: { fontSize: 12.5, fontWeight: 800 } }, (agg.ptoGranted - agg.ptoUsed).toFixed(1))),
+                div({ style: {
+                  display: 'grid', gridTemplateColumns: BAL_DETAIL_COLS, gap: 10, alignItems: 'center', width: '100%', minWidth: 760,
+                  padding: '2px 14px 7px', background: 'var(--surf2)', borderBottom: '.5px solid var(--bdr)',
+                } },
+                  span(null), span(null),
+                  span({ style: { fontSize: 11.5, fontWeight: 700, color: 'var(--text2)' } }, 'Holiday'),
+                  span({ style: { fontSize: 12, fontWeight: 700 } }, (agg.holidayGrantedRaw || 0).toFixed(1)),
+                  span({ style: { fontSize: 12, fontWeight: 700 } }, (agg.holidayCarriedIn || 0).toFixed(1)),
+                  span({ style: { fontSize: 12, fontWeight: 700 } }, (agg.holidayUsed || 0).toFixed(1)),
+                  span({ style: { fontSize: 12, fontWeight: 700 } }, (agg.holidayAdjusted || 0).toFixed(1)),
+                  span({ style: { fontSize: 12.5, fontWeight: 800 } }, ((agg.holidayGranted || 0) - (agg.holidayUsed || 0)).toFixed(1)))));
           }))),
     )),
     card(div(null,

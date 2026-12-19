@@ -172,6 +172,8 @@ describe('AdminReportsTab -- scopeLock (rendered)', () => {
     const { container } = await mount(h(AdminReportsTab, {
       balances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster, me: supervisor, requests: [], scopeLock,
     }));
+    // The Structure card starts collapsed (2026-12-19); open it to read the names.
+    await act(async () => { container.querySelector('[data-structure-toggle]')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Alex In-Scope');
     expect(container.textContent).not.toContain('Jordan Out-Of-Scope');
   });

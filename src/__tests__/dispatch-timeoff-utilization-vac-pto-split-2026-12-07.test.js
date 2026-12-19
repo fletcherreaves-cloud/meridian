@@ -106,7 +106,7 @@ describe('Reports > Utilization tab -- vacation/PTO rendered distinctly', () => 
 
   it('shows a Vacation vs. PTO breakdown table with both buckets and their own numbers', async () => {
     const { container } = await mount(React.createElement(AdminReportsTab, { balances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster }));
-    expect(container.textContent).toContain('Vacation vs. PTO');
+    expect(container.textContent).toContain('Vacation, PTO and Holiday');
     expect(container.textContent).toContain('Vacation');
     expect(container.textContent).toContain('PTO');
   });
