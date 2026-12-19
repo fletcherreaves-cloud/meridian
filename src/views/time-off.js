@@ -5630,9 +5630,17 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
   }
 
   const scopeLocs = useMemo(() => _reportsScopeLocs(scopeValue), [scopeValue]);
+  // Balances of office and above-store people (supervisors, office staff, admins) are filed under
+  // the office location, which isn't a store, so a store-list scope dropped them (owner, 2026-12-19:
+  // "if the 3 of us have time off grants, why are they not showing in reports"). The whole
+  // organization, and Oklahoma where the office sits, include it.
+  const balanceScopeLocs = useMemo(() => {
+    const officeIn = !scopeValue || scopeValue.level === 'all' || (scopeValue.level === 'state' && scopeValue.id === 'OK');
+    return officeIn && scopeLocs ? [...scopeLocs, OFFICE_LOC] : scopeLocs;
+  }, [scopeLocs, scopeValue]);
   const report = useMemo(() => timeOffUtilizationReport({
-    balances: allBalances, policies, year, scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
-  }), [allBalances, policies, year, scopeLocs, individualPersonId]);
+    balances: allBalances, policies, year, scopeLocs: individualPersonId ? null : balanceScopeLocs, scopePersonId: individualPersonId || null,
+  }), [allBalances, policies, year, balanceScopeLocs, individualPersonId]);
 
   // PTO Summary report (backlog item, built 2026-12-08 -- see
   // memory/finding-pto-comprehensive-report-2026-12-08.md). Needs no audit log (upcoming/denied
@@ -5640,8 +5648,8 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
   // has loaded yet), so unlike detailReport below it's cheap to compute unconditionally rather
   // than gating on `section === 'comprehensive'`.
   const comprehensiveReport = useMemo(() => timeOffComprehensiveReport({
-    balances: allBalances, policies, requests, year, scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
-  }), [allBalances, policies, requests, year, scopeLocs, individualPersonId]);
+    balances: allBalances, policies, requests, year, scopeLocs: individualPersonId ? null : balanceScopeLocs, scopePersonId: individualPersonId || null,
+  }), [allBalances, policies, requests, year, balanceScopeLocs, individualPersonId]);
 
   // Detail report (owner ask, 2026-12-07: per-individual, per-request detail with requested/
   // decided dates and who decided/cancelled) -- audit log loaded only once the Detail tab is
@@ -5842,7 +5850,7 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
     (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage') && scopeStructureCard,
     section === 'snapshot' && h(AdminSnapshotTab, {
       requests, balances: allBalances, policies, roster,
-      scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
+      scopeLocs: individualPersonId ? null : balanceScopeLocs, scopePersonId: individualPersonId || null,
       scopeLabel, onOpenPerson,
     }),
     section === 'eligibility' && h(AdminEligibilityTab, {

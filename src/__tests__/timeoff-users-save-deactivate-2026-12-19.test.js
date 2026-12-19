@@ -209,3 +209,15 @@ describe('Reports year selector', () => {
     expect(container.textContent).toContain('25');
   });
 });
+
+describe('Reports include office and above-store balances', () => {
+  it('Organization scope counts a balance filed under the office location', async () => {
+    const Y0 = timeOffCurrentYear();
+    const roster2 = [{ key: 'o1', personId: 'o1', name: 'Olive Office', role: 'office_staff', loc: null }];
+    const balances = [{ personId: 'o1', loc: '99999', bucket: 'vacation', year: Y0, grantedDays: 15, carriedInDays: 0, usedDays: 0, adjustedDays: 0, grantSource: 'manual' }];
+    const { container } = await mount(h(AdminReportsTab, { balances, nextYearBalances: [], policies: { carryoverRule: 'use_it_or_lose_it' }, roster: roster2, me: { id: 'me1', role: 'admin' } }));
+    expect(container.textContent).toContain('1 person');
+    expect(container.textContent).toContain('Days granted15.0');
+    expect(container.textContent).toContain('Office0%');
+  });
+});
