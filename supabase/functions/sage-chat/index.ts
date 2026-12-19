@@ -7,7 +7,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { qualifiesForRestricted, searchTerms, buildMemorySearchResult } from './memory-kb.js';
 import { aggregateLifelenzLabor, LIFELENZ_LABOR_NOTE } from './lifelenz-labor-agg.js';
-import { aggregateLaborSummary, LABOR_SUMMARY_NOTE, ACT_VS_NEED_PAUSE_NOTE } from './labor-summary-agg.js';
+import { aggregateLaborSummary, fillLaborSummaryFromCtrl, LABOR_SUMMARY_NOTE, ACT_VS_NEED_PAUSE_NOTE, CTRL_FILL_NOTE } from './labor-summary-agg.js';
 import { aggregateForecastSnapshots, districtForecastStats, FORECAST_SNAPSHOTS_NOTE } from './forecast-snapshots-agg.js';
 import { fetchAllRows } from './paginate.js';
 import { applyStreamEvent } from './stream-events.js';
@@ -707,7 +707,7 @@ async function runTool(name: string, rawInput: Record<string, unknown>, allowed:
     const endDate   = (input.end_date   as string) || startDate;
     const locs      = input.locs as string[] | undefined;
 
-    const [ot, rollup] = await Promise.all([
+    const [ot, rollup, ctrl] = await Promise.all([
       fetchAllRows(() => {
         let q = sb
           .from('qsr_labor_summary')
@@ -729,14 +729,28 @@ async function runTool(name: string, rawInput: Record<string, unknown>, allowed:
         if (locs?.length && !allowed) q = q.in('loc', locs.map(l => String(parseInt(l, 10)).padStart(7, '0')));
         return q;
       }),
+      // ctrl_rows = the Operations Report Controls sheet (ops_report email handler, daily). Fills the days
+      // qsr_labor_summary / the DAR rollup no longer cover (both stopped 2026-11-17). ctrl_rows.loc is unpadded.
+      fetchAllRows(() => {
+        let q = sb
+          .from('ctrl_rows')
+          .select('loc,date,ot_hrs,ot_dollar,act_vs_need')
+          .gte('date', startDate)
+          .lte('date', endDate)
+          .order('date').order('loc');
+        if (locs?.length && !allowed) q = q.in('loc', locs.map(l => String(parseInt(l, 10))));
+        return q;
+      }),
     ]);
     if (ot.error)     return `Database error: ${ot.error.message}`;
     if (rollup.error) return `Database error: ${rollup.error.message}`;
-    if (!ot.data?.length && !rollup.data?.length) {
+    // A ctrl_rows failure must not take the QSRSoft-pull legs down with it: treat it as "no fill".
+    const filled = fillLaborSummaryFromCtrl(ot.data || [], rollup.data || [], ctrl.error ? [] : (ctrl.data || []));
+    if (!filled.otRows.length && !filled.rollupRows.length) {
       return `No labor summary data found for ${startDate}${endDate !== startDate ? ` to ${endDate}` : ''}.`;
     }
 
-    const stores = aggregateLaborSummary(ot.data || [], rollup.data || [], STORE_NAMES);
+    const stores = aggregateLaborSummary(filled.otRows, filled.rollupRows, STORE_NAMES);
     const districtOtDollar = stores.reduce((s, r) => s + r.ot_dollar_total, 0);
 
     const sc = applyScope(stores, allowed);
@@ -744,7 +758,9 @@ async function runTool(name: string, rawInput: Record<string, unknown>, allowed:
     // (labor-summary-agg.js): no fallback exists for this leg, so name the gap explicitly rather
     // than let it read as a quietly-zero or quietly-stale figure whenever the rollup table came
     // back completely empty for the requested window.
-    const notes = rollup.data?.length ? [LABOR_SUMMARY_NOTE] : [LABOR_SUMMARY_NOTE, ACT_VS_NEED_PAUSE_NOTE];
+    const anyNeed = (rollup.data?.length || 0) + filled.ctrlNeedDays > 0;
+    const notes = anyNeed ? [LABOR_SUMMARY_NOTE] : [LABOR_SUMMARY_NOTE, ACT_VS_NEED_PAUSE_NOTE];
+    if (filled.ctrlOtDays || filled.ctrlNeedDays) notes.push(CTRL_FILL_NOTE);
     return JSON.stringify({
       date_range: startDate === endDate ? startDate : `${startDate} to ${endDate}`,
       district_total_ot_dollar: Math.round(districtOtDollar),
@@ -1519,7 +1535,7 @@ Deno.serve(async (req: Request) => {
     if (resolved.status === 401 || resolved.status === 403) console.warn('[sage-chat] request refused:', resolved.status, resolved.error);
     return deny(resolved.status, resolved.error);
   }
-  const { messages, mode, scope, systemPrompt, tools } = resolved;
+  const { messages, mode, scope, systemPrompt, tools, toolMode } = resolved;
 
   const encoder = new TextEncoder();
 
@@ -1592,7 +1608,7 @@ Deno.serve(async (req: Request) => {
 
           const toolResults: unknown[] = await Promise.all(toolUses.map(async (tu: any) => {
             try {
-              const result = await runTool(tu.name, tu.input as Record<string, unknown>, scope.allowed, scope.role, scope.tenantId, mode === 'scheduled' ? null : scope.userId, mode);
+              const result = await runTool(tu.name, tu.input as Record<string, unknown>, scope.allowed, scope.role, scope.tenantId, mode === 'scheduled' ? null : scope.userId, toolMode || mode);
               return { type: 'tool_result', tool_use_id: tu.id, content: result };
             } catch (e) {
               return { type: 'tool_result', tool_use_id: tu.id, content: `Error: ${e}`, is_error: true };

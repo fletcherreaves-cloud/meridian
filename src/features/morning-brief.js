@@ -17,6 +17,7 @@ import { classifyObviousPair } from '../engine/signal-registry.js';
 import { buildLocationHierarchy, LocationSelector, locationSelectorLocs } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
 import { fmtMoney, fmtCompact$ } from '../utils/fmt.js';
+import { isBlankFobRow } from '../engine/fob-snapshots.js';
 
 // Lazy, same established pattern as at-a-glance.js/record-day.js/dt-speedofservice.js (dispatch
 // #130/#136) -- the ExportDropdown + its own small module graph only loads once a caller
@@ -421,7 +422,7 @@ function assembleBriefStoreData(loc, targetDate, ds, darByLoc, managersByLoc){
 
   // FOB: most recent entry for this store within 35 days (monthly cadence)
   const fobSorted = (ds.fobRows||[])
-    .filter(r=>String(r.loc)===locStr && r.date && Math.abs(r.date-targetDate)<35*86400000)
+    .filter(r=>String(r.loc)===locStr && r.date && !isBlankFobRow(r) && Math.abs(r.date-targetDate)<35*86400000)
     .sort((a,b)=>Math.abs(a.date-targetDate)-Math.abs(b.date-targetDate));
   const fob = fobSorted[0]||null;
 

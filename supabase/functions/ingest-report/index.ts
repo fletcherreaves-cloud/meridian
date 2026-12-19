@@ -56,7 +56,24 @@ function detectReportType(filename: string): string {
   // above, which already returns first for any filename matching it, so a bare 'ledger' needle
   // here cannot shadow that existing detection (confirmed by reading this function's own
   // sequential-return order before adding this line).
+  // Month-end inventory detail manual exports (card req-1797520000001, 2026-12-17) -- the retired login pulls'
+  // transfers / waste / raw-item feeds. Filenames: "<loc>_Transfers_Transfer_Report_<s>_to_<e>",
+  // "<loc>_Waste_Raw_Waste__Promo_Detail_Report_...", "<loc>_Waste_Completed_Waste_Detail_Report_...",
+  // "<loc>_Raw_Item_<s>_to_<e>". `fn` has underscores turned into spaces above. Checked BEFORE the bare
+  // 'ledger' needle; none of these names contain 'ledger', 'variance stat', 'on hand' or 'contributors'.
+  if (fn.includes('transfer report')) return 'transfers-manual';
+  if (fn.includes('raw waste') && fn.includes('promo')) return 'waste-raw-manual';
+  if (fn.includes('completed waste')) return 'waste-completed-manual';
+  // Waste export grouped By Time (2026-12-18): "<loc>_Waste_<start>_to_<end>" -- the word Waste straight followed by the date range. Anchored on the
+  // store number and the date so it cannot catch "Waste Raw Waste ..." / "Waste Completed Waste ..." (those have words between) or any other rule.
+  if (/^\d{3,7} waste \d{4}-\d{2}-\d{2}/.test(fn)) return 'waste-entries-manual';
+  if (/\braw item\b/.test(fn)) return 'raw-item-manual';
   if (fn.includes('ledger')) return 'purchase-ledger';
+  // Card req-1797520000011 (2026-12-17): "Reported_Product_Outage_<s>_to_<e>" (all stores), "RFM_Price_Comparison_<date>" (all stores), and the
+  // per-store "<loc>_Inventory_Summary_and_Usage_<s>_to_<e>" (handler 'inventory' lands with the manual-Inventory-Summary writer, #2562).
+  if (fn.includes('reported product outage') || fn.includes('product outage')) return 'product-outage-manual';
+  if (fn.includes('rfm price comparison')) return 'rfm-price-manual';
+  if (fn.includes('inventory summary') && fn.includes('usage')) return 'inventory';
   // SMG VOICE Customer Comment Report PDFs (filename: eu065119100XXXXXXX.pdf)
   if (/^eu\d{10,}\.pdf$/i.test(filename)) return 'smg-voice';
   // SMG VOICE Operator Performance Reports (filename: McDonalds_VOICE_Operator_Performance_XXXXXXXXXX.PDF)

@@ -134,7 +134,7 @@ describe('targets-vs-actual.js Daily tab: ratio-capable metrics use Σ/Σ even o
   });
 
   it('all 10 Daily tab keys are still present (sanity against a broken refactor)', () => {
-    const keys = DAILY_TARGET_METRICS.map(m => m.key);
+    const keys = DAILY_TARGET_METRICS.filter(m => !m.from2027).map(m => m.key); // the 2027-only rows are listed only for a range ending in 2027
     expect(keys).toEqual(['oepe', 'kvst', 'park', 'avgCheck', 'tRedAPct', 'tRedBPct', 'posOverPct', 'cashOSPct', 'drawerOpens', 'promoPct']);
   });
 });

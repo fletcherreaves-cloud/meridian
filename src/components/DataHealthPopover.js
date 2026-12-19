@@ -46,6 +46,7 @@ export default function DataHealthPopover({ badge, rect, role, onNav, onClose, a
         badge.checks.map((c, i) => h('li', { key: i, 'data-check-result': c.result, style: { ...line, display: 'flex', gap: 6, alignItems: 'baseline' } },
           h(StatusPill, { label: CHECK_LABEL[c.result] || String(c.result || ''), tone: CHECK_TONE[c.result] || 'muted' }),
           h('span', null, h('b', null, c.name), c.note ? ' — ' + c.note : '')))),
+      badge.recheckLine && h('div', { 'data-recheck-line': true, style: { ...line, color: 'var(--text)' } }, badge.recheckLine),
       badge.appLine && h('div', { style: line }, badge.appLine),
       canLink && h('button', {
         type: 'button', onClick: () => { onClose(); onNav('stream-health'); },

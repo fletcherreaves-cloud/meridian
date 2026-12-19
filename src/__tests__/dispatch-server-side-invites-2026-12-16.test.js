@@ -85,11 +85,13 @@ describe('sendInviteLink', () => {
 
 describe('every invite call site goes through sendInviteLink', () => {
   const read = (p) => fs.readFileSync(path.resolve(__dirname, '..', p), 'utf8');
-  for (const f of ['views/admin.js', 'views/bulk-import.js', 'views/time-off.js']) {
+  // lib/staged-invite-send.js (2026-12-19) is the shared staged-invite sender; Bulk Import calls it instead of
+  // sendInviteLink directly, so a call to either counts.
+  for (const f of ['views/admin.js', 'views/bulk-import.js', 'views/time-off.js', 'lib/staged-invite-send.js']) {
     it(`${f}: no direct user-creating signInWithOtp call is left`, () => {
       const code = read(f).split('\n').filter(l => !/^\s*(\/\/|\*)/.test(l)).join('\n');
       expect(code).not.toMatch(/auth\.signInWithOtp\(/);
-      expect(code).toMatch(/sendInviteLink\(/);
+      expect(code).toMatch(/sendInviteLink\(|sendStagedInvites?\(/);
     });
   }
   it('the Edge Function creates the account without sending mail and only after the gate', () => {

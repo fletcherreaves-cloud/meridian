@@ -18,9 +18,14 @@ import { useActiveAnnouncements } from '../lib/announcements.js';
 import { useSupabaseConnectivity } from '../lib/connectivity.js';
 import { isLoadTraceEnabled, getQuietSummary, onQuietTrace, classifyLoadHealth } from '../utils/load-trace.js';
 import { CapsuleToggle, AlertBanner, alertTone } from '../components/PersonBadge.js';
+import { Ph } from '../components/Ph.js';
 import { redactDataError } from '../lib/dev-detail.js';
 
 const h=React.createElement;
+// Time Off's nav entry uses Phosphor (owner decision 2026-12-17, ahead of the full DayBreak icon pass); every other panel keeps its registry glyph.
+const navIcon = (p) => p.id === 'time-off'
+  ? React.createElement('span', { style: { display: 'inline-flex', width: 19, justifyContent: 'center' } }, React.createElement(Ph, { name: 'calendar-check', size: 'md' }))
+  : p.icon;
 const div=(p,...c)=>h('div',p,...c);
 const span=(p,...c)=>h('span',p,...c);
 const btn=(p,...c)=>h('button',p,...c);
@@ -457,13 +462,13 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
     const p = PANEL_BY_ID[id];
     if (!p || !sees(p)) return null;
     const { onClick, active, badge, disabled, dot } = extra || {};
-    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id), dot);
+    return navItem(p.label, navIcon(p), onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id), dot);
   };
   const navPBeta = (id, extra) => {
     const p = PANEL_BY_ID[id];
     if (!p || !sees(p) || betaMode) return null;
     const { onClick, active, badge, disabled, dot } = extra || {};
-    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id), dot);
+    return navItem(p.label, navIcon(p), onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id), dot);
   };
 
   // ── Section-driven rendering (dispatch #54 Job B) ────────────────────────
@@ -682,7 +687,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
             style: { display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', cursor: 'pointer',
               background: i === navSelIdx ? 'var(--surf2)' : 'transparent' },
           },
-            span({ style: { fontSize: 14, flexShrink: 0 } }, p.icon),
+            span({ style: { fontSize: 14, flexShrink: 0 } }, navIcon(p)),
             div({ style: { flex: 1, minWidth: 0 } },
               div({ style: { fontSize: 12, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, p.label),
               div({ style: { fontSize: 9, color: 'var(--text3)' } }, p.groupLabel))))
@@ -715,7 +720,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
               ? navResults.map((p,i)=>div({key:p.id,onClick:()=>goNavResult(p.id),onMouseEnter:()=>setNavSelIdx(i),
                   style:{display:'flex',alignItems:'center',gap:10,padding:'10px 16px',cursor:'pointer',
                     background:i===navSelIdx?'var(--surf2)':'transparent'}},
-                  span({style:{fontSize:16,flexShrink:0}},p.icon),
+                  span({style:{fontSize:16,flexShrink:0}},navIcon(p)),
                   div({style:{flex:1,minWidth:0}},
                     div({style:{fontSize:13,fontWeight:600,color:'var(--text)'}},p.label),
                     div({style:{fontSize:10,color:'var(--text3)'}},p.groupLabel))))
@@ -840,12 +845,12 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       ...(navStyle==='classic' ? [
         ...(renderTestKitchen() || []),
         ...OPTIONAL_PANELS.filter(p=>(panelVis&&panelVis[p.id])&&sees(p))
-          .map(p=>navItem(p.label, p.icon, ()=>onOpenModal(p.id), false)),
+          .map(p=>navItem(p.label, navIcon(p), ()=>onOpenModal(p.id), false)),
       ] : (() => {
         const items=[
           ...(renderTestKitchen() || []),
           ...OPTIONAL_PANELS.filter(p=>(panelVis&&panelVis[p.id])&&sees(p))
-            .map(p=>navItem(p.label, p.icon, ()=>onOpenModal(p.id), false)),
+            .map(p=>navItem(p.label, navIcon(p), ()=>onOpenModal(p.id), false)),
         ].filter(Boolean);
         if(!items.length) return [];
         return [
@@ -1083,7 +1088,7 @@ function GenericNotificationRow({ row, onClick, onDismiss }) {
   );
 }
 
-function NotificationBell({ onOpenModal, seesPanel }) {
+function NotificationBell({ onOpenModal, seesPanel, phosphor = false }) {
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState([]);
@@ -1247,9 +1252,10 @@ function NotificationBell({ onOpenModal, seesPanel }) {
   // not less, so collapsing it to a dot to match would be a real information loss for a purely
   // cosmetic gain.
   return div({ style: { position: 'relative', flexShrink: 0 }, 'data-tour': 'bell' },
-    btn({ ref: toggleRef, onClick: toggle, title: 'Notifications',
+    btn({ ref: toggleRef, onClick: toggle, title: 'Notifications', 'aria-label': 'Notifications',
       style: circleToggleStyle({ position: 'relative', color: 'var(--text2)', fontSize: '12px' }) },
-      '🔔',
+      // `phosphor` is passed only by the Time Off-only shell (shell-minimal.js) -- the full app's top bar keeps its glyph for now (DayBreak icon pass).
+      phosphor ? h(Ph, { name: 'bell', size: 'md' }) : '🔔',
       unread > 0 && span({ style: { position: 'absolute', top: -3, right: -3, background: '#ef4444', color: '#fff',
         borderRadius: 10, fontSize: 8, fontWeight: 700, padding: '1px 4px', minWidth: 14, textAlign: 'center',
         lineHeight: '12px', border: '1px solid var(--surf)' } }, unread > 99 ? '99+' : unread)
@@ -1280,6 +1286,7 @@ function NotificationBell({ onOpenModal, seesPanel }) {
 function ProfileMenu({ userRole, settings, onOpenModal, onSaveSession, onRestoreSession, onOpenAdmin, onToggleBeta, betaMode, onLoadFiles, perm,
                        realUserRole, canViewAsRole, viewAsRole, onChangeViewAsRole, viewAsRoleOptions,
                        viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel,
+                       viewAsPeople, viewAsPerson, onChangeViewAsPerson, viewAsNeedsScope,
                        devStripOn, onToggleDevStrip }) {
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState('');
@@ -1330,39 +1337,51 @@ function ProfileMenu({ userRole, settings, onOpenModal, onSaveSession, onRestore
             viewAsRole && span({ style:{ color:'var(--text3)' } }, ' (viewing as — you are really ' +
               (realUserRole ? realUserRole[0].toUpperCase()+realUserRole.slice(1) : 'Admin') + ')'))
         ),
-        // Role-view sandbox (task #97) — admin/owner only. Simulates nav/panel visibility for
-        // another role; never a real RLS re-scope (see App.js's viewAsRole comment).
+        // Role-view sandbox (task #97) -- whole-app, READ-ONLY preview (card req-1797516000001). Open to area supervisor and up;
+        // the roles listed are strictly below the viewer's own and the stores are the viewer's own (App.js hands in
+        // already-filtered options, and re-validates the choice with engine/view-as.js, so this is a convenience, not the gate).
+        // Preview a real person (the default, so you see exactly what they see) or a role plus a store.
         canViewAsRole && div({ style:{ padding:'8px 12px', borderBottom:'.5px solid var(--bdr)' } },
           div({ style:{ fontSize:'9px', fontWeight:700, color:'var(--text3)', marginBottom:5,
-            textTransform:'uppercase', letterSpacing:'.3px' } }, '👁 View as role'),
+            textTransform:'uppercase', letterSpacing:'.3px' } }, '👁 View as'),
+          onChangeViewAsPerson && (viewAsPeople||[]).length > 0 && h('select', {
+            'aria-label': 'View as a person',
+            value: viewAsPerson ? viewAsPerson.id : '',
+            onChange: e => { const p = (viewAsPeople||[]).find(x => x.id === e.target.value); onChangeViewAsPerson(p || null); },
+            style: { width:'100%', fontSize:'10px', padding:'4px 6px', borderRadius:4, marginBottom:6,
+              border:'.5px solid var(--bdr)', background:'var(--surf)', color:'var(--text)' },
+          },
+            h('option', { value:'' }, 'A person…'),
+            ...(viewAsPeople||[]).map(p => h('option', { key:p.id, value:p.id }, (p.name || p.email || p.id) + ' — ' + ((viewAsRoleOptions||[]).find(r => r.id === p.role)?.label || p.role))),
+          ),
           h('select', {
-            value: viewAsRole || '',
+            'aria-label': 'View as a role',
+            value: viewAsPerson ? '' : (viewAsRole || ''),
             onChange: e => onChangeViewAsRole && onChangeViewAsRole(e.target.value || null),
             style: { width:'100%', fontSize:'10px', padding:'4px 6px', borderRadius:4,
               border:'.5px solid var(--bdr)', background:'var(--surf)', color:'var(--text)' },
           },
-            h('option', { value:'' }, 'My real role' + (realUserRole ? ' (' + (realUserRole[0].toUpperCase()+realUserRole.slice(1)) + ')' : '')),
+            h('option', { value:'' }, viewAsPerson ? 'Or a role…' : 'My real role' + (realUserRole ? ' (' + (realUserRole[0].toUpperCase()+realUserRole.slice(1)) + ')' : '')),
             ...(viewAsRoleOptions||[]).filter(r => r.id !== realUserRole).map(r =>
               h('option', { key:r.id, value:r.id }, r.label)),
           ),
-          // Owner request 2026-11-08: narrow a store/patch-altitude simulation down to one real
-          // store or one real supervisor's patch — otherwise an unrestricted admin/owner account
-          // would see every store in the district as if it were a single GM's store or a single
-          // DO's patch. Only appears once a role with a real scope to narrow is picked; Operator
-          // scoping has its own self-service picker directly on Curated Home, not duplicated here.
-          viewAsRole && viewAsScopeOptions && viewAsScopeOptions.length > 0 && div({ style:{ marginTop:7 } },
+          // A store/patch role needs a store/patch: there is no empty choice, so a preview is never "every store".
+          // Not shown for a person preview (their own stores are the scope).
+          !viewAsPerson && viewAsRole && viewAsScopeOptions && viewAsScopeOptions.length > 0 && div({ style:{ marginTop:7 } },
             h('select', {
-              value: viewAsScope || '',
-              onChange: e => onChangeViewAsScope && onChangeViewAsScope(e.target.value || null),
+              'aria-label': 'View as scope',
+              value: Array.isArray(viewAsScope) ? (viewAsScopeOptions[0] && viewAsScopeOptions[0].id) : (viewAsScope || (viewAsScopeOptions[0] && viewAsScopeOptions[0].id)),
+              onChange: e => onChangeViewAsScope && onChangeViewAsScope(e.target.value),
               style: { width:'100%', fontSize:'10px', padding:'4px 6px', borderRadius:4,
                 border:'.5px solid var(--bdr)', background:'var(--surf)', color:'var(--text)' },
             },
-              h('option', { value:'' }, 'Mimic which ' + (viewAsScopeLabel || 'scope').toLowerCase() + '? (optional)'),
-              ...viewAsScopeOptions.map(o => h('option', { key:o.id, value:o.id }, o.label)),
+              ...viewAsScopeOptions.map(o => h('option', { key:o.id, value:o.id }, (viewAsScopeLabel ? viewAsScopeLabel + ': ' : '') + o.label)),
             ),
           ),
+          viewAsRole && viewAsNeedsScope && div({ style:{ fontSize:'8.5px', color:'var(--red)', marginTop:5, lineHeight:1.4 } },
+            'Pick a store to preview -- until then nothing is shown.'),
           viewAsRole && div({ style:{ fontSize:'8.5px', color:'var(--amber)', marginTop:5, lineHeight:1.4 } },
-            '⚠ Simulated nav/panel view only — your real data access is unchanged.')
+            'Read-only preview: the app shows only what that person or role sees. Nothing you do while previewing is saved.')
         ),
         item(settings.colorMode==='dark'?'☀':'🌙', settings.colorMode==='dark'?'Light mode':'Dark mode', ()=>{
           const next = settings.colorMode==='dark'?'light':'dark';
@@ -1511,21 +1530,24 @@ export function DataErrorBanner({ canSeeDevDetail = false }) {
 // Role-view sandbox (task #97) — a loud, impossible-to-miss banner whenever a simulated role is
 // active, deliberately styled like DataErrorBanner above (same reasoning: a state this easy to
 // forget you're in needs to announce itself on every screen, not wait to be noticed in a menu).
-function ViewAsBanner({ viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeOptions, onExit }) {
+function ViewAsBanner({ viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeOptions, viewAsPerson, viewAsScopeNames, onExit }) {
   if (!viewAsRole) return null;
   const label = (viewAsRoleOptions || []).find(r => r.id === viewAsRole)?.label || viewAsRole;
   // Owner request 2026-11-08 ("Tag @ would be awesome"): once a specific store/patch has been
   // picked to narrow the simulation (ProfileMenu's own second select), name it right in the
   // banner too, not just in the picker — a visible "@<name>" tag confirming exactly what's being
   // mimicked, not just which role.
-  const scopeLabel = viewAsScope ? (viewAsScopeOptions || []).find(o => o.id === viewAsScope)?.label || viewAsScope : null;
+  const scopeLabel = Array.isArray(viewAsScope)
+    ? ((viewAsScopeNames || []).length === 1 ? viewAsScopeNames[0] : (viewAsScopeNames || []).length + ' stores')
+    : viewAsScope ? (viewAsScopeOptions || []).find(o => o.id === viewAsScope)?.label || viewAsScope : null;
+  const who = viewAsPerson ? (viewAsPerson.name || viewAsPerson.email || 'a person') + ' (' + label + ')' : label;
   // Daybreak alert-banner pass (2026-12-13) — was `rgba(245,188,0,.14)` on the THEME's own
   // `--amber` (which, per meridian.css's --good-fill/--warn-fill comment, darkens for text/border
   // use in some themes and would fail AA contrast as a fill background) — now the fixed
   // `--warn-fill`/`--on-gold-fill` pair every other warn-tone fill in the app already uses.
   const { fg } = alertTone('warn');
   return h(AlertBanner, { tone: 'warn', label: '👁 VIEWING AS' },
-    span({ style: { flex: '1 1 240px', minWidth: 0 } }, label + (scopeLabel ? ' @ ' + scopeLabel : '') + ' — nav and panel visibility only; your own data access is unchanged.'),
+    span({ style: { flex: '1 1 240px', minWidth: 0 } }, who + (scopeLabel ? ' @ ' + scopeLabel : '') + ' — read-only preview: you see only what they see, and nothing you do is saved.'),
     h('button', {
       onClick: onExit,
       style: { marginLeft: 'auto', background: 'none', border: `.5px solid ${fg}`, borderRadius: 4,
@@ -1742,7 +1764,8 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
                     sessionBanner, onClearSession, userRole, onOpenAdmin, perm, seesPanel,
                     betaMode, onToggleBeta, devStripOn, onToggleDevStrip, accessibleLocs,
                     realUserRole, canViewAsRole, viewAsRole, onChangeViewAsRole, viewAsRoleOptions,
-                    viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel, canSeeDevDetail=false}) {
+                    viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel,
+                    viewAsPeople, viewAsPerson, onChangeViewAsPerson, viewAsNeedsScope, viewAsScopeNames, canSeeDevDetail=false}) {
   const today = new Date();
   const [isMb, setIsMb] = React.useState(()=>window.innerWidth<768);
   React.useEffect(()=>{
@@ -1794,7 +1817,7 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
     h(DataErrorBanner, { canSeeDevDetail }),
     h(AnnouncementBanner, { userRole, accessibleLocs }),
     h(UpdateAvailableBanner),
-    canViewAsRole && h(ViewAsBanner, { viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeOptions, onExit: () => onChangeViewAsRole && onChangeViewAsRole(null) }),
+    canViewAsRole && h(ViewAsBanner, { viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeOptions, viewAsPerson, viewAsScopeNames, onExit: () => onChangeViewAsRole && onChangeViewAsRole(null) }),
     // Developer Strip (topbar/status-strip audit, 2026-12-08) -- admin/owner-only, so gated on
     // BOTH canViewAsRole (the same admin/owner idiom ProfileMenu's own "View as role" sandbox
     // already uses) and the per-device toggle, never the toggle alone -- a stale localStorage
@@ -1968,10 +1991,11 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
       h(ProfileMenu, {userRole, settings, onOpenModal, onSaveSession, onRestoreSession, onOpenAdmin, onToggleBeta, betaMode, onLoadFiles, perm,
         realUserRole, canViewAsRole, viewAsRole, onChangeViewAsRole, viewAsRoleOptions,
         viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel,
+        viewAsPeople, viewAsPerson, onChangeViewAsPerson, viewAsNeedsScope,
         devStripOn, onToggleDevStrip})
     )
     )
   ));
 }
 
-export { DatePicker, AppSidebar, AppTopbar, NotificationBell, NotificationRow };
+export { DatePicker, AppSidebar, AppTopbar, NotificationBell, NotificationRow, ViewAsBanner };

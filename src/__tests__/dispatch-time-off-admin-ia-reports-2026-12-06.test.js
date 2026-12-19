@@ -118,8 +118,10 @@ import { buildTimeOffOnlyOverrideRows, DEFAULT_ROLES } from '../engine/permissio
 import { PANELS } from '../app/panel-registry.js';
 import {
   visibleTimeOffTabs, AdminUsersTab, AdminReportsTab, RosterInviteModal, AddUserManuallyModal,
+  defaultEligibilityYear,
 } from '../views/time-off.js';
 import { UnderlineTabs } from '../components/PersonBadge.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 const h = React.createElement;
 
@@ -315,7 +317,7 @@ describe('timeOffReportCsvRows (pure)', () => {
 // ============================================================================
 describe('AdminReportsTab render', () => {
   const balances = [
-    { personId: 'p1', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+    { personId: 'p1', loc: '3708', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
   ];
   const roster = [{ key: 'p1', personId: 'p1', name: 'Alex Rivera', role: 'gm', loc: '3708' }];
 
@@ -338,8 +340,8 @@ describe('AdminReportsTab render', () => {
 
   it('"Custom" tier (owner ask, 2026-12-07: pick multiple locations even across patches) shows a multi-select picker and narrows the viewed scope', async () => {
     const twoStoreBalances = [
-      { personId: 'p1', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
-      { personId: 'p2', loc: '6178', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 8, carriedInDays: 0, adjustedDays: 0, usedDays: 1 },
+      { personId: 'p1', loc: '3708', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+      { personId: 'p2', loc: '6178', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 8, carriedInDays: 0, adjustedDays: 0, usedDays: 1 },
     ];
     const { container } = await mount(h(AdminReportsTab, { balances: twoStoreBalances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster }));
     const customTab = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Custom');
@@ -413,7 +415,7 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
   });
 
   // ── Auto grant-calculation (2026-12-06 follow-on dispatch) ──────────────────────────────────
-  const year = new Date().getFullYear();
+  const year = defaultEligibilityYear();
   const autoRoster = [
     { key: 'p1', personId: 'p1', personKey: 'p1', name: 'Alex Rivera', role: 'gm', loc: '3708', provenance: 'both', jobTitleCode: '00647' },
   ];
@@ -548,19 +550,29 @@ describe('RosterInviteModal -- real invite mechanism', () => {
     expect(container.textContent).not.toContain('No Code Person');
   });
 
+  // 2026-12-19: invites sent from Time Off are always Time Off only, so every send takes the lockdown path (a
+  // 1.5s wait, then a profile lookup). Fake timers let the test reach the end of that path.
   it('sends a real signInWithOtp invite (same mechanism as admin.js) and marks the sync exception invited', async () => {
+    vi.useFakeTimers();
+    try {
+      fromMock.mockImplementation((table) => {
+        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }) };
+        throw new Error('unexpected table ' + table);
+      });
     const onChanged = vi.fn();
     const { container } = await mount(h(RosterInviteModal, { roster, onChanged, onClose: () => {} }));
     // The modal sorts candidates alphabetically by name -- 'Casey T.' < 'No Email Person' -- so
     // the Invite buttons come back in that same deterministic order.
     const inviteBtn = [...container.querySelectorAll('button')].filter(b => b.textContent === 'Invite')[0];
     await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
     expect(signInWithOtp.mock.calls[0][0].email).toBe('casey@example.com');
     expect(signInWithOtp.mock.calls[0][0].options.data).toEqual({ name: 'Casey T.' });
     expect(dismissTimeOffException).toHaveBeenCalledWith({ loc: '3708', candidateKey: 'geid-1', reason: 'invited' });
     expect(onChanged).toHaveBeenCalled();
     expect(container.textContent).toContain('Sign-in link sent to casey@example.com');
+    } finally { vi.useRealTimers(); }
   });
 
   // Owner ask, 2026-12-06: "prompt new users for them when in the invite process and tie their
@@ -568,6 +580,12 @@ describe('RosterInviteModal -- real invite mechanism', () => {
   // "Invite" button; it gets an inline "Add email…" prompt, and typing one in both sends the
   // real invite AND persists it (saveOrgEmailDirectoryEntry) so it's remembered next time.
   it('a candidate with no email on file gets an inline prompt; supplying one sends the invite and persists the email', async () => {
+    vi.useFakeTimers();
+    try {
+      fromMock.mockImplementation((table) => {
+        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }) };
+        throw new Error('unexpected table ' + table);
+      });
     const { container } = await mount(h(RosterInviteModal, { roster, onChanged: () => {}, onClose: () => {} }));
     const addEmailBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Add email…');
     expect(addEmailBtn).toBeTruthy();
@@ -578,10 +596,12 @@ describe('RosterInviteModal -- real invite mechanism', () => {
     const saveInviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Save & Invite');
     expect(saveInviteBtn).toBeTruthy();
     await act(async () => { saveInviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(saveOrgEmailDirectoryEntry).toHaveBeenCalledWith({ name: 'No Email Person', email: 'u01@meridian.test' });
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
     expect(signInWithOtp.mock.calls[0][0].email).toBe('u01@meridian.test');
     expect(container.textContent).toContain('Sign-in link sent to u01@meridian.test');
+    } finally { vi.useRealTimers(); }
   });
 });
 
@@ -632,28 +652,32 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
   // Time Off lockdown, no admin grant) never looks the new profile up at all anymore. The
   // deferred profiles lookup is now reserved for the lockdown/admin-grant apply steps only (see
   // the next test).
-  it('sends signInWithOtp with the name as user metadata, stages role/store first, and never looks up the profile when there is no lockdown/admin grant to apply', async () => {
-    fromMock.mockImplementation((table) => { throw new Error('unexpected table ' + table); });
-    const onChanged = vi.fn();
-    const { container } = await mount(h(AddUserManuallyModal, { onChanged, onClose: () => {}, createdBy: 'me-1' }));
-    const nameInput = container.querySelector('input[type="text"]');
-    const emailInput = container.querySelector('input[type="email"]');
-    await act(async () => { setNativeValue(nameInput, 'New Manager'); });
-    await act(async () => { setNativeValue(emailInput, 'newmgr@example.com'); });
-    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
-    await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(stagePendingInvite).toHaveBeenCalledTimes(1);
-    expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({
-      email: 'newmgr@example.com', role: 'manager', accessibleLocs: null, positionTag: null,
-      accessType: 'full', grantAdmin: false, superAdmin: false, createdBy: 'me-1',
-    });
-    expect(signInWithOtp).toHaveBeenCalledTimes(1);
-    expect(signInWithOtp.mock.calls[0][0].email).toBe('newmgr@example.com');
-    expect(signInWithOtp.mock.calls[0][0].options.data).toEqual({ name: 'New Manager' });
-    expect(fromMock.mock.calls.length).toBeLessThanOrEqual(1);   // only the pre-send existing-account check -- no post-send profile polling
-    expect(container.textContent).toContain('Invite sent to newmgr@example.com');
-    expect(container.textContent).toContain('locked in -- applied automatically the instant their account is created');
-    expect(onChanged).toHaveBeenCalled();
+  // 2026-12-19: Time Off invites are always Time Off only, so the staged invite carries accessType 'timeoff_only'.
+  it('sends signInWithOtp with the name as user metadata and stages role/store as Time Off only first', async () => {
+    vi.useFakeTimers();
+    try {
+      fromMock.mockImplementation((table) => {
+        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }) };
+        throw new Error('unexpected table ' + table);
+      });
+      const onChanged = vi.fn();
+      const { container } = await mount(h(AddUserManuallyModal, { onChanged, onClose: () => {}, createdBy: 'me-1' }));
+      await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'New Manager'); });
+      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'newmgr@example.com'); });
+      const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
+      await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(stagePendingInvite).toHaveBeenCalledTimes(1);
+      expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({
+        email: 'newmgr@example.com', role: 'manager', accessibleLocs: null, positionTag: null,
+        accessType: 'timeoff_only', grantAdmin: false, superAdmin: false, createdBy: 'me-1',
+      });
+      expect(signInWithOtp).toHaveBeenCalledTimes(1);
+      expect(signInWithOtp.mock.calls[0][0].email).toBe('newmgr@example.com');
+      expect(signInWithOtp.mock.calls[0][0].options.data).toEqual({ name: 'New Manager' });
+      expect(container.textContent).toContain('Invite sent to newmgr@example.com');
+      expect(onChanged).toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
   });
 
   it('does NOT send the invite when staging role/store fails, so nobody lands unrestricted', async () => {
@@ -691,10 +715,9 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
   });
 
   it('picking "Time Off only" shows the real-lockdown note (explicit Deny for every other panel, holds below admin/owner) -- Role stays freely pickable', async () => {
+    // 2026-12-19: Time Off only is the only option inside Time Off, selected from the start.
     const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
-    expect(container.textContent).not.toContain('explicit Deny for every other panel');
-    const toggleBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Time Off only'));
-    await act(async () => { toggleBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).not.toContain('Full Meridian access');
     // The real mechanism, stated honestly -- a genuine DENY-every-other-panel lockdown now,
     // not the old role-template approximation (which this test used to assert the honest
     // LIMITATION of). The one remaining, flagged gap is staleness against panels added later.
@@ -752,7 +775,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       // The load-bearing shape check: one DENY per every OTHER real panel, plus exactly one
       // ALLOW for time-off -- this is what distinguishes the real lockdown from the old
       // single-ALLOW-row mechanism this test used to assert.
-      expect(rows.filter(r => r.mode === 'deny').length).toBe(PANELS.length - 1);
+      expect(rows.filter(r => r.mode === 'deny' && r.panel_id !== '__timeoff_only__').length).toBe(PANELS.length - 1); // + the v6.257 sentinel row
       expect(rows.filter(r => r.mode === 'allow')).toEqual([
         expect.objectContaining({ panel_id: 'time-off', scope_id: 'new-profile-id' }),
       ]);
@@ -763,29 +786,14 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
     }
   });
 
-  it('"Full Meridian access" never calls savePanelAccessOverridesBatch, even when a profile is found', async () => {
-    vi.useFakeTimers();
-    try {
-      fromMock.mockImplementation((table) => {
-        if (table === 'profiles') {
-          return {
-            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-profile-id' }) }) }),
-            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
-          };
-        }
-        throw new Error('unexpected table ' + table);
-      });
-      const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
-      await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'Full Access Person'); });
-      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'full@example.com'); });
-      const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
-      await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(savePanelAccessOverridesBatch).not.toHaveBeenCalled();
-      expect(container.textContent).not.toContain('lockdown');
-    } finally {
-      vi.useRealTimers();
-    }
+  // 2026-12-19 (owner: "In Time Off, only allow Time Off Access as options everywhere"): there is no full-access
+  // choice in any Time Off invite screen.
+  it('offers no "Full Meridian access" choice in Add User Manually or Invite from Employee Roster', async () => {
+    const a = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+    expect(a.container.textContent).not.toContain('Full Meridian access');
+    expect(a.container.textContent).toContain('Time Off only');
+    const b = await mount(h(RosterInviteModal, { roster: [], onChanged: () => {}, onClose: () => {} }));
+    expect(b.container.textContent).not.toContain('Full Meridian access');
   });
 
   it('a savePanelAccessOverridesBatch failure surfaces honestly, same pattern the role/store-apply failure already uses -- never silently swallowed', async () => {
@@ -854,7 +862,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
   // completely independent of Role and of Account Access Type (the panel-lockdown toggle tested
   // above). This closes the real gap: granting it used to require a separate step on the
   // person's Users & Balances row after their account already existed.
-  it('picking "Time Off Admin" grants it for real once the new profile is found, independent of Account Access Type', async () => {
+  it('picking "Time Off Admin" grants it for real once the new profile is found, alongside the Time Off only lockdown', async () => {
     vi.useFakeTimers();
     try {
       fromMock.mockImplementation((table) => {
@@ -876,8 +884,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
       expect(grantTimeOffAdmin).toHaveBeenCalledWith({ personId: 'new-admin-id', superAdmin: false });
       expect(container.textContent).toContain('Time Off Admin granted.');
-      // Account Access Type was never touched -- Full Meridian access (the default), no lockdown.
-      expect(savePanelAccessOverridesBatch).not.toHaveBeenCalled();
+      // 2026-12-19: Time Off only is the only access type here, so the lockdown is applied alongside the grant.
+      expect(savePanelAccessOverridesBatch).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

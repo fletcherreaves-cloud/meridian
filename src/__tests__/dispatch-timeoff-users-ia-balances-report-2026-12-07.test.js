@@ -50,7 +50,11 @@ vi.mock('../utils/report-export.js', () => ({
   exportReportPDF: (...a) => exportReportPDF(...a),
 }));
 
-import { AdminUsersTab, AdminReportsTab } from '../views/time-off.js';
+import { AdminUsersTab, AdminReportsTab, setTimeOffEnabledStates, defaultEligibilityYear } from '../views/time-off.js';
+import { beforeEach as _beforeEachStates } from 'vitest';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
+// These tests use Florida stores as sample data; Time Off is Oklahoma-only by default (2026-12-19).
+_beforeEachStates(() => setTimeOffEnabledStates(['OK', 'FL']));
 
 const h = React.createElement;
 async function mount(el) {
@@ -77,7 +81,7 @@ describe('AdminUsersTab -- IA pass: "Users" label + account-actions-first row la
     { key: 'dm', personId: null, personKey: 'geid-dm', name: 'Dee Dept', role: null, loc: '3708' },
   ];
   const balances = [
-    { personId: 'p-gm', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+    { personId: 'p-gm', loc: '3708', bucket: 'vacation', year: defaultEligibilityYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
   ];
 
   it('renders "Users", not "Users & Balances", as the page title', async () => {
@@ -100,11 +104,21 @@ describe('AdminUsersTab -- IA pass: "Users" label + account-actions-first row la
     expect(row.textContent).toContain('8.0 days');
   });
 
-  it('a row with no account yet still shows the Invite action', async () => {
-    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, balances }));
-    const row = container.querySelector('[data-roster-row="dm"]');
+  // 2026-12-19 (owner: "remove anyone on the user panel without an active account", then list everyone staged):
+  // a LifeLenz-only person is no longer listed; a staged invite is, with its staged allotments and an Adjust
+  // button that edits them. Its invite is sent from Bulk Import's send-in-waves, so the row has no Invite button.
+  it('lists a staged invite (with its staged allotments and Adjust) and leaves out a LifeLenz-only person', async () => {
+    const pendingInvites = [{ email: 'dee@x.com', role: 'sm_am_dm', stagedName: 'Dee Dept', stagedLoc: '3708', stagedGrantYear: 2027,
+      stagedVacationDays: 5, stagedPtoDays: 3, stagedHolidayDays: 0, consumedAt: null }];
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, balances, pendingInvites }));
+    expect(container.querySelector('[data-roster-row="dm"]')).toBeNull();
+    const row = container.querySelector('[data-roster-row="invite:dee@x.com"]');
     const rowButtons = [...row.querySelectorAll('button')].map(b => b.textContent);
-    expect(rowButtons).toContain('Invite');
+    expect(rowButtons).not.toContain('Invite');
+    expect(rowButtons).toContain('Adjust');
+    expect(row.textContent).toContain('5 d');
+    expect(row.textContent).toContain('3 d');
+    expect(row.textContent).toContain('2027 staged');
   });
 
   // Owner ask, live, 2026-12-08: "move Adjust button over to the Vacation and PTO columns" --
@@ -128,7 +142,7 @@ describe('AdminUsersTab -- IA pass: "Users" label + account-actions-first row la
     const adjustBtn = [...row.querySelectorAll('button')].find(b => b.textContent === 'Adjust');
     await click(adjustBtn);
     const refreshedRow = container.querySelector('[data-roster-row="gm"]');
-    expect(refreshedRow.querySelectorAll('input[type="number"]').length).toBe(2);
+    expect(refreshedRow.querySelectorAll('input[type="number"]').length).toBe(3); // Vacation, PTO, Holiday (2026-12-19)
     const rowButtons = [...refreshedRow.querySelectorAll('button')].map(b => b.textContent);
     expect(rowButtons).toContain('Save');
     expect(rowButtons).toContain('Cancel');
@@ -136,7 +150,7 @@ describe('AdminUsersTab -- IA pass: "Users" label + account-actions-first row la
 
   it('column sort headers (Name/Status/Vacation/PTO) are all still present and clickable', async () => {
     const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, balances }));
-    const headerButtons = [...container.querySelectorAll('button')].map(b => b.textContent.replace(/[▲▼]/g, '').trim());
+    const headerButtons = [...container.querySelectorAll('button')].map(b => b.textContent.replace(/[▲▼]/g, '').trim().replace(/ \d{4}$/, ''));
     expect(headerButtons).toContain('Name');
     expect(headerButtons).toContain('Status');
     expect(headerButtons).toContain('Vacation');
@@ -146,7 +160,7 @@ describe('AdminUsersTab -- IA pass: "Users" label + account-actions-first row la
 
 // ============================================================================
 describe('AdminReportsTab -- "Balances Report" (owner ask, 2026-12-07: polished, pullable for any scope)', () => {
-  const YEAR = new Date().getFullYear();
+  const YEAR = timeOffCurrentYear();
   // Two stores, two people, both buckets, real carried-in/adjusted components -- exercises the
   // full granted/carried-in/used/adjusted/available breakdown AND the multi-store subtotal.
   const balances = [
@@ -233,7 +247,7 @@ describe('AdminReportsTab -- "Balances Report" (owner ask, 2026-12-07: polished,
 
   it('the ORIGINAL Summary "⬇ Export CSV"/"⬇ PDF" export is unchanged (still the 5-column timeOffReportCsvRows shape)', async () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster }));
-    const btn = [...container.querySelectorAll('button')].find(b => b.textContent === '⬇ Export CSV');
+    const btn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Export CSV');
     await click(btn);
     expect(exportReportCSV).toHaveBeenCalledTimes(1);
     const { headers } = exportReportCSV.mock.calls[0][0];

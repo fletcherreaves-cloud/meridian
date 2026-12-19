@@ -146,7 +146,7 @@ describe('runStartupTiers -- sequencing (reviewer findings 3/4)', () => {
     const bg = deferred();
     const events = [];
     const run = runStartupTiers({
-      t1: [], t2: [['T2 complianceAudit', () => bg.p], ['T2 lifelenz', async () => {}]], t3: [],
+      t1: [], t2: [['T2 lifelenzJobHours', () => bg.p], ['T2 lifelenz', async () => {}]], t3: [],
       flush: () => {}, seeded: () => Promise.resolve(),
       on: { t2HomeSettled: () => events.push('home'), t2Settled: () => events.push('all') },
     });

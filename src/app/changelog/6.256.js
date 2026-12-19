@@ -1,0 +1,8 @@
+// @ts-nocheck
+export default {version:'6.256', date:'2026-12-19', headline:'Time Off screens now use the new Phosphor icon set instead of emoji and text symbols.', changes:[
+  'Phosphor (owner decision 2026-12-17) is live on every screen Time Off users touch, ahead of the full DayBreak icon pass: the Time Off-only shell (calendar tile, notification bell, labelled avatar), the Time Off entry in the full app\'s sidebar and search, and all Time Off tabs and modals (My Time Off, Team Calendar, Approvals, Users, Reports, Announcements, Settings, Profile, Help).',
+  'Replaced the emoji and text symbols there with 20 Phosphor icons at one weight (Regular) and one size scale (14, 16 and 20 px): export, print, import and merge buttons, the month arrows, Back, the warning and check marks, sort and expand carets, Undo, the Help tabs, the demo-data flag, approve/deny and modal close buttons. Colour follows the current theme text colour, so light and dark both read correctly. Arrows that are part of a sentence ("Granted -> 5", routing chains) stay as text.',
+  'Icon-only buttons (bell, avatar, approve, deny, clear selection, month arrows) now carry an accessible name.',
+  'The icons are a small local set generated from @phosphor-icons/core 2.1.1 (dev dependency, build time only; nothing from the package ships at runtime). Two icons ride the eager shell; the other 18 load with the Time Off panel, so the eager payload moves by 0.7 KB gzipped (736.5 to 737.2 KB against the 850 KB budget).',
+  'Everything outside Time Off is untouched: the shared close button, approve/deny buttons and notification bell keep their existing glyphs for every other panel until the DayBreak icon pass.',
+]};

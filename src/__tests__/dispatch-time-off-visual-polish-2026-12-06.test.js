@@ -64,6 +64,7 @@ vi.mock('../lib/supabase.js', () => ({
 
 import { Banner, ApprovalsTab, RequestTab, blackoutOverrideInfo } from '../views/time-off.js';
 import { thisWeek, dKey } from '../utils/date.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 const h = React.createElement;
 
@@ -170,7 +171,7 @@ describe('ApprovalsTab render -- KPI row and blackout treatment actually reach t
 
 describe('RequestTab render -- balance preview', () => {
   it('shows the current balance and the post-approval balance computed from availableDays()/daysRequested()', async () => {
-    const balances = [{ personId: 'me', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 }];
+    const balances = [{ personId: 'me', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 }];
     const { container } = await mount(h(RequestTab, {
       me: { id: 'me', name: 'Test User', accessible_locs: ['0003708'] },
       balances, requests: [], blackouts: [], routing: [], profilesById: {}, staffAssignments: [], roster: [], onSubmitted: () => {},
@@ -190,9 +191,9 @@ describe('RequestTab render -- balance preview', () => {
     // rendering tests use for inputs it doesn't need to fully drive through user-event.
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     await act(async () => {
-      setter.call(startInput, '2026-12-10');
+      setter.call(startInput, `${timeOffCurrentYear()}-12-10`);
       startInput.dispatchEvent(new Event('input', { bubbles: true }));
-      setter.call(endInput, '2026-12-11');
+      setter.call(endInput, `${timeOffCurrentYear()}-12-11`);
       endInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
     // 2 days requested -> if-approved balance = 8 - 2 = 6

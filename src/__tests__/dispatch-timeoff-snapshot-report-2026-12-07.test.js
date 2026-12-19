@@ -11,7 +11,11 @@ import { describe, it, expect } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
-import { AdminReportsTab } from '../views/time-off.js';
+import { AdminReportsTab, setTimeOffEnabledStates } from '../views/time-off.js';
+import { beforeEach as _beforeEachStates } from 'vitest';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
+// These tests use Florida stores as sample data; Time Off is Oklahoma-only by default (2026-12-19).
+_beforeEachStates(() => setTimeOffEnabledStates(['OK', 'FL']));
 
 async function mount(el) {
   const container = document.createElement('div');
@@ -21,7 +25,7 @@ async function mount(el) {
   return { container };
 }
 
-const year = new Date().getFullYear();
+const year = timeOffCurrentYear();
 const balances = [
   { personId: 'p1', loc: '3708', bucket: 'vacation', year, grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
   { personId: 'p2', loc: '6178', bucket: 'vacation', year, grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },

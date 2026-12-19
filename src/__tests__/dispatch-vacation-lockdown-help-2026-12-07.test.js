@@ -106,6 +106,7 @@ vi.mock('../lib/supabase.js', () => ({
 import { RequestTab, AdminGrantCarryoverTab, TimeOffHelpModal, TimeOffPanel } from '../views/time-off.js';
 import { canSeePanel, buildTimeOffOnlyOverrideRows, DEFAULT_ROLES } from '../engine/permissions.js';
 import { PANELS } from '../app/panel-registry.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 const h = React.createElement;
 
@@ -209,8 +210,8 @@ describe('AdminGrantCarryoverTab -- vacation self-service lockdown toggle', () =
 describe('RequestTab -- vacation self-service lockdown (bucket-scoped)', () => {
   const me = { id: 'me', name: 'Test Person', role: 'manager', accessible_locs: ['0003708'] };
   const balances = [
-    { personId: 'me', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
-    { personId: 'me', loc: '3708', bucket: 'pto', year: new Date().getFullYear(), grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
+    { personId: 'me', loc: '3708', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+    { personId: 'me', loc: '3708', bucket: 'pto', year: timeOffCurrentYear(), grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
   ];
   const lockedPolicies = { vacationSelfServiceLocked: true, displayUnit: 'days', hoursPerDay: 8 };
 
@@ -254,7 +255,7 @@ describe('RequestTab -- vacation self-service lockdown (bucket-scoped)', () => {
     await openRequestModal(container);
     expect(document.querySelectorAll('input[type="date"]').length).toBe(2);
     expect(document.body.textContent).not.toContain('Contact your supervisor');
-    await setDates('2026-12-20', '2026-12-20');
+    await setDates(`${timeOffCurrentYear()}-12-20`, `${timeOffCurrentYear()}-12-20`);
     const submitBtn = [...document.querySelectorAll('button')].find(b => b.textContent === 'Submit request');
     expect(submitBtn).toBeTruthy();
     await act(async () => { submitBtn.click(); });
@@ -266,8 +267,8 @@ describe('RequestTab -- vacation self-service lockdown (bucket-scoped)', () => {
 describe('RequestTab -- PTO is never affected by the vacation lockdown', () => {
   const me = { id: 'me', name: 'Test Person', role: 'manager', accessible_locs: ['0003708'] };
   const balances = [
-    { personId: 'me', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
-    { personId: 'me', loc: '3708', bucket: 'pto', year: new Date().getFullYear(), grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
+    { personId: 'me', loc: '3708', bucket: 'vacation', year: timeOffCurrentYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
+    { personId: 'me', loc: '3708', bucket: 'pto', year: timeOffCurrentYear(), grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
   ];
   const lockedPolicies = { vacationSelfServiceLocked: true };
 
@@ -279,7 +280,7 @@ describe('RequestTab -- PTO is never affected by the vacation lockdown', () => {
     await act(async () => { ptoPill.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(document.body.textContent).not.toContain('Contact your supervisor');
     expect(document.querySelectorAll('input[type="date"]').length).toBe(2);
-    await setDates('2026-12-21', '2026-12-21');
+    await setDates(`${timeOffCurrentYear()}-12-21`, `${timeOffCurrentYear()}-12-21`);
     const submitBtn = [...document.querySelectorAll('button')].find(b => b.textContent === 'Submit request');
     expect(submitBtn).toBeTruthy();
     expect(submitBtn.disabled).toBe(false);
@@ -390,7 +391,7 @@ describe('TimeOffHelpModal -- self-serve Help Topics (2026-12-09)', () => {
 describe('Help entry point survives the real "Time Off only" lockdown', () => {
   it('buildTimeOffOnlyOverrideRows (real function, real PANELS registry) denies every panel except time-off, and allows exactly time-off', () => {
     const rows = buildTimeOffOnlyOverrideRows('user-123');
-    const denyRows = rows.filter(r => r.mode === 'deny');
+    const denyRows = rows.filter(r => r.mode === 'deny' && r.panel_id !== '__timeoff_only__'); // v6.257 sentinel row excluded
     const allowRows = rows.filter(r => r.mode === 'allow');
     expect(allowRows).toEqual([{ scope_type: 'user', scope_id: 'user-123', panel_id: 'time-off', mode: 'allow', note: 'Time Off only lockdown' }]);
     expect(denyRows.length).toBe(PANELS.length - 1);
@@ -413,7 +414,7 @@ describe('Help entry point survives the real "Time Off only" lockdown', () => {
     const { container } = await mount(h(TimeOffPanel, {}));
     // Let the async loadAll() resolve past the initial "Loading…" state.
     await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
-    const helpBtn = [...container.querySelectorAll('button')].find(b => b.textContent === '? Help');
+    const helpBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Help');
     expect(helpBtn).toBeTruthy();
     await act(async () => { helpBtn.click(); });
     expect(document.body.textContent).toContain('Help & Support');

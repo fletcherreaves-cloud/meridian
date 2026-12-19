@@ -41,7 +41,7 @@ import { tierForJobCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import {
   rosterTierOf, groupRosterByTier, ROSTER_TIER_ORDER, buildDirectReports, suggestApprovalRouting, buildEligibleRoster,
 } from '../engine/time-off.js';
-import { AdminUsersTab, AdminRoutingTab } from '../views/time-off.js';
+import { AdminUsersTab, AdminRoutingTab, defaultEligibilityYear } from '../views/time-off.js';
 
 const h = React.createElement;
 async function mount(el) {
@@ -215,8 +215,13 @@ describe('AdminUsersTab -- group control, contact line, invite, direct reports',
   const roster = STORE_ROSTER.map(r => r.key === 'sm' ? { ...r, email: 'sam@x.com', phone: '555-0101', provenance: 'both' }
     : r.key === 'dm' ? { ...r, email: 'dee@x.com', provenance: 'lifelenz' } : { ...r, provenance: 'both' });
 
+  // 2026-12-19: the Users list is accounts plus staged invites. Dee (LifeLenz-only in `roster`) is listed
+  // through her staged invite, which carries her job code so she still groups as a Department Manager.
+  const pendingInvites = [{ email: 'dee@x.com', role: 'sm_am_dm', stagedName: 'Dee Dept', stagedLoc: '3708', stagedJobCode: '10001',
+    stagedGrantYear: 2027, stagedVacationDays: 7, stagedPtoDays: 3, stagedHolidayDays: 0, consumedAt: null }];
+
   it('"Group by tier" renders tier headers in display order', async () => {
-    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, staffAssignments: ASSIGN }));
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, pendingInvites, staffAssignments: ASSIGN }));
     expect(container.querySelectorAll('[data-tier-group]').length).toBe(0);
     await click(buttonByText(container, 'Group by tier'));
     const headers = [...container.querySelectorAll('[data-tier-group]')].map(e => e.getAttribute('data-tier-group'));
@@ -229,15 +234,14 @@ describe('AdminUsersTab -- group control, contact line, invite, direct reports',
     expect(container.querySelector('[data-roster-row="gm"] [data-contact]').textContent).toBe('No email or phone on file');
   });
 
-  it('an Invite button appears only on no-account rows and sends the real invite (same helper as the modal)', async () => {
-    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, staffAssignments: ASSIGN }));
-    const dmRow = container.querySelector('[data-roster-row="dm"]');
-    const gmRow = container.querySelector('[data-roster-row="gm"]');
-    expect(buttonByText(gmRow, 'Invite')).toBeFalsy();
-    await click(buttonByText(dmRow, 'Invite'));
-    expect(signInWithOtp).toHaveBeenCalledWith(expect.objectContaining({ email: 'dee@x.com' }));
-    expect(dismissTimeOffException).toHaveBeenCalledWith({ loc: '0003708', candidateKey: 'geid-dm', reason: 'invited' });
-    expect(container.textContent).toContain('Sign-in link sent to dee@x.com.');
+  it('a LifeLenz-only person is not listed; their staged invite is, with no Invite button (invites go out from Bulk Import)', async () => {
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, pendingInvites, staffAssignments: ASSIGN }));
+    expect(container.querySelector('[data-roster-row="dm"]')).toBeNull();
+    const staged = container.querySelector('[data-roster-row="invite:dee@x.com"]');
+    expect(staged.textContent).toContain('Dee Dept');
+    expect(buttonByText(staged, 'Invite')).toBeFalsy();
+    expect(buttonByText(container.querySelector('[data-roster-row="gm"]'), 'Invite')).toBeFalsy();
+    expect(signInWithOtp).not.toHaveBeenCalled();
   });
 
   it('a GM card expands to list direct reports and offers a routing suggestion that does NOT save', async () => {
@@ -260,25 +264,25 @@ describe('AdminUsersTab -- group control, contact line, invite, direct reports',
   // always sorts LAST regardless of direction, so one click clusters every row that actually HAS
   // a balance together at the top, which is the whole point ("get them all together that way").
   it('clicking a column header sorts rows by that column, with no-value rows always last', async () => {
-    const year = new Date().getFullYear();
+    const year = defaultEligibilityYear();
     const balances = [
       { personId: 'pSM', loc: '3708', bucket: 'vacation', year, grantedDays: 10, usedDays: 0 },
       { personId: 'pO', loc: '5183', bucket: 'vacation', year, grantedDays: 5, usedDays: 0 },
     ];
-    const { container } = await mount(h(AdminUsersTab, { ...baseProps, balances, roster, staffAssignments: ASSIGN }));
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, balances, roster, pendingInvites, staffAssignments: ASSIGN }));
     const rowOrder = () => [...container.querySelectorAll('[data-roster-row]')].map(r => r.getAttribute('data-roster-row'));
-    // Before any sort -- roster's own given order (gm, sm, dm, other, as, om).
-    expect(rowOrder()).toEqual(['gm', 'sm', 'dm', 'other', 'as', 'om']);
+    // Before any sort -- accounts in roster order, then staged invites (Dee's staged vacation is 7).
+    expect(rowOrder()).toEqual(['gm', 'sm', 'other', 'as', 'om', 'invite:dee@x.com']);
 
-    // First click on Vacation defaults to descending -- the two populated rows (10, then 5) come
+    // First click on Vacation defaults to descending -- the populated rows (10, Dee's staged 7, then 5) come
     // first in that order, everyone else (no balance on file) follows, in their original order.
     await click(buttonByText(container, 'Vacation'));
-    expect(rowOrder()).toEqual(['sm', 'other', 'gm', 'dm', 'as', 'om']);
+    expect(rowOrder()).toEqual(['sm', 'invite:dee@x.com', 'other', 'gm', 'as', 'om']);
 
     // Second click on the SAME column reverses direction (ascending) -- the two populated rows
     // swap, but the no-value rows still sort last either way.
     await click(buttonByText(container, 'Vacation'));
-    expect(rowOrder()).toEqual(['other', 'sm', 'gm', 'dm', 'as', 'om']);
+    expect(rowOrder()).toEqual(['other', 'invite:dee@x.com', 'sm', 'gm', 'as', 'om']);
   });
 });
 

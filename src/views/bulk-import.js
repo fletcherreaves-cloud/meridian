@@ -38,7 +38,7 @@ import {
   supabase, stagePendingInvite, loadPendingInvites, loadOrgEmailDirectory, savePanelAccessOverridesBatch,
   markPendingInviteSent,
 } from '../lib/supabase.js';
-import { sendInviteLink } from '../lib/invite-send.js';
+import { sendStagedInvite } from '../lib/staged-invite-send.js';
 import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import {
@@ -289,10 +289,8 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
     setStageSummary('');
   }
 
-  // Downloadable CSV template (owner ask, 2026-12-09) -- the exact headers/column order
-  // detectColumns already recognizes, plus two filled-in example rows (one Full access, one Time
-  // Off only) so re-uploading the file unedited round-trips to the identical two people. Guarantees
-  // correct formatting by construction rather than a separate hand-maintained instructions doc.
+  // Downloadable CSV template -- the owner's 14-column staging layout, blank (2026-12-19). See
+  // buildInviteCsvTemplateRows' header comment.
   function downloadTemplate() {
     const { headers, rows } = buildInviteCsvTemplateRows();
     exportReportCSV({ filename: 'bulk-import-template', headers, rows });
@@ -384,27 +382,15 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
     for (const email of selectedSend) {
       const pend = readyToSend.find(p => p.email === email);
       const nameMatch = rows.find(r => r.email === email)?.name;
-      const { error } = await sendInviteLink(supabase, email, { redirectTo: _redirectTo(), name: nameMatch });
-      if (error) {
-        msgs[email] = 'Could not send: ' + error.message + ' (the account may already exist -- it stays in this list so you can send the link again)';
+      // Shared with the Time Off Users panel (src/lib/staged-invite-send.js) so both send the same way.
+      const res = await sendStagedInvite(supabase, { email, accessType: pend?.accessType, stagedName: pend?.stagedName }, { name: nameMatch, note: 'Invited via Bulk Import, Time Off only' });
+      if (!res.ok) {
+        msgs[email] = res.msg + ' (the account may already exist -- it stays in this list so you can send the link again)';
         setRetryEmails(prev => new Set(prev).add(email));
         continue;
       }
       setRetryEmails(prev => { if (!prev.has(email)) return prev; const n = new Set(prev); n.delete(email); return n; });
-      msgs[email] = 'Sign-in link sent.';
-      await markPendingInviteSent(email); // so a reload mid-batch can't make this look un-sent
-      if (pend?.accessType === 'timeoff_only') {
-        await new Promise(r => setTimeout(r, 1500));
-        const { data: prof } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
-        if (prof?.id) {
-          const overrideRows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Invited via Bulk Import, Time Off only' });
-          const ovRes = await savePanelAccessOverridesBatch(supabase, overrideRows);
-          const ovErr = ovRes.error;
-          msgs[email] += ovErr ? ` Time Off only lockdown could not be saved (${ovErr}).` : ' Time Off only lockdown applied.' + tenantNote(ovRes);
-        } else {
-          msgs[email] += ' Their account hasn’t shown up here yet — apply “Time Off only” from their Users row once it appears.';
-        }
-      }
+      msgs[email] = res.msg;
     }
     setSendMsg(m => ({ ...m, ...msgs }));
     setSelectedSend(new Set());
@@ -429,7 +415,7 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
             style: { padding: '9px 16px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' } },
             '📁 Upload CSV'),
           h('input', { ref: fileRef, type: 'file', accept: '.csv,text/csv', onChange: handleFile, style: { display: 'none' } }),
-          btn({ onClick: downloadTemplate, type: 'button', title: 'A ready-to-fill CSV with the exact columns this tool expects, plus two filled-in examples',
+          btn({ onClick: downloadTemplate, type: 'button', title: 'A blank CSV with the staging columns: name, email, role, stores and access, plus home store, approvers, job and hire date, and 2027 overrides',
             style: { padding: '9px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' } },
             '⬇ Download CSV template'),
           span({ style: { fontSize: 11, color: 'var(--text3)' } }, 'or paste below'),

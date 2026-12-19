@@ -1,0 +1,54 @@
+name: Time Off Backup Restore Drill
+
+# Manual only. Takes a fresh backup (unless told not to), then restores the newest copy into the
+# scratch schema `timeoff_restore_drill` (created and dropped by the script, never `public`) and
+# prints a pass/fail table of row counts and checksums against live. Counts only, no row content.
+# Script: scripts/timeoff-backup-restore-drill.mjs. Plan: memory/plan-timeoff-nightly-backup-2026-12-19.md.
+#
+# Needs, besides the backup job's secrets, SQL access for the scratch schema: SUPABASE_ACCESS_TOKEN
+# (a Supabase personal access token) and SUPABASE_PROJECT_REF. Without them the drill step fails.
+# It can be run by hand instead with the same env vars, which keeps that token off GitHub.
+
+on:
+  workflow_dispatch:
+    inputs:
+      fresh_backup:
+        description: 'Take a fresh backup first, so the live comparison is like for like (1 = on)'
+        required: false
+        default: '1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: timeoff-nightly-backup
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fresh backup
+        if: ${{ github.event.inputs.fresh_backup != '0' }}
+        run: node scripts/timeoff-backup-export.mjs
+        env:
+          VITE_SUPABASE_URL:          ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY:  ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TIMEOFF_BACKUP_PASSPHRASE:  ${{ secrets.TIMEOFF_BACKUP_PASSPHRASE }}
+
+      - name: Restore drill
+        run: node scripts/timeoff-backup-restore-drill.mjs
+        env:
+          VITE_SUPABASE_URL:          ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY:  ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TIMEOFF_BACKUP_PASSPHRASE:  ${{ secrets.TIMEOFF_BACKUP_PASSPHRASE }}
+          SUPABASE_ACCESS_TOKEN:      ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF:       ${{ secrets.SUPABASE_PROJECT_REF }}

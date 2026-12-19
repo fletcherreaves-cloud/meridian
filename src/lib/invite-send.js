@@ -18,7 +18,12 @@
 // which is correct while sign-up is still open. Any OTHER failure (403 forbidden, 409 no staged invite, 5xx, network) is
 // returned as an error and nothing is sent: a guard that fails must never silently fall through to the unguarded path.
 
-export async function sendInviteLink(supabase, email, { redirectTo, name } = {}) {
+import { blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from './preview-guard.js';
+
+// `accessType: 'timeoff_only'` asks the server to write the Time Off-only restriction BEFORE any sign-in link exists (invite-ensure-user
+// writes the sentinel override row with the service role), so a first sign-in can never land before the restriction does.
+export async function sendInviteLink(supabase, email, { redirectTo, name, accessType } = {}) {
+  if (blockedByPreview('sendInviteLink')) return { error: { message: PREVIEW_BLOCKED_MESSAGE } };
   const addr = String(email || '').trim();
   if (!supabase || !addr) return { error: { message: 'No email to invite' } };
 
@@ -32,7 +37,7 @@ export async function sendInviteLink(supabase, email, { redirectTo, name } = {})
     res = await fetch(`${sbUrl}/functions/v1/invite-ensure-user`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-      body: JSON.stringify({ email: addr, name: name || undefined }),
+      body: JSON.stringify({ email: addr, name: name || undefined, access_type: accessType === 'timeoff_only' ? 'timeoff_only' : undefined }),
     });
   } catch (e) {
     return { error: { message: 'Could not reach the invite service (' + (e?.message || 'network error') + ') -- nothing was sent' } };

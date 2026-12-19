@@ -144,7 +144,7 @@ describe('AdminReportsTab -- scopeLock (rendered)', () => {
     const { container } = await mount(h(AdminReportsTab, {
       balances: [], policies: {}, roster: [], me: supervisor, requests: [], scopeLock,
     }));
-    expect(container.textContent).not.toContain('change →');
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'change')).toBe(false);
     // None of the full-picker's own tier-capsule labels should appear as buttons either.
     const buttonText = [...container.querySelectorAll('button')].map(b => b.textContent.trim());
     for (const tierLabel of ['Organization', 'Operator', 'Location', 'Individual', 'Custom']) {
@@ -172,6 +172,8 @@ describe('AdminReportsTab -- scopeLock (rendered)', () => {
     const { container } = await mount(h(AdminReportsTab, {
       balances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster, me: supervisor, requests: [], scopeLock,
     }));
+    // The Structure card starts collapsed (2026-12-19); open it to read the names.
+    await act(async () => { container.querySelector('[data-structure-toggle]')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Alex In-Scope');
     expect(container.textContent).not.toContain('Jordan Out-Of-Scope');
   });
@@ -197,6 +199,6 @@ describe('AdminReportsTab -- scopeLock (rendered)', () => {
     const tabLabels = [...container.querySelectorAll('button')].map(b => b.textContent.trim());
     expect(tabLabels.some(l => l.startsWith('Payroll Entry List'))).toBe(true);
     expect(tabLabels.some(l => l.startsWith('Audit Log'))).toBe(true);
-    expect(container.textContent).toContain('change →');
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'change')).toBe(true);
   });
 });

@@ -21,6 +21,7 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { timeOffBalanceDetailRows } from '../engine/time-off.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 vi.mock('../lib/supabase.js', () => ({
   loadCustomLocationGroups: async () => [],
@@ -52,7 +53,7 @@ function clickTab(container, label) {
   return act(async () => { b.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 }
 function clickExport(container) {
-  const b = [...container.querySelectorAll('button')].find(x => x.textContent.trim().startsWith('⬇ Export CSV'));
+  const b = [...container.querySelectorAll('button')].find(x => x.textContent.trim().startsWith('Export CSV'));
   expect(b).toBeTruthy();
   return act(async () => { b.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 }
@@ -71,7 +72,7 @@ const roster = [
 ];
 const profileRosterDates = [{ personId: 'p-jtc', jobTitleCode: '00647' }];
 const admin = { id: 'admin1', role: 'admin' };
-const YEAR = new Date().getFullYear();
+const YEAR = timeOffCurrentYear();
 
 describe('AdminReportsTab > At Risk of Forfeiture -- JTC + Job Title', () => {
   const balances = [

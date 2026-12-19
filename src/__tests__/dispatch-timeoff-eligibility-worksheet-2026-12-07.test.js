@@ -31,7 +31,11 @@ vi.mock('../utils/report-export.js', async (importOriginal) => {
   return { ...actual, printReportHTML: (...a) => printReportHTML(...a) };
 });
 
-import { AdminReportsTab } from '../views/time-off.js';
+import { AdminReportsTab, setTimeOffEnabledStates } from '../views/time-off.js';
+import { beforeEach as _beforeEachStates } from 'vitest';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
+// These tests use Florida stores as sample data; Time Off is Oklahoma-only by default (2026-12-19).
+_beforeEachStates(() => setTimeOffEnabledStates(['OK', 'FL']));
 
 async function mount(el) {
   const container = document.createElement('div');
@@ -41,7 +45,7 @@ async function mount(el) {
   return { container };
 }
 
-const year = new Date().getFullYear();
+const year = timeOffCurrentYear();
 const policies = { carryoverRule: 'use_it_or_lose_it' };
 
 // Alex: Certified Shift Manager (00647), hired 3 years ago -- clearly eligible, 1 week vacation.
@@ -63,9 +67,17 @@ const balances = [
   { personId: 'p-dana', loc: '6178', bucket: 'pto', year, grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0, grantSource: 'manual' },
 ];
 
-async function openEligibility(container) {
+async function pickYear(container, y) {
+  const pill = [...container.querySelectorAll('[data-elig-year] button')].find(b => b.textContent.trim() === String(y));
+  await act(async () => { pill.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+}
+
+// The worksheet opens on next year during December (2026-12-19); these tests pin the current
+// year explicitly so they read the same whatever month they run in.
+async function openEligibility(container, y = year) {
   const tab = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Eligibility');
   await act(async () => { tab.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  await pickYear(container, y);
 }
 
 describe('Reports > Eligibility worksheet', () => {
@@ -81,7 +93,8 @@ describe('Reports > Eligibility worksheet', () => {
     expect(container.textContent).toContain('Alex Rivera');
     expect(container.textContent).toContain('Eligible');
     expect(container.textContent).toContain('Bailey Shaw');
-    expect(container.textContent).toContain('Not yet eligible');
+    // Hired this calendar year: the benefit guide's calendar-year rule starts it next year.
+    expect(container.textContent).toContain(`Starts ${year + 1}`);
   });
 
   it('flags a job code the benefit guide does not cover as "Not in benefit guide", never a guessed number', async () => {

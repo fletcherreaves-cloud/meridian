@@ -723,7 +723,7 @@ export function applyChecksConfig(saved, base = DEFAULT_CHECKS) {
   }).sort((a, b) => a.order - b.order);
 }
 
-function mkFinding(checkId, severity, title, detail, dollars, data = {}) {
+export function mkFinding(checkId, severity, title, detail, dollars, data = {}) {
   return { checkId, severity, severityWord: sevWord(severity), title, detail, dollars: Number(dollars) || 0, links: [], data };
 }
 

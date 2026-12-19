@@ -6,7 +6,7 @@ import { scanCsatDrivers, CSAT_OUTCOME_KEYS, describeDriver, tierWord } from '..
 import { saveCustomSignal, updateCustomSignal, loadDailyActivity, triggerDarSync, loadLifelenzDarFreshness, loadSavedCorrelations, saveSavedCorrelation, updateSavedCorrelation, deleteSavedCorrelation, loadHourlyProjectionAccuracy, loadQsrStoreControls, loadQsrStoreSettings, loadAuditRowsWindow } from '../lib/supabase.js';
 import { districtHourlyRatios, perStoreHourlyRatios, hourlyBiasTable } from '../engine/projection-accuracy.js';
 import { computeParkOepeQuadrants, QUADRANT_READ } from '../engine/park-oepe-quadrant.js';
-import { metricAvg, metricRate, metricSeries, ensureLazyFillWide } from '../engine/metric-source.js';
+import { metricAvg, metricRate, metricSeries, ensureLazyFillWide, ensureLazyFill } from '../engine/metric-source.js';
 import { lastClosedBusinessDay, businessDate } from '../engine/swing-feed.js';
 import { intradayPace } from '../engine/tracking-to-plan.js';
 import { oepeSeconds } from '../utils/oepe.js';
@@ -3056,6 +3056,9 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
   const [promoteTarget, setPromoteTarget] = uSt(null);
 
   uE(() => { setLocalDefs(customSignalDefs || []); }, [customSignalDefs]);
+  // The Compliance metrics (signal-registry.js, source 'complianceAuditDailyRows') are a lazy-fill source since the startup audit (2026-12-18, lever 2):
+  // fetched when a tab that evaluates the registry opens, not at startup.
+  uE(() => { if (tab === 'lab' || tab === 'scanner' || tab === 'builtin' || tab === 'corr') ensureLazyFill('complianceAuditDailyRows'); }, [tab]);
 
   const activeDefs = uM(() => localDefs.filter(d => d.status !== 'graveyard'), [localDefs]);
   const graveyardCount = uM(() => localDefs.filter(d => d.status === 'graveyard').length, [localDefs]);

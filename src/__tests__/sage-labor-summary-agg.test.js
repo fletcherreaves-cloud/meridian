@@ -156,3 +156,59 @@ describe('labor-summary-agg -- note names the period and basis of every field it
     expect(LABOR_SUMMARY_NOTE).toMatch(/query_lifelenz_labor/);
   });
 });
+
+// ── Re-wire 2/3 (2026-12-17): ctrl_rows fills the days the frozen QSRSoft tables no longer cover ─────────
+import fs from 'node:fs';
+import path from 'node:path';
+import { fillLaborSummaryFromCtrl, CTRL_FILL_NOTE, ACT_VS_NEED_PAUSE_NOTE } from '../../supabase/functions/sage-chat/labor-summary-agg.js';
+
+describe('fillLaborSummaryFromCtrl (qsr_labor_summary + DAR rollup froze 2026-11-17)', () => {
+  const NAMES = { '3708': 'Ardmore-Broadway', '5183': 'Chickasha-So 4th' };
+  // Two post-freeze days with NO qsr_* rows at all; ctrl_rows (unpadded loc, `date`) carries the numbers.
+  const ctrl = [
+    { loc: '3708', date: '2026-12-02', ot_hrs: 6, ot_dollar: 120, act_vs_need: -4 },
+    { loc: '3708', date: '2026-12-03', ot_hrs: 2, ot_dollar: 40, act_vs_need: 2 },
+    { loc: '5183', date: '2026-12-02', ot_hrs: 10, ot_dollar: 300, act_vs_need: null },
+  ];
+
+  it('a window entirely after the freeze now answers with real OT and Act vs Need (was "No labor summary data")', () => {
+    const f = fillLaborSummaryFromCtrl([], [], ctrl);
+    const stores = aggregateLaborSummary(f.otRows, f.rollupRows, NAMES);
+    const a = stores.find(s => s.loc === '3708'), c = stores.find(s => s.loc === '5183');
+    expect(a.ot_dollar_total).toBe(160);
+    expect(a.ot_hrs_total).toBe(8);
+    expect(a.act_vs_need_avg_hrs_per_day).toBe(-1);   // (-4 + 2) / 2 days
+    expect(a.act_vs_need_days).toBe(2);
+    expect(c.ot_dollar_total).toBe(300);
+    expect(c.act_vs_need_days).toBe(0);                // null act_vs_need contributes nothing, never a 0
+    expect(stores[0].loc).toBe('5183');                // ranked by OT dollars
+    expect(f.ctrlOtDays).toBe(3);
+    expect(f.ctrlNeedDays).toBe(2);
+  });
+
+  it('a window straddling the freeze uses the QSRSoft value on covered days and ctrl_rows only for the rest (no double count)', () => {
+    const ot = [{ loc: '0003708', dt: '2026-12-02', metrics: { over_time_total_dollars: 100, over_time_total_hours: 5 } }];
+    const rollup = [{ loc: '0003708', dt: '2026-12-02', actual_punched_hours: 100, total_needed_hours: 90 }];
+    const f = fillLaborSummaryFromCtrl(ot, rollup, ctrl);
+    const a = aggregateLaborSummary(f.otRows, f.rollupRows, NAMES).find(s => s.loc === '3708');
+    expect(a.ot_dollar_total).toBe(140);               // Dec 2 stays the QSRSoft 100, Dec 3 adds ctrl 40 (not 120+40)
+    expect(a.act_vs_need_avg_hrs_per_day).toBe(6);     // (+10 from rollup, +2 from ctrl Dec 3) / 2
+    expect(f.ctrlOtDays).toBe(2);                      // Dec 3 (3708) + Dec 2 (5183)
+  });
+
+  it('with no ctrl_rows the output is byte-identical to the old path', () => {
+    const ot = [{ loc: '0003708', dt: '2026-11-10', metrics: { over_time_total_dollars: 50, over_time_total_hours: 3 } }];
+    const f = fillLaborSummaryFromCtrl(ot, [], []);
+    expect(aggregateLaborSummary(f.otRows, f.rollupRows, NAMES)).toEqual(aggregateLaborSummary(ot, [], NAMES));
+  });
+
+  it('index.ts really reads ctrl_rows and routes it through the helper (reverting the wiring fails this)', () => {
+    const src = fs.readFileSync(path.resolve(__dirname, '../../supabase/functions/sage-chat/index.ts'), 'utf8');
+    const block = src.slice(src.indexOf("name === 'query_labor_summary'"), src.indexOf("name === 'query_staffing_presence'"));
+    expect(block).toMatch(/from\('ctrl_rows'\)/);
+    expect(block).toMatch(/fillLaborSummaryFromCtrl\(/);
+    expect(block).toMatch(/aggregateLaborSummary\(filled\.otRows, filled\.rollupRows/);
+    expect(CTRL_FILL_NOTE).toMatch(/ctrl_rows/);
+    expect(ACT_VS_NEED_PAUSE_NOTE).toMatch(/2026-11-17/);
+  });
+});

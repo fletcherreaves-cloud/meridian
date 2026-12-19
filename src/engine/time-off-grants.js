@@ -291,9 +291,22 @@ function _yearOf(dateLike) {
 // with (see this file's header, "JTC confirmation") -- a role match should never lose to an
 // 'unmapped_job_code' fallback. `vacationWeeks` takes the RICHEST step in the tier's
 // vacationSchedule regardless of afterYears, since there is no years-of-service figure to gate on.
+// Owners are exempt from time off allotments (owner, 2026-12-19: "the owners don't need vac/pto or
+// holiday as they are exempt and take whatever they want"). Admins are NOT exempt: they keep their
+// grants ("admin, such as me, molly and zukarr still get time off grants"). Checked before the role
+// table and the org-wide default, so neither can hand an owner a grant.
+export const TIME_OFF_EXEMPT_ROLES = ['owner'];
+
 export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE, role = null, roleTable = null } = {}) {
   const year = asOfYear == null ? new Date().getUTCFullYear() : asOfYear;
   const roleKey = role == null ? null : String(role).trim();
+  if (roleKey && TIME_OFF_EXEMPT_ROLES.includes(roleKey)) {
+    return {
+      matched: true, eligible: false, usedFallback: false, reason: 'exempt', yearsOfService: null,
+      label: 'Owner (exempt)', jobTitleCode: null, matchedByRole: true,
+      vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0, holidaysPerYear: 0,
+    };
+  }
   const roleMatch = roleKey && roleTable ? roleTable[roleKey] : null;
   if (roleMatch) {
     const weeks = (roleMatch.vacationSchedule || []).reduce((max, s) => Math.max(max, Number(s.weeks) || 0), 0);
@@ -368,7 +381,16 @@ export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear
     hireDate: profDates?.hireDate || fallbackHireDate,
     jobTitleStartedAt: profDates?.jobTitleStartedAt || null,
   });
-  return { ...computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback, jobCodeTable, role: row.role, roleTable }), hireDate };
+  // hireDate stays the eligibility anchor (job-title start when known, else hire date). The two
+  // dates the Eligibility Worksheet shows separately (owner, 2026-12-19): orgStartDate is the
+  // LifeLenz hire date, jobTitleStartDate the date the current job title began (tracked since
+  // 2026-12-07, so for most people it equals the hire date until their next title change).
+  return {
+    ...computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback, jobCodeTable, role: row.role, roleTable }),
+    hireDate,
+    orgStartDate: profDates?.hireDate || fallbackHireDate || null,
+    jobTitleStartDate: profDates?.jobTitleStartedAt || null,
+  };
 }
 
 // ── Eligibility anchor date (owner ask, 2026-12-07: "job title start dates... keep track of

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { STORE_NAMES, activeStoreCount, sName, sNameC, getKB, getKBEdits, saveKBEdits, INV_ORG_COORDS, DEFAULT_MODEL_ASSIGNMENTS, DEFAULT_TARGETS, MODEL_ASSIGNMENT_KEY, STORE_KB, supervisorGroups, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_COFFEE } from '../constants.js';
+import { tolMergedTarget } from '../engine/tolerance-status.js';
 import { forecastDay, getModelAssignment, saveModelOverride, _masgnInvalidate, InfoIcon } from '../engine/forecast.js';
 import { addD, sodOf, dKey } from '../utils/date.js';
 import { lastClosedBusinessDay } from '../engine/swing-feed.js';
@@ -1943,7 +1944,7 @@ function OperatorSummaryPanel({stores, ds, settings, onClose}) {
 
     return opGroups.map(g=>{
       const storeData=g.locs.map(loc=>{
-        const tgt=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};
+        const tgt=tolMergedTarget(ds,loc,settings);
         const fRows=(ds.fobRows||[]).filter(r=>r.date>=range.s&&r.date<=range.e&&String(r.loc)===loc);
         // Sales + vs-LY via the shared auto-first + matched-day helper (engine/vs-ly.js) —
         // ONE implementation for every current-vs-LY comparison (fixes the "everyone ~-32%").
@@ -2322,7 +2323,7 @@ function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded, userRole,
     if(!range||!ds) return [];
     const _sum =(rows,f)=>{const v=rows.map(r=>r[f]).filter(v=>v!=null&&!isNaN(v));return v.length?v.reduce((a,b)=>a+b,0):0;};
     return activeLocs.map(loc=>{
-      const tgt=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};
+      const tgt=tolMergedTarget(ds,loc,settings);
       // lRows: daily labor rows — correct source for day count and sales totals
       const lRows=(ds.laborRows||[]).filter(r=>r.date>=range.s&&r.date<=range.e&&r.sales>0&&String(r.loc)===loc);
       // cRows: ctrlRows from Operations Report Controls sheet OR Shift Mgr Summary.
@@ -3318,9 +3319,24 @@ function ScheduleDisciplinePanel({ ds }) {
   );
 }
 
+// Deferred LifeLenz people streams (startup audit lever 2, 2026-12-18): complianceAuditRows / employeePerformanceRows are lazy-fill sources
+// now, fetched when the panel that reads them opens.  `pending` keeps an in-flight load from reading as the confirmed-empty "no data yet" state.
+function usePeopleLazyFill(src) {
+  const [pending, setPending] = React.useState(true);
+  React.useEffect(() => {
+    const still = ensureLazyFill(src);
+    setPending(still);
+    if (!still) return;
+    const id = setInterval(() => { if (!isLazyFillPending(src)) { setPending(false); clearInterval(id); } }, 300);
+    return () => clearInterval(id);
+  }, [src]);
+  return pending;
+}
+
 function ComplianceAuditPanel({ ds }) {
   const { useState: uSt, useMemo: uM } = React;
   const [windowDays, setWindowDays] = uSt(14);
+  const loadingRows = usePeopleLazyFill('complianceAuditRows');
   const allRows = ds?.complianceAuditRows || [];
 
   const windowed = uM(() => {
@@ -3346,6 +3362,9 @@ function ComplianceAuditPanel({ ds }) {
 
   const OUTER = { position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'auto', padding: '14px 16px' };
 
+  if (!allRows.length && loadingRows) {
+    return div({ style: OUTER }, div({ 'data-people-loading': '1', style: { fontSize: '10px', color: 'var(--text3)' } }, 'Loading…'));
+  }
   if (!allRows.length) {
     return div({ style: OUTER },
       div({ style: { fontSize: '10px', color: 'var(--text3)' } },
@@ -3444,6 +3463,7 @@ function ComplianceAuditPanel({ ds }) {
 
 function EmployeePerformancePanel({ ds }) {
   const { useMemo: uM } = React;
+  const loadingRows = usePeopleLazyFill('employeePerformanceRows');
   const allRows = ds?.employeePerformanceRows || [];
   const asOf = uM(() => latestPeriodEnd(allRows), [allRows]);
   const storeSummary = uM(() => storePerformanceSummary(allRows), [allRows]);
@@ -3454,6 +3474,9 @@ function EmployeePerformancePanel({ ds }) {
 
   const OUTER = { position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'auto', padding: '14px 16px' };
 
+  if (!allRows.length && loadingRows) {
+    return div({ style: OUTER }, div({ 'data-people-loading': '1', style: { fontSize: '10px', color: 'var(--text3)' } }, 'Loading…'));
+  }
   if (!allRows.length) {
     return div({ style: OUTER },
       div({ style: { fontSize: '10px', color: 'var(--text3)' } },

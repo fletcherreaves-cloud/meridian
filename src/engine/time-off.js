@@ -11,7 +11,7 @@
 //      both read the SAME "how many days are actually left" / "does this overlap a blackout"
 //      logic rather than two copies that can drift (CLAUDE.md's standing "two files that
 //      disagree" caution).
-import { unpadLoc } from '../constants.js';
+import { unpadLoc, OFFICE_LOC, supervisorOf, omGroups, doGroups } from '../constants.js';
 import { DEFAULT_ROLES, UNASSIGNED_SIGNUP_ROLE } from './permissions.js';
 import { singleRealLoc } from './accessible-locs.js';
 import { currentHolderOfTarget, directTargetsOf, whoOversees, personOversees, personOverseesPerson, AssignmentCycleError } from './assignment-graph.js';
@@ -166,7 +166,9 @@ export function buildEligibleRoster({
   // separate login from their 'admin' identity -- is exactly the scenario 'owner' being Time-Off
   // eligible unlocks, with no change to how 'admin' behaves. 'admin' remains excluded; this is a
   // one-role widening, not a reversal of the admin/owner bypass design.
-  const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'owner']);
+  // 'admin' added 2026-12-19 (owner decision: admins still get Time Off grants, and the owner's own admin account should show in Users).
+  // Owners stay exempt from grants (TIME_OFF_EXEMPT_ROLES); an admin is listed and granted like any other employee.
+  const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'owner', 'admin']);
   for (const p of profiles) {
     // A NULL role is an uninvited new sign-up nobody has assigned yet (RLS hardening D, 2026-12-16: profiles.role lost its 'manager'
     // default). It was listed here as 'manager' until then, and an admin assigns their role from this very roster, so it keeps being
@@ -193,6 +195,11 @@ export function buildEligibleRoster({
       email: matchedContact?.email || p.email || null, phone: matchedContact?.cellPhone || null,
       role: p.role, // singleRealLoc: the ['__none__'] zero-store marker is not a store (unpadLoc('__none__') rendered "NaN").
       loc: singleRealLoc(p.accessible_locs) ? unpadLoc(singleRealLoc(p.accessible_locs)) : null,
+      // Real stores only: the '__none__' zero-store marker and blanks are dropped, so a profile with
+      // no stores reads as [] (no stores), never as a store called '__none__'.
+      accessibleLocs: Array.isArray(p.accessible_locs)
+        ? p.accessible_locs.map(l => String(l || '').trim()).filter(l => l && l !== '__none__').map(l => unpadLoc(l))
+        : null,
       lifelenzStatus: matchedRoster?.status || null, lifelenzPersonKey: matchedRoster?.personKey || null,
       jobTitleCode: matchedRoster?.jobTitleCode || null, lifelenzMatchedBy: matchedRoster?.matchedBy || null,
       __source: 'profile',
@@ -316,7 +323,7 @@ export function buildEligibleRoster({
       key: row.key, personId: row.personId || null, personKey: row.personKey || null,
       name: row.name, email: row.email || null, domainEmail, preferredEmail: realLifelenzEmail || domainEmail || null,
       phone: row.phone || null, role: row.role || null,
-      loc: row.loc ?? null, lifelenzStatus: row.lifelenzStatus || null,
+      loc: row.loc ?? null, accessibleLocs: row.accessibleLocs ?? null, lifelenzStatus: row.lifelenzStatus || null,
       lifelenzPersonKey: row.lifelenzPersonKey || null, jobTitleCode: row.jobTitleCode || null,
       // Task 1 (2026-12-07): 'job_code' when this person's LifeLenz identity was resolved by job
       // title + store, not by name (see resolveRosterPersonKeys() in scripts/lifelenz-pull.mjs) --
@@ -553,6 +560,107 @@ export function suggestApprovalRouting(row, { roster = [], routingRows = [], sta
   return { personId: row.personId, approverPersonId: approver.personId, approverName: approver.name, basis, currentApproverPersonId, currentSource };
 }
 
+// Staged invites as Users-panel rows (owner, 2026-12-19: "see them on one page with their vacation/pto/holiday
+// allotments"). A staged invite has no account yet, so its allotments live on the invite (staged_*) and become
+// real balances at first sign-in. Only invites still waiting (not consumed) and not already matching an account's
+// email are listed, so a person never shows twice. Pure: the caller passes the loaded invites and profiles.
+export function buildStagedInviteRows(pendingInvites = [], { profiles = [] } = {}) {
+  const accountEmails = new Set((profiles || []).map(p => String(p?.email || '').trim().toLowerCase()).filter(Boolean));
+  const out = [];
+  for (const inv of pendingInvites || []) {
+    if (!inv || inv.consumedAt) continue;
+    const email = String(inv.email || '').trim().toLowerCase();
+    if (!email || accountEmails.has(email)) continue;
+    out.push({
+      key: `invite:${email}`, personId: null, staged: true, provenance: 'invite',
+      name: inv.stagedName || email, email, preferredEmail: email,
+      role: inv.role || null, positionTag: inv.positionTag || null, accessibleLocs: inv.accessibleLocs ?? null,
+      loc: inv.stagedLoc || null, invitedAt: inv.invitedAt || null, jobTitleCode: inv.stagedJobCode || null, accessType: inv.accessType || null,
+      stagedGrant: { year: inv.stagedGrantYear ?? null, vacation: inv.stagedVacationDays ?? null, pto: inv.stagedPtoDays ?? null, holiday: inv.stagedHolidayDays ?? null },
+    });
+  }
+  return out.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+}
+
+// "Office / Above Store" filter on the Users panel (owner, 2026-12-19): anyone whose home store is Office (99999)
+// or whose role sits above a single store -- owners, DO/OM, supervisors, office, maintenance, IT, people/training.
+export const ABOVE_STORE_ROLES = new Set(['admin', 'owner', 'vp', 'do', 'om', 'area_supervisor', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support']);
+export function isAboveStoreRow(row) {
+  if (!row) return false;
+  if (row.loc != null && String(row.loc).replace(/^0+/, '') === '99999') return true;
+  return ABOVE_STORE_ROLES.has(String(row.role || ''));
+}
+
+// The wave the Users panel's "Send invites" button sends to: every staged row the current filters show (role pill,
+// Office / Above Store, store/patch/group selection, search) that has not been emailed yet. Already-sent rows are
+// re-sent one at a time from their own row instead, so a wave never emails anyone twice.
+// An invite email nobody can receive (owner 2026-12-19: "unless the email is a junk email, then use one i
+// have or make it clear we need a good email"). LifeLenz writes <uuid>@noop.lifelenz.net when an employee has no
+// email; a store-numbered inbox (mcdonalds12345@...) reaches the store, not the person. Returns a short reason or null.
+export function inviteEmailProblem(email) {
+  const e = String(email || '').trim().toLowerCase();
+  if (!e) return 'No email';
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(e)) return 'Not a valid email';
+  const [local, domain] = e.split('@');
+  if (/(^|\.)noop\.lifelenz\.net$/.test(domain) || /(^|\.)example\.(com|org|net)$/.test(domain)) return 'Placeholder email';
+  if (/^(mcd|mcdonalds?|store|restaurant)[._-]?\d{3,}$/.test(local)) return 'Store inbox, not a personal email';
+  return null;
+}
+// Job title on a staged invite (owner 2026-12-19: "lets make sure job title is editable as well in time off").
+// GM codes make the person a GM; another store-management code makes a GM or SM/AM/DM an SM/AM/DM. Any other
+// role (office, above-store) keeps its role, since the job code alone does not say what that should become.
+export const GM_JOB_CODES = new Set(['00045', '00541', '00641']);
+export function roleForStagedJobCode(jobCode, currentRole) {
+  const code = String(jobCode || '').trim();
+  if (!code) return currentRole || null;
+  if (GM_JOB_CODES.has(code)) return (currentRole === 'gm' || currentRole === 'sm_am_dm' || !currentRole) ? 'gm' : currentRole;
+  if (currentRole === 'gm' || currentRole === 'sm_am_dm' || !currentRole) return 'sm_am_dm';
+  return currentRole;
+}
+// Which stores a Users-list row counts toward when the list is narrowed by state, patch or store (owner
+// 2026-12-19: supervisors and office people vanished under "OK"; "everyone from the uploads was OK only").
+// Home store first; an Office or blank home store falls back to the stores the person covers; someone
+// with neither counts toward every Oklahoma store (okLocs), so they show under OK and never under FL.
+export function rowScopeLocs(row, okLocs = []) {
+  const home = row && row.loc != null && String(row.loc).trim() !== '' ? unpadLoc(row.loc) : null;
+  if (home && home !== OFFICE_LOC && home !== 'NaN') return [home];
+  const covered = (row?.accessibleLocs || [])
+    .map(l => String(l || '').trim()).filter(l => l && l !== '__none__')
+    .map(l => unpadLoc(l)).filter(l => l && l !== OFFICE_LOC && l !== 'NaN');
+  if (covered.length) return covered;
+  return (okLocs || []).map(l => unpadLoc(l));
+}
+export function rowInLocationScope(row, scopeLocs, okLocs = []) {
+  if (!scopeLocs) return true;
+  const want = new Set(scopeLocs.map(l => unpadLoc(l)));
+  return rowScopeLocs(row, okLocs).some(l => want.has(l));
+}
+export function stagedInviteWave(rows = []) {
+  return (rows || []).filter(r => r && r.staged && r.email && !r.invitedAt && !inviteEmailProblem(r.email));
+}
+
+// The Users panel lists people who have an account plus staged invites (owner, 2026-12-19: remove anyone without
+// an active account, then show everyone staged). LifeLenz-only people with neither stay out of this list; they
+// still feed Sync Exceptions, duplicate detection and identity linking, which read the full roster.
+export function usersPanelRows(roster = [], stagedRows = []) {
+  return [...(roster || []).filter(r => r && r.personId), ...(stagedRows || [])];
+}
+
+// One key for a Sync Exceptions dismissal, used on both the save side (dismissTimeOffException) and the
+// match side (detectSyncExceptions below). A store number with leading zeros and one without are the
+// same store, and a person with no single store (a DO or supervisor held by name, loc null) is saved
+// with an empty loc -- so null, undefined and '' all collapse to ''. Before 2026-12-19 the match side
+// compared the raw `${row.loc}` (giving 'null:Name') against the saved '' loc, so a no-store person's
+// dismissal saved but never cleared the row.
+// (Not unpadLoc: it is parseInt-based and turns '' into 'NaN'.)
+export function exceptionDismissLoc(loc) {
+  const raw = loc == null ? '' : String(loc).trim();
+  return raw.replace(/^0+/, '') || raw;
+}
+export function exceptionDismissKey(loc, candidateKey) {
+  return `${exceptionDismissLoc(loc)}:${candidateKey == null ? '' : String(candidateKey)}`;
+}
+
 export function detectSyncExceptions({ roster = [], statusChanges = null, accountStatus = [], dismissals = [] } = {}) {
   const mode = Array.isArray(statusChanges) ? 'change_log' : 'snapshot';
   const evTime = e => `${e.detectedAt || ''}|${e.effectiveDate || ''}`;
@@ -570,7 +678,7 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
     }
   }
   const deactivated = new Set(accountStatus.filter(s => s.status === 'deactivated').map(s => s.personId));
-  const dismissed = new Set(dismissals.filter(d => !d.undoneAt).map(d => `${d.loc}:${d.candidateKey}`));
+  const dismissed = new Set(dismissals.filter(d => !d.undoneAt).map(d => exceptionDismissKey(d.loc, d.candidateKey)));
 
   const newOrEligible = [], flaggedInactive = [];
   let baselineCount = 0;
@@ -600,7 +708,7 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
       continue;
     }
     if (effectiveStatus === 'inactive') continue;
-    if (dismissed.has(`${row.loc}:${row.personKey}`)) continue;
+    if (dismissed.has(exceptionDismissKey(row.loc, row.personKey))) continue;
 
     if (row.provenance !== 'lifelenz') { newOrEligible.push({ ...out, reason: 'assignment' }); continue; }
     if (row.jobTitleCode && NON_MANAGER_JOB_CODES.has(String(row.jobTitleCode).trim())) continue;
@@ -666,6 +774,24 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
 // via public.my_locs()) are untouched by this function and by the Teams feature built around it
 // -- see memory/plan-time-off-teams-2026-12-07.md for why a mid-build message proposing to make
 // this the real authorization boundary was not acted on without the owner's own direct say.
+// Routing rules whose approver account is disabled or merged away are dropped before any chain is
+// resolved (owner ask 2026-12-19, removing test logins): a request must never be shown as going to,
+// or notify, an account that can no longer sign in. Profiles carry merged_into/disabled_at as loaded.
+// Prewired rules (owner ask 2026-12-19: "prewire it") are stored before the people in them have an
+// account: approverEmail / personEmail hold the address, and the profile id is filled in by the
+// database the moment that person first signs in. Until then a rule is WAITING and is dropped here,
+// so it can never shadow a live rule (e.g. the org-wide catch-all) or look like an org-wide row.
+export function isWaitingRoutingRow(r) {
+  if (!r) return true;
+  if (!r.approverPersonId) return true;
+  if (r.personEmail && !r.personId) return true;
+  return false;
+}
+export function activeRoutingRows(routingRows = [], profiles = []) {
+  const gone = new Set((profiles || []).filter(p => p && (p.merged_into || p.disabled_at || p.mergedInto || p.disabledAt)).map(p => p.id));
+  return (routingRows || []).filter(r => !isWaitingRoutingRow(r) && !(r.approverPersonId && gone.has(r.approverPersonId)));
+}
+
 export function resolveApprovalChain({
   personId, loc, routingRows = [], personKey = null, staffAssignments = [], asOfDate = new Date(),
   patchByLoc = {}, tempCoverageRows = [],
@@ -675,6 +801,9 @@ export function resolveApprovalChain({
   const temp = activeTempCoverage({ personId, loc, patch, tempCoverageRows, asOfDate });
   if (temp) return [{ stepOrder: 1, approverPersonId: temp.coveringPersonId, approverPersonKey: null, escalateAfterHours: null }];
 
+  // Nobody approves their own request: a store or patch chain that names the requester (a GM at
+  // their own store) skips that step and starts at the next approver.
+  routingRows = personId ? routingRows.filter(r => r.approverPersonId !== personId) : routingRows;
   const personRows = routingRows.filter(r => r.personId && r.personId === personId);
   if (personRows.length) return sortChainRows(personRows);
 
@@ -933,6 +1062,21 @@ export function availableDays(balanceRow) {
   if (!balanceRow) return null;
   const { grantedDays = 0, carriedInDays = 0, adjustedDays = 0, usedDays = 0 } = balanceRow;
   return grantedDays + carriedInDays + adjustedDays - usedDays;
+}
+
+// The balance row the DB will actually check for a request: enforce_time_off_balance() keys on
+// extract(year from start_date), not on "today's" year. A Dec-2026 request for Jan-2027 dates
+// therefore needs a 2027 row, and until one exists approval fails with "No <bucket> balance on
+// file" -- after the request has already been accepted as pending. Pure, so the request form and
+// its test share one definition. `fallbackYear` is used only before a start date is picked.
+// Returns { year, row, exempt, missing }: `exempt` = unpaid (never balance-backed); `missing` =
+// a balance-backed bucket with a chosen start date and no row for that year.
+export function balanceForRequest({ balances = [], personId, bucket, startDate, fallbackYear } = {}) {
+  const m = /^(\d{4})-/.exec(String(startDate || ''));
+  const year = m ? Number(m[1]) : (fallbackYear ?? null);
+  if (!bucket || bucket === 'unpaid') return { year, row: null, exempt: true, missing: false };
+  const row = (balances || []).find(b => b.personId === personId && b.bucket === bucket && b.year === year) || null;
+  return { year, row, exempt: false, missing: !row && !!m };
 }
 
 export function blackoutConflicts({ startDate, endDate, loc, blackoutRows = [] }) {
@@ -1289,6 +1433,8 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
       // same identity availableDays() already uses per-row.
       vacationGrantedRaw: 0, vacationCarriedIn: 0, vacationAdjusted: 0,
       ptoGrantedRaw: 0, ptoCarriedIn: 0, ptoAdjusted: 0,
+      // Holiday bucket (owner ask, 2026-12-19: "add holidays to the balances report") -- same shape as PTO.
+      holidayGranted: 0, holidayUsed: 0, holidayGrantedRaw: 0, holidayCarriedIn: 0, holidayAdjusted: 0,
     };
     const granted = (b.grantedDays || 0) + (b.carriedInDays || 0) + (b.adjustedDays || 0);
     const used = b.usedDays || 0;
@@ -1300,12 +1446,16 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
     } else if (b.bucket === 'pto') {
       cur.ptoGranted += granted; cur.ptoUsed += used;
       cur.ptoGrantedRaw += (b.grantedDays || 0); cur.ptoCarriedIn += (b.carriedInDays || 0); cur.ptoAdjusted += (b.adjustedDays || 0);
+    } else if (b.bucket === 'holiday') {
+      cur.holidayGranted += granted; cur.holidayUsed += used;
+      cur.holidayGrantedRaw += (b.grantedDays || 0); cur.holidayCarriedIn += (b.carriedInDays || 0); cur.holidayAdjusted += (b.adjustedDays || 0);
     }
     byPerson.set(b.personId, cur);
   }
   const people = [...byPerson.values()].map(p => ({
     ...p, available: p.granted - p.used,
     vacationAvailable: p.vacationGranted - p.vacationUsed, ptoAvailable: p.ptoGranted - p.ptoUsed,
+    holidayAvailable: p.holidayGranted - p.holidayUsed,
   }));
 
   const totalGrantedDays = people.reduce((s, p) => s + p.granted, 0);
@@ -1317,6 +1467,9 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
   const ptoGrantedDays = people.reduce((s, p) => s + p.ptoGranted, 0);
   const ptoUsedDays = people.reduce((s, p) => s + p.ptoUsed, 0);
   const ptoUtilizationPct = ptoGrantedDays > 0 ? ptoUsedDays / ptoGrantedDays : null;
+  const holidayGrantedDays = people.reduce((s, p) => s + p.holidayGranted, 0);
+  const holidayUsedDays = people.reduce((s, p) => s + p.holidayUsed, 0);
+  const holidayUtilizationPct = holidayGrantedDays > 0 ? holidayUsedDays / holidayGrantedDays : null;
 
   // At-risk-of-forfeiture -- driven by the real, already-editable carryover policy, not a
   // standalone guess: use_it_or_lose_it forfeits every unused day at year-end; capped_carryover
@@ -1344,12 +1497,15 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
       // Adjusted/Available) instead of just the existing granted/used/utilizationPct bar.
       vacationGrantedRaw: 0, vacationCarriedIn: 0, vacationAdjusted: 0,
       ptoGrantedRaw: 0, ptoCarriedIn: 0, ptoAdjusted: 0,
+      holidayGranted: 0, holidayUsed: 0, holidayGrantedRaw: 0, holidayCarriedIn: 0, holidayAdjusted: 0,
     };
     cur.granted += p.granted; cur.used += p.used; cur.peopleCount += 1;
     cur.vacationGranted += p.vacationGranted; cur.vacationUsed += p.vacationUsed;
     cur.ptoGranted += p.ptoGranted; cur.ptoUsed += p.ptoUsed;
     cur.vacationGrantedRaw += p.vacationGrantedRaw; cur.vacationCarriedIn += p.vacationCarriedIn; cur.vacationAdjusted += p.vacationAdjusted;
     cur.ptoGrantedRaw += p.ptoGrantedRaw; cur.ptoCarriedIn += p.ptoCarriedIn; cur.ptoAdjusted += p.ptoAdjusted;
+    cur.holidayGranted += p.holidayGranted; cur.holidayUsed += p.holidayUsed;
+    cur.holidayGrantedRaw += p.holidayGrantedRaw; cur.holidayCarriedIn += p.holidayCarriedIn; cur.holidayAdjusted += p.holidayAdjusted;
     byLocMap.set(lk, cur);
   }
   const byStore = [...byLocMap.values()]
@@ -1369,6 +1525,7 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
     // combined fields above keep their exact prior meaning for every existing caller.
     vacationGrantedDays, vacationUsedDays, vacationUtilizationPct,
     ptoGrantedDays, ptoUsedDays, ptoUtilizationPct,
+    holidayGrantedDays, holidayUsedDays, holidayUtilizationPct,
     atRiskCount: atRisk.length, atRisk, byStore, byPerson: peopleSorted,
   };
 }
@@ -1476,12 +1633,14 @@ export function timeOffBalanceDetailRows(report, {
       });
       rows.push(bucketRow(nameOf(p.personId), storeLabel, 'Vacation', p.vacationGrantedRaw, p.vacationCarriedIn, p.vacationUsed, p.vacationAdjusted, p.vacationAvailable, jtc || '', jobTitle || ''));
       rows.push(bucketRow('', '', 'PTO', p.ptoGrantedRaw, p.ptoCarriedIn, p.ptoUsed, p.ptoAdjusted, p.ptoAvailable));
+      rows.push(bucketRow('', '', 'Holiday', p.holidayGrantedRaw || 0, p.holidayCarriedIn || 0, p.holidayUsed || 0, p.holidayAdjusted || 0, p.holidayAvailable || 0));
     }
     if (showSubtotals) {
       const agg = storeAgg.get(g.loc || '__district');
       if (agg) {
         rows.push(bucketRow('Subtotal', storeLabel, 'Vacation', agg.vacationGrantedRaw, agg.vacationCarriedIn, agg.vacationUsed, agg.vacationAdjusted, agg.vacationGranted - agg.vacationUsed));
         rows.push(bucketRow('', '', 'PTO', agg.ptoGrantedRaw, agg.ptoCarriedIn, agg.ptoUsed, agg.ptoAdjusted, agg.ptoGranted - agg.ptoUsed));
+        rows.push(bucketRow('', '', 'Holiday', agg.holidayGrantedRaw || 0, agg.holidayCarriedIn || 0, agg.holidayUsed || 0, agg.holidayAdjusted || 0, (agg.holidayGranted || 0) - (agg.holidayUsed || 0)));
       }
     }
   }
@@ -1637,7 +1796,10 @@ export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], las
     const stale = daysSinceInvite != null && daysSinceInvite > staleDays;
     const status = accepted ? 'accepted' : stale ? 'stale' : inv.invitedAt ? 'pending' : 'not_sent';
     rows.push({
-      email: inv.email, profileId: profile?.id || null, name: profile?.name || null,
+      // Staged name when there is no account yet (owner, 2026-12-19: "add the name, then email").
+      email: inv.email, profileId: profile?.id || null, name: profile?.name || inv.stagedName || null,
+      // Location (owner, 2026-12-19: "and location"): the staged home store, else an account's single store.
+      loc: inv.stagedLoc || (Array.isArray(profile?.accessible_locs) && profile.accessible_locs.length === 1 ? profile.accessible_locs[0] : null),
       role: inv.role || null, hasInviteRecord: true,
       invitedAt: inv.invitedAt || null, acceptedAt: inv.consumedAt || null,
       lastLogin: profile?.id ? (lastLogins[profile.id] ?? null) : null,
@@ -1907,6 +2069,7 @@ const _AUDIT_ACTION_LABEL = {
   'admin.grant': 'Admin access granted', 'admin.revoke': 'Admin access revoked', 'admin.force_relogin': 'Forced fresh sign-in',
   'account.mark_transfer': 'Marked as store transfer', 'account.deactivate': 'Account deactivated', 'account.reactivate': 'Account reactivated',
   'exception.dismiss': 'Sync exception dismissed', 'exception.dismiss_undo': 'Sync exception un-dismissed',
+  'exception.recent_hide': 'Cleared from Recently actioned', 'exception.recent_unhide': 'Restored to Recently actioned',
   'routing.edit': 'Approval routing edited', 'routing.mass_edit': 'Approval routing mass-edited',
   'temp_coverage.edit': 'Temporary coverage edited', 'blackout.edit': 'Blackout date edited',
   'benefit_tier.edit': 'Benefit tier edited', 'policy.edit': 'Policy edited',
@@ -2016,6 +2179,10 @@ export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf 
       return 'Dismissed a roster sync exception' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
     case 'exception.dismiss_undo':
       return 'Un-dismissed a roster sync exception' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
+    case 'exception.recent_hide':
+      return 'Cleared a dismissal from Recently actioned (it stays dismissed)' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
+    case 'exception.recent_unhide':
+      return 'Put a dismissal back on Recently actioned' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
     case 'routing.edit':
     case 'routing.mass_edit':
       if (_fld(after, 'deleted')) return 'Deleted an approval routing step';
@@ -2069,7 +2236,7 @@ export function auditEntrySubjectPersonId(entry) {
       return String(targetId || '').split(':')[0] || null;
     case 'routing.edit': case 'routing.mass_edit': case 'temp_coverage.edit':
     case 'blackout.edit': case 'benefit_tier.edit': case 'policy.edit':
-    case 'exception.dismiss': case 'exception.dismiss_undo':
+    case 'exception.dismiss': case 'exception.dismiss_undo': case 'exception.recent_hide': case 'exception.recent_unhide':
       return null;
     default:
       return _fld(before, 'person_id', 'personId', 'target_person_id', 'targetPersonId')
@@ -2207,10 +2374,10 @@ export function timeOffAuditFieldDiff(entry, { nameOf = String, storeLabelOf = S
 // (views/time-off.js's own _INVITE_STATUS_LABEL) so this stays a pure data transform with no
 // display-label table of its own, same dependency-injection convention every other CsvRows
 // function in this file already uses for bucket/status labels.
-export function inviteAcceptanceReportCsvRows(report, { statusLabelOf = (s) => s, generatedAt = null } = {}) {
-  const headers = ['Name', 'Email', 'Role', 'Invited', 'Accepted', 'Last login', 'Status', 'Days since invite'];
+export function inviteAcceptanceReportCsvRows(report, { statusLabelOf = (s) => s, locLabelOf = (l) => l, generatedAt = null } = {}) {
+  const headers = ['Name', 'Email', 'Location', 'Role', 'Invited', 'Accepted', 'Last login', 'Status', 'Days since invite'];
   const rows = (report?.rows || []).map(r => [
-    r.name || '', r.email, r.role || '',
+    r.name || '', r.email, r.loc ? locLabelOf(r.loc) : '', r.role || '',
     r.invitedAt ? String(r.invitedAt).slice(0, 10) : '',
     r.acceptedAt ? String(r.acceptedAt).slice(0, 10) : '',
     r.lastLogin ? String(r.lastLogin).slice(0, 10) : '',
@@ -2554,4 +2721,37 @@ export function overlappingAbsencesReportCsvRows(report, { nameOf = (id) => id, 
     rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
   }
   return { headers, rows };
+}
+
+// "Reports to" for a store-level person (owner ask, 2026-12-19: "include their GM, and for stores
+// where Ashley is supervisor, note Ashley as supervisor, then Ashley as OM"). Built from the same
+// org maps the rest of the app reads (supervisor patches, OM groups, DO groups) plus the store's GM
+// from the roster, so it is complete even where staff_assignments has no store rows. A person who
+// holds two rungs (supervisor and OM of the same store) appears at both. The person themselves is
+// left out (a GM's own card starts at their supervisor). Display only: who approves a request is
+// decided by the approval rules, not this.
+export function reportingChainForStore(loc, roster = [], { excludeName = null } = {}) {
+  const l = loc == null ? '' : unpadLoc(String(loc));
+  if (!l || l === OFFICE_LOC) return [];
+  const norm = v => String(v || '').trim().toLowerCase();
+  const groupOf = groups => (Object.entries(groups || {}).find(([, locs]) => (locs || []).map(x => unpadLoc(String(x))).includes(l)) || [])[0] || null;
+  const gm = (roster || []).filter(r => r && r.role === 'gm' && r.loc != null && unpadLoc(String(r.loc)) === l)
+    .sort((a, b) => (b.personId ? 1 : 0) - (a.personId ? 1 : 0))[0];
+  const chain = [];
+  if (gm) chain.push({ person: gm.name, role: 'gm' });
+  const sup = supervisorOf(l);
+  if (sup) chain.push({ person: sup, role: 'area_supervisor' });
+  const om = groupOf(omGroups());
+  if (om) chain.push({ person: om, role: 'om' });
+  const dOp = groupOf(doGroups());
+  if (dOp) chain.push({ person: dOp, role: 'do' });
+  return excludeName ? chain.filter(c => norm(c.person) !== norm(excludeName)) : chain;
+}
+
+// Time Off's first balance year (owner, 2026-12-19: "2026 is not being used"). Every "current
+// year" balance view uses timeOffCurrentYear(), which is never earlier than this; from 2027 on
+// it is simply the calendar year.
+export const TIME_OFF_FIRST_YEAR = 2027;
+export function timeOffCurrentYear(now = new Date()) {
+  return Math.max(now.getFullYear(), TIME_OFF_FIRST_YEAR);
 }

@@ -54,8 +54,10 @@ import { CapsuleToggle } from '../components/PersonBadge.js';
 import { buildLocationHierarchy } from '../components/PanelControls.js';
 import {
   viewerOwnLocationScope, reportsTierScope, AdminReportsTab, visibleTimeOffTabs,
-  adminLandingSignals, ApprovalsTab, TimeOffProfileScreen, TimeOffBrandMark,
-} from '../views/time-off.js';
+  adminLandingSignals, ApprovalsTab, TimeOffProfileScreen, TimeOffBrandMark, setTimeOffEnabledStates } from '../views/time-off.js';
+import { beforeEach as _beforeEachStates } from 'vitest';
+// These tests use Florida stores as sample data; Time Off is Oklahoma-only by default (2026-12-19).
+_beforeEachStates(() => setTimeOffEnabledStates(['OK', 'FL']));
 import { isManagerCandidate, MANAGER_JOB_CODES } from '../engine/time-off.js';
 
 const h = React.createElement;
@@ -227,10 +229,10 @@ describe('AdminReportsTab -- capsule tier row', () => {
   // implicit always-everything default.
   it('Organization now has its own "change →" picker offering All (combined) / MCDOK / Emerald Arches', async () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
-    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change');
     expect(changeLink).toBeTruthy();
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const select = container.querySelector('select');
+    const select = container.querySelector('select:not([data-report-year])');
     const optionLabels = [...select.querySelectorAll('option')].map(o => o.textContent);
     expect(optionLabels).toContain('All (combined)');
     expect(optionLabels.some(l => l.includes('MCDOK'))).toBe(true);
@@ -241,10 +243,10 @@ describe('AdminReportsTab -- capsule tier row', () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
     const operatorBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Operator');
     await act(async () => { operatorBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change');
     expect(changeLink).toBeTruthy();
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.querySelector('select')).toBeTruthy();
+    expect(container.querySelector('select:not([data-report-year])')).toBeTruthy();
   });
 
   // 2026-12-06 (Reports org-tier fix, owner ask: "operator should map to the operators, not
@@ -292,6 +294,8 @@ describe('AdminReportsTab -- capsule tier row', () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster: structureRoster, me }));
     const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');
     await act(async () => { locationBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    // The Structure card starts collapsed (2026-12-19); open it to read the names.
+    await act(async () => { container.querySelector('[data-structure-toggle]')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Structure · 1 location');
     expect(container.textContent).toContain('Ardmore-Broadway');
     expect(container.textContent).toContain('Pat GM');
@@ -306,6 +310,8 @@ describe('AdminReportsTab -- capsule tier row', () => {
 
     const doBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'DO');
     await act(async () => { doBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    // The Structure card starts collapsed (2026-12-19); open it to read the names.
+    await act(async () => { container.querySelector('[data-structure-toggle]')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain(note);
 
     const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');
@@ -328,24 +334,24 @@ describe('AdminReportsTab -- capsule tier row', () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
     const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');
     await act(async () => { locationBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change');
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const searchInput = container.querySelector('input[type="text"]');
     expect(searchInput).toBeTruthy();
-    const before = container.querySelector('select').querySelectorAll('option').length;
+    const before = container.querySelector('select:not([data-report-year])').querySelectorAll('option').length;
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
       setter.call(searchInput, 'zzzznomatch');
       searchInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const after = container.querySelector('select').querySelectorAll('option').length;
+    const after = container.querySelector('select:not([data-report-year])').querySelectorAll('option').length;
     expect(after).toBeLessThan(before);
     expect(container.textContent).toContain('No matches.');
   });
 
   it('the "change →" picker does NOT show a search box for a short list (Organization: All/MCDOK/Emerald)', async () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
-    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change');
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.querySelector('input[type="text"]')).toBeFalsy();
   });
@@ -418,7 +424,7 @@ describe('TimeOffProfileScreen', () => {
     await act(async () => {}); // flush the data-load effect
     expect(container.textContent).toContain('Alex Rivera');
     expect(container.textContent).toContain('alex.r@mcreaves.com');
-    expect(container.textContent).toContain('No approver is configured');
+    expect(container.textContent).toContain('Your request goes to your Time Off admins for approval');
     expect(container.textContent).toContain('Push notifications on this device');
     expect(container.textContent).toContain('Weekly');
     const signOutBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Sign Out');

@@ -99,7 +99,7 @@ const ROW_SET_CEILINGS = {
   'src/views/attention-now.js': 7,
   'src/views/delivery-mix.js': 1,
   'src/views/eom-dashboard.js': 1,
-  'src/views/eom-supervisor.js': 6,
+  'src/views/eom-supervisor.js': 5,
   'src/views/graded-visits.js': 4,
   'src/views/inventory.js': 2,
   'src/views/labor-tools.js': 30,
@@ -137,7 +137,6 @@ const DB_ALLOWLIST = [
   { file: 'src/views/analytics.js', fn: 'StoreVlhConfigPanel', count: 3, reason: "store_vlh_config is per-store physical config (VLH guide lookup), not a metric stream." },
   { file: 'src/views/time-off.js', match: /\.from\('profiles'\)/, count: 3, reason: "profiles lookups for Time Off admin/people pickers — account data, not a metric stream." },
   { file: 'src/views/access-log.js', match: /\.from\('profiles'\)/, count: 1, reason: "profiles name lookup for the access log — account data, not a metric stream." },
-  { file: 'src/views/bulk-import.js', match: /\.from\('profiles'\)/, count: 1, reason: "profiles lookup by email during bulk user import — account data, not a metric stream." },
   { file: 'src/views/admin.js', match: /\.from\('profiles'\)/, count: 4, reason: "Admin Users tab reads/writes profiles — account administration, not a metric stream." },
   { file: 'src/views/eom-supervisor.js', match: /\.from\('org_config'\)/, count: 2, reason: "EOM supervisor-group assignment settings live in org_config — org settings, not a metric stream." },
 ];

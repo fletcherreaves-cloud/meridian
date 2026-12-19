@@ -159,12 +159,11 @@ describe('AdminAdminsListTab: promote/demote Super Admin', () => {
 describe('RosterInviteModal: Account Access Type + Time Off Admin (previously missing entirely)', () => {
   const roster = [{ key: 'r1', personKey: 'lz1', name: 'Pat Taylor', role: 'gm', loc: '3708', jobTitleCode: '00647', preferredEmail: 'u02@meridian.test' }];
 
-  it('defaults to "Full Meridian access" -- no lockdown unless explicitly switched (matches AddUserManuallyModal\'s own default)', async () => {
+  // 2026-12-19 (owner: "In Time Off, only allow Time Off Access as options everywhere").
+  it('offers only "Time Off only" -- no Full Meridian access choice', async () => {
     const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));
-    await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(signInWithOtp).toHaveBeenCalledTimes(1);
-    expect(savePanelAccessOverridesBatch).not.toHaveBeenCalled();
-    expect(grantTimeOffAdmin).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Full Meridian access');
+    expect(container.textContent).toContain('Time Off only');
   });
 
   it('switching to "Time Off only" writes the real lockdown rows once the new profile is found', async () => {
@@ -211,5 +210,18 @@ describe('RosterInviteModal: Account Access Type + Time Off Admin (previously mi
     const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));
     await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(fromMock.mock.calls.length).toBeLessThanOrEqual(1);   // only the pre-send existing-account check -- no post-send profile polling
+  });
+});
+
+describe('AdminAdminsListTab: shows a name, never a bare account id (owner report 2026-12-19)', () => {
+  it('falls back to the account profile name, then email, when the person is not on the Users roster', async () => {
+    const admins = [{ personId: 'id-a', superAdmin: true }, { personId: 'id-b', superAdmin: false }, { personId: 'id-c', superAdmin: false }];
+    const profiles = [{ id: 'id-a', name: 'Pat Example', email: 'pat@example.com', role: 'office_staff' }, { id: 'id-b', name: '', email: 'sam@example.com' }];
+    const { container } = await mount(React.createElement(AdminAdminsListTab, { admins, roster: [], profiles, onChanged: vi.fn() }));
+    expect(container.textContent).toContain('Pat Example');
+    expect(container.textContent).toContain('sam@example.com');
+    expect(container.textContent).toContain('Unknown account');
+    expect(container.textContent).not.toContain('id-a');
+    expect(container.textContent).not.toContain('id-c');
   });
 });

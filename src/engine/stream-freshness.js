@@ -240,8 +240,10 @@ export const STREAMS = [
   // event-log-shaped stream here -- staleDays reads off the MOST RECENT edit across all
   // stores, not a per-store completeness check.
   { key: 'scheduleVariance', label: 'LifeLenz Schedule Variance', dsField: 'scheduleVarianceRows', dateField: 'occurredAt', cadenceDays: 1, group: 'scheduling', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-edit schedule-change audit trail — who edited a published schedule and the hours/cost impact.' },
-  { key: 'complianceAudit', label: 'LifeLenz Compliance Audit', dsField: 'complianceAuditRows', dateField: 'shiftDate', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Labor-compliance violations (meal/rest break, minor-labor-law) with a $ cost per violation.' },
-  { key: 'employeePerformance', label: 'LifeLenz Employee Performance', dsField: 'employeePerformanceRows', dateField: 'periodEnd', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-employee reliability scorecard — attendance %, drop/pickup/swap activity, worked hours.' },
+  // complianceAudit + employeePerformance read ONE-ROW max-date probes (App.js _stPeopleFreshness, supabase.js loadLifeLenz*Freshness), not the
+  // rows: the rows themselves are deferred until a panel opens (2026-12-18 startup audit, lever 2) -- same shape/dateField, same verdict.
+  { key: 'complianceAudit', label: 'LifeLenz Compliance Audit', dsField: 'complianceAuditFreshnessRows', dateField: 'shiftDate', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Labor-compliance violations (meal/rest break, minor-labor-law) with a $ cost per violation.' },
+  { key: 'employeePerformance', label: 'LifeLenz Employee Performance', dsField: 'employeePerformanceFreshnessRows', dateField: 'periodEnd', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-employee reliability scorecard — attendance %, drop/pickup/swap activity, worked hours.' },
   // LifeLenz's own hourly Daily Activity Report (2026-11-17) -- standing in for the 'dar' entry
   // above (qsr_daily_activity_rollup, PAUSED for compliance) while that pull stays paused.
   // 🔴 FOUND LIVE 2026-12-13 (owner report: Live Ops showing stale DAR data, dispatch
@@ -294,8 +296,8 @@ export const STREAMS = [
   // operational alert or loosen this invariant test unilaterally (outside this task's scope,
   // and the kind of change that deserves the owner's own call), the entry is left out until
   // either a third cadence tier is added here deliberately, or the real posting cadence is
-  // confirmed live and this gets revisited. ds.payrollReadinessRows is still loaded at startup
-  // (App.js) so a future freshness entry (or any other consumer) has real data to read.
+  // confirmed live and this gets revisited. ds.payrollReadinessRows is a lazy-fill source
+  // (metric-source.js; no longer loaded at startup, 2026-12-18) so a future freshness entry needs a max-date probe like the two above.
   //   { key: 'payrollReadiness', label: 'LifeLenz Payroll Readiness', dsField: 'payrollReadinessRows', dateField: 'payPeriodStart', cadenceDays: 16 },
   // Same reasoning, same precedent, for qsr_employee_pay_period_history (owner request
   // 2026-11-05, scripts/qsrsoft-pay-history-pull.mjs -- see supabase/schema-qsr-employee-
@@ -425,7 +427,24 @@ const _toMs = d => {
  *  'date' -- override for a stream whose rows carry a different field (e.g. 'month' for
  *  the roster/turnover/digital-app family below, which key by a 'YYYY-MM' period_month
  *  rather than a daily date; new Date('2026-08') parses fine as the first of that month). */
+// Memory (2026-12-17 white-screen incident): streamFreshness runs in At a Glance's render path (every render, every group), and this
+// scan converted EVERY row of ~40 streams (hundreds of thousands of rows) through _toMs each time -- ~340 MB of short-lived allocation
+// in a 30 s second-open window.  The maximum date of an unchanged array does not change, so it is cached per array (WeakMap; keyed
+// on the array identity + its length + the date field).  Only the "is anything in the future of asOf" question depends on asOf: when
+// the cached all-rows maximum is <= asOf the answer is exactly the old scan's; otherwise (a future-dated row exists) fall back to it.
+const _maxCache = new WeakMap(); // rows -> Map(dateField -> { n, maxMs })
 function _latestDateOf(rows, asOfMs, dateField = 'date') {
+  if (rows && typeof rows === 'object' && rows.length > 200) {
+    let m = _maxCache.get(rows); if (!m) { m = new Map(); _maxCache.set(rows, m); }
+    let e = m.get(dateField);
+    if (!e || e.n !== rows.length) {
+      let mx = null;
+      for (const r of rows) { const ms = _toMs(r && r[dateField]); if (!isNaN(ms) && (mx === null || ms > mx)) mx = ms; }
+      e = { n: rows.length, maxMs: mx }; m.set(dateField, e);
+    }
+    if (e.maxMs === null) return null;
+    if (e.maxMs <= asOfMs) return new Date(e.maxMs);
+  }
   let best = null;
   for (const r of rows || []) {
     const ms = _toMs(r && r[dateField]);

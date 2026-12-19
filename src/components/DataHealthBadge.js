@@ -14,6 +14,7 @@ const REFRESH_MS = 10 * 60 * 1000;
 export function DataHealthBadge({ ds, role, onNav }) {
   const [core, setCore] = React.useState(null);
   const [rows, setRows] = React.useState(null);   // null = read not finished yet
+  const [uploads, setUploads] = React.useState([]);
   const [open, setOpen] = React.useState(false);
   const [rect, setRect] = React.useState(null);
   const btnRef = React.useRef(null);
@@ -28,7 +29,12 @@ export function DataHealthBadge({ ds, role, onNav }) {
         setCore(engine);
         const since = engine.lastBusinessDays(new Date(), 14).slice(-1)[0];
         const got = await db.loadClaudeDataHealthRows(since);
-        if (live) setRows(Array.isArray(got) ? got : []);
+        let ups = [];
+        // Only a yellow row for today can use upload stamps; a failed read just leaves the badge amber.
+        if (Array.isArray(got) && engine.needsUploadCheck(got) && typeof db.loadUploadArrivals === 'function') {
+          try { ups = (await db.loadUploadArrivals()) || []; } catch { ups = []; }
+        }
+        if (live) { setUploads(ups); setRows(Array.isArray(got) ? got : []); }
       } catch { if (live) setRows([]); }   // badge falls back to the app's own check
     };
     load();
@@ -36,7 +42,7 @@ export function DataHealthBadge({ ds, role, onNav }) {
     return () => { live = false; clearInterval(timer); };
   }, []);
 
-  const badge = React.useMemo(() => (core && rows ? core.computeBadge({ ds, rows }) : null), [core, rows, ds]);
+  const badge = React.useMemo(() => (core && rows ? core.computeBadge({ ds, rows, uploads }) : null), [core, rows, ds, uploads]);
   if (!badge) return null;
 
   const toggle = () => {

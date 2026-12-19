@@ -41,7 +41,11 @@ vi.mock('../utils/report-export.js', () => ({
   exportReportPDF: (...a) => exportReportPDF(...a),
 }));
 
-import { AdminReportsTab } from '../views/time-off.js';
+import { AdminReportsTab, setTimeOffEnabledStates } from '../views/time-off.js';
+import { beforeEach as _beforeEachStates } from 'vitest';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
+// These tests use Florida stores as sample data; Time Off is Oklahoma-only by default (2026-12-19).
+_beforeEachStates(() => setTimeOffEnabledStates(['OK', 'FL']));
 
 const h = React.createElement;
 
@@ -62,7 +66,7 @@ beforeEach(() => {
   exportReportPDF = vi.fn().mockResolvedValue(undefined);
 });
 
-const YEAR = new Date().getFullYear();
+const YEAR = timeOffCurrentYear();
 // Two balances: p1 is a normal roster member; p2 (deliberately NOT in `roster`, mirroring
 // buildEligibleRoster's real admin/owner exclusion) only resolves via `profilesById` -- the exact
 // owner-reported bug (a raw UUID in place of "fletcher.reaves" in the at-risk list/CSV).
@@ -79,7 +83,7 @@ describe('AdminReportsTab -- PDF export (owner ask, 2026-12-07: "follow up on pd
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, profilesById }));
     const buttons = () => [...container.querySelectorAll('button')];
     const csvBtn = buttons().find(b => b.textContent.includes('Export CSV'));
-    const pdfBtn = buttons().find(b => b.textContent.includes('⬇ PDF'));
+    const pdfBtn = buttons().find(b => b.textContent === 'PDF' || b.textContent === 'Generating PDF…');
     expect(csvBtn && pdfBtn).toBeTruthy();
 
     await click(csvBtn);
@@ -115,8 +119,8 @@ describe('AdminReportsTab -- PDF export (owner ask, 2026-12-07: "follow up on pd
     let resolvePdf;
     exportReportPDF = vi.fn(() => new Promise(res => { resolvePdf = res; }));
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, profilesById }));
-    const pdfBtn = () => [...container.querySelectorAll('button')].find(b => b.textContent.includes('PDF'));
-    expect(pdfBtn().textContent).toBe('⬇ PDF');
+    const pdfBtn = () => [...container.querySelectorAll('button')].find(b => b.textContent === 'PDF' || b.textContent === 'Generating PDF…');
+    expect(pdfBtn().textContent).toBe('PDF');
     expect(pdfBtn().disabled).toBe(false);
 
     // Fire the click but don't await its full resolution yet -- act() flushes the synchronous
@@ -128,7 +132,7 @@ describe('AdminReportsTab -- PDF export (owner ask, 2026-12-07: "follow up on pd
     expect(pdfBtn().disabled).toBe(true);
 
     await act(async () => { resolvePdf(); await Promise.resolve(); });
-    expect(pdfBtn().textContent).toBe('⬇ PDF');
+    expect(pdfBtn().textContent).toBe('PDF');
     expect(pdfBtn().disabled).toBe(false);
   });
 });

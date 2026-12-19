@@ -83,6 +83,7 @@
 export const MANUAL_FED_SOURCES = Object.freeze(['laborRows', 'opsRows', 'opsSalesRows', 'ctrlRows', 'auditRows', 'fobRows', 'darManualDailyRows']);
 
 import { lifelenzDayComplete } from './lifelenz-dar-daily.js';
+import { onDeviceCacheClear } from '../lib/device-cache-registry.js';
 
 const _dk = d => (d instanceof Date ? d : new Date(d)).toISOString().slice(0, 10);
 
@@ -112,8 +113,12 @@ export const METRIC_SOURCES = {
   // Projected (plan) guests / sales per day — QSRSoft's own forecast (DAR proj_total_transactions
   // / proj_sales_dollars). The "what the store should deliver" baseline. projSales drives the
   // One-Pager GC/sales-to-plan opportunity ($ shortfall vs plan — bounded + sane).
-  projGC:    { mode: 'pos', srcs: [['qsrActSummaryRows', 'projGC']] },
-  projSales: { mode: 'pos', srcs: [['qsrActSummaryRows', 'projSales']] },
+  // schedRows.fcstTCs / fcstSales added 2026-12-17 (owner decision, QSRSoft re-wire follow-up): QSRSoft's projection stops
+  // at 2026-11-17 with the retired DAR pull. LifeLenz's own schedule forecast (lifelenz_schedule.fcst_tcs / fcst_sales) is the
+  // same series for most stores -- within 0.1% on 87.1% of 435 store-days, Nov 1-16, service role -- and differs on seven
+  // stores (31357 on all 16 days, 10034, 37566, 38609, 43380, 44689, 6838 on some). QSRSoft's value wins any day it has one.
+  projGC:    { mode: 'pos', srcs: [['qsrActSummaryRows', 'projGC'], ['schedRows', 'fcstTCs']] },
+  projSales: { mode: 'pos', srcs: [['qsrActSummaryRows', 'projSales'], ['schedRows', 'fcstSales']] },
   // Speed of service — manual Ops Report, else emailed Daily Glimpse.
   // ── Dispatch #153 (2026-08-27) — OEPE/R2P raw numerator/denominator legs ────────────────
   // qsrActSummaryRows already carries the exact raw components _finalizeQsrAct/oepeSeconds()
@@ -213,10 +218,18 @@ export const METRIC_SOURCES = {
   // #150/#178 item 6: mode:'pos' rejected a real 0% (a store legitimately never using the
   // 2nd-side KVS window) as "not found," so it fell through to the next source or resolved
   // to nothing — a genuine zero discarded as missing data. mode:'any' accepts it.
-  kvsHealthy: { mode: 'any', direction: 'higher', srcs: [['glimpseRows', 'kvsHealthy'], ['opsServiceRows', 'kvsHealthy'], ['qsrActSummaryRows', 'kvsHealthy'], ['opsRows', 'kvsu']] },
+  // qsrMcpServiceTimeStatsRows.healthyUsePct added 2026-12-17 (QSRSoft re-wire 2/3): the sanctioned MCP pull's
+  // Service Time Statistics `Healthy Use %` equals qsr_service_stats' healthy/(healthy+unhealthy) to 1% on
+  // 176 of 176 store-days Nov 10-16 (service role, measured), and it is daily-current while opsServiceRows /
+  // qsrActSummaryRows are frozen at 2026-11-17. Ahead of the manual opsRows fill, never ahead of the other autos.
+  kvsHealthy: { mode: 'any', direction: 'higher', srcs: [['glimpseRows', 'kvsHealthy'], ['opsServiceRows', 'kvsHealthy'], ['qsrActSummaryRows', 'kvsHealthy'], ['qsrMcpServiceTimeStatsRows', 'healthyUsePct'], ['opsRows', 'kvsu']] },
   // Same fix — a genuine 0% DT park rate (no cars ever pulled forward) was being discarded as
   // missing under mode:'pos'.
-  park:      { mode: 'any', srcs: [['glimpseRows', 'parkedPct'], ['opsServiceRows', 'park'], ['opsRows', 'park']] },
+  // qsrMcpServiceTimeStatsRows.dtPctPullForward added 2026-12-17 (re-wire 2/3): MCP's `DT % Pull Forward` equals
+  // qsr_service_stats' dt_cars_held / dt_serve_trans (the opsServiceRows `park` leg) to 1% on 182 of 182
+  // store-days Nov 10-16, and covers every store-day Dec 1-16 where the manual opsRows fill misses 25 of 432.
+  // service-effective.js's layering already reads this field; the chain did not.
+  park:      { mode: 'any', srcs: [['glimpseRows', 'parkedPct'], ['opsServiceRows', 'park'], ['qsrMcpServiceTimeStatsRows', 'dtPctPullForward'], ['opsRows', 'park']] },
   // R2P (Receipt to Print) — manual Ops Report first, else the cloud-fresh DAR-derived
   // R2P = (fc_untilserve − fc_untilclosedrawer) ÷ fc_trans_cnt (reconciled exactly to the
   // QSRSoft Daily Activity R2P column). The DAR fallback populates current-day One-Pager.
@@ -244,7 +257,9 @@ export const METRIC_SOURCES = {
   // compare against, and actHrsGuard/crewHrsGuard both need a day-coverage anchor that doesn't
   // itself depend on the guard (see those entries' comments) — using the guarded `laborDollar`
   // for that would be circular (laborDollar → crewHrsGuard → laborDollar → …).
-  laborDollarRaw: { mode: 'pos', srcs: [['opsLaborRows', 'laborDollar']] },
+  // ctrlRows.crewLaborDollar added 2026-12-17: the Controls sheet's "Punched Labor $" column (= crew labor $), now parsed into
+  // ctrl_rows.crew_labor_dollars -- the exact numerator for days after qsr_labor_summary froze (2026-11-17).
+  laborDollarRaw: { mode: 'pos', srcs: [['opsLaborRows', 'laborDollar'], ['ctrlRows', 'crewLaborDollar']] },
   // actHrsGuard / crewHrsGuard — diagnostic-only legs feeding laborDollar's in-progress-day
   // staleness guard below. NEITHER can ever resolve to null: metricDaily's derive resolution
   // requires EVERY declared input non-null before it even calls `fn` (`vals.every(v => v !=
@@ -428,10 +443,10 @@ export const METRIC_SOURCES = {
   // raw column discAmt's own $ figure sits beside), just never aliased to camelCase. 'any' since
   // a real 0-discount day is legitimate, same as every other count chain here.
   discCnt:   { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'discCnt'], ['ctrlRows', 'discCnt']] },
-  // T-Red Before/After $ — opsCashRows only; ctrlRows carries the counts (tRedACnt/tRedBCnt) and
-  // the pct but not a dollar amount for this specific upload, so no manual fallback exists yet.
-  tRedAAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedAAmt']] },
-  tRedBAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedBAmt']] },
+  // T-Red Before/After $ — opsCashRows (frozen 2026-11-17), then ctrlRows. CORRECTED 2026-12-17: the Operations Report Controls
+  // sheet DOES carry "T-Red Before Amt" / "T-Red After Amt"; parseCtrlData did not read them. They land in ctrl_rows.t_red_*_amt now.
+  tRedAAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedAAmt'], ['ctrlRows', 'tRedAAmt']] },
+  tRedBAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedBAmt'], ['ctrlRows', 'tRedBAmt']] },
   // 2026-12-15 (Duet third-check card 2, memory/finding-cash-os-settled-vs-snapshot-2026-12-15.md):
   // ctrlRows (the Operations Report's Controls sheet -- the ops_report email-parse HANDLER's daily
   // feed, or the same file uploaded by hand) now LEADS this chain, and opsCashRows (the API pull,
@@ -1015,9 +1030,10 @@ export const MANUAL_ONLY_METRICS = {
 // name change is deliberate, not cosmetic: nothing should re-add a 'darManualRows' (raw hourly)
 // entry to any of these chains without the same daily rollup in front of it. See
 // memory/finding-dar-manual-daily-aggregation-2026-12-02.md.
-export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows', 'qsrActLyRows']);
+export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'complianceAuditRows', 'complianceAuditDailyRows', 'employeePerformanceRows', 'payrollReadinessRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows', 'qsrActLyRows']);
 
 let _lazyFillHook = null;                 // { setDs, loaders: { [src]: () => Promise<rows> } }
+let _lazyGen = 0;                         // bumped by the sign-out wipe; a fetch from an older generation is discarded on arrival
 const _lazyState = {};                    // src -> 'pending' | 'loaded' | 'error'
 // Curated Home residual-race fix (2026-12-05): a reactive "this source has finished its one
 // fetch attempt" signal, additive to the pending/loaded/error state above. Nothing before this
@@ -1050,7 +1066,9 @@ function _triggerLazyFill(src) {
   const loader = _lazyFillHook.loaders[src];
   if (!loader) return;
   _lazyState[src] = 'pending';
+  const gen = _lazyGen;   // a sign-out wipe (resetLazyFillForSignOut) invalidates every fetch started before it
   loader().then(rows => {
+    if (gen !== _lazyGen) return;   // the previous user's fetch landing after sign-out: never write it into the next user's ds
     _lazyState[src] = 'loaded';
     // Dispatch #170 hardening: the bounded and WIDE tiers race independently (this
     // function's own guard above only dedupes bounded-vs-bounded). If a wide fetch for
@@ -1065,6 +1083,7 @@ function _triggerLazyFill(src) {
     _lazyFillHook.setDs(prev => (prev ? { ...prev, [src]: rows || [] } : prev));
     _notifyLazySettled(src);
   }).catch(e => {
+    if (gen !== _lazyGen) return;
     _lazyState[src] = 'error';   // no auto-retry — matches the eager loaders' own error handling
     console.warn(`[Meridian] lazy-fill ${src} failed:`, e);
     _notifyLazySettled(src);
@@ -1082,7 +1101,13 @@ function _triggerLazyFill(src) {
 const IMPLICIT_HOLD_SOURCES = Object.freeze(['auditRows']);
 let _implicitHold = false;
 const _implicitDeferred = new Set();
+// EXPLICIT-ONLY sources (2026-12-18, startup audit lever 1): a metric chain that merely LISTS one of these never loads it, not even after the
+// Home load settles.  auditRows is the last, deepest-history leg of empMealAmt/mgrMealAmt/manualRefAmt/mgrMealCnt; the implicit demand it
+// raised on every Home load fetched ~76k rows (97 requests, ~60 MB) that no Home tile reads.  A panel that really needs the rows calls
+// ensureLazyFill('auditRows') on open (Register Audit tab/tile, Data Manager's coverage + manual-pull panels).
+const EXPLICIT_ONLY_SOURCES = Object.freeze(['auditRows']);
 function _triggerLazyFillImplicit(src) {
+  if (EXPLICIT_ONLY_SOURCES.includes(src)) return;
   if (_implicitHold && IMPLICIT_HOLD_SOURCES.includes(src)) { _implicitDeferred.add(src); return; }
   _triggerLazyFill(src);
 }
@@ -1161,11 +1186,14 @@ function _triggerLazyFillWide(src) {
   if (_lazyWideState[src] === 'pending' || _lazyWideState[src] === 'loaded') return;
   const loader = _lazyFillHook.wideLoaders[src];
   _lazyWideState[src] = 'pending';
+  const gen = _lazyGen;
   loader().then(rows => {
+    if (gen !== _lazyGen) return;
     _lazyWideState[src] = 'loaded';
     _lazyState[src] = 'loaded';        // keep the plain pending/error read coherent too
     _lazyFillHook.setDs(prev => (prev ? { ...prev, [src]: rows || [] } : prev));
   }).catch(e => {
+    if (gen !== _lazyGen) return;
     _lazyWideState[src] = 'error';
     console.warn(`[Meridian] lazy-fill-wide ${src} failed:`, e);
   });
@@ -1174,6 +1202,19 @@ export function ensureLazyFillWide(src) { _triggerLazyFillWide(src); return isLa
 export function isLazyFillWidePending(src) { return _lazyWideState[src] === 'pending'; }
 export function isLazyFillWideLoaded(src) { return _lazyWideState[src] === 'loaded'; }
 export function isLazyFillWideError(src) { return _lazyWideState[src] === 'error'; }
+
+// Sign-out / user-change wipe (src/lib/device-cache.js): this state is module-level and outlives the signed-in App, so without a reset the NEXT
+// user in the same page load would see every source already 'loaded' (no fetch for them) and the hook would still point at the previous
+// user's unmounted setDs.  App re-runs configureLazyFill on its next mount.
+export function resetLazyFillForSignOut() {
+  _lazyGen++;
+  _lazyFillHook = null;
+  for (const k of Object.keys(_lazyState)) delete _lazyState[k];
+  for (const k of Object.keys(_lazyWideState)) delete _lazyWideState[k];
+  for (const k of Object.keys(_lazySettleCbs)) delete _lazySettleCbs[k];
+  _implicitDeferred.clear();
+}
+onDeviceCacheClear(resetLazyFillForSignOut);
 
 // Test-only: this module's lazy-fill state is intentionally module-level (one loader per
 // source per session, not per-caller), which means it persists across test cases unless reset.
@@ -1217,13 +1258,27 @@ const _srcLocKey = (src, rawLoc) => _PADDED_LOC_SOURCES.has(src)
   ? (String(rawLoc).replace(/^0+/, '') || '0')
   : String(rawLoc);
 
-// Lazy per-source index (loc_date → rows[]), cached non-enumerably on ds so it rebuilds
-// automatically when ds is replaced (setDs makes a new object).
-// Per-source, per-loc sorted date keys, cached on ds alongside _srcIdx. Built once from
-// the same single pass, so adding it costs nothing beyond the memory for the keys.
+// Lazy per-source index (loc_date → rows[]) and per-loc sorted date keys, cached by SOURCE-ARRAY IDENTITY (2026-12-18, startup audit lever 5).
+// It used to be cached non-enumerably on `ds`, and every setDs makes a new ds (spread drops non-enumerable keys), so each big source was re-indexed on every
+// commit (10-15 times per Home open).  A WeakMap keyed on the array keeps an untouched source's index across ds copies; a changed source arrives as a NEW array
+// (loaders spread/replace; mergeDS copies before pushing) so it misses the cache and is rebuilt -- never stale.  Guard: an entry is dropped if the array's
+// length or first/last row changed (an in-place push/pop/splice).  Entries die with their array (WeakMap), so old ds copies are collectable.
+const _srcCache = new WeakMap();   // array -> Map(src -> { len, first, last, idx, dates })
+function _srcEntry(ds, src) {
+  const arr = ds?.[src];
+  if (!arr || typeof arr !== 'object') return null;
+  let m = _srcCache.get(arr);
+  if (!m) { m = new Map(); _srcCache.set(arr, m); }
+  const n = arr.length;
+  let e = m.get(src);
+  if (!e || e.len !== n || e.first !== arr[0] || e.last !== arr[n - 1]) { e = { len: n, first: arr[0], last: arr[n - 1], idx: null, dates: null }; m.set(src, e); }
+  return e;
+}
+// Per-source, per-loc sorted date keys. Built once from the same single pass the index uses.
 function _srcDates(ds, src) {
-  const cacheKey = '_msDates_' + src;
-  if (!ds[cacheKey]) {
+  const e = _srcEntry(ds, src);
+  if (!e) return {};
+  if (!e.dates) {
     const byLoc = {};
     for (const r of (ds?.[src] || [])) {
       if (!r || r.loc == null || !r.date) continue;
@@ -1233,15 +1288,15 @@ function _srcDates(ds, src) {
     }
     const out = {};
     for (const l in byLoc) out[l] = [...byLoc[l]].sort();
-    try { Object.defineProperty(ds, cacheKey, { value: out, enumerable: false, configurable: true }); }
-    catch { ds[cacheKey] = out; }
+    e.dates = out;
   }
-  return ds[cacheKey];
+  return e.dates;
 }
 
 function _srcIdx(ds, src) {
-  const cacheKey = '_msIdx_' + src;
-  if (!ds[cacheKey]) {
+  const e = _srcEntry(ds, src);
+  if (!e) return {};
+  if (!e.idx) {
     const idx = {};
     for (const r of (ds?.[src] || [])) {
       if (!r || r.loc == null || !r.date) continue;
@@ -1249,10 +1304,9 @@ function _srcIdx(ds, src) {
       const k = _srcLocKey(src, r.loc) + '_' + _dk(r.date);
       (idx[k] || (idx[k] = [])).push(r);
     }
-    try { Object.defineProperty(ds, cacheKey, { value: idx, enumerable: false, configurable: true }); }
-    catch { ds[cacheKey] = idx; }
+    e.idx = idx;
   }
-  return ds[cacheKey];
+  return e.idx;
 }
 
 // Resolves one (src, field) leg's value for a single (loc,date)'s row array. Two aggregation

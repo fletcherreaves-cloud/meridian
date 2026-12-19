@@ -58,17 +58,18 @@ async function mount(el) {
 
 const baseProps = { balances: [], admins: [], onChanged: () => {}, onGoToSync: () => {}, statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {} };
 const roster = [
-  { key: 'nologin', personId: null, personKey: 'geid-a', name: 'Aaron Fields', role: 'gm', loc: '3708' },
   { key: 'active', personId: 'p-active', personKey: 'geid-b', name: 'Beth Baker', role: 'gm', loc: '3708' },
 ];
 
 describe('AdminUsersTab -- mobile Status cell shrink fix (2026-12-09)', () => {
-  it('wraps the "No login yet" StatusPill cell in the to-status-cell class', async () => {
-    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, lastLogins: {} }));
-    const row = container.querySelector('[data-roster-row="nologin"]');
+  // 2026-12-19: rows without an account are now staged invites ("Staged"), not LifeLenz-only "No login yet" rows.
+  it('wraps the "Staged" StatusPill cell in the to-status-cell class', async () => {
+    const pendingInvites = [{ email: 'aaron@x.com', role: 'gm', stagedName: 'Aaron Fields', stagedLoc: '3708', consumedAt: null }];
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, lastLogins: {}, pendingInvites }));
+    const row = container.querySelector('[data-roster-row="invite:aaron@x.com"]');
     const cell = row.querySelector('.to-status-cell');
     expect(cell).toBeTruthy();
-    expect(cell.textContent).toContain('No login yet');
+    expect(cell.textContent).toContain('Staged');
   });
 
   it('wraps the "Active" + last-login StatusPill cell in the to-status-cell class too', async () => {
@@ -97,7 +98,7 @@ describe('meridian.css -- .to-users-grid mobile fix (2026-12-09)', () => {
     const decl = rule[1];
     expect(decl).not.toMatch(/fr\b/); // no fr unit anywhere -- deliberately abandoned
     const cols = decl.match(/grid-template-columns:\s*([^;]+);/)[1].trim();
-    expect(cols.split(/\s+/).filter(t => t !== '!important')).toEqual(['140px', '90px', '90px', '50px', '50px']);
+    expect(cols.split(/\s+/).filter(t => t !== '!important')).toEqual(['140px', '90px', '90px', '50px', '50px', '50px']); // + Holiday column (2026-12-19)
   });
 
   it('defines .to-status-cell with a real min-width:0 + overflow:hidden shrink allowance', () => {

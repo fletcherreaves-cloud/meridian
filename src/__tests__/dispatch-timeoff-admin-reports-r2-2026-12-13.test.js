@@ -23,6 +23,7 @@ import {
   inviteAcceptanceReportCsvRows, payrollManualEntryListCsvRows, timeOffAtRiskReportCsvRows,
   timeOffUtilizationReport, timeOffDetailReport,
 } from '../engine/time-off.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 // ── Pure engine tests ─────────────────────────────────────────────────────────────────────────
 
@@ -195,7 +196,8 @@ describe('inviteAcceptanceReportCsvRows / payrollManualEntryListCsvRows / timeOf
     const report = { rows: [{ name: 'Alice', email: 'alice@x.com', role: 'gm', invitedAt: '2026-12-01T00:00:00Z', acceptedAt: null, lastLogin: null, status: 'stale', daysSinceInvite: 10 }] };
     const { headers, rows } = inviteAcceptanceReportCsvRows(report, { statusLabelOf: s => ({ stale: 'Overdue' }[s] || s) });
     expect(headers).toContain('Status');
-    expect(rows[0]).toEqual(['Alice', 'alice@x.com', 'gm', '2026-12-01', '', '', 'Overdue', 10]);
+    // + Location column after Email (2026-12-19); this row has no location, so it is blank.
+    expect(rows[0]).toEqual(['Alice', 'alice@x.com', '', 'gm', '2026-12-01', '', '', 'Overdue', 10]);
   });
 
   it('payrollManualEntryListCsvRows includes the chosen pay period and a flat row per request', () => {
@@ -283,7 +285,7 @@ describe('AdminReportsTab -- new tabs (rendered)', () => {
     expect(call.filename).toContain('time-off-invite-status');
     expect(call.rows.some(r => r[0] === 'Alice')).toBe(true);
 
-    await clickText(container, '⬇ PDF');
+    { const pdfBtn = [...container.querySelectorAll('button')].find(x => x.textContent === 'PDF'); expect(pdfBtn).toBeTruthy(); await act(async () => { pdfBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); }
     expect(exportReportPDF).toHaveBeenCalledTimes(1);
     expect(exportReportPDF.mock.calls[0][0].title).toBe('Invite Status');
   });
@@ -318,7 +320,7 @@ describe('AdminReportsTab -- new tabs (rendered)', () => {
   it('At Risk of Forfeiture promotes the same report.atRisk data Balances Report already computes, with its own export', async () => {
     const { AdminReportsTab } = await import('../views/time-off.js');
     const h = React.createElement;
-    const YEAR = new Date().getFullYear();
+    const YEAR = timeOffCurrentYear();
     const balances = [
       { personId: 'p1', loc: '3708', bucket: 'vacation', year: YEAR, grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
     ];

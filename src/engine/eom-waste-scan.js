@@ -34,7 +34,10 @@ export function scanWaste(wasteRows, { period, staticRepeats = 4, sessionFactor 
 
     // 1) Uniform/static value: exact same amount on ≥ staticRepeats distinct days.
     const amtDays = {};
-    for (const w of events) { const a = num(w.amount).toFixed(2); (amtDays[a] || (amtDays[a] = new Set())).add(day(w.dt)); }
+    // Rows from the manual waste EXPORT (origin:'export', set by mergeWasteForScan) are skipped here: their amounts are units x item cost, so a
+    // repeated one-unit waste of the same item matches to the cent and the guessed-amount premise of this rule does not hold for that data.
+    // Rows from the frozen qsr_waste table (no origin) keep the rule.
+    for (const w of events) { if (w.origin === 'export') continue; const a = num(w.amount).toFixed(2); (amtDays[a] || (amtDays[a] = new Set())).add(day(w.dt)); }
     for (const a of Object.keys(amtDays)) {
       if (Number(a) > 0 && amtDays[a].size >= staticRepeats) {
         flags.push({ kind: 'uniform', label: `Same $${a} logged on ${amtDays[a].size} days`, amount: Number(a), nDays: amtDays[a].size, dollars: Number(a) * amtDays[a].size, sev: 2 });

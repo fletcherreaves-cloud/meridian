@@ -51,6 +51,7 @@ const RESEND_URL = 'https://api.resend.com/emails';
 const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
 
 const supabase = createClient(SUPABASE_URL, SERVICE_KEY);
+const escapeHtml = (v: string) => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
 
 function confirmationUrl(tokenHash: string, actionType: string, redirectTo: string) {
   const u = new URL(SUPABASE_URL + '/auth/v1/verify');
@@ -73,26 +74,32 @@ const FOOTER = (expiryNote: string) => `
 <p style="font-size:13px;color:#666666;line-height:1.6;margin:0 0 8px;">Not expecting this? You can safely ignore it.</p>
 <p style="font-size:13px;color:#666666;line-height:1.6;margin:0;">Questions getting started? Ask whoever sent you this invite.</p>`;
 
-const LINK_EXPIRY_NOTE = "This link signs you in directly — no password to create or remember. It's valid for 7 days and works once.";
+// 6-digit code block (fix 2026-12-19): the app's "Forgot password?" screen asks for the code from this email, but the
+// email only carried a button, so there was nothing to type in -- and a one-time link is often used up by an email
+// security scanner before the person clicks it. Every sign-in email now shows the code too; the link still works.
+const CODE_BLOCK = (code: string) => code ? `<p style="font-size:14px;line-height:1.6;margin:0 0 8px;color:#444444;">Or enter this code on the sign-in screen:</p>
+<p style="font-size:30px;font-weight:800;letter-spacing:0.3em;margin:0 0 24px;font-family:'SFMono-Regular',Menlo,Consolas,monospace;">${code}</p>` : '';
 
-function fullMagicLinkEmail(email: string, url: string) {
+const LINK_EXPIRY_NOTE = "The link and the code are good for 7 days and each works once. If the link says it has expired or been used, enter the code instead.";
+
+function fullMagicLinkEmail(firstName: string, url: string, code = '') {
   return {
     subject: 'Your Meridian sign-in link',
     html: WRAP_OPEN('<span style="color:#f5bc00;">&#9679;</span> Meridian') +
-      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${email},</p>
+      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>
 <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Here's your secure sign-in link for Meridian — your restaurant's operations dashboard. It pulls your store's sales, labor, food cost, and guest-satisfaction numbers into one place automatically, so you're not hunting across half a dozen logins.</p>
 <p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Includes Time Off — request and track vacation, PTO, and holiday time from the same place.</p>` +
-      BUTTON(url, 'Sign in to Meridian') + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
+      BUTTON(url, 'Sign in to Meridian') + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
   };
 }
 
-function timeOffOnlyMagicLinkEmail(email: string, url: string) {
+function timeOffOnlyMagicLinkEmail(firstName: string, url: string, code = '') {
   return {
     subject: 'Your Time Off sign-in link',
     html: WRAP_OPEN('🗓&nbsp; Time Off <span style="font-size:12px;font-weight:500;color:#888;">— part of Meridian</span>') +
-      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${email},</p>
+      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>
 <p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Here's your secure sign-in link for Time Off — request and track your vacation, PTO, and holiday time right from your phone.</p>` +
-      BUTTON(url, 'Sign in to Time Off') + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
+      BUTTON(url, 'Sign in to Time Off') + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
   };
 }
 
@@ -108,7 +115,7 @@ const GENERIC_SUBJECTS: Record<string, string> = {
   signup: 'Confirm your email address',
   reauthentication: 'Your verification code',
 };
-function genericEmail(actionType: string, url: string) {
+function genericEmail(actionType: string, url: string, code = '') {
   const subject = GENERIC_SUBJECTS[actionType] || 'Meridian — action required';
   const label = actionType === 'recovery' ? 'Reset your password'
     : actionType === 'invite' ? 'Accept invitation'
@@ -117,7 +124,7 @@ function genericEmail(actionType: string, url: string) {
   return {
     subject,
     html: WRAP_OPEN('<span style="color:#f5bc00;">&#9679;</span> Meridian') +
-      BUTTON(url, label) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
+      BUTTON(url, label) + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
   };
 }
 
@@ -148,21 +155,37 @@ Deno.serve(async (req: Request) => {
     const email: string = user.email || '';
     const actionType: string = emailData.email_action_type || '';
     const url = confirmationUrl(emailData.token_hash, actionType, emailData.redirect_to || '');
+    const code: string = /^\d{6}$/.test(String(emailData.token || '')) ? String(emailData.token) : '';
 
     let chosen;
     if (actionType === 'magiclink') {
+      // Time Off-only people get the Time Off email (fix 2026-12-19): a staged invite marked timeoff_only, OR an
+      // existing account with the same "__timeoff_only__" access setting the app itself uses (is_timeoff_only_user()).
+      // Before, only the staged invite was checked, so anyone who already had an account got the full-Meridian email.
       const { data: inv } = await supabase
         .from('pending_invites')
-        .select('access_type')
+        .select('access_type, staged_name')
         .ilike('email', email)
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
-      chosen = inv?.access_type === 'timeoff_only'
-        ? timeOffOnlyMagicLinkEmail(email, url)
-        : fullMagicLinkEmail(email, url);
+      let timeOffOnly = inv?.access_type === 'timeoff_only';
+      let greetName: string = inv?.staged_name || '';
+      if (user.id) {
+        const [{ data: prof }, { data: ov }] = await Promise.all([
+          supabase.from('profiles').select('name, role').eq('id', user.id).maybeSingle(),
+          supabase.from('panel_access_overrides').select('panel_id').eq('scope_type', 'user').eq('scope_id', String(user.id))
+            .eq('panel_id', '__timeoff_only__').eq('mode', 'deny').limit(1).maybeSingle(),
+        ]);
+        if (ov && !['admin', 'owner'].includes(prof?.role || '')) timeOffOnly = true;
+        if (prof?.name && !String(prof.name).includes('@')) greetName = prof.name;
+      }
+      const who = greetName ? String(greetName).split(/\s+/)[0] : '';
+      chosen = timeOffOnly
+        ? timeOffOnlyMagicLinkEmail(who, url, code)
+        : fullMagicLinkEmail(who, url, code);
     } else {
-      chosen = genericEmail(actionType, url);
+      chosen = genericEmail(actionType, url, code);
     }
 
     await sendViaResend(email, chosen.subject, chosen.html);

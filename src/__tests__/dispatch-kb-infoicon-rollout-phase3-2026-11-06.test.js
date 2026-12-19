@@ -173,6 +173,7 @@ describe('InfoIcon rollout Phase 3 — Inventory Control / EOM Dashboard (eom_da
         loadEomCountStatus: async () => [],
         loadQsrVarianceStat: async () => [],
         loadQsrWaste: async () => [],
+        loadQsrWastePeriods: async () => [], loadQsrWasteEntries: async () => [],
         loadQsrTransfers: async () => [],
         loadQsrRawItemDetail: async () => [],
         loadQsrRawItemInfo: async () => [],

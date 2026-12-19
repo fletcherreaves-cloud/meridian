@@ -45,11 +45,15 @@ describe('computeAutoGrantEntitlement -- role match (the reported bug, fixed)', 
     expect(res.reason).toBeNull();
   });
 
-  it('om/do/vp/owner/admin all resolve the same way (the owner explicitly extended coverage to all of them)', () => {
-    for (const role of ['om', 'do', 'vp', 'owner', 'admin']) {
+  it('om/do/vp/admin all resolve the same way; owner is exempt (owner decision 2026-12-19)', () => {
+    for (const role of ['om', 'do', 'vp', 'admin']) {
       const res = computeAutoGrantEntitlement({ role, roleTable, asOfYear: 2026 });
       expect(res.eligible).toBe(true);
       expect(res.holidaysPerYear).toBe(3);
+    }
+    for (const role of ['owner']) {
+      const res = computeAutoGrantEntitlement({ role, roleTable, asOfYear: 2026 });
+      expect(res).toMatchObject({ eligible: false, reason: 'exempt', holidaysPerYear: 0 });
     }
   });
 

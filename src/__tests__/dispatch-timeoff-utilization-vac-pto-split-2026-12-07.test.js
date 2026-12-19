@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { timeOffUtilizationReport, timeOffReportCsvRows } from '../engine/time-off.js';
 import { AdminReportsTab } from '../views/time-off.js';
+import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first year is 2027 (2026 not used)
 
 async function mount(el) {
   const container = document.createElement('div');
@@ -22,7 +23,7 @@ async function mount(el) {
   return { container };
 }
 
-const YEAR = new Date().getFullYear();
+const YEAR = timeOffCurrentYear();
 
 describe('timeOffUtilizationReport -- vacation/PTO split (pure)', () => {
   const balances = [
@@ -106,7 +107,7 @@ describe('Reports > Utilization tab -- vacation/PTO rendered distinctly', () => 
 
   it('shows a Vacation vs. PTO breakdown table with both buckets and their own numbers', async () => {
     const { container } = await mount(React.createElement(AdminReportsTab, { balances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster }));
-    expect(container.textContent).toContain('Vacation vs. PTO');
+    expect(container.textContent).toContain('Vacation, PTO and Holiday');
     expect(container.textContent).toContain('Vacation');
     expect(container.textContent).toContain('PTO');
   });

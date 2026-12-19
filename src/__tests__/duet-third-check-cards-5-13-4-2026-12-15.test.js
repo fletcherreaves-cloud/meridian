@@ -73,7 +73,9 @@ describe('card 5 -- the leak: ds.storeIds is a union of data rows, so a closed s
     expect(src).toMatch(/activeBuildLocs\(dsDeferred\.storeIds,rosterSettings\)/);
     expect(src).not.toMatch(/dsDeferred\.storeIds\.filter\(loc=>\/\^\\d\+\$\/\.test\(loc\)\)\.sort/);
     expect(src).toMatch(/closedStoreForDrill/);
-    expect(src).toMatch(/h\(StoreDash,\{store:stores\.find\(s=>s\.loc===selStore\)\|\|closedStoreForDrill\|\|stores\[0\]/);
+    // View-as card (2026-12-17): the same fallback chain now lives in drillStoreView (unchanged when no preview is active).
+    expect(src).toMatch(/h\(StoreDash,\{store:drillStoreView,/);
+    expect(src).toMatch(/:\s*\(stores\.find\(s => s\.loc === selStore\) \|\| closedStoreForDrill \|\| stores\[0\]\)/);
   });
   it('buildDrillStore (what App.js\'s closedStoreForDrill calls): builds a closed store that HAS data, null for active/unknown', () => {
     const ds = annotateAutoFirstFlags({ laborRows, loaded: true });

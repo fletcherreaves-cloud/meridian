@@ -286,8 +286,80 @@ function _ensureOpfsWorker() {
   return _opfsWorker;
 }
 
+// Memory (2026-12-17 white-screen incident): every startup stage called opfsSave(next) -- a full strip() + JSON.stringify of ~every row in ds
+// (hundreds of MB of short-lived strings per call, ~15 calls per load).  opfsSaveSoon coalesces them: the LATEST ds wins after a short
+// quiet period, and a pending save is flushed immediately when the page is hidden/closed (iOS may never run a timer after that).  Each
+// stage's `next` is a superset of the previous one (they are built from the accumulated ds), so saving only the last one persists the
+// same final state.  An immediate opfsSave() supersedes any pending soon-save (it is newer, so the end state matches the old ordering).
+const OPFS_SOON_MS = 2500;
+const OPFS_CHUNK_ROWS = 1500;
+const _LAZY = Symbol('opfsLazyRows');
+let _soonDs = null, _soonTimer = null, _soonWaiters = [];
+function _flushSoon() {
+  if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; }
+  const ds = _soonDs, waiters = _soonWaiters; _soonDs = null; _soonWaiters = [];
+  if (!ds) { waiters.forEach(r => r(false)); return; }
+  _enqueueWrite(ds, waiters);
+}
+// ONE snapshot write at a time (2026-12-17, stale-device memory pass).  Saves take seconds on a full snapshot, the 2.5 s coalescing timer
+// kept firing underneath a running write, and two writes overlapped: two full copies of the snapshot in memory at once, and -- worse --
+// whichever closed LAST won the file, so an OLDER ds could overwrite a newer one after a watermark had already committed for the newer.
+// Requests that arrive during a write collapse into one follow-up write of the newest ds; their waiters settle with THAT write.
+let _wq = null, _wBusy = false;
+// Sign-out wipe (2026-12-19): _wGen is bumped by opfsSaveCancel; a write that started under an older generation stops at its next chunk
+// boundary and ABORTS its writable (the file is never replaced), and _wPump lets the wipe await a write that is mid-flight.  _wLocked
+// (set by the wipe, lifted when the next user claims the device) refuses new saves, so a late save from the previous user's
+// still-unwinding app cannot re-create the snapshot after it was deleted.
+let _wGen = 0, _wPump = null, _wLocked = false;
+function _enqueueWrite(ds, waiters) {
+  if (_wLocked) { waiters.forEach(r => r(false)); return; }
+  if (_wq) { _wq.ds = ds; _wq.waiters.push(...waiters); } else _wq = { ds, waiters: [...waiters] };
+  if (!_wBusy) _wPump = _pumpWrites();
+}
+async function _pumpWrites() {
+  _wBusy = true;
+  try { while (_wq) { const { ds, waiters } = _wq; _wq = null; let ok = false; try { ok = await _opfsWrite(ds, _wGen); } catch { ok = false; } waiters.forEach(r => r(ok)); } }
+  finally { _wBusy = false; }
+}
+// The promise opfsSaveSoon returns resolves to TRUE only once the snapshot write has actually completed (closed) and to FALSE if it
+// failed or was never attempted.  Callers that persist a watermark describing what the snapshot holds (App.js _commitWatermark) MUST wait
+// for it: a watermark that outruns the snapshot is a permanent stale-device bug (2026-12-17 LifeLenz "26 days old" incident).  A page
+// killed before the flush never resolves it, which is exactly the case where the watermark must not advance.
+function opfsSaveSoon(ds) {
+  if (!ds || _wLocked) return Promise.resolve(false);
+  _soonDs = ds;
+  if (!_soonTimer) _soonTimer = setTimeout(_flushSoon, OPFS_SOON_MS);
+  return new Promise(r => _soonWaiters.push(r));
+}
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.addEventListener('pagehide', () => { if (_soonDs) _flushSoon(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && _soonDs) _flushSoon(); });
+}
+
+// Sign-out / owner change.  Drops EVERY pending snapshot write -- the coalescing timer (_soonDs), the queued follow-up write (_wq) -- settling
+// their waiters FALSE (a watermark waiting on them must not advance), tells a write already in flight to abort at its next chunk, and
+// resolves once that write has actually stopped.  Without the _wq half, a write queued behind the one in flight would land AFTER the
+// wipe and resurrect the previous user's data.
+async function opfsSaveCancel() {
+  if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; }
+  const w = _soonWaiters; _soonWaiters = []; _soonDs = null; w.forEach(r => r(false));
+  const q = _wq; _wq = null; if (q) q.waiters.forEach(r => r(false));
+  _wGen++;
+  if (_wPump) { try { await _wPump; } catch {} }
+}
+// Refuse new snapshot saves (true) / accept them again (false).  Set by the sign-out wipe; lifted when the next user claims the device.
+function opfsLockSaves(on) { _wLocked = !!on; }
+
 async function opfsSave(ds) {
-  if (!ds) return;
+  if (!ds || _wLocked) return false;
+  // A pending soon-save is superseded by this newer one; its waiters settle with THIS write's outcome (not early), so a watermark
+  // waiting on them still only commits after a snapshot that includes their data is durable.
+  let inherited = [];
+  if (_soonTimer) { clearTimeout(_soonTimer); _soonTimer = null; inherited = _soonWaiters; _soonWaiters = []; _soonDs = null; }
+  return new Promise(res => _enqueueWrite(ds, [res, ...inherited]));
+}
+
+async function _opfsWrite(ds, gen = _wGen) {
   try {
     const strip = r => {
       const { date, ...rest } = r;
@@ -296,6 +368,9 @@ async function opfsSave(ds) {
       const _d = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
       return { ...rest, _d };
     };
+    // Rows that need strip() are NOT mapped here (that copied every row of every stream at once, on every save): L() only marks them, and
+    // the writer below strips + stringifies them in small chunks so a save never holds a full second copy plus one giant string.
+    const L = arr => ({ [_LAZY]: arr });
     const data = {
       // v4 (egress Phase 1, 2026-11-20): added `sched` — the first cloud-first stream to join
       // this snapshot. Previously this blob only ever carried manual-upload-era streams; see
@@ -336,52 +411,72 @@ async function opfsSave(ds) {
       // for exactly those two fields. All additions here are additive-only: a reader on an older
       // version just gets `[]` for whichever field it doesn't recognize, not a breaking format
       // change.
-      v: 7,
+      // v8 (2026-12-18, startup audit lever 3): the DEFERRED streams are no longer persisted -- auditRows (explicit-only lazy fill) and the
+      // three LifeLenz people streams (complianceAudit/employeePerformance/payrollReadiness, lazy fill on panel open).  On an owner-sized device they were most of a ~129 MB
+      // snapshot (measured 2026-12-18) and Home reads none of them.  opfsLoad ignores those keys in ANY version (below), so a v2-v7 file that still
+      // carries them restores everything else and is rewritten without them on the next save.
+      v: 8,
       jobHours:            ds.jobHours               || [],
       lifelenzAttendance:  ds.lifelenzAttendanceRows  || [],
       scheduleVariance:    ds.scheduleVarianceRows    || [],
-      complianceAudit:     ds.complianceAuditRows     || [],
-      employeePerformance: ds.employeePerformanceRows || [],
-      payrollReadiness:    ds.payrollReadinessRows    || [],
       lifelenzDar:         ds.lifelenzDarRows         || [],
       hmeDt:               ds.hmeDtRows               || [],
       squadle:             ds.squadleChecklistRows    || [],
-      labor:   (ds.laborRows   || []).map(strip),
-      ops:     (ds.opsRows     || []).map(strip),
-      ctrl:    (ds.ctrlRows    || []).map(strip),
-      fob:     (ds.fobRows     || []).map(strip),
-      audit:   (ds.auditRows   || []).map(strip),
-      peaks:   [...(ds.peaksSvcRows||[]),...(ds.peaksSalesRows||[])].map(strip),
-      dar:     (ds.darRows     || []).map(strip),
+      labor:   L(ds.laborRows   || []),
+      ops:     L(ds.opsRows     || []),
+      ctrl:    L(ds.ctrlRows    || []),
+      fob:     L(ds.fobRows     || []),
+      peaks:   L([...(ds.peaksSvcRows||[]),...(ds.peaksSalesRows||[])]),
+      dar:     L(ds.darRows     || []),
       // Cloud-first stream cache pilot — see opfsLoad()/loadDsFromIDB() for the read side and
       // App.js's _stLifelenz/_stQsrsoftActSummary for the write trigger (fires after every live
       // refetch, not just on manual upload like every other field in this blob).
-      sched:   (ds.schedRows   || []).map(strip),
+      sched:   L(ds.schedRows   || []),
       // qsrAct's rows carry a SECOND Date field (`refreshedAt`, used by At-A-Glance's Movers
       // strip) beyond the `date` field strip()/toRow() already handle — see opfsLoad()'s
       // toQsrActRow for the matching read-side reconstruction. Writing needs no special case:
       // JSON.stringify already serializes a Date via its own .toJSON() (ISO string), same as
       // `date` would if strip() didn't rename it to `_d` first.
-      qsrAct:  (ds.qsrActSummaryRows || []).map(strip),
+      qsrAct:  L(ds.qsrActSummaryRows || []),
       pmix:    ds.pmixData || {},
-      weather: (ds.weatherRows || []).map(strip),
+      weather: L(ds.weatherRows || []),
       records: ds.records || {},
-      glimpse: (ds.glimpseRows || []).map(strip),
-      cash:    (ds.cashRows    || []).map(strip),
-      salesLedger: (ds.salesLedgerRows || []).map(strip),
-      exceptions:(ds.exceptionRows||[]).map(strip),
+      glimpse: L(ds.glimpseRows || []),
+      cash:    L(ds.cashRows    || []),
+      salesLedger: L(ds.salesLedgerRows || []),
+      exceptions:L(ds.exceptionRows||[]),
       monthlyTargets:     ds.monthlyTargets     || {},
       monthlyTargetsMeta: ds.monthlyTargetsMeta || null,
       allMonthlyTargets:  ds.allMonthlyTargets  || {},
       smgVoicePerf: ds.smgVoicePerf || [],
     };
-    const json = JSON.stringify(data);
+    if (gen !== _wGen) return false;
     const root = await navigator.storage.getDirectory();
+    if (gen !== _wGen) return false;
     const fh   = await root.getFileHandle(OPFS_FILE, { create: true });
     const wr   = await fh.createWritable();
-    await wr.write(json);
+    // Same JSON the old single JSON.stringify(data) produced (opfsLoad is unchanged), written key by key / 1500 rows at a time.
+    let first = true;
+    try {
+    await wr.write('{');
+    for (const [k, v] of Object.entries(data)) {
+      await wr.write((first ? '' : ',') + JSON.stringify(k) + ':'); first = false;
+      const arr = v && v[_LAZY];
+      if (!arr) { await wr.write(JSON.stringify(v) ?? 'null'); continue; }
+      await wr.write('[');
+      for (let i = 0; i < arr.length; i += OPFS_CHUNK_ROWS) {
+        if (gen !== _wGen) throw new Error('snapshot write cancelled');
+        const part = JSON.stringify(arr.slice(i, i + OPFS_CHUNK_ROWS).map(strip));
+        await wr.write((i ? ',' : '') + part.slice(1, -1));
+      }
+      await wr.write(']');
+    }
+    await wr.write('}');
+    if (gen !== _wGen) throw new Error('snapshot write cancelled');
     await wr.close();
-  } catch(e) { console.warn('OPFS save failed:', e); }
+    } catch (e) { try { await wr.abort(); } catch {} throw e; }
+    return true;
+  } catch(e) { console.warn('OPFS save failed:', e); return false; }
 }
 
 function opfsLoad() {
@@ -403,7 +498,7 @@ function opfsLoad() {
       setTimeout(() => {
         try {
           const raw = JSON.parse(new TextDecoder().decode(buf));
-          if (!raw || (raw.v !== 2 && raw.v !== 3 && raw.v !== 4 && raw.v !== 5 && raw.v !== 6 && raw.v !== 7)) { resolve(null); return; }
+          if (!raw || (raw.v !== 2 && raw.v !== 3 && raw.v !== 4 && raw.v !== 5 && raw.v !== 6 && raw.v !== 7 && raw.v !== 8)) { resolve(null); return; }
           const toRow = r => ({ ...r, date: r._d ? new Date(r._d + 'T00:00:00') : null });
           // v7 fields (hmeDt/squadle) were written WITHOUT strip() — see opfsSave()'s v7 comment
           // for why — so their `date` (an ISO string, from Date.prototype.toJSON() during
@@ -436,7 +531,7 @@ function opfsLoad() {
             ops:        (raw.ops    ||[]).map(toRow),
             ctrl:       (raw.ctrl   ||[]).map(toRow),
             fob:        (raw.fob    ||[]).map(toRow),
-            audit:      (raw.audit  ||[]).map(toRow),
+            audit:      [],   // v8: deferred, never restored (see opfsSave's v8 comment) -- an older file's copy is ignored, not half-restored
             peaks:      (raw.peaks  ||[]).map(toRow),
             dar:        (raw.dar    ||[]).map(toRow),
             sched:      (raw.sched  ||[]).map(toRow),
@@ -455,9 +550,9 @@ function opfsLoad() {
             jobHours:            raw.jobHours            || [],
             lifelenzAttendance:  raw.lifelenzAttendance   || [],
             scheduleVariance:    raw.scheduleVariance     || [],
-            complianceAudit:     raw.complianceAudit      || [],
-            employeePerformance: raw.employeePerformance  || [],
-            payrollReadiness:    raw.payrollReadiness     || [],
+            complianceAudit: [],   // v8: deferred, never restored
+            employeePerformance: [],   // v8: deferred, never restored
+            payrollReadiness: [],   // v8: deferred, never restored
             lifelenzDar:         raw.lifelenzDar          || [],
             hmeDt:               (raw.hmeDt  || []).map(toHmeDtRow),
             squadle:             (raw.squadle|| []).map(toDateIsoRow),
@@ -585,6 +680,7 @@ async function loadDsFromIDB() {
 }
 
 async function opfsClear() {
+  await opfsSaveCancel();   // never delete underneath a write that is still going, and never let a queued one land afterwards
   try {
     const root = await navigator.storage.getDirectory();
     await root.removeEntry(OPFS_FILE);
@@ -596,5 +692,5 @@ async function opfsClear() {
 export {
   idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta,
   idbClearAll, idbGetCoverage, coverageFromLoadedRows,
-  idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsClear,
+  idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsSaveSoon, opfsSaveCancel, opfsLockSaves, opfsClear,
 };

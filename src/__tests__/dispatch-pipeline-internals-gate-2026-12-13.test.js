@@ -180,7 +180,7 @@ describe('AtAGlance (at-a-glance.js) -- Today\'s Movers freshness tooltip', () =
   }
 
   function freshnessTitle(container) {
-    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes('Today’s Movers'));
+    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes('Movers'));
     const span = strip && [...strip.querySelectorAll('span[title]')].find(s => /As of|QSRSoft DAR|paused for compliance/.test(s.title));
     return span && span.title;
   }

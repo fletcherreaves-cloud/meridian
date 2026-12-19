@@ -35,11 +35,9 @@ export const HOME_INGEST_MAX_WAIT_MS = 60000;
 // useAttentionFeed -> rankCommentOpportunities (found by checking imported components, not just
 // at-a-glance.js's own text).  `_t2` / `cloudStreamsReady` still await EVERY stage regardless.
 export const T2_BACKGROUND_STAGE_KEYS = {
-  'T2 complianceAudit': ['complianceAuditRows', 'complianceAuditDailyRows'],
+  'T2 peopleFreshness': ['complianceAuditFreshnessRows', 'employeePerformanceFreshnessRows'],
   'T2 lifelenzJobHours': ['jobHours'],
   'T2 scheduleVariance': ['scheduleVarianceRows', 'scheduleVarianceDailyRows'],
-  'T2 employeePerformance': ['employeePerformanceRows'],
-  'T2 payrollReadiness': ['payrollReadinessRows'],
   'T2 lifelenzAttendance': ['lifelenzAttendanceRows'],
   'T2 squadle': ['squadleChecklistRows'],
   'T2 hmeDt': ['hmeDtRows'],
@@ -126,6 +124,29 @@ export function qsrActCacheBehind(cachedRows, deltaRows, now = Date.now(), maxLa
   }
   if (newest === 0) return false;
   return now - newest > maxLagMs;
+}
+
+// Snapshot-vs-watermark desync detector (2026-12-17 LifeLenz "26 days old" incident).  A watermark delta-sync only
+// works if the cached rows the delta is merged INTO really contain everything up to the watermark.  When the device's
+// OPFS snapshot is older than its localStorage watermark (the page died after the watermark committed but before the
+// snapshot write landed, or the stream was never in the snapshot at all), `updated_at > watermark` returns nothing and
+// the gap is never refilled.  True when `since` is set and the cache's newest stamp (`updatedAt`, `pulledAt` or a Date
+// like `refreshedAt`) trails it by more than `maxLagMs`, or the cache is an EMPTY array under a watermark.  A cache that
+// is not an array at all (ds not committed yet) is UNKNOWN -> false, never a forced reload.  In a healthy cache the
+// newest stamp EQUALS the watermark (the watermark is the max of what was merged), so 1 day of slack only absorbs
+// window-pruned rows.  Cost of a false positive: one full-window fetch of that stream.
+export const WATERMARK_SNAPSHOT_MAX_LAG_MS = 86400000;
+export function snapshotBehindWatermark(rows, since, stampKey = 'updatedAt', maxLagMs = WATERMARK_SNAPSHOT_MAX_LAG_MS) {
+  if (!since || !Array.isArray(rows)) return false;
+  const sinceMs = new Date(since).getTime();
+  if (isNaN(sinceMs)) return false;
+  let newest = -Infinity;
+  for (const r of rows) {
+    const v = r && r[stampKey];
+    const t = v instanceof Date ? v.getTime() : (v ? new Date(v).getTime() : NaN);
+    if (!isNaN(t) && t > newest) newest = t;
+  }
+  return newest < sinceMs - maxLagMs;
 }
 
 // The four gates App.js hands to AtAGlance, from the loader's own settle flags. Pure so tests can assert the

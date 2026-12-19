@@ -7,6 +7,7 @@
 // directly (WhatNeedsAttentionPanel) was retired 2026-08-10 (issue #115) — its
 // content is fully absorbed into AttentionPanel (src/views/analytics.js), which
 // this hook now feeds exclusively.
+import { oepeTarget } from '../engine/oepe-windows.js';
 import * as React from 'react';
 import { STORE_NAMES, DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, unpadLoc } from '../constants.js';
 import { matchedVsLY } from '../engine/vs-ly.js';
@@ -61,6 +62,16 @@ export function fobByStoreLatest(rows) {
 // top-15/20 cap would silently drop whole stores, so it passes an effectively unbounded max —
 // rankAttention's own no-silent-caps warning is what protects against that mistake being made
 // silently at either call site, not a magic number picked here.
+// 'YYYY-MM-DD' of a range's end (Date or date string), local calendar day; null when absent.
+function _rangeEndYmd(range) {
+  const e = range && range.e;
+  if (!e) return null;
+  if (typeof e === 'string' && /^\d{4}-\d{2}-\d{2}/.test(e)) return e.slice(0, 10);
+  const d = e instanceof Date ? e : new Date(e);
+  if (isNaN(+d)) return null;
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
 export function useAttentionFeed({ ds, stores, dateRange, max = 20 }) {
   const allLocs = useMemo(() => (stores || []).filter(s => /^\d+$/.test(s.loc)).map(s => s.loc), [stores]);
   // View As Role scoping (owner bug report 2026-11-11) -- shared loc-membership set for every
@@ -195,7 +206,10 @@ export function useAttentionFeed({ ds, stores, dateRange, max = 20 }) {
     const storesByLoc = new Map((stores || []).map(s => [s.loc, s]));
     const dtRows = (!windowOk ? [] : allLocs.filter(loc => feedLive(loc, 'oepe'))).map(loc => {
       const dt = metricRate(ds, [loc], dateRange, 'oepe');
-      const tgt = (DEFAULT_TARGETS[unpad(loc)] || {}).tOepe;
+      // Whole-day OEPE is graded against the target of its own window (total day): from 2027 that is the yearly total-day
+      // target, before that the built-in value, exactly as before (oepeTarget keeps the legacy value for earlier dates).
+      const legacyTgt = (DEFAULT_TARGETS[unpad(loc)] || {}).tOepe;
+      const tgt = _rangeEndYmd(dateRange) ? oepeTarget({ ds, loc: unpad(loc), ymd: _rangeEndYmd(dateRange), window: 'day', legacy: legacyTgt }).value : legacyTgt;
       if (dt == null || tgt == null) return null;
       const s = storesByLoc.get(loc);
       const oepeGap = s?.p ? computeOepeDollarGap({ ...s.p, oepe: dt }, { tOepe: Number(tgt) }) : null;
