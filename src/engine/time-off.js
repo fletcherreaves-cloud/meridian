@@ -935,6 +935,21 @@ export function availableDays(balanceRow) {
   return grantedDays + carriedInDays + adjustedDays - usedDays;
 }
 
+// The balance row the DB will actually check for a request: enforce_time_off_balance() keys on
+// extract(year from start_date), not on "today's" year. A Dec-2026 request for Jan-2027 dates
+// therefore needs a 2027 row, and until one exists approval fails with "No <bucket> balance on
+// file" -- after the request has already been accepted as pending. Pure, so the request form and
+// its test share one definition. `fallbackYear` is used only before a start date is picked.
+// Returns { year, row, exempt, missing }: `exempt` = unpaid (never balance-backed); `missing` =
+// a balance-backed bucket with a chosen start date and no row for that year.
+export function balanceForRequest({ balances = [], personId, bucket, startDate, fallbackYear } = {}) {
+  const m = /^(\d{4})-/.exec(String(startDate || ''));
+  const year = m ? Number(m[1]) : (fallbackYear ?? null);
+  if (!bucket || bucket === 'unpaid') return { year, row: null, exempt: true, missing: false };
+  const row = (balances || []).find(b => b.personId === personId && b.bucket === bucket && b.year === year) || null;
+  return { year, row, exempt: false, missing: !row && !!m };
+}
+
 export function blackoutConflicts({ startDate, endDate, loc, blackoutRows = [] }) {
   if (!startDate || !endDate) return [];
   return blackoutRows.filter(b => {

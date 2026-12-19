@@ -47,7 +47,7 @@ import { findDuplicateProfiles, describeDuplicateReason, validateMergePair } fro
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { ChangeEmailBtn } from '../components/AuthGate.js';
 import {
-  buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts,
+  buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, balanceForRequest, blackoutConflicts,
   daysRequested, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
@@ -153,6 +153,8 @@ function fmtLastLogin(iso) {
   return iso ? fmtDate(String(iso).slice(0, 10)) : 'Never';
 }
 const BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid', holiday: 'Holiday' };
+// Shown when the request form finds no balance row for the start date's year (see balanceForRequest).
+const noBalanceMsg = (bucket, year) => `No ${BUCKET_LABEL[bucket] || bucket} balance is on file for ${year} yet, so this request can't be approved. Ask your supervisor or a Time Off admin to set up your ${year} balance, then send it again.`;
 // The 3 buckets a per-bucket display-units override applies to (owner ask, 2026-12-09) -- i.e.
 // BUCKET_LABEL minus `unpaid`, which is never balance-backed (schema-time-off.sql's own
 // documented design) and so has no "balance/request length" to format in the first place. Order
@@ -318,7 +320,7 @@ const VACATION_LOCKED_DEFAULT_MESSAGE = 'Vacation days are committed ahead of th
 // ============================================================================
 // My Time Off
 // ============================================================================
-export function RequestTab({ me, balances, policies, requests, blackouts, routing, tempCoverage = [], profilesById, staffAssignments, roster, onSubmitted, onOpenPerson }) {
+export function RequestTab({ me, balances, nextYearBalances = [], policies, requests, blackouts, routing, tempCoverage = [], profilesById, staffAssignments, roster, onSubmitted, onOpenPerson }) {
   const [bucket, setBucket] = useState('vacation');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -361,9 +363,16 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
     ? holidayAdjacencyConflict({ personId: me?.id, startDate, otherRequests: requests }) : null;
   const holidayBlocked = bucket === 'holiday' && startDate && (!holidayMonth.valid || !!holidayAlreadyUsed || !!holidayAdjacent);
 
-  const currentBal = myBalances.find(b => b.bucket === bucket) || (bucket === 'vacation' ? vacBal : ptoBal);
+  // The DB checks the balance of the YEAR OF THE START DATE (enforce_time_off_balance), so read the
+  // same row here; before a date is picked, fall back to this year's row as the form always did.
+  const reqBal = balanceForRequest({ balances: [...balances, ...nextYearBalances], personId: me?.id, bucket, startDate, fallbackYear: myYear });
+  const currentBal = startDate ? reqBal.row : (myBalances.find(b => b.bucket === bucket) || (bucket === 'vacation' ? vacBal : ptoBal));
   const currentAvail = currentBal ? availableDays(currentBal) : null;
   const afterApproval = currentAvail != null ? currentAvail - nDays : null;
+  // Readiness audit B4 (2026-12-19): with no balance row for that year the request used to be accepted
+  // as pending and only fail at approval with a raw "No vacation balance on file". Say so up front and
+  // don't send it -- nobody can approve it until an admin grants that year's balance.
+  const noBalanceOnFile = reqBal.missing;
 
   // Vacation self-service lockdown (owner ask, 2026-12-07, `time_off_policies.
   // vacation_self_service_locked`) -- "require [employees] to commit to their vacations prior
@@ -493,6 +502,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
     // balance-backed, see myBalances' own filter above), and a bucket with no balance row at all
     // (currentAvail == null -- "an admin hasn't set this up yet") is left to the existing routing/
     // admin visibility rather than blocked here, since that is a setup gap, not an overdraft.
+    if (noBalanceOnFile) { setMsg(noBalanceMsg(bucket, reqBal.year)); return; }
     if (bucket !== 'unpaid' && afterApproval != null && afterApproval < 0) {
       setMsg(`Not enough ${BUCKET_LABEL[bucket] || bucket} balance -- you have ${fmtDaysAmount(currentAvail, policies, bucket)} available, this request needs ${fmtDaysCount(nDays, policies, bucket)}.`);
       return;
@@ -608,6 +618,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
           div({ style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, `${fmtDaysCount(nDays, policies, bucket)} requested`),
         ),
         overlapCount > 0 && Banner({ tone: 'warn' }, `${overlapCount} teammate${overlapCount === 1 ? '' : 's'} already off these dates. Who, specifically, is visible to your approver, not to you -- they'll weigh it when they decide.`),
+        noBalanceOnFile && Banner({ tone: 'crit' }, noBalanceMsg(bucket, reqBal.year)),
         conflicts.length > 0 && Banner({ tone: 'crit' }, `Falls inside a blackout window: ${conflicts.map(c => c.reason || 'restricted period').join('; ')}.`),
         holidayMonth && !holidayMonth.valid && Banner({ tone: 'crit' },
           `That date isn't in a holiday month -- holidays can only be used in May (Memorial Day), November (Thanksgiving), or December (Christmas).`),
@@ -635,11 +646,11 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
         ),
 
         msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
-        (() => { const overBalance = bucket !== 'unpaid' && afterApproval != null && afterApproval < 0; const disabled = saving || !startDate || !endDate || overBalance || holidayBlocked; return btn({
+        (() => { const overBalance = bucket !== 'unpaid' && afterApproval != null && afterApproval < 0; const disabled = saving || !startDate || !endDate || overBalance || holidayBlocked || noBalanceOnFile; return btn({
           onClick: submit, disabled,
-          title: holidayBlocked ? 'This holiday request can’t be submitted as-is -- see the message above' : overBalance ? `Not enough ${BUCKET_LABEL[bucket] || bucket} balance for these dates` : undefined,
+          title: noBalanceOnFile ? noBalanceMsg(bucket, reqBal.year) : holidayBlocked ? 'This holiday request can’t be submitted as-is -- see the message above' : overBalance ? `Not enough ${BUCKET_LABEL[bucket] || bucket} balance for these dates` : undefined,
           style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? .6 : 1 } },
-          saving ? 'Submitting…' : holidayBlocked ? 'Can’t submit' : overBalance ? 'Not enough balance' : 'Submit request'); })(),
+          saving ? 'Submitting…' : noBalanceOnFile ? 'No balance on file' : holidayBlocked ? 'Can’t submit' : overBalance ? 'Not enough balance' : 'Submit request'); })(),
       ]),
   );
 
@@ -8000,6 +8011,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
 
   const [policies, setPolicies] = useState(null);
   const [balances, setBalances] = useState([]);
+  const [nextYearBalances, setNextYearBalances] = useState([]);
   const [requests, setRequests] = useState([]);
   const [routing, setRouting] = useState([]);
   const [tempCoverage, setTempCoverage] = useState([]);
@@ -8076,17 +8088,20 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         }
       }
       setMe(myProfile);
-      const [adminRows, pol, bal, reqs, route, tempCov, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails, links, tiers] = await Promise.all([
+      const [adminRows, pol, bal, reqs, route, tempCov, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails, links, tiers, balNext] = await Promise.all([
         loadTimeOffAdmins(), loadTimeOffPolicies(), loadTimeOffBalances({ year: YEAR() }), loadTimeOffRequests({}),
         loadTimeOffApprovalRouting(), loadTimeOffTempCoverage(), loadTimeOffBlackoutDates(), loadTimeOffEligibleProfiles(),
         loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
         loadTimeOffAccountStatus(), loadTimeOffExceptionDismissals(), loadBalanceChangeRequests({}), loadOrgEmailDirectory(),
         loadTimeOffIdentityLinks(), loadTimeOffBenefitTiers(),
+        // Next year's balances, for the request form only (a Dec request for Jan dates is checked against next year's row).
+        loadTimeOffBalances({ year: YEAR() + 1 }),
       ]);
       setAdmins(adminRows);
       setPolicies(pol);
       setBenefitTiers(tiers);
       setBalances(bal);
+      setNextYearBalances(balNext || []);
       setRequests(reqs);
       setRouting(route);
       setTempCoverage(tempCov);
@@ -8324,7 +8339,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       'Browsing every tab is safe; an action button (Approve/Deny/etc.) still calls the real backend and will fail harmlessly against these fake ids, so prefer looking over clicking during a demo.')),
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
-      tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
+      tab === 'request' && h(RequestTab, { me, balances, nextYearBalances, policies, requests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
       tab === 'calendar' && h(TeamCalendarTab, { me: meView, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }
         // Same silent-failure trap as ApprovalsTab's decide() (that function's own comment has
