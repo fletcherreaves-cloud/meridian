@@ -11699,7 +11699,7 @@ export async function undoTimeOffExceptionDismissal(id) {
 
 // ── time_off_identity_links -- "this LifeLenz identity is this existing person" (Task 2,
 // 2026-12-07) ────────────────────────────────────────────────────────────────────────────────────
-// schema-time-off-identity-links.sql (a DRAFT as of this writing). Same shape/reversibility
+// schema-time-off-identity-links.sql (live since 2026-12-19). Same shape/reversibility
 // convention as time_off_account_status/time_off_exception_dismissals above: a row is never
 // deleted, only marked undone, and a DB trigger (log_time_off_identity_link) writes
 // time_off_audit_log on every insert/update -- so, like those two tables, NO app-side
