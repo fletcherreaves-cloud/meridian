@@ -384,7 +384,7 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
     for (const email of selectedSend) {
       const pend = readyToSend.find(p => p.email === email);
       const nameMatch = rows.find(r => r.email === email)?.name;
-      const { error } = await sendInviteLink(supabase, email, { redirectTo: _redirectTo(), name: nameMatch });
+      const { error } = await sendInviteLink(supabase, email, { redirectTo: _redirectTo(), name: nameMatch, accessType: pend?.accessType === 'timeoff_only' ? 'timeoff_only' : undefined });
       if (error) {
         msgs[email] = 'Could not send: ' + error.message + ' (the account may already exist -- it stays in this list so you can send the link again)';
         setRetryEmails(prev => new Set(prev).add(email));

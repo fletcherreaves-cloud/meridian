@@ -1673,7 +1673,7 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
   });
   if (stageRes?.error) return { ok: false, msg: `Could not stage role/store (${stageRes.error}) -- invite NOT sent, to avoid them landing unrestricted.` };
 
-  const { error } = await sendInviteLink(supabase, email, { redirectTo: _inviteRedirectTo(), name: row.name });
+  const { error } = await sendInviteLink(supabase, email, { redirectTo: _inviteRedirectTo(), name: row.name, accessType: timeOffOnly ? 'timeoff_only' : undefined });
   if (error) return { ok: false, msg: 'Could not send: ' + error.message };
   await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
   if (!timeOffOnly && !grantAdmin) return { ok: true, msg: existing.existing ? `Sign-in link sent to ${email}. ${existing.note}${tenantNote(existing)}` : `Sign-in link sent to ${email}. ${existing.limitedViewNote || 'Role/store locked in.'}` };
@@ -2238,7 +2238,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
       return;
     }
 
-    const { error: inviteErr } = await sendInviteLink(supabase, emailTrim, { redirectTo: _inviteRedirectTo(), name: name.trim() });
+    const { error: inviteErr } = await sendInviteLink(supabase, emailTrim, { redirectTo: _inviteRedirectTo(), name: name.trim(), accessType: access === 'timeoff_only' ? 'timeoff_only' : undefined });
     if (inviteErr) { setMsg('Could not send invite: ' + inviteErr.message); setSaving(false); return; }
 
     let applyNote = existing.existing
