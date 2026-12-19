@@ -1,4 +1,4 @@
--- Time Off write authority hardening (readiness audit, 2026-12-19).  SQL NOT APPLIED -- needs owner go.
+-- Time Off write authority hardening (readiness audit, 2026-12-19).  APPLIED LIVE 2026-12-19, verified 31/31 (see memory/plan-timeoff-write-authority-live-verification-2026-12-19.md).
 --
 -- WHY: the time-off tables let anyone whose profile covers a store write to that store's requests and
 -- balances (the old UPDATE policy on time_off_requests and the old ALL policy on time_off_balances were

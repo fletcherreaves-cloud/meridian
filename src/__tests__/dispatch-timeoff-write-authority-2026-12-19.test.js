@@ -115,8 +115,8 @@ describe('static checks on the migration text (run everywhere, no engine needed)
     expect(MIGRATION).not.toMatch(/40001|40P01/);
     expect(MIGRATION).toMatch(/errcode = 'PT409'/);
   });
-  it('is marked as not applied, creates no table, and the rollback restores the three original policy names', () => {
-    expect(MIGRATION).toMatch(/NOT APPLIED/);
+  it('is marked as applied, creates no table, and the rollback restores the three original policy names', () => {
+    expect(MIGRATION).toMatch(/APPLIED LIVE/);
     expect(MIGRATION).not.toMatch(/create table/i);
     for (const n of ['time_off_requests: self or overseer update', 'time_off_balances: overseer write', 'time_off_audit_log: self insert']) {
       expect(ROLLBACK).toContain(`create policy "${n}"`);

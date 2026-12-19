@@ -1,6 +1,6 @@
 # Time Off write authority: apply + live verification plan (2026-12-19)
 
-Status: **SQL NOT APPLIED.** Needs the owner's go in a live session. Migration `supabase/schema-timeoff-write-authority-2026-12-19.sql`,
+Status: **APPLIED LIVE 2026-12-19 (~13:45 UTC) and verified 31/31 -- see "LIVE RESULTS" at the end.** (Originally prepared as not applied, pending owner go.) Migration `supabase/schema-timeoff-write-authority-2026-12-19.sql`,
 rollback `supabase/rollback-timeoff-write-authority-2026-12-19.sql`, proof `src/__tests__/dispatch-timeoff-write-authority-2026-12-19.test.js`
 (PGlite against a copy of the live schema, run as simulated Supabase roles; 29 cases).
 
@@ -97,3 +97,60 @@ id), delete the `time_off_admins` row for `tadm`, delete the audit rows whose ac
 (`DELETE /auth/v1/admin/users/<id>`; the profile row cascades). Verify: zero rows remain referencing any throwaway id in `profiles`,
 `time_off_requests`, `time_off_balances`, `time_off_audit_log`, `time_off_approval_routing`, `time_off_admins`. Record the results table in this file
 (or `memory/finding-rls-hardening-2026-12-16.md`'s style) and flip the PR from draft.
+
+## LIVE RESULTS 2026-12-19
+
+Applied with the owner's direct OK (migration at commit 95b6ac97, PT409). Every check ran through real RLS (anon key + throwaway-user JWTs, never the
+service key, except check 31 which is the service-key job by design). Table rows are the plan's section 2 numbers.
+
+BEFORE (pre-migration, same harness): a coworker approving another person's request returned 200 with 1 row changed; editing own balance 200;
+editing a coworker's balance 200; an audit row naming someone else as actor was already refused (403).
+
+| # | check | result |
+|---|---|---|
+| 1 | coworker cannot approve (0 rows, stays pending) | PASS |
+| 2 | cannot edit own balance (0 rows) | PASS |
+| 3 | cannot edit coworker balance (0 rows) | PASS |
+| 4 | cannot create own balance row (403) | PASS |
+| 5 | other-store GM cannot touch request or balance (0 rows) | PASS |
+| 6 | approver cannot edit own balance (0 rows) | PASS |
+| 7 | routed approver approves, used_days 3 | PASS |
+| 8 | second decision (deny) refused, 409 PT409, stays approved | PASS |
+| 9 | approve twice refused 409, days booked once | PASS |
+| 10 | requester cancels approved, days returned | PASS |
+| 11 | cannot approve a cancelled request (409) | PASS |
+| 12 | admin reopens, approver approves | PASS |
+| 13 | approve vs deny race x10: exactly one winner each run | PASS (10/10) |
+| 14 | cancel vs approve race x10, used_days equals approved days | PASS (10/10; 10 = 10) |
+| 15 | audit row naming another actor refused (403) | PASS |
+| 16 | db.* action and unbacked approve refused (403) | PASS |
+| 17 | plain audit row stamped with the real actor | PASS |
+| 18 | database audit rows carry real actors | PASS |
+| 19 | duplicate and overlapping requests refused | PASS |
+| 20 | 999 days / days over range / 40-day span / long note refused | PASS |
+| 21 | other store refused (403) | PASS |
+| 22 | unpaid vacation refused | PASS |
+| 23 | own pending: loc / days / paid tampering refused | PASS |
+| 24 | own pending: note and in-range days edit ok | PASS |
+| 25 | forged person_id refused (403) | PASS |
+| 26 | self-approval refused (403) | PASS |
+| 27 | Time Off admin balance upsert ok | PASS |
+| 28 | used_days not client-writable (403) | PASS |
+| 29 | om upsert without an approved change refused (403) | PASS |
+| 30 | om applies only its own approved change; other person refused | PASS |
+| 31 | escalation (service key) still works | PASS |
+
+Cleanup: 0 rows referencing throwaway ids in profiles, requests, balances, audit log, routing, admins; 0 throwaway auth users.
+
+History, kept honest:
+- Run 1 (the 40001 version) hung in a PostgREST retry loop (it retries serialization-failure codes) and was rolled back; rollback verified.
+- Run 2 (PT409) scored 28/31. All three misses were harness faults: a wrong on_conflict target (person_id,loc,bucket,year instead of the primary key
+  person_id,bucket,year), and same-status decisions sent without decided_at. The app does send decided_at on its decide update, so the migration's
+  same-status guard is correct for real traffic.
+- Run 3: 31/31, kept live.
+
+Expected behaviour change (not a failure): a GM or other store manager who is not a routed approver can no longer decide requests at their own store.
+Routing rows come later.
+
+Still open: the owner's in-app UI smoke (end of section 2): submit, approve from My Approvals, deny with a comment and check the Denied Requests report,
+cancel, Undo a denial, Log Partial Day, apply auto-grants on one throwaway row.
