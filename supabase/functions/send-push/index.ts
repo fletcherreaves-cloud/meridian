@@ -43,18 +43,17 @@
 //     other Resend-calling Edge Function (supabase/functions/equipment-survey/index.ts) already
 //     set for the identical reason.
 //
-// ⚠️ TEMPORARY SAFETY GATE on the email recipient (owner, 2026-12-07, mid-dispatch correction):
-// no one but the owner is live on the app yet, so there is no real employee recipient to deliver
-// to, and shipping a path that could email a wrong/test/stale profile address before other users
-// are actually onboarded is a real risk for zero benefit right now. Every Time Off email this
-// function sends goes to TIMEOFF_EMAIL_TO_OWNER_ONLY below — the owner's own address — REGARDLESS
-// of which employee the notification is actually about. This mirrors resend-notify.mjs's own
-// EMAIL_TO constant (the same single-owner-recipient pattern already used for EOM digest mail).
-// The real per-user preference check (usesPersonalEmailPrefs/filterByPersonalEmailPrefs) still
-// runs end to end regardless — only the final send address is hardcoded — so flipping this to a
-// real resolved recipient later is a one-line change (swap the constant for each eligible
-// target's own profiles.email), not a redesign. See
-// memory/finding-timeoff-email-delivery-2026-12-07.md.
+// ⚠️ EMAIL RECIPIENT GATE (owner, 2026-12-07; made a SETTING 2026-12-19, readiness audit B5).
+// The 2026-12-07 safety gate hardcoded one address, TIMEOFF_EMAIL_TO_OWNER_ONLY, so every Time Off
+// email went to the owner regardless of whom the event was about -- approvers got nothing and the
+// owner got one per event. That constant is gone; the recipient now comes from Edge Function
+// secrets read per request (see push-targets.js's "Time Off email recipient gate" block for the
+// full list): TIMEOFF_EMAIL_MODE = 'owner_only' (DEFAULT -- unset behaves exactly as before) or
+// 'recipient' (each eligible person's own profiles.email), with TIMEOFF_EMAIL_ALLOWLIST to confine
+// a test to throwaway addresses and TIMEOFF_EMAIL_APPROVER=off to keep approver events in-app only.
+// The per-user opt-out check (usesPersonalEmailPrefs/filterByPersonalEmailPrefs) runs in both modes.
+// NOT DEPLOYED as of this change -- v8 on the project is the repo's pre-change index.ts; deploying
+// this file needs the owner's explicit go. See memory/plan-timeoff-email-recipients-2026-12-19.md.
 //
 // ⚠️ NOT independently deploy-verified this session (no `supabase` CLI access in this sandbox,
 // same limitation every other edge-function dispatch in this repo's memory/ notes records) —
@@ -65,7 +64,7 @@ import webpush from 'npm:web-push@3.6.7';
 import {
   resolveTargetUserIds, filterSubscriptionsByUserIds, usesPersonalPushPrefs,
   filterByPersonalPushPrefs, usesPersonalEmailPrefs, filterByPersonalEmailPrefs,
-  buildPushPayload, buildEmailContent,
+  buildPushPayload, buildEmailContent, readTimeOffEmailConfig, planTimeOffEmails,
 } from './push-targets.js';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -85,9 +84,7 @@ const VAPID_SUBJECT = 'mailto:fletcher.reaves@mcreaves.com';
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY');
 const RESEND_URL = 'https://api.resend.com/emails';
 const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
-// See the file header's "TEMPORARY SAFETY GATE" comment — every Time Off email goes here, not to
-// the notification's actual target user, until other users are live.
-const TIMEOFF_EMAIL_TO_OWNER_ONLY = 'fletcher.reaves@mcreaves.com';
+// Recipient policy: see the file header's "EMAIL RECIPIENT GATE" comment (readTimeOffEmailConfig).
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -155,14 +152,14 @@ Deno.serve(async (req: Request) => {
   // Resolve both channels' personal preferences off ONE user_settings read when either applies
   // (today, both usesPersonalPushPrefs/usesPersonalEmailPrefs share the identical condition --
   // type==='time_off' with target_user_ids -- so this is one query, not two).
-  let emailEligible = false;
+  let emailRecipientIds = new Set<string>();
   if (eligibleUserIds && (usesPersonalPushPrefs(row) || usesPersonalEmailPrefs(row))) {
     const ids = [...eligibleUserIds];
     const { data: prefRows } = await svc.from('user_settings').select('user_id,value')
       .eq('key', 'timeoff_notif_prefs').in('user_id', ids);
     const prefsByUserId = new Map((prefRows || []).map((r: any) => [r.user_id, r.value]));
     if (usesPersonalEmailPrefs(row)) {
-      emailEligible = filterByPersonalEmailPrefs(eligibleUserIds, prefsByUserId).size > 0;
+      emailRecipientIds = filterByPersonalEmailPrefs(eligibleUserIds, prefsByUserId);
     }
     if (usesPersonalPushPrefs(row)) {
       eligibleUserIds = filterByPersonalPushPrefs(eligibleUserIds, prefsByUserId);
@@ -196,34 +193,45 @@ Deno.serve(async (req: Request) => {
     console.warn('[send-push] VITE_VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY not set on this function — skipping push');
   }
 
-  // Step 5 — email. See the file header's "TEMPORARY SAFETY GATE" comment: every send below goes
-  // to TIMEOFF_EMAIL_TO_OWNER_ONLY, not to the notification's real target user. `emailEligible`
-  // still reflects the REAL per-recipient preference check (false when the actual target opted
-  // out), so a recipient who turned email off still gets nothing, even though the owner is the
-  // one who would otherwise have received it.
-  let emailSent = false;
-  if (row.notify_email && emailEligible) {
+  // Step 5 — email. Recipient policy comes from the secrets read by readTimeOffEmailConfig()
+  // (default owner_only = today's behaviour; see the file header). `emailRecipientIds` already
+  // reflects the REAL per-recipient opt-out, so someone who turned email off is never mailed in
+  // either mode. One message per recipient, so no recipient ever sees another's address.
+  let emailsSent = 0, emailsFailed = 0;
+  let emailPlan: { to: string[]; skipped: Record<string, number>; mode: string } = { to: [], skipped: {}, mode: 'owner_only' };
+  if (row.notify_email && emailRecipientIds.size) {
+    const cfg = readTimeOffEmailConfig(Deno.env);
+    const emailByUserId = new Map<string, string>();
+    if (cfg.mode === 'recipient') {
+      const { data: profs } = await svc.from('profiles').select('id,email').in('id', [...emailRecipientIds]);
+      for (const p of profs || []) if (p.email) emailByUserId.set(p.id, p.email);
+    }
+    emailPlan = planTimeOffEmails({ row, recipientIds: emailRecipientIds, emailByUserId, config: cfg });
     if (!RESEND_API_KEY) {
-      console.warn('[send-push] RESEND_API_KEY not set on this function — skipping email');
-    } else {
+      if (emailPlan.to.length) console.warn('[send-push] RESEND_API_KEY not set on this function — skipping email');
+    } else if (emailPlan.to.length) {
       const { subject, html } = buildEmailContent(row, APP_URL);
-      try {
-        const resp = await fetch(RESEND_URL, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ from: RESEND_FROM, to: [TIMEOFF_EMAIL_TO_OWNER_ONLY], subject, html }),
-        });
-        emailSent = resp.ok;
-        if (!resp.ok) {
-          let detail = '';
-          try { detail = await resp.text(); } catch { /* ignore */ }
-          console.warn(`[send-push] Resend API returned ${resp.status} for email: ${detail}`);
+      for (const to of emailPlan.to) {
+        try {
+          const resp = await fetch(RESEND_URL, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ from: RESEND_FROM, to: [to], subject, html }),
+          });
+          if (resp.ok) emailsSent++; else {
+            emailsFailed++;
+            let detail = '';
+            try { detail = await resp.text(); } catch { /* ignore */ }
+            console.warn(`[send-push] Resend API returned ${resp.status} for email: ${detail}`);
+          }
+        } catch (e) {
+          emailsFailed++;
+          console.warn(`[send-push] email send threw: ${(e as any)?.message || e}`);
         }
-      } catch (e) {
-        console.warn(`[send-push] email send threw: ${(e as any)?.message || e}`);
       }
     }
   }
+  const emailSent = emailsSent > 0;
 
-  return json({ delivered, failed, targeted: targets.length, emailSent });
+  return json({ delivered, failed, targeted: targets.length, emailSent, emailsSent, emailsFailed, emailMode: emailPlan.mode, emailSkipped: emailPlan.skipped });
 });
