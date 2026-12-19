@@ -58,3 +58,10 @@ Re-run: `node scripts/time-off-staged-grants-dryrun.mjs` and `node scripts/time-
 - Per-store routing draft: `supabase/DRAFT-NOT-RUN-schema-time-off-routing-per-store-2026-12-19.sql` (ends in ROLLBACK). Its SELECT was run
   read-only: 0 of 27 stores derivable, because every live `profiles.person` is NULL so no staff_assignments holder joins to a login.
   The owner must supply a store -> approver list (or populate profiles.person) before it can produce rows.
+
+## Write authority (#2599, applied live 2026-12-19) vs this PR
+- Request form: read-only use of balances (SELECT); no new write path, nothing sets `used_days`. Unaffected.
+- Dry-run scripts: service-role GETs only. Unaffected.
+- Staged grants: `handle_new_user()` is SECURITY DEFINER, so its balance inserts are not a "client" session (`time_off_is_client()` is false) and pass the new balance trigger with `used_days` at its default 0.
+- Applying 2027 grants AFTER sign-in (Apply Auto Grants) is now an admin-only write, or the person's routed approver. The org-wide default row does not make anyone a routed approver (`is_active_time_off_approver`), so per-store routing rows gate this too.
+- The per-store routing draft SQL is the critical path for who can decide and write balances; it needs Fletcher's store -> approver sheet.
