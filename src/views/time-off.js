@@ -3146,7 +3146,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         // everyone is staged (staged allotments are written at first sign-in), so they sit under
         // "More" to keep the Users page simple. Still in the page, still the same handlers.
         h('details', { 'data-users-more': '', style: { position: 'relative' } },
-          h('summary', { style: { listStyle: 'none', padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } }, 'More ▾'),
+          h('summary', { style: { listStyle: 'none', padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } }, phLabel('caret-down', 'More', { trailing: true })),
           div({ onClick: e => { const d = e.currentTarget.closest('details'); if (d && e.target.closest('button')) d.open = false; },
             style: { position: 'absolute', right: 0, top: 'calc(100% + 4px)', zIndex: 20, minWidth: 230, padding: 4, borderRadius: 10, background: 'var(--surf)', border: '.5px solid var(--bdr)', boxShadow: '0 8px 24px rgba(0,0,0,.18)' } },
             div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
