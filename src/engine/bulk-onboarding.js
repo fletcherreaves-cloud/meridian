@@ -18,7 +18,7 @@
 // one — that gate is in the component, driven by a per-row acknowledgment checkbox.
 
 import { DEFAULT_ROLES } from './permissions.js';
-import { isNoStoresScope, realLocs } from './accessible-locs.js';
+import { isNoStoresScope, realLocs, allStoresAccessFor } from './accessible-locs.js';
 
 // ── CSV parsing ──────────────────────────────────────────────────────────────────────────────
 
@@ -62,7 +62,7 @@ const HEADER_ALIASES = {
   accessType: ['account access', 'access type', 'access'],
 };
 
-function normHeader(s) {
+export function normHeader(s) {
   return String(s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
@@ -225,8 +225,10 @@ export function resolveStoreTokens(raw, storeNames = {}) {
 // write (null = unrestricted/all stores, matching stagePendingInvite's/profiles' own convention).
 // 'own' always collapses to the single first loc (same meaning RosterInviteModal's "their own
 // store" has — a single matched/selected store, not a district).
-export function desiredLocsFor(storeScope, locs) {
-  if (storeScope === 'all') return null;
+// `role` (2026-12-19): when given, 'all' goes through allStoresAccessFor -- NULL only for admin/owner,
+// the explicit active-store list for everyone else (NULL means NO stores below admin/owner).
+export function desiredLocsFor(storeScope, locs, role) {
+  if (storeScope === 'all') return role === undefined ? null : allStoresAccessFor(role);
   if (storeScope === 'own') return (locs && locs.length) ? [locs[0]] : null;
   return (locs && locs.length) ? [...new Set(locs)] : []; // 'custom', explicitly empty when nothing picked
 }
@@ -383,7 +385,7 @@ export function classifySeedRow(csvRow, { profilesByEmail, pendingByEmail, orgDi
 // called on every render so an admin's own edits immediately update the "N changes" count.
 export function liveDiffForRow(row, storeNames) {
   if (!row.existing) return [];
-  const desired = { role: row.role, accessibleLocs: desiredLocsFor(row.storeScope, row.locs), positionTag: row.positionTag };
+  const desired = { role: row.role, accessibleLocs: desiredLocsFor(row.storeScope, row.locs, row.role), positionTag: row.positionTag };
   return diffAgainstExisting(desired, row.existing, { storeNames });
 }
 
@@ -404,3 +406,46 @@ export const INVITE_TEMPLATE_HEADERS = [
 export function buildInviteCsvTemplateRows() {
   return { headers: [...INVITE_TEMPLATE_HEADERS], rows: [] };
 }
+
+// ── Time Off staging layout detection (2026-12-19) ─────────────────────────────────────────────
+// Kept here (small, already loaded with Bulk Import) so detecting the owner's staging sheet does not pull
+// the staging engine into the eager bundle; engine/timeoff-staging.js imports these.
+// ── Columns ─────────────────────────────────────────────────────────────────────────────────────
+// Matched after normHeader (lowercase, non-alphanumerics to single spaces): "Store(s)" -> "store s".
+// "2027 Vacation Overide" is the owner's own spelling and is accepted on purpose.
+export const STAGING_COLUMNS = {
+  name: ['name', 'full name', 'employee name', 'employee'],
+  email: ['email', 'e mail', 'email address'],
+  role: ['role'],
+  positionTag: ['position tag', 'position'],
+  stores: ['store s', 'stores', 'store', 'accessible stores'],
+  access: ['account access', 'access type', 'access'],
+  homeStore: ['home store', 'home location', 'home'],
+  approver1: ['first email approver', 'first approver', '1st approver', 'approver 1', 'primary approver'],
+  approver2: ['second email approver', 'second approver', '2nd approver', 'approver 2', 'secondary approver'],
+  approver3: ['third email approver', 'third approver', '3rd approver', 'approver 3'],
+  jobCode: ['job code or job title', 'job code', 'job title', 'job code title'],
+  hireDate: ['hire date', 'date of hire', 'hired'],
+  ptoOverride: ['2027 pto override', '2027 pto overide', 'pto override', 'pto overide'],
+  vacationOverride: ['2027 vacation override', '2027 vacation overide', 'vacation override', 'vacation overide'],
+};
+// Columns that only the staging layout has. A sheet carrying any of them is a staging sheet.
+const STAGING_ONLY = ['homeStore', 'approver1', 'approver2', 'approver3', 'ptoOverride', 'vacationOverride', 'hireDate'];
+
+export function detectStagingColumns(headerRow) {
+  const norm = (headerRow || []).map(normHeader);
+  const out = {};
+  for (const [field, aliases] of Object.entries(STAGING_COLUMNS)) {
+    out[field] = -1;
+    for (const a of aliases) { const i = norm.indexOf(a); if (i >= 0) { out[field] = i; break; } }
+  }
+  return out;
+}
+
+export function isStagingSheet(text) {
+  const lines = parseCsvLines(text);
+  if (!lines.length) return false;
+  const cols = detectStagingColumns(lines[0]);
+  return STAGING_ONLY.some(f => cols[f] >= 0);
+}
+

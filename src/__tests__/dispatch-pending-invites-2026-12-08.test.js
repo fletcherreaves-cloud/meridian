@@ -135,13 +135,23 @@ describe('RosterInviteModal -- Role + Store scope controls (owner ask 2026-12-08
     expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({ accessibleLocs: undefined, fallbackAccessibleLocs: ['0003708'], role: 'manager' });
   });
 
-  it('"All stores" pill switches the staged scope to explicit null', async () => {
+  // 2026-12-19: "All stores" below admin/owner stages the explicit active-store list (NULL = NO stores for those
+  // roles, per my_locs()); admin/owner keep NULL. This test used to pin NULL for the default (manager) role.
+  it('"All stores" pill stages the active-store list for a manager, and NULL for an owner', async () => {
     const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: () => {} }));
     const allStoresPill = [...container.querySelectorAll('button')].find(b => b.textContent === 'All stores');
     await act(async () => { allStoresPill.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const inviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Invite');
     await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(stagePendingInvite.mock.calls[0][0].accessibleLocs).toBeNull();
+    const staged = stagePendingInvite.mock.calls[0][0].accessibleLocs;
+    expect(Array.isArray(staged)).toBe(true);
+    expect(staged.length).toBeGreaterThan(20);
+    expect(staged).not.toContain('18213');
+
+    const roleSelect = container.querySelector('select');
+    await act(async () => { roleSelect.value = 'owner'; roleSelect.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(stagePendingInvite.mock.calls.at(-1)[0]).toMatchObject({ role: 'owner', accessibleLocs: null });
   });
 
   it('Role select and Position tag input both feed into the staged invite', async () => {

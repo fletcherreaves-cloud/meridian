@@ -644,9 +644,15 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
     await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(stagePendingInvite).toHaveBeenCalledTimes(1);
     expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({
-      email: 'newmgr@example.com', role: 'manager', accessibleLocs: null, positionTag: null,
+      email: 'newmgr@example.com', role: 'manager', positionTag: null,
       accessType: 'full', grantAdmin: false, superAdmin: false, createdBy: 'me-1',
     });
+    // "All stores" for a role below admin/owner is the explicit active-store list (2026-12-19): NULL would be NO
+    // stores for a manager (my_locs() returns NULL only for admin/owner). Closed store 18213 is not in it.
+    const staged = stagePendingInvite.mock.calls[0][0].accessibleLocs;
+    expect(Array.isArray(staged)).toBe(true);
+    expect(staged.length).toBeGreaterThan(20);
+    expect(staged).not.toContain('18213');
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
     expect(signInWithOtp.mock.calls[0][0].email).toBe('newmgr@example.com');
     expect(signInWithOtp.mock.calls[0][0].options.data).toEqual({ name: 'New Manager' });

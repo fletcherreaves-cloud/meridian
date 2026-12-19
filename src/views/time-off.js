@@ -72,7 +72,7 @@ import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/t
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
 import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
-import { realLocs, isNoStoresScope, singleRealLoc, NO_STORES_LOC } from '../engine/accessible-locs.js';
+import { realLocs, isNoStoresScope, singleRealLoc, NO_STORES_LOC, allStoresAccessFor } from '../engine/accessible-locs.js';
 import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
@@ -1773,7 +1773,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
   async function invite(row, manualEmail) {
     setBusyKey(row.key);
     const accessibleLocs = storeScope === 'own' ? undefined
-      : storeScope === 'all' ? null
+      : storeScope === 'all' ? allStoresAccessFor(role) // NULL only for admin/owner
       : locationSelectorLocs(customLocValue, _locTree);
     // Front-loaded grant (owner ask, 2026-12-08: "why can't we front load grants prior to them
     // logging in") -- compute the SAME auto-grant entitlement "Apply Auto Grants" already
@@ -2230,7 +2230,8 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
     if (!name.trim() || !email.trim()) { setMsg('Full name and email are both required.'); return; }
     setSaving(true); setMsg('');
     const emailTrim = email.trim();
-    const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, _locTree);
+    // 'All stores' = NULL only for admin/owner; an explicit active-store list for every other role (NULL = no stores for them).
+    const accessLocs = locValue.level === 'all' ? allStoresAccessFor(role) : locationSelectorLocs(locValue, _locTree);
 
     const existing = await applyInviteToExistingProfile(supabase, emailTrim, {
       role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null });
@@ -3506,7 +3507,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   async function invite(row) {
     setInviteBusyKey(row.key);
     const accessibleLocs = inviteStoreScope === 'own' ? undefined
-      : inviteStoreScope === 'all' ? null
+      : inviteStoreScope === 'all' ? allStoresAccessFor(inviteRole) // NULL only for admin/owner
       : locationSelectorLocs(inviteCustomLocValue, _locTree);
     const res = await sendRosterInvite(row, undefined, {
       role: inviteRole, accessibleLocs, positionTag: invitePositionTag.trim() || null,

@@ -36,8 +36,12 @@
 import * as React from 'react';
 import {
   supabase, stagePendingInvite, loadPendingInvites, loadOrgEmailDirectory, savePanelAccessOverridesBatch,
-  markPendingInviteSent,
+  markPendingInviteSent, grantTimeOffAdmin,
 } from '../lib/supabase.js';
+import { isStagingSheet } from '../engine/bulk-onboarding.js';
+// Lazy: the staging review + its engine load only when a staging sheet is opened (keeps them out of the
+// eager bundle -- this file is reached statically through App.js -> admin.js).
+const StagingImportReview = React.lazy(() => import('./bulk-import-staging.js').then(m => ({ default: m.StagingImportReview })));
 import { sendInviteLink } from '../lib/invite-send.js';
 import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
@@ -67,6 +71,7 @@ const { useState, useEffect, useMemo, useCallback, useRef } = React;
 // this is scratch review state the admin is actively editing, not a record anyone else needs to
 // see, so it doesn't need a Supabase round trip the way that one does.
 const DRAFT_KEY = 'mf_bulk_import_draft_v1';
+const STAGING_TEXT_KEY = 'mf_bulk_import_staging_text_v1';
 
 function loadDraft() {
   try {
@@ -236,6 +241,9 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
   const [duplicateEmails, setDuplicateEmails] = useState(_draft?.duplicateEmails || []);
   const [rows, setRows] = useState(_draft?.rows || []); // null until first parse
   const [parsed, setParsed] = useState(!!_draft);
+  // The owner's 14-column Time Off staging layout (2026-12-19) gets its own dry-run review
+  // (bulk-import-staging.js); any other CSV keeps this tool's original review unchanged.
+  const [stagingText, setStagingText] = useState(() => { try { return localStorage.getItem(STAGING_TEXT_KEY) || ''; } catch { return ''; } });
   // Hoisted here, not inside ImportRow (owner ask: location-selector rollout, 2026-12-14) --
   // ImportRow renders once per staged person, and useCustomLocationGroups() fires its own
   // Supabase load on mount, so calling it per-row would mean one load per row instead of one
@@ -277,6 +285,11 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
 
   function doParse(text) {
     setParseErr('');
+    if (isStagingSheet(text)) {
+      try { localStorage.setItem(STAGING_TEXT_KEY, text); } catch {}
+      setStagingText(text);
+      return;
+    }
     const { rows: parsedRows, duplicateEmails: dupes } = parseInviteCsv(text);
     if (!parsedRows.length) { setParseErr('No rows found — check the file has a Name or Email column with at least one person below it.'); return; }
     const seeded = parsedRows.map((r, i) => {
@@ -329,7 +342,7 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
       const { status } = rowEligibility(row);
       if (status === 'blocked' || status === 'needs_ack') continue;
       if (status === 'noop') { next[i] = { ...row, stageStatus: 'skipped', stageError: null }; skipped++; continue; }
-      const accessibleLocs = desiredLocsFor(row.storeScope, row.locs);
+      const accessibleLocs = desiredLocsFor(row.storeScope, row.locs, row.role); // 'All stores' = explicit active list below admin/owner
       if (row.matchType === 'profile') {
         const { error: upErr, tenantError } = await updateProfileAsAdmin(supabase, row.existing.id, {
           role: row.role, accessible_locs: accessibleLocs, position_tag: row.positionTag || null,
@@ -391,16 +404,24 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
       setRetryEmails(prev => { if (!prev.has(email)) return prev; const n = new Set(prev); n.delete(email); return n; });
       msgs[email] = 'Sign-in link sent.';
       await markPendingInviteSent(email); // so a reload mid-batch can't make this look un-sent
-      if (pend?.accessType === 'timeoff_only') {
+      if (pend?.accessType === 'timeoff_only' || pend?.grantAdmin) {
         await new Promise(r => setTimeout(r, 1500));
         const { data: prof } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
-        if (prof?.id) {
+        if (prof?.id && pend?.accessType === 'timeoff_only') {
           const overrideRows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Invited via Bulk Import, Time Off only' });
           const ovRes = await savePanelAccessOverridesBatch(supabase, overrideRows);
           const ovErr = ovRes.error;
           msgs[email] += ovErr ? ` Time Off only lockdown could not be saved (${ovErr}).` : ' Time Off only lockdown applied.' + tenantNote(ovRes);
-        } else {
-          msgs[email] += ' Their account hasn’t shown up here yet — apply “Time Off only” from their Users row once it appears.';
+        }
+        // A staged Time Off admin / super admin grant (the staging sheet's "Time Off only - Super Admin") is applied
+        // here, at send, the same way Add User Manually applies it -- never later, so a grant someone revoked is not re-applied.
+        if (prof?.id && pend?.grantAdmin) {
+          const grRes = await grantTimeOffAdmin({ personId: prof.id, superAdmin: !!pend.superAdmin });
+          msgs[email] += grRes.error ? ` Time Off admin could not be granted (${grRes.error}) -- grant it from their Users row.`
+            : (pend.superAdmin ? ' Time Off super admin granted.' : ' Time Off admin granted.') + tenantNote(grRes);
+        }
+        if (!prof?.id) {
+          msgs[email] += ' Their account hasn’t shown up here yet — apply “Time Off only” / Time Off admin from their Users row once it appears.';
         }
       }
     }
@@ -416,12 +437,19 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 18 } },
 
+      stagingText && h(React.Suspense, { fallback: div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Loading the staging review...') },
+        h(StagingImportReview, {
+          csvText: stagingText, profiles, pendingInvites, createdBy,
+          onStaged: async () => { await loadCtx(); onChanged?.(); },
+          onStartOver: () => { try { localStorage.removeItem(STAGING_TEXT_KEY); } catch {} setStagingText(''); setCsvText(''); },
+        })),
+
       // ── Step 1: Input ──────────────────────────────────────────────────────
-      !parsed && div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+      !parsed && !stagingText && div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } },
         h(Eyebrow, null, 'Step 1'),
         h(PageTitle, null, 'Upload or paste a CSV'),
         div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
-          'Expected columns, loosely: Name, Email, and optionally Role / Position Tag / Store(s) / Account Access. A missing optional column just leaves that field blank — it never fails the import. Not sure of the exact format? Download the template below and fill it in.'),
+          'Use the template below (the Time Off staging layout): it opens a dry-run preview where the LifeLenz email on file is used by default, and nothing is written until you press Stage. A plain Name/Email/Role/Position Tag/Store(s)/Account Access CSV still works the original way.'),
         div({ style: { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' } },
           btn({ onClick: () => fileRef.current?.click(), type: 'button',
             style: { padding: '9px 16px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' } },
@@ -444,7 +472,7 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
       ),
 
       // ── Step 2: Review table ────────────────────────────────────────────────
-      parsed && div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+      parsed && !stagingText && div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } },
         div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
           div(null, h(Eyebrow, null, 'Step 2'), h(PageTitle, null, `Review ${rows.length} ${rows.length === 1 ? 'person' : 'people'}`)),
           btn({ onClick: () => { clearDraft(); setParsed(false); setRows([]); setCsvText(''); setStageSummary(''); setRestoredNotice(false); }, type: 'button',
