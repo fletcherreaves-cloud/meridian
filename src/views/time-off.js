@@ -331,9 +331,8 @@ export function Banner(props = {}, children) {
 // logging + employee notification were ALREADY built (decideTimeOffRequest's own `comment`
 // param already writes it into time_off_audit_log's after_data and into the requester's
 // notifyTimeOffEvent detail) -- no UI call site ever passed one. This is the missing text box,
-// not new plumbing. Reason is optional (an approver denying for an obvious/already-discussed
-// reason shouldn't be blocked from doing so), matching this file's existing optional-note
-// conventions (RequestTab's own note field).
+// not new plumbing. Reason is REQUIRED (owner, 2026-12-20: "make the deny note a requirement for
+// records purposes"); decideTimeOffRequest also refuses a deny with no reason.
 function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
   const [reason, setReason] = useState('');
   return h(ToModal, {
@@ -342,7 +341,7 @@ function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
     onClose: onCancel,
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
-      div({ style: { fontSize: 12, fontWeight: 700 } }, 'Reason (optional, but recommended)'),
+      div({ style: { fontSize: 12, fontWeight: 700 } }, 'Reason (required)'),
       div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Shown to the employee and recorded in the audit log.'),
       h('textarea', {
         value: reason, onChange: e => setReason(e.target.value), rows: 3, autoFocus: true,
@@ -352,8 +351,8 @@ function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
       div({ style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 } },
         btn({ onClick: onCancel, type: 'button', disabled: busy,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } }, 'Cancel'),
-        btn({ onClick: () => onConfirm(reason.trim() || null), type: 'button', disabled: busy,
-          style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--crit)', color: '#fff', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } }, busy ? 'Denying…' : 'Deny request')),
+        btn({ onClick: () => onConfirm(reason.trim()), type: 'button', disabled: busy || !reason.trim(), 'data-deny-confirm': true,
+          style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--crit)', color: '#fff', cursor: (busy || !reason.trim()) ? 'not-allowed' : 'pointer', opacity: (busy || !reason.trim()) ? .55 : 1, fontWeight: 700, fontSize: 12.5 } }, busy ? 'Denying…' : 'Deny request')),
   ));
 }
 
@@ -688,7 +687,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
               ),
             ])),
           ),
-          !previewChain.length && div({ style: { fontSize: 11, color: 'var(--warn)', marginTop: 6 } }, 'No approver is configured for your store yet -- an admin needs to set up Routing before this can be sent.'),
+          !previewChain.length && div({ style: { fontSize: 11, color: 'var(--warn)', marginTop: 6 } }, 'No approver is set up for your store yet. You can still send it; a Time Off admin will review it.'),
         ),
 
         msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
@@ -997,8 +996,14 @@ export function ApprovalsTab({
 
   const kpiRow = div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
     card(div({ style: { padding: 14 } },
-      div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Pending approvals'),
-      div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, pending.length))),
+      // How approving works (approver guide, 2026-12-20) -- on the one label this tab always shows, empty or not.
+      div({ style: { display: 'flex', alignItems: 'center', fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } },
+        'Pending approvals', h(InfoIcon, { articleKey: 'timeoff_approving_guide' })),
+      div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, pending.length),
+      // A labelled link too (owner, 2026-12-20): the approver guide lives only on this tab, which only
+      // approvers and Time Off admins can open, so nobody else sees it. A 14px "?" alone is hard to find on a phone.
+      div({ 'data-approver-guide-link': '', style: { fontSize: 12, marginTop: 6 } },
+        h(InfoIcon, { articleKey: 'timeoff_approving_guide', label: 'Open the approver guide' })))),
     card(div({ style: { padding: 14 } },
       div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Off this week'),
       div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, offThisWeekCount))),
@@ -8408,20 +8413,27 @@ const HELP_CATEGORIES = [
 // reads as the same house style, grounded in how THIS app's real Time Off system actually works
 // (routing/escalation, carryover rules, the forced-fresh-login security design) rather than
 // generic placeholder text.
+// The step-by-step guides are NOT listed here (owner, 2026-12-20: "lets add the approval guide to the approval
+// screen which wil force gate it to approvers only, and other users will not see it at all and teh admin guide
+// should be the same way"). The approver guide opens from the Approvals tab (ApprovalsTab) and the admin guide
+// from the Admin guide button Time Off admins see at the top of Time Off, so each reaches only its audience.
 const TIME_OFF_HELP_SECTIONS = [
   { heading: 'Requesting time off', color: '#3b82f6', items: [
-    { q: 'How do I request time off?', a: 'Open the My Time Off tab, pick the date range and the type of time off (vacation, PTO, etc.), add a note if you want, and submit. Your request shows as Pending until an approver acts on it.' },
-    { q: 'How does my balance work?', a: 'Your available balance by type (vacation, PTO) is shown on the My Time Off tab. How unused days carry into the new year (use-it-or-lose-it, a capped carryover, or unlimited) is set org-wide by an admin — the same tab shows which rule applies to you and how many days, if any, are at risk.' },
-    { q: 'Can I request a date that falls in a blackout period?', a: 'Blackout dates are periods the org has restricted (often a seasonal high-volume stretch). The app will flag a request that overlaps one — it may still go through with an admin override, but expect it to take longer or need a conversation with your approver first.' },
+    { q: 'How do I request time off?', a: 'On the My Time Off tab, tap + Request Time Off, pick the type (vacation, PTO or holiday) and the dates, add a note if you want, and tap Submit request. If your store has an approver set up, the form shows who will review it before you send it. It stays Pending until an approver acts.' },
+    { q: 'Can I cancel a request?', a: 'Yes, while it is still Pending: tap Cancel next to it under Your requests. Once a request is approved, ask your manager or a Time Off admin to change it.' },
+    { q: 'How does my balance work?', a: 'Your available balance by type (vacation, PTO, holiday) is shown on the My Time Off tab. Pending requests show as pending approval; approved time comes off the balance. How unused days carry into the new year (use-it-or-lose-it, a capped carryover, or unlimited) is set org-wide by an admin -- the same tab shows which rule applies to you.' },
+    { q: 'Can I request a date that falls in a blackout period?', a: 'Blackout dates are periods the org has restricted (often a seasonal high-volume stretch). The app will flag a request that overlaps one -- it may still go through with an approver override, but expect it to take longer or need a conversation with your approver first.' },
   ]},
   { heading: 'Approvals & what happens next', color: '#f59e0b', items: [
-    { q: 'Who approves my request, and how long does it take?', a: 'Each location has its own approval routing — usually your direct manager first. If that approver doesn\'t act within the configured window, the request automatically escalates to a backup approver so it never silently sits forever.' },
-    { q: 'Why was my request denied?', a: 'An approver can leave a short reason when denying a request — it shows directly on that request in your My Time Off tab. If it isn\'t clear, ask your approver directly; a denial isn\'t final in every case and can often be resubmitted for different dates.' },
-    { q: 'Will I be notified when something changes?', a: 'Yes — approvals, denials, and escalations all trigger a notification (the bell icon, plus push/email where you\'ve enabled it) so you don\'t have to keep checking back.' },
+    { q: 'Who approves my request, and how long does it take?', a: 'Usually your manager first, with a backup. When your store has an approver set up, the request form shows who will review it. If a wait time is set and the first approver has not acted, it moves to the backup. If no approver is set up for your store, a Time Off admin approves it.' },
+    { q: 'Why was my request denied?', a: 'An approver can add a short reason when denying a request. It comes with the denied notice in the bell. If it isn\'t clear, ask your approver; you can send a new request for different dates.' },
+    { q: 'Will I be notified when something changes?', a: 'Yes -- approvals and denials show in the bell in the app. Email and phone alerts may not be on yet, so check the bell or your requests on My Time Off.' },
   ]},
   { heading: 'Signing in & getting help', color: '#10b981', items: [
-    { q: 'Why do I have to sign in again every time?', a: 'Time-Off-only accounts don\'t keep a persisted sign-in on purpose — it\'s a deliberate security choice for this kind of restricted access, not a bug. Each time you open the app you\'ll get a fresh magic-link email to sign in with; there\'s no password to remember or reset.' },
-    { q: 'Something looks wrong, or I have an idea for a change', a: 'Use the Contact Us tab right here in this Help window — it goes straight into the same queue the team already triages, whether it\'s a bug, a question, an access issue, or a feature idea.' },
+    { q: 'How do I sign in the first time?', a: 'Tap the sign-in button in your invite email. The app then asks you to create a password (at least eight characters). From then on, sign in with your email and that password.' },
+    { q: 'Why do I have to sign in again every time?', a: 'Time-Off-only accounts don\'t stay signed in on purpose -- it\'s a deliberate security choice for shared phones and computers, not a bug. Each time you open the app fresh, sign in with your email and password.' },
+    { q: 'I forgot my password, or my link says it expired', a: 'Tap Sign in with an email code on the sign-in screen, enter your email, tap Email me a code, and type the 6-digit code we send. Your password stays the same. Still have the code from your invite email? Tap I already have a code instead. Want a new password? Tap Forgot password?, enter your email, and type the 6-digit code from the email we send. Then set a new password.' },
+    { q: 'Something looks wrong, or I have an idea for a change', a: 'Use the Contact Us tab right here in this Help window -- it goes straight into the same queue the team already triages, whether it\'s a bug, a question, an access issue, or a feature idea.' },
   ]},
 ];
 
@@ -8459,6 +8471,25 @@ function TimeOffHelpTopics() {
   );
 }
 
+// Help request stamp (owner, 2026-12-20: "record the app version from the user if a problem is reported or any
+// time a request is made in help. It will guarantee proper recording."). Added to every Contact Us request
+// automatically, never shown in the form, so nobody has to read the version off the header and type it in.
+// Rides in `description` (no new feature_requests column). Each piece falls back to "unknown" on its own, so a
+// missing window/navigator/version can never stop the request from sending.
+export function helpRequestStamp(now = new Date()) {
+  let version = 'unknown', device = 'unknown', sent = 'unknown';
+  try {
+    const v = typeof window !== 'undefined' ? window.__MERIDIAN_VERSION__ : null;
+    if (v != null && String(v).trim()) version = 'v' + String(v).trim().replace(/^v/i, '');
+  } catch { /* keep unknown */ }
+  try {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : null;
+    if (ua && String(ua).trim()) device = String(ua).trim().slice(0, 200);
+  } catch { /* keep unknown */ }
+  try { sent = now.toISOString(); } catch { /* keep unknown */ }
+  return ['--', `App version: ${version}`, `Device: ${device}`, `Sent: ${sent}`].join('\n');
+}
+
 export function TimeOffHelpModal({ me, onClose }) {
   const [helpTab, setHelpTab] = useState('topics');
   const [cat, setCat] = useState('question');
@@ -8474,7 +8505,7 @@ export function TimeOffHelpModal({ me, onClose }) {
     const label = HELP_CATEGORIES.find(c => c.id === cat)?.label || 'Question';
     const saved = await saveFeatureRequest({
       title: `[Time Off] ${label}: ${text.slice(0, 60)}${text.length > 60 ? '…' : ''}`,
-      description: text,
+      description: text + '\n\n' + helpRequestStamp(),
       category: `Time Off · ${label}`,
       submitted_by: me?.name || me?.email || 'Time Off user',
     });
@@ -8492,7 +8523,7 @@ export function TimeOffHelpModal({ me, onClose }) {
       { id: 'contact', label: phLabel('envelope-simple', 'Contact Us') },
     ] }),
     div({ style: { marginTop: 14 } },
-      helpTab === 'topics' ? h(TimeOffHelpTopics, null)
+      helpTab === 'topics' ? h(TimeOffHelpTopics)
       : sent
       ? div({ style: { display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' } },
           div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--good)' } }, 'Sent -- thanks.'),
@@ -9228,6 +9259,12 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         onClick: () => setHelpOpen(true), type: 'button', title: 'Help & Support',
         style: { padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: 'pointer', border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)' },
       }, phLabel('question', 'Help')),
+      // Admin guide (owner, 2026-12-20: "add a button in admin section for direct link to this help article").
+      // Opens the Time Off admin guide (timeoff_onboarding_guide) in place, the same article card the "?" icons
+      // open. Time Off admins only, and hidden in Employee view or View As, like the admin tabs (effectiveAdmin).
+      effectiveAdmin && span({ 'data-timeoff-admin-guide': true, style: { display: 'inline-flex' } },
+        h(InfoIcon, { articleKey: 'timeoff_onboarding_guide', label: phLabel('book-open', 'Admin guide'),
+          labelStyle: { padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', textDecoration: 'none', whiteSpace: 'nowrap' } })),
       // App version (owner, 2026-12-19: "add a small app version number to time off panel"), so
       // anyone reporting a problem can say which build they are on.
       // window.__MERIDIAN_VERSION__ is set by App.js from changelog-latest.js (the only module

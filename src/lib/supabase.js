@@ -11452,6 +11452,11 @@ export async function notifyTimeOffEvent({ userId, title, detail, loc, requestId
 // against) and is silently ignored rather than erroring, so a caller never has to special-case it.
 export async function decideTimeOffRequest({ id, status, comment, overrideBucket }) {
   if (!supabase) return { error: 'Supabase not configured' };
+  // A deny needs a reason (owner, 2026-12-20: "make the deny note a requirement for records
+  // purposes"). Checked here too, not only in DenyReasonModal, so no caller can skip it.
+  if (status === 'denied' && !String(comment || '').trim()) {
+    return { error: 'Add a reason to deny this request. The employee sees it and it is kept in the audit log.' };
+  }
   const { data: before } = await supabase.from('time_off_requests').select('status, person_id, loc, bucket, start_date, end_date').eq('id', id).maybeSingle();
   const patch = { status, decided_at: new Date().toISOString() };
   if (overrideBucket && status === 'approved' && overrideBucket !== before?.bucket) patch.bucket = overrideBucket;

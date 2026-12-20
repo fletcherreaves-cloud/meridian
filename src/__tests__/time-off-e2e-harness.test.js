@@ -96,7 +96,7 @@ async function submitAs(me, { bucket = 'vacation', startDate, endDate, note = nu
   if (chain.length) await lib.saveTimeOffApprovalSteps(id, chain);
   return { error: null, id, chain };
 }
-async function decideAs(approver, id, status) { H.backend.setUid(approver.id); return lib.decideTimeOffRequest({ id, status }); }
+async function decideAs(approver, id, status) { H.backend.setUid(approver.id); return lib.decideTimeOffRequest({ id, status, comment: status === 'denied' ? 'Test deny reason' : undefined }); }
 const balanceOf = async (personId, bucket, year = 2026) => (await lib.loadTimeOffBalances({ year })).find(b => b.personId === personId && b.bucket === bucket);
 const auditActions = () => H.backend.table('time_off_audit_log').map(a => a.action);
 

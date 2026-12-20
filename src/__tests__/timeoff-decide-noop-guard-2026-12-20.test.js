@@ -87,3 +87,19 @@ describe('cancelTimeOffRequest refuses to report a cancel that did not happen', 
     expect((await rows('time_off_audit_log')).map(r => r.action)).toContain('request.cancel');
   });
 });
+
+describe('a deny needs a reason (owner, 2026-12-20)', () => {
+  it('refuses a deny with no reason or only spaces, and changes nothing', async () => {
+    for (const comment of [undefined, '', '   ']) {
+      const res = await lib.decideTimeOffRequest({ id: 'req-1', status: 'denied', comment });
+      expect(res.error).toMatch(/reason/i);
+    }
+    expect((await rows('time_off_requests'))[0].status).toBe('pending');
+    expect(await rows('time_off_audit_log')).toHaveLength(0);
+  });
+  it('a deny with a reason goes through', async () => {
+    const res = await lib.decideTimeOffRequest({ id: 'req-1', status: 'denied', comment: 'Short-staffed that week' });
+    expect(res.error).toBeNull();
+    expect((await rows('time_off_requests'))[0].status).toBe('denied');
+  });
+});

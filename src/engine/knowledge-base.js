@@ -6,6 +6,7 @@
 // the panel shell, and loads THIS module on first click. Never import this file statically from the
 // startup path -- scripts/check-bundle-budget.mjs fails the build if its chunk becomes eager.
 import * as React from 'react';
+import { printKbArticle, exportKbArticlePdf } from '../utils/kb-article-export.js';
 
 const h    = React.createElement;
 const div  = (props, ...c) => h('div',    props, ...c);
@@ -65,46 +66,133 @@ const KB_ARTICLES = {
     detail: '**What it offers:** A role-aware checklist broken into three cadences — **DAILY** (load fresh data, check Home/At A Glance, review Priority Brief, spot-check a store), **WEEKLY** (lock the week\'s projection, run Proj vs Actuals, check DI Calibration, review Food Cost, generate Intelligence Briefs), and **MONTHLY** (lock the month\'s projection, calibrate all forecast models, review channel mix, revenue review, operator roll-up briefs) — plus a **Key Features** quick-reference section explaining Store KB, Shift Analysis, Why Engine, and other cross-cutting tools in one place. Each step names the exact panel/button to use, not just the general idea.\n\n**How the data is obtained:** This is static guide content (`WORKFLOW_GUIDE_SECTIONS` in `App.js`) — it doesn\'t read any live data itself. The WEEKLY and MONTHLY sections are hidden for roles at level 5+ (AS/GM/SM-AM-DM) since those are district-wide lock/calibration cadences a single-store role doesn\'t run; DAILY and Key Features show for every role.\n\n**What it represents:** A deliberately opinionated, current-state answer to "what do I actually do, and where" — written to match the real current location of each step\'s panel, which moves over time as panels get promoted, renamed, or merged (e.g. Projections/Proj vs Actuals/DI Calibration moved out of Test Kitchen into the real sidebar in v5.685; this guide\'s own copy is kept in sync with moves like that, not just written once).\n\n**How to read and use it:** New to the app, or unsure what to do today vs. this week vs. this month? Start here rather than guessing from the sidebar. Each step is short by design — if a step\'s own panel needs more depth, that panel has its own Panel Guide article (follow the InfoIcon ⓘ on that panel) rather than this guide trying to explain everything inline.',
   },
 
-  // Owner ask, 2026-12-08: in-app version of the step-by-step Time Off onboarding process --
-  // memory/project-timeoff-onboarding-guide.md's own content, adapted to KB_ARTICLES' markdown
-  // subset (mdToNodes supports #/##/### headers, -/* bullets, **bold**, --- rules -- no tables,
-  // so the three-state reference table there becomes a plain bullet breakdown here). Verified
-  // against the same real code paths that memory doc cites (AddUserManuallyModal/
-  // RosterInviteModal/BulkImportTool/applyAutoGrant in src/views/time-off.js and
-  // src/lib/supabase.js), not re-derived from memory.
+  // Time Off admin guide (owner ask 2026-12-08, rewritten 2026-12-20 for the go-live). Source:
+  // memory/project-timeoff-onboarding-guide.md. Each fact was checked against the code it describes:
+  // sign-in and the forced password (src/components/AuthGate.js mustSetPasswordAfterSignIn,
+  // ForgotEmailScreen/ForgotOTPScreen), the email (supabase/functions/auth-send-email LINK_EXPIRY_NOTE,
+  // CODE_BLOCK), server-side accounts and the Time Off only lock (supabase/functions/invite-ensure-user,
+  // src/lib/staged-invite-send.js), staged allotments applied when the account is created
+  // (handle_new_user in supabase/schema-rls-hardening-d-2026-12-16.sql), TIME_OFF_FIRST_YEAR and
+  // TIME_OFF_EXEMPT_ROLES (src/engine/time-off.js, time-off-grants.js), the Florida switch, Users
+  // (AdminUsersTab: Send invites, Adjust/flashSaved, Deactivate/Reactivate, Remove invite,
+  // fmtLastLogin) and the Reports year selector (src/views/time-off.js).
   timeoff_onboarding_guide: {
     title: 'Onboarding a new employee into Time Off',
     category: 'App Guide',
-    summary: 'The simplified, correct process for adding someone to Time Off -- why Apply Auto Grants always skips anyone who hasn\'t logged in yet, and how to stage people without sending invites.',
-    detail: '**The one rule everything else follows:** a `profiles` row (and therefore a `personId`) cannot exist until Supabase\'s `auth.users` table has a real row for that person, which only happens the instant they click their magic-link email and sign in for the first time. `handle_new_user()`\'s database trigger then creates their `profiles` row automatically, pulling in whatever role/store/position-tag was staged for them.\n\n' +
-      '**Three distinct states, not two:**\n' +
-      '- **Staged** -- a `pending_invites` row only, no email sent yet. Not on the Users list yet, or still shows "NO LOGIN YET." Apply Auto Grants skips them -- no `personId` exists.\n' +
-      '- **Invited** -- same as above, PLUS a sign-in email has gone out. Still shows "NO LOGIN YET." Apply Auto Grants still skips them.\n' +
-      '- **Logged in** -- a real `profiles` row exists, created the moment they first signed in. Shows their actual status. Apply Auto Grants works.\n\n' +
-      'The "NO LOGIN YET" pill on the Users screen is literally telling you this: the invite may already be sent, but nothing in `time_off_balances` can be written against that person until they complete their first sign-in.\n\n' +
-      '### Onboarding one person\n' +
-      '1. **Add them** -- Invite from Employee Roster (picks them up from LifeLenz automatically) or + Add User Manually (for anyone not on a roster). Both support Time Off only access and granting Time Off Admin/Super Admin at the same moment. **Both only stage the person** under Users, in the Staged section. No email goes out. Send the invite from Users when you are ready: **Send invite** on their row, or **Send invites** for everyone staged in the current view.\n' +
-      '2. **Wait for them to actually sign in.** No further step needed -- the instant they click the link, their account and role/store/position-tag apply atomically and "NO LOGIN YET" clears.\n' +
-      '3. **Apply Auto Grants** -- Users tab (bulk, over whoever is currently visible under your filters), the Eligibility Worksheet, or the per-row Adjust action. Computes vacation + PTO from job title + hire/promotion date against the Manager Benefit Guide table (or your own custom benefit tiers, if set), and writes it as an auto grant.\n' +
-      '4. Done -- their balance shows under Vacation/PTO on their row and in their own My Time Off tab.\n\n' +
-      '### Onboarding a batch of people, staged first\n' +
-      'The only tool built for "stage everyone now, send invites later/in waves":\n' +
-      '1. **Admin → Users → Bulk Import** (or Time Off → Users → Bulk Import -- same tool).\n' +
-      '2. **Upload a CSV** (or download the template first). Columns: Name, Email, and optionally Role / Position Tag / Store(s) / Account Access.\n' +
-      '3. **Review the table** -- a real match against an existing profile or pending invite shows the field-level diff and must be explicitly acknowledged before Stage All will touch it. Nothing is silently overwritten.\n' +
-      '4. **Stage All** -- writes to `pending_invites` (or updates an existing profile directly, for a real match) with **zero emails sent.** Everyone staged this way is in the "Staged" state above.\n' +
-      '5. **Send in waves, whenever ready** -- a separate list shows everyone staged-but-unsent; select however many and send. This is the step that actually emails the sign-in link.\n' +
-      '6. From here it\'s identical to the single-person flow -- wait for each to sign in, then Apply Auto Grants picks them up.\n\n' +
-      '### If a grant comes out wrong\n' +
-      '- Apply Auto Grants **never overwrites a value an admin has set by hand** (`grant_source: \'manual\'`) -- always safe to re-run.\n' +
-      '- To correct a specific person, edit their balance directly (Adjust, or Grant & Carryover). That edit both fixes the number immediately and marks it `manual`, permanently protected from a future bulk run.\n' +
-      '- Every auto-grant is logged in the Time Off audit log (`balance.auto_grant`) with who/what/when, even though there\'s no single "undo all" button.\n\n' +
-      '**Work-domain emails (separate, optional):** a work email from the Organization Structure workbook (Operator/Supervisor/GM columns or its broader contact sheet) is matched by normalized full name against the roster and shown as the preferred invite address. It has no bearing on whether Apply Auto Grants can run for someone -- it only affects which address an invite goes to.\n\n' +
-      '### The invite email itself\n' +
-      'Every magic-link sign-in email in the app -- a Bulk Import "Send in waves" send, Send invite on Users, all of them -- shares ONE Supabase Auth template, not a separate email per invite surface. It is sent via Resend from `notifications@notify.meridianbi.app` (branded "Meridian", not "Supabase Auth"), subject "Your Meridian sign-in link", and the link is valid for **7 days** and single-use (bumped up from the 1-hour default, owner ask 2026-12-08 -- people being invited are not sitting at their inbox waiting).\n\n' +
-      '**If a link lapses unused, nothing needs to be cleaned up.** `consumed_at` on that person\'s `pending_invites` row only gets set the instant a REAL first sign-in happens -- an expired, never-clicked link just leaves them sitting in "Send in waves" as staged/not-sent, exactly like before it was ever sent. Re-check them and click Send Selected again for a fresh link; there is no duplicate-account risk and no special resend procedure.\n\n' +
-      '**If the app logs you out mid-review (Step 2, before Stage All has run):** your review table autosaves to that browser as you edit it -- reopening Bulk Import restores it automatically with a "nothing was lost" banner, rather than losing the work (a real first bulk upload hit exactly this, v6.005). Once Stage All actually succeeds, the real save already happened as a `pending_invites` row regardless of anything that happens to the browser afterward -- Step 3 showing "N staged, not sent" is the proof it went through, independent of whatever Step 2 looked like when you last saw it.\n\n' +
-      '**Customizing the email itself is a Supabase Auth project setting, not application code** -- there is no `schema-*.sql` file for it. The subject and HTML body (`mailer_subjects_magic_link` / `mailer_templates_magic_link_content`) are editable any time via the Supabase Management API or dashboard, and apply globally to every magic-link send, not per-invite. Known gotcha measured live 2026-12-08: a config change can take several minutes to actually reach the mailer -- the sender name changed before the body content did on the same propagation wave, so always send a fresh real test afterward rather than trusting the Management API\'s own read-back of the saved config. The project also has a separate, low built-in send-rate cap (`rate_limit_email_sent`) that blocks real multi-person sends long before anything else would -- raised to 100/hour the same day specifically so a 40-person "Send in waves" batch does not get silently throttled.',
+    summary: 'For Time Off admins: how people go from staged to invited to signed in, how sign-in works, and the Users tools for go-live.',
+    detail: [
+      '**Who this is for:** the owner, the Time Off super admin and the backup Time Off admins. Everything below happens in Time Off, on the Users tab, unless it says otherwise.',
+      '',
+      '### How people sign in',
+      '- Nobody can make their own account. An account is made on the server only when a Time Off admin sends an invite to someone who is already staged.',
+      '- The invite email has a **Sign in** button and a **6-digit code**. Each is good for **7 days** and works once.',
+      '- The first time someone signs in from the email, the app asks them to **create a password** (at least eight characters). There is no skip. After that they sign in with their email and that password.',
+      '- Rather not type a password, or the invite link already used or expired? On the sign-in screen tap **Sign in with an email code**, enter the email, then tap **Email me a code** and type the 6-digit code from that email. The password stays the same. Already holding the code from the invite email? Tap **I already have a code** instead.',
+      '- Password forgotten? On the sign-in screen tap **Forgot password?**, enter the email, and type the 6-digit code from the new email. Then set a new password.',
+      '- Time Off only accounts have to sign in again each time they open the app fresh (a new tab, or after closing the browser). That is on purpose, for shared phones and computers.',
+      '- Every invite sent from Time Off is **Time Off only**. The lock is saved on the server before the email goes out.',
+      '',
+      '### The three states',
+      '- **Staged** -- on Users with a yellow Staged pill, home store and allotments showing. No email has gone out and there is no account yet.',
+      '- **Invited** -- the invite went out. Their account was made at that moment, with the staged role, stores, home store and allotments already on it. Users shows them as Active with Last login **Never**.',
+      '- **Signed in** -- Last login shows the date and time of their latest sign-in, in your own time zone.',
+      'Reports → Invite Status lists who was invited, who accepted and who is overdue.',
+      '',
+      '### Years, states and who gets time off',
+      '- Time Off starts in **2027**. Users, balances and Reports show 2027 now. From January on they follow the calendar year.',
+      '- Time Off runs in **Oklahoma only** for now. Florida stores stay out of every picker and list until Settings → Grant & Carryover → **Florida stores in Time Off** is turned on. Nothing is deleted either way.',
+      '- **Owners are exempt** and get no vacation, PTO or holiday. Admins still get theirs.',
+      '- Time off starts the calendar year after a hire or promotion date.',
+      '- Each type can show in days or hours (Settings → Grant & Carryover). If PTO is set to hours, it shows in hours everywhere.',
+      '',
+      '### Inviting people who are already staged',
+      '1. Narrow Users by store, patch, group or role, or tap **Office / Above Store**.',
+      '2. Fix anyone marked **Needs a real email** first: tap their name and change the Invite email. They are left out of invite waves until it is fixed.',
+      '3. Tap **Send invites** to email everyone staged in that view who has not been invited, then **Yes, send**. Or use **Send invite** on one row.',
+      '4. Use **Resend invite** on a row if the email never arrived or the link ran out. Nothing needs cleaning up first.',
+      'A wave sends one email at a time, so a big one takes a minute.',
+      '',
+      '### Adding someone new',
+      '- **Invite from Employee Roster** -- picks the person from LifeLenz and works out their allotments from job title and hire date. It only stages them: they show under Staged on Users and no email goes out until you send the invite.',
+      '- **+ Add User Manually** -- for someone not in LifeLenz. It also only stages them; send the invite from Users when ready. Set their allotments by tapping their name.',
+      '- **Bulk Import** -- for a batch. Upload the CSV, review it, then **Stage All** (no emails go out). Send the invites later from Users. Bulk Import sets role and stores; set allotments by tapping a name. If you get logged out mid-review, the review table autosaves and comes back when you reopen Bulk Import.',
+      '',
+      '### Fixing balances',
+      '- **Adjust** on a row edits Vacation, PTO and Holiday for the year shown. A green **Saved 2027** tag flashes on the row when it saves. If the save is refused, a message says why.',
+      '- Tap a staged person\'s name to change their name, home store, job title, invite email or allotments before they are invited.',
+      '- A number set by hand is never overwritten by **Apply Auto Grants** (under **More**). Staged people already get their allotments when the invite goes out, so you rarely need it.',
+      '- Every change lands in the Time Off audit log.',
+      '',
+      '### When someone leaves',
+      '- **Deactivate** on their row turns off their sign-in and moves them to the **Deactivated** section at the bottom of Users (tap it to show). Balances and history are kept.',
+      '- **Reactivate** in that section brings them back.',
+      '- For a staged person who should not be invited, **Remove invite** takes them off the list.',
+      '',
+      '### Approvals and reports',
+      '- If no approver is set up for a store, its requests go to the Time Off admins, and every Time Off admin gets the bell notice. See **Approving time off** for the approver side.',
+      '- Reports has a **Year** selector next to the report tabs. It starts on the current Time Off year and goes up to next year.',
+    ].join('\n'),
+  },
+
+  // Approver guide (owner ask 2026-12-20, Time Off go-live). Checked against: resolveApprovalChain /
+  // isWaitingRoutingRow / planEscalations (src/engine/time-off.js); RequestTab.submit (bell to the
+  // first approver only) and ApprovalsTab / DenyReasonModal / TeamCalendarTab / PersonDrilldownModal
+  // (src/views/time-off.js); scripts/time-off-escalate.mjs (bell to the backup on escalation);
+  // is_active_time_off_approver (supabase/schema-time-off-teams-enforcement-2026-12-07.sql, Primary and
+  // Secondary both decide); time_off_requests_authority (supabase/schema-timeoff-write-authority-
+  // 2026-12-19.sql: no self-approval, first decision wins); enforce_time_off_balance
+  // (supabase/schema-time-off.sql: approve takes the days, cancelling an approved request returns
+  // them); decideTimeOffRequest (src/lib/supabase.js: the requester's bell carries the reason).
+  // Email for Time Off still goes to one address only (supabase/functions/send-push, not yet deployed
+  // for everyone), so the article points approvers at the bell.
+  timeoff_approving_guide: {
+    title: 'Approving time off',
+    category: 'App Guide',
+    summary: 'For GMs and other approvers: how a request reaches you, how to approve or deny it, and what the employee sees.',
+    detail: [
+      '**Who this is for:** GMs, supervisors and anyone else a Time Off admin has set up to approve time off.',
+      '',
+      '### How a request reaches you',
+      '- Each person or store has its approvers set in Time Off → Settings → Teams. The **Primary** approver is first and the **Secondary** is the backup.',
+      '- When someone sends a request, the Primary gets a notice in the app\'s **bell**.',
+      '- If a wait time is set and the Primary has not acted in time, the request moves to the Secondary, who then gets a bell notice. The Secondary can act any time, even before that.',
+      '- Someone covering for an approver who is out takes over for the dates they cover.',
+      '- Nobody approves their own time off. When a GM asks for time off, it skips them and goes to the next approver.',
+      '- If nobody is set up for a store, or the approver has not signed in yet, the request goes to the next approver set up, and finally to the Time Off admins.',
+      '',
+      '### Finding requests',
+      '1. Open Time Off. An **Approvals** tab shows up when something is waiting.',
+      '2. Each card shows the person, the type (vacation, PTO or holiday), the dates and how much time.',
+      '3. You can also approve or deny from **Team Calendar** (tap a day) or from a person\'s card (tap their name).',
+      '',
+      '### Approve or deny',
+      '1. Tap the **check** to approve. The time comes off their balance right away.',
+      '2. Tap the **X** to deny. A short reason is required: the employee sees it and it is saved in the audit log.',
+      '3. A yellow banner means the dates fall in a blackout. **Override & Approve** shows only if your role is allowed to override that blackout.',
+      '4. If PTO is short but vacation can cover it, **Approve w/ Vacation in lieu** uses vacation instead.',
+      '5. An approval that would take someone below zero is refused. Ask the Time Off admin to check their balance.',
+      '',
+      '### Two approvers at once',
+      '- The first decision wins. If the other approver already acted, you get a message saying so and nothing changes.',
+      '',
+      '### Cancelling',
+      '- The employee can cancel a request while it is still pending. Nothing came off their balance yet, so nothing changes.',
+      '- There is no button yet to cancel a request after it is approved. If plans change, tell the Time Off admin. When an approved request is cancelled, the time goes back on the balance.',
+      '',
+      '### What you can and cannot see',
+      '- Only requests that are routed to you, as Primary or Secondary approver. Requests routed to someone else do not show, even at your own store.',
+      '- Your own requests never show in your Approvals list.',
+      '- Think a request is missing? It may be routed to someone else. Ask the Time Off admin to check its routing.',
+      '- Settings shows Grant & Carryover and Blackout Dates as read-only, so you can check the rules before you decide.',
+      '',
+      '### What the employee sees',
+      '- On My Time Off their request shows **pending** until someone acts, then **approved**, **denied** or **cancelled**.',
+      '- They get a bell notice when it is approved or denied, with your reason if you gave one.',
+      '- While it is pending, their balance shows the time as pending approval. Approved time comes off the balance.',
+      '',
+      '### Notices',
+      '- Count on the **bell** in the app. Email and phone alerts may not be on yet, so check Approvals each time you open Time Off.',
+    ].join('\n'),
   },
 
   // MODEL HEALTH
@@ -1137,10 +1225,11 @@ function mdToNodes(text){
   if(!text) return [];
   const lines=text.split('\n');
   const nodes=[];
-  let inList=false, listItems=[];
+  // listTag: numbered steps ("1. ...") render as an ordered list so the step numbers show; "-"/"*" stay bullets.
+  let inList=false, listItems=[], listTag='ul';
   const flushList=()=>{
     if(listItems.length){
-      nodes.push(h('ul',{style:{margin:'4px 0 8px 0',paddingLeft:18}},
+      nodes.push(h(listTag,{style:{margin:'4px 0 8px 0',paddingLeft:18}},
         listItems.map((li,i)=>h('li',{key:i,style:{fontSize:'10px',color:'var(--text)',lineHeight:1.6,marginBottom:2}},inlineFmt(li)))));
       listItems=[]; inList=false;
     }
@@ -1155,8 +1244,8 @@ function mdToNodes(text){
     if(/^#\s/.test(trimmed)){flushList();nodes.push(h('div',{key:i,style:{fontSize:'13px',fontWeight:800,color:'var(--amber)',marginBottom:6,marginTop:10,borderBottom:'.5px solid var(--bdr)',paddingBottom:4}},trimmed.replace(/^#+\s*/,'')));continue;}
     if(/^##\s/.test(trimmed)){flushList();nodes.push(h('div',{key:i,style:{fontSize:'11px',fontWeight:700,color:'var(--text)',marginBottom:4,marginTop:10}},trimmed.replace(/^#+\s*/,'')));continue;}
     if(/^###\s/.test(trimmed)){flushList();nodes.push(h('div',{key:i,style:{fontSize:'10px',fontWeight:700,color:'var(--amber)',marginBottom:3,marginTop:8,letterSpacing:'.3px',textTransform:'uppercase'}},trimmed.replace(/^#+\s*/,'')));continue;}
-    if(/^[-*]\s/.test(trimmed)){inList=true;listItems.push(trimmed.replace(/^[-*]\s/,''));continue;}
-    if(/^\d+\.\s/.test(trimmed)){inList=true;listItems.push(trimmed.replace(/^\d+\.\s/,''));continue;}
+    if(/^[-*]\s/.test(trimmed)){if(listTag!=='ul')flushList();listTag='ul';inList=true;listItems.push(trimmed.replace(/^[-*]\s/,''));continue;}
+    if(/^\d+\.\s/.test(trimmed)){if(listTag!=='ol')flushList();listTag='ol';inList=true;listItems.push(trimmed.replace(/^\d+\.\s/,''));continue;}
     if(/^---+$/.test(trimmed)){flushList();nodes.push(h('div',{key:i,style:{height:1,background:'var(--bdr)',margin:'8px 0'}}));continue;}
     if(/^\*\*.*\*\*:?$/.test(trimmed)){flushList();nodes.push(h('div',{key:i,style:{fontSize:'10px',fontWeight:700,color:'var(--amber)',marginTop:8,marginBottom:2}},trimmed.replace(/\*\*/g,'')));continue;}
     flushList();
@@ -1244,6 +1333,7 @@ function KnowledgeBasePanel({onClose}) {
               color:'var(--amber)',marginBottom:5}},selected.category),
             div({style:{fontSize:'15px',fontWeight:800,color:'var(--text)',letterSpacing:'-.2px',
               marginBottom:6}},selected.title),
+            h(ArticleActions,{key:selected.key,article:selected}),
             div({style:{fontSize:'10px',color:'var(--text2)',lineHeight:1.6,
               padding:'8px 12px',background:'var(--surf2)',borderRadius:'var(--r)',
               marginBottom:14,borderLeft:'3px solid var(--amber)'}},selected.summary),
@@ -1259,10 +1349,31 @@ function KnowledgeBasePanel({onClose}) {
   );
 }
 
+// Print / Export for any article (owner, 2026-12-20: "for all help articles, allow for print and export").
+// Print shows the article alone in the shared print overlay and prints it; Export downloads "<title>.pdf".
+// See utils/kb-article-export.js. Shown on the InfoIcon card and in the Knowledge Base panel's article view.
+function ArticleActions({article}) {
+  const [status, setStatus] = React.useState('');
+  const onExport = async () => {
+    if (status === 'busy') return;
+    setStatus('busy');
+    try { await exportKbArticlePdf(article); setStatus(''); }
+    catch { setStatus('failed'); }
+  };
+  const style = {fontSize:'10px',padding:'4px 10px',fontWeight:600,cursor:'pointer'};
+  return div({'data-kb-actions':'',style:{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',marginBottom:12}},
+    btn({type:'button',className:'btn btn-sm',style,title:'Print this article',
+      onClick:e=>{e.stopPropagation();printKbArticle(article);}},'Print'),
+    btn({type:'button',className:'btn btn-sm',style:{...style,opacity:status==='busy'?.6:1},disabled:status==='busy',
+      title:'Download this article as a PDF',onClick:e=>{e.stopPropagation();onExport();}},
+      status==='busy'?'Exporting...':'Export'),
+    status==='failed'&&div({style:{fontSize:'10px',color:'var(--crit)'}},'Export failed. Try again, or use Print and choose Save as PDF.'));
+}
+
 // The popup card InfoIcon shows for one article (the markup InfoIcon used to render inline).
 function InfoCard({article, onClose}) {
   return div({
-      style:{position:'fixed',zIndex:500,width:420,maxHeight:'80vh',overflowY:'auto',
+      style:{position:'fixed',zIndex:500,width:'min(420px, calc(100vw - 72px))',maxHeight:'80vh',overflowY:'auto',
         background:'var(--surf)',border:'.5px solid var(--bdr2)',borderRadius:'var(--rl)',
         boxShadow:'0 12px 40px rgba(0,0,0,.7)',top:'50%',left:'50%',
         transform:'translate(-50%,-50%)',padding:20},
@@ -1278,6 +1389,7 @@ function InfoCard({article, onClose}) {
         ),
         btn({className:'btn btn-sm',onClick:onClose},'✕')
       ),
+      h(ArticleActions,{article}),
       div({style:{fontSize:'10px',color:'var(--text2)',fontWeight:500,padding:'6px 10px',
         background:'var(--surf2)',borderRadius:'var(--r)',marginBottom:12,lineHeight:1.5}},
         article.summary),
