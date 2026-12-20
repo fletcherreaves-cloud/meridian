@@ -576,6 +576,7 @@ export function buildStagedInviteRows(pendingInvites = [], { profiles = [] } = {
       name: inv.stagedName || email, email, preferredEmail: email,
       role: inv.role || null, positionTag: inv.positionTag || null, accessibleLocs: inv.accessibleLocs ?? null,
       loc: inv.stagedLoc || null, invitedAt: inv.invitedAt || null, jobTitleCode: inv.stagedJobCode || null, accessType: inv.accessType || null,
+      grantAdmin: !!inv.grantAdmin, superAdmin: !!inv.superAdmin,
       stagedGrant: { year: inv.stagedGrantYear ?? null, vacation: inv.stagedVacationDays ?? null, pto: inv.stagedPtoDays ?? null, holiday: inv.stagedHolidayDays ?? null },
     });
   }
@@ -1094,6 +1095,28 @@ export function daysRequested(startDate, endDate) {
   return Math.round((e - s) / 86400000) + 1;
 }
 
+// Name search that ignores accents and case (owner, 2026-12-20): typing "Zukarr" finds "Zükarr",
+// "jose" finds "José". Every Time Off name search box goes through this so they all behave the same.
+export function foldName(s) {
+  return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+export function nameMatches(name, query) {
+  const q = foldName(query).trim().replace(/\s+/g, ' ');
+  if (!q) return true;
+  return foldName(name).replace(/\s+/g, ' ').includes(q);
+}
+
+// Default vacation days for an admin-recorded date range on the Record Vacation screen (owner,
+// 2026-12-20): crew work 5 days a week, so a full week off is 5 vacation days. Counted by length,
+// not by weekday (crew often work weekends, so a Sat-Sun absence must not come out as 0):
+// 5 per full 7-day week + min(leftover days, 5). Both dates inclusive; 0 for a missing/backwards
+// range. Only that screen's default -- daysRequested() above and the employee form are unchanged.
+export function vacationDaysForRange(startDate, endDate) {
+  const n = daysRequested(startDate, endDate);
+  if (n <= 0) return 0;
+  return 5 * Math.floor(n / 7) + Math.min(n % 7, 5);
+}
+
 // ── Admin-entered partial (fractional) day amounts (owner ask, 2026-12-08) ───────────────────────
 // Self-service RequestTab stays whole-day-only (daysRequested() above, unchanged) -- this is the
 // one path an admin can use to log a real, already-approved time_off_requests row for a
@@ -1404,7 +1427,18 @@ export function planEscalations({ requests = [], steps = [], now = new Date() } 
 // State/Patch/Location scope (there's no single loc to test against) and from the "Utilization by
 // store" breakdown's per-store rows -- grouped instead under a `loc:null` ("District/patch") row
 // so they're never silently dropped from the total, just not attributable to one store's bar.
-export function timeOffUtilizationReport({ balances = [], policies = null, scopeLocs = null, scopePersonId = null, year = new Date().getFullYear() } = {}) {
+// Forfeiture warnings only make sense close to the year's end (owner, 2026-12-20: Fletcher, Molly
+// and Zükarr showed as "at risk" on the FY2027 report in December 2026, before that year had even
+// started). Days only count as at risk while their year is the current one AND it is on or after
+// this month (1-12). A future year, a past year, or earlier in the current year shows no risk.
+export const FORFEIT_WARNING_FROM_MONTH = 10;
+export function forfeitWarningOpen(year, asOf = new Date()) {
+  const d = asOf instanceof Date ? asOf : new Date(asOf);
+  if (isNaN(+d)) return false;
+  return Number(year) === d.getFullYear() && d.getMonth() + 1 >= FORFEIT_WARNING_FROM_MONTH;
+}
+
+export function timeOffUtilizationReport({ balances = [], policies = null, scopeLocs = null, scopePersonId = null, year = new Date().getFullYear(), asOf = new Date() } = {}) {
   const rows = balances.filter(b => {
     if (b.year !== year || b.bucket === 'unpaid') return false;
     if (scopePersonId) return b.personId === scopePersonId;
@@ -1476,7 +1510,9 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
   // forfeits only the amount OVER the cap; unlimited_carryover never forfeits anything.
   const rule = policies?.carryoverRule || 'use_it_or_lose_it';
   const cap = policies?.carryoverCapDays;
+  const windowOpen = forfeitWarningOpen(year, asOf);
   const atRiskDaysOf = (p) => {
+    if (!windowOpen) return 0;
     if (rule === 'unlimited_carryover') return 0;
     if (rule === 'capped_carryover') return cap == null ? 0 : Math.max(0, p.available - cap);
     return Math.max(0, p.available); // use_it_or_lose_it (and any unrecognized value -- the safer default)

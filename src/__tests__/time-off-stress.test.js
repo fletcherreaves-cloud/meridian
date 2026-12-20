@@ -256,7 +256,7 @@ describe('full replay through src/lib/supabase.js at volume', () => {
         // account, exempt from the new self-approval guard) for those so this volume replay
         // doesn't trip the exact hole 2026-12-06's fix was built to close.
         H.backend.setUid(r.personId === fx.roles.vp.id ? fx.roles.admin.id : fx.roles.vp.id);
-        const res = await lib.decideTimeOffRequest({ id, status: r.status });
+        const res = await lib.decideTimeOffRequest({ id, status: r.status, comment: r.status === 'denied' ? 'Test deny reason' : undefined });
         if (res.error) refused++;
       } else if (r.status === 'cancelled') {
         await lib.cancelTimeOffRequest(id);

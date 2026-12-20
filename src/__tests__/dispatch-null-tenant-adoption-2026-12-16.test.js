@@ -610,8 +610,10 @@ describe('the staged-invite surfaces never claim "locked in" for a login that ca
   it('Admin wizard, Add User Manually and sendRosterInvite all prefer limitedViewNote over the "locked in" text', () => {
     expect(fs.readFileSync('src/views/admin.js', 'utf8')).toMatch(/existing\.limitedViewNote \|\| 'Role, store and position tag are locked in/);
     const t = fs.readFileSync('src/views/time-off.js', 'utf8');
-    expect(t).toMatch(/existing\.limitedViewNote \|\| 'Role, store and position tag are locked in/);
     expect(t).toMatch(/existing\.limitedViewNote \|\| 'Role\/store locked in\.'/);
+    // 2026-12-20: Add User Manually and stageRosterInvite stage only; both append limitedViewNote to the "is staged" text.
+    expect(t).toMatch(/is staged\. Send the invite from Users when you're ready\.` \+ \(existing\.limitedViewNote \? ' ' \+ existing\.limitedViewNote : ''\)/);
+    expect(t).not.toMatch(/'Role, store and position tag are locked in/);
   });
 });
 
