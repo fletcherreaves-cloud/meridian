@@ -7,6 +7,7 @@ import { wrapSupabaseClient, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from '.
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
 import { defaultVisibilityFor } from '../constants.js';
+import { ledgerOpsByLocMonth, mergeEbosDailyWithLedger, mergeEbosMonthWithLedger } from './ebos-ledger-fallback.js';
 import { replaceDarStoreDays, darRowsToManualPayload, isRealStoreLoc } from './dar-replace.js';
 import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '../engine/report-asof.js';
 import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
@@ -4593,18 +4594,22 @@ export async function loadEbosMonthlyByStore(year, month) {
   const start   = `${y}-${m}-01`;
   const lastDay = new Date(Number(year), Number(month), 0).getDate();
   const end     = `${y}-${m}-${String(lastDay).padStart(2, '0')}`;
-  const { data, error } = await supabase
-    .from('qsr_ebos_daily')
-    .select('loc,ops_purchases')
-    .gte('date', start)
-    .lte('date', end);
+  const [{ data, error }, reachQ, ledgerQ] = await Promise.all([
+    supabase.from('qsr_ebos_daily').select('loc,ops_purchases').gte('date', start).lte('date', end),
+    // eBOS's newest date, stream-wide: decides whether this month falls back to the Purchase Ledger.
+    supabase.from('qsr_ebos_daily').select('date').order('date', { ascending: false }).limit(1),
+    supabase.from('fob_rows').select('loc,date,ops_supplies').gte('date', start).lte('date', end).not('ops_supplies', 'is', null),
+  ]);
   if (error) { console.error('loadEbosMonthlyByStore:', error); return {}; }
   const map = {};
   for (const r of data || []) {
     const loc = String(parseInt(r.loc, 10));
     map[loc] = (map[loc] || 0) + (r.ops_purchases || 0);
   }
-  return map;
+  // Purchase Ledger fallback for a month eBOS does not fully cover (src/lib/ebos-ledger-fallback.js).
+  // A failed side query leaves the eBOS map exactly as before.
+  if (reachQ.error || ledgerQ.error) { console.warn('loadEbosMonthlyByStore: ledger fallback skipped:', (reachQ.error || ledgerQ.error).message); return map; }
+  return mergeEbosMonthWithLedger(map, ledgerOpsByLocMonth(ledgerQ.data), `${y}-${m}`, reachQ.data?.[0]?.date || null);
 }
 
 // ── QSRSoft People reports → Perf-Review People metrics (Notes 32) ────────────
@@ -4739,9 +4744,17 @@ export async function loadEbosDaily(daysBack = 400) {
   const iso = cutoff.toISOString().slice(0, 10);
   const data = await fetchAll((from, to) => supabase.from('qsr_ebos_daily')
     .select('loc,date,ops_purchases').gte('date', iso).order('date').range(from, to), 1000, 'qsr_ebos_daily');
-  return (data || []).map(r => ({
+  const ebos = (data || []).map(r => ({
     loc: String(parseInt(r.loc, 10)), date: _mkDate(r.date), opsPurchases: r.ops_purchases ?? 0,
   }));
+  // Purchase Ledger fallback for months eBOS does not fully cover (it stops 2026-11-17): one row per
+  // store-month dated the ledger's through-date, source:'ledger' (src/lib/ebos-ledger-fallback.js).
+  let ledgerRows = [];
+  try {
+    ledgerRows = await fetchAll((from, to) => supabase.from('fob_rows')
+      .select('loc,date,ops_supplies').gte('date', iso).not('ops_supplies', 'is', null).order('date').range(from, to), 1000, 'fob_rows ops_supplies');
+  } catch (e) { console.warn('[Meridian] loadEbosDaily: ledger fallback skipped:', e?.message || e); }
+  return mergeEbosDailyWithLedger(ebos, ledgerOpsByLocMonth(ledgerRows), _mkDate);
 }
 
 // ── QSRSoft daily-activity aggregated summary ─────────────────────────────────

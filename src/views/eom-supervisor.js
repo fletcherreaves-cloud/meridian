@@ -28,6 +28,7 @@
 import * as React from 'react';
 import { STORE_NAMES, sNameC, DEF_SETTINGS, activeStoreLocs } from '../constants.js';
 import { loadEbosMonthlyByStore } from '../lib/supabase.js';
+import { ledgerNote } from '../lib/ebos-ledger-fallback.js';
 import { metricAvg, metricSeries } from '../engine/metric-source.js';
 import { fobSnapshotByStore } from '../engine/eom-inventory.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
@@ -1087,8 +1088,10 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
             ? h('span', { style: { color: grn } }, '✓ FOB data in session')
             : h('span', { style: { color: amber } }, '○ No FOB data — food cost actuals will be missing'),
           Object.keys(ebosByLoc).length > 0
-            ? h('span', { style: { color: grn } }, '✓ eBOS op supplies: ' + Object.keys(ebosByLoc).length + ' stores')
+            ? h('span', { style: { color: grn } }, '✓ ' + (ebosByLoc.__meta?.ledgerLocs?.length ? 'Op supplies' : 'eBOS op supplies') + ': ' + Object.keys(ebosByLoc).length + ' stores')
             : h('span', { style: { color: muted } }, '○ No eBOS data for period'),
+          // Purchase Ledger fallback (src/lib/ebos-ledger-fallback.js): a month total, never daily detail -- say so.
+          ledgerNote(ebosByLoc.__meta) ? h('span', { style: { color: muted } }, ledgerNote(ebosByLoc.__meta)) : null,
         )
       ),
 

@@ -24,8 +24,13 @@ vi.mock('@supabase/supabase-js', () => ({
         lte(col, val) {
           builder._lte = val;
           __calls.push({ table, gte: builder._gte, lte: val });
-          return Promise.resolve({ data: __fakeConfig.rows, error: null });
+          // fob_rows (Purchase Ledger fallback, 2026-12-19) chains .not() after .lte(); it has no rows here.
+          const res = { data: table === 'qsr_ebos_daily' ? __fakeConfig.rows : [], error: null };
+          return { then: (ok, bad) => Promise.resolve(res).then(ok, bad), not: () => Promise.resolve(res) };
         },
+        // eBOS newest-date probe (same fallback): no rows -> no reach.
+        order() { return builder; },
+        limit() { return Promise.resolve({ data: [], error: null }); },
       };
       return builder;
     },
@@ -45,6 +50,9 @@ beforeEach(async () => {
 describe('#365 loadEbosMonthlyByStore date bounds', () => {
   it('uses the REAL last day of a 28-day February, not a hardcoded 31', async () => {
     await loadEbosMonthlyByStore(2026, 2);
+    expect(__calls[0].table).toBe('qsr_ebos_daily');
+    // the Purchase Ledger fallback's fob_rows read uses the same month bounds
+    expect(__calls.find(c => c.table === 'fob_rows')).toMatchObject({ gte: '2026-02-01', lte: '2026-02-28' });
     expect(__calls[0].gte).toBe('2026-02-01');
     expect(__calls[0].lte).toBe('2026-02-28');   // 2026 is not a leap year
   });
