@@ -313,7 +313,8 @@ describe('TimeOffHelpModal -- "simple request form only" (owner scope decision)'
     await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(saveFeatureRequest).toHaveBeenCalledWith(expect.objectContaining({
       category: 'Time Off · Feature idea',
-      description: 'Could Reports export to PDF too?',
+      // The user's words first, then the automatic App version / Device / Sent stamp (helpRequestStamp, 2026-12-20).
+      description: expect.stringMatching(/^Could Reports export to PDF too\?\n\n--\nApp version: /),
       submitted_by: 'Molly McGill',
     }));
     expect(saveFeatureRequest.mock.calls[0][0].title).toContain('[Time Off] Feature idea');

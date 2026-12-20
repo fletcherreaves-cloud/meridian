@@ -106,9 +106,12 @@ describe('Knowledge Base -- timeoff_onboarding_guide (rewritten for go-live, 202
     expect(view).toContain("'Remove invite'");
     for (const s of ['**Send invites**', '**Needs a real email**', '**Resend invite**', '**Adjust**',
       `**Saved ${TIME_OFF_FIRST_YEAR}**`, '**Deactivate**', '**Deactivated**', '**Reactivate**', '**Remove invite**',
-      '**Apply Auto Grants**', '**More**', '**Year** selector', 'version']) {
+      '**Apply Auto Grants**', '**More**', '**Year** selector']) {
       expect(detail, s).toContain(s);
     }
+    // The "app version next to Help" line was removed (owner, 2026-12-20, "remove for now"): Help requests now
+    // record the version on their own (helpRequestStamp), so the guide no longer asks anyone to read it out.
+    expect(detail).not.toContain('next to **Help**');
   });
 
   it('renders numbered steps as an ordered list', () => {

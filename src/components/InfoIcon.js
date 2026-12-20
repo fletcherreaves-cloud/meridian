@@ -48,8 +48,9 @@ export function KnowledgeBasePanel({onClose}) {
 
 // `label` (optional, 2026-12-20): render a text link instead of the small "?" circle, for places where
 // a 14px dot is too small to find or tap (Time Off's own Help window, read mostly on phones). Same article
-// card either way.
-export function InfoIcon({articleKey, inline, label}) {
+// card either way. `labelStyle` (optional) is merged over the text-link look, so a caller can show the
+// same link as a bordered button (Time Off's "Admin guide" header button).
+export function InfoIcon({articleKey, inline, label, labelStyle}) {
   const [open, setOpen] = React.useState(false);
   const { kb, failed } = useKnowledgeBase(open);
   const title = Object.prototype.hasOwnProperty.call(KB_INDEX, articleKey) ? KB_INDEX[articleKey] : null;
@@ -63,7 +64,7 @@ export function InfoIcon({articleKey, inline, label}) {
       onClick:(e)=>{e.stopPropagation();setOpen(o=>!o);},
       title:'Open: '+title,
       style:{background:'none',border:'none',padding:0,cursor:'pointer',color:'var(--text)',textDecoration:'underline',
-        fontWeight:700,fontSize:'inherit',fontFamily:'inherit',textAlign:'left'}
+        fontWeight:700,fontSize:'inherit',fontFamily:'inherit',textAlign:'left',...(labelStyle||{})}
     }, label) : h('span', {
       onClick:(e)=>{e.stopPropagation();setOpen(o=>!o);},
       title:'Click for details: '+title,

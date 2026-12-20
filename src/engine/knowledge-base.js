@@ -6,6 +6,7 @@
 // the panel shell, and loads THIS module on first click. Never import this file statically from the
 // startup path -- scripts/check-bundle-budget.mjs fails the build if its chunk becomes eager.
 import * as React from 'react';
+import { printKbArticle, exportKbArticlePdf } from '../utils/kb-article-export.js';
 
 const h    = React.createElement;
 const div  = (props, ...c) => h('div',    props, ...c);
@@ -130,8 +131,6 @@ const KB_ARTICLES = {
       '### Approvals and reports',
       '- If no approver is set up for a store, its requests go to the Time Off admins. No bell goes out for those, so check the Approvals tab every day. See **Approving time off** for the approver side.',
       '- Reports has a **Year** selector next to the report tabs. It starts on the current Time Off year and goes up to next year.',
-      '- If you also use the full Meridian app, opening Time Off asks for your Time Off PIN once per tab.',
-      '- The app version shows in small type next to **Help** at the top of Time Off. Include it when you report a problem.',
     ].join('\n'),
   },
 
@@ -1334,6 +1333,7 @@ function KnowledgeBasePanel({onClose}) {
               color:'var(--amber)',marginBottom:5}},selected.category),
             div({style:{fontSize:'15px',fontWeight:800,color:'var(--text)',letterSpacing:'-.2px',
               marginBottom:6}},selected.title),
+            h(ArticleActions,{key:selected.key,article:selected}),
             div({style:{fontSize:'10px',color:'var(--text2)',lineHeight:1.6,
               padding:'8px 12px',background:'var(--surf2)',borderRadius:'var(--r)',
               marginBottom:14,borderLeft:'3px solid var(--amber)'}},selected.summary),
@@ -1347,6 +1347,27 @@ function KnowledgeBasePanel({onClose}) {
       )
     )
   );
+}
+
+// Print / Export for any article (owner, 2026-12-20: "for all help articles, allow for print and export").
+// Print shows the article alone in the shared print overlay and prints it; Export downloads "<title>.pdf".
+// See utils/kb-article-export.js. Shown on the InfoIcon card and in the Knowledge Base panel's article view.
+function ArticleActions({article}) {
+  const [status, setStatus] = React.useState('');
+  const onExport = async () => {
+    if (status === 'busy') return;
+    setStatus('busy');
+    try { await exportKbArticlePdf(article); setStatus(''); }
+    catch { setStatus('failed'); }
+  };
+  const style = {fontSize:'10px',padding:'4px 10px',fontWeight:600,cursor:'pointer'};
+  return div({'data-kb-actions':'',style:{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',marginBottom:12}},
+    btn({type:'button',className:'btn btn-sm',style,title:'Print this article',
+      onClick:e=>{e.stopPropagation();printKbArticle(article);}},'Print'),
+    btn({type:'button',className:'btn btn-sm',style:{...style,opacity:status==='busy'?.6:1},disabled:status==='busy',
+      title:'Download this article as a PDF',onClick:e=>{e.stopPropagation();onExport();}},
+      status==='busy'?'Exporting...':'Export'),
+    status==='failed'&&div({style:{fontSize:'10px',color:'var(--crit)'}},'Export failed. Try again, or use Print and choose Save as PDF.'));
 }
 
 // The popup card InfoIcon shows for one article (the markup InfoIcon used to render inline).
@@ -1368,6 +1389,7 @@ function InfoCard({article, onClose}) {
         ),
         btn({className:'btn btn-sm',onClick:onClose},'✕')
       ),
+      h(ArticleActions,{article}),
       div({style:{fontSize:'10px',color:'var(--text2)',fontWeight:500,padding:'6px 10px',
         background:'var(--surf2)',borderRadius:'var(--r)',marginBottom:12,lineHeight:1.5}},
         article.summary),

@@ -8136,6 +8136,25 @@ function TimeOffHelpTopics({ isAdmin = false } = {}) {
   );
 }
 
+// Help request stamp (owner, 2026-12-20: "record the app version from the user if a problem is reported or any
+// time a request is made in help. It will guarantee proper recording."). Added to every Contact Us request
+// automatically, never shown in the form, so nobody has to read the version off the header and type it in.
+// Rides in `description` (no new feature_requests column). Each piece falls back to "unknown" on its own, so a
+// missing window/navigator/version can never stop the request from sending.
+export function helpRequestStamp(now = new Date()) {
+  let version = 'unknown', device = 'unknown', sent = 'unknown';
+  try {
+    const v = typeof window !== 'undefined' ? window.__MERIDIAN_VERSION__ : null;
+    if (v != null && String(v).trim()) version = 'v' + String(v).trim().replace(/^v/i, '');
+  } catch { /* keep unknown */ }
+  try {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : null;
+    if (ua && String(ua).trim()) device = String(ua).trim().slice(0, 200);
+  } catch { /* keep unknown */ }
+  try { sent = now.toISOString(); } catch { /* keep unknown */ }
+  return ['--', `App version: ${version}`, `Device: ${device}`, `Sent: ${sent}`].join('\n');
+}
+
 export function TimeOffHelpModal({ me, onClose, isAdmin = false }) {
   const [helpTab, setHelpTab] = useState('topics');
   const [cat, setCat] = useState('question');
@@ -8151,7 +8170,7 @@ export function TimeOffHelpModal({ me, onClose, isAdmin = false }) {
     const label = HELP_CATEGORIES.find(c => c.id === cat)?.label || 'Question';
     const saved = await saveFeatureRequest({
       title: `[Time Off] ${label}: ${text.slice(0, 60)}${text.length > 60 ? '…' : ''}`,
-      description: text,
+      description: text + '\n\n' + helpRequestStamp(),
       category: `Time Off · ${label}`,
       submitted_by: me?.name || me?.email || 'Time Off user',
     });
@@ -8905,6 +8924,12 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         onClick: () => setHelpOpen(true), type: 'button', title: 'Help & Support',
         style: { padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: 'pointer', border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)' },
       }, phLabel('question', 'Help')),
+      // Admin guide (owner, 2026-12-20: "add a button in admin section for direct link to this help article").
+      // Opens the Time Off admin guide (timeoff_onboarding_guide) in place, the same article card the "?" icons
+      // open. Time Off admins only, and hidden in Employee view or View As, like the admin tabs (effectiveAdmin).
+      effectiveAdmin && span({ 'data-timeoff-admin-guide': true, style: { display: 'inline-flex' } },
+        h(InfoIcon, { articleKey: 'timeoff_onboarding_guide', label: phLabel('book-open', 'Admin guide'),
+          labelStyle: { padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', textDecoration: 'none', whiteSpace: 'nowrap' } })),
       // App version (owner, 2026-12-19: "add a small app version number to time off panel"), so
       // anyone reporting a problem can say which build they are on.
       // window.__MERIDIAN_VERSION__ is set by App.js from changelog-latest.js (the only module
