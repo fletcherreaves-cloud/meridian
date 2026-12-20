@@ -77,57 +77,39 @@ describe('AddUserManuallyModal: Super Admin', () => {
     expect(container.textContent).toContain('Super Admin -- no restrictions within Time Off');
   });
 
-  it('checking it grants superAdmin:true once the new profile is found', async () => {
-    vi.useFakeTimers();
-    try {
-      fromMock.mockImplementation((table) => {
-        if (table === 'profiles') {
-          return {
-            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'molly-id' }) }) }),
-            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
-          };
-        }
-        throw new Error('unexpected table ' + table);
-      });
-      const { container } = await mount(React.createElement(AddUserManuallyModal, { onChanged: vi.fn(), onClose: vi.fn() }));
-      await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'Molly McGill'); });
-      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'u01@meridian.test'); });
-      await act(async () => { findButton(container, 'Time Off Admin').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      const superCheckbox = container.querySelector('#super-admin-toggle');
-      await act(async () => { superCheckbox.click(); });
-      await act(async () => { findButton(container, 'Send Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(grantTimeOffAdmin).toHaveBeenCalledWith({ personId: 'molly-id', superAdmin: true });
-      expect(container.textContent).toContain('Time Off Super Admin granted.');
-    } finally {
-      vi.useRealTimers();
-    }
+  // 2026-12-20: Add User Manually stages only. Super Admin is staged on the invite and granted when the invite is
+  // sent from Users (sendStagedInvite); nothing is granted or emailed now.
+  it('checking it stages superAdmin:true on the invite (granted later, when the invite is sent from Users)', async () => {
+    fromMock.mockImplementation((table) => {
+      if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'molly-id' }) }) }) };
+      throw new Error('unexpected table ' + table);
+    });
+    const { container } = await mount(React.createElement(AddUserManuallyModal, { onChanged: vi.fn(), onClose: vi.fn() }));
+    await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'Molly McGill'); });
+    await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'u01@meridian.test'); });
+    await act(async () => { findButton(container, 'Time Off Admin').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const superCheckbox = container.querySelector('#super-admin-toggle');
+    await act(async () => { superCheckbox.click(); });
+    await act(async () => { findButton(container, 'Stage').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({ grantAdmin: true, superAdmin: true });
+    expect(grantTimeOffAdmin).not.toHaveBeenCalled();
+    expect(signInWithOtp).not.toHaveBeenCalled();
   });
 
-  it('switching back to "Regular user" resets Super Admin so a stale checked state is never sent', async () => {
-    vi.useFakeTimers();
-    try {
-      fromMock.mockImplementation((table) => {
-        if (table === 'profiles') {
-          return {
-            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'x' }) }) }),
-            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
-          };
-        }
-        throw new Error('unexpected table ' + table);
-      });
-      const { container } = await mount(React.createElement(AddUserManuallyModal, { onChanged: vi.fn(), onClose: vi.fn() }));
-      await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'Someone'); });
-      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'someone@example.com'); });
-      await act(async () => { findButton(container, 'Time Off Admin').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      await act(async () => { container.querySelector('#super-admin-toggle').click(); });
-      await act(async () => { findButton(container, 'Regular user').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      await act(async () => { findButton(container, 'Send Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(grantTimeOffAdmin).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
+  it('switching back to "Regular user" resets Super Admin so a stale checked state is never staged', async () => {
+    fromMock.mockImplementation((table) => {
+      if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'x' }) }) }) };
+      throw new Error('unexpected table ' + table);
+    });
+    const { container } = await mount(React.createElement(AddUserManuallyModal, { onChanged: vi.fn(), onClose: vi.fn() }));
+    await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'Someone'); });
+    await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'someone@example.com'); });
+    await act(async () => { findButton(container, 'Time Off Admin').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { container.querySelector('#super-admin-toggle').click(); });
+    await act(async () => { findButton(container, 'Regular user').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { findButton(container, 'Stage').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({ grantAdmin: false, superAdmin: false });
+    expect(grantTimeOffAdmin).not.toHaveBeenCalled();
   });
 });
 
@@ -166,50 +148,40 @@ describe('RosterInviteModal: Account Access Type + Time Off Admin (previously mi
     expect(container.textContent).toContain('Time Off only');
   });
 
-  it('switching to "Time Off only" writes the real lockdown rows once the new profile is found', async () => {
-    vi.useFakeTimers();
-    try {
-      fromMock.mockImplementation((table) => {
-        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'pat-id' }) }) }) };
-        throw new Error('unexpected table ' + table);
-      });
-      const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));
-      await act(async () => { findButton(container, 'Time Off only').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(savePanelAccessOverridesBatch).toHaveBeenCalledTimes(1);
-      const rows = savePanelAccessOverridesBatch.mock.calls[0][1];
-      expect(rows.every(r => r.scope_id === 'pat-id')).toBe(true);
-      expect(rows.filter(r => r.mode === 'deny').length).toBeGreaterThan(100);
-      expect(rows.find(r => r.panel_id === 'time-off' && r.mode === 'allow')).toBeTruthy();
-      expect(container.textContent).toContain('Time Off only lockdown applied.');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('"Grant Time Off Admin" + "Super Admin" together grant real super admin for the invited person', async () => {
-    vi.useFakeTimers();
-    try {
-      fromMock.mockImplementation((table) => {
-        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'pat-id' }) }) }) };
-        throw new Error('unexpected table ' + table);
-      });
-      const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));
-      await act(async () => { container.querySelector('#roster-grant-admin').click(); });
-      await act(async () => { container.querySelector('#roster-super-admin').click(); });
-      await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(grantTimeOffAdmin).toHaveBeenCalledWith({ personId: 'pat-id', superAdmin: true });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('a plain invite with neither option set never looks up the new profile at all (same as before this change)', async () => {
+  // 2026-12-20: the modal stages only. Time Off only and Time Off Admin / Super Admin are staged on the invite and
+  // applied when it is sent from Users (sendStagedInvite); nothing is written to the account or emailed now.
+  it('"Time Off only" is staged on the invite; no lockdown rows are written yet', async () => {
+    fromMock.mockImplementation((table) => {
+      if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'pat-id' }) }) }) };
+      throw new Error('unexpected table ' + table);
+    });
     const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));
-    await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(fromMock.mock.calls.length).toBeLessThanOrEqual(1);   // only the pre-send existing-account check -- no post-send profile polling
+    await act(async () => { findButton(container, 'Time Off only').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { findButton(container, 'Stage').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({ email: 'u02@meridian.test', accessType: 'timeoff_only' });
+    expect(savePanelAccessOverridesBatch).not.toHaveBeenCalled();
+    expect(signInWithOtp).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Pat Taylor is staged');
+  });
+
+  it('"Grant Time Off Admin" + "Super Admin" together are staged on the invite', async () => {
+    fromMock.mockImplementation((table) => {
+      if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'pat-id' }) }) }) };
+      throw new Error('unexpected table ' + table);
+    });
+    const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));
+    await act(async () => { container.querySelector('#roster-grant-admin').click(); });
+    await act(async () => { container.querySelector('#roster-super-admin').click(); });
+    await act(async () => { findButton(container, 'Stage').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({ grantAdmin: true, superAdmin: true });
+    expect(grantTimeOffAdmin).not.toHaveBeenCalled();
+    expect(signInWithOtp).not.toHaveBeenCalled();
+  });
+
+  it('a plain stage never looks up the new profile afterwards', async () => {
+    const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));
+    await act(async () => { findButton(container, 'Stage').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(fromMock.mock.calls.length).toBeLessThanOrEqual(1);   // only the existing-account check
   });
 });
 

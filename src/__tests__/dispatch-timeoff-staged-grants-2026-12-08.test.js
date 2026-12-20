@@ -89,6 +89,30 @@ describe('stagePendingInvite staged grant columns', () => {
     expect(r.accessible_locs).toEqual(['3708']);
   });
 
+  // 2026-12-20: staging from "Invite from Employee Roster" / "+ Add User Manually" also records the name, job code and
+  // home store the Users > Staged list shows, and finally honours fallbackAccessibleLocs (passed since 2026-12-12, never read).
+  it('stagedName / stagedJobCode / stagedLoc are written when given and left alone when not', async () => {
+    await lib.stagePendingInvite({ email: 'named@example.com', role: 'gm', stagedName: ' Pat Person ', stagedJobCode: '00641', stagedLoc: '0003708' });
+    let r = await row('named@example.com');
+    expect(r.staged_name).toBe('Pat Person');
+    expect(r.staged_job_code).toBe('00641');
+    expect(r.staged_loc).toBe('3708');
+    await lib.stagePendingInvite({ email: 'named@example.com', role: 'gm' });
+    r = await row('named@example.com');
+    expect(r.staged_name).toBe('Pat Person');
+    expect(r.staged_job_code).toBe('00641');
+    expect(r.staged_loc).toBe('3708');
+  });
+
+  it('fallbackAccessibleLocs scopes a brand-new invite with no explicit stores; an explicit value or an already-staged scope wins', async () => {
+    await lib.stagePendingInvite({ email: 'own@example.com', role: 'gm', fallbackAccessibleLocs: ['0003708'] });
+    expect((await row('own@example.com')).accessible_locs).toEqual(['0003708']);
+    await lib.stagePendingInvite({ email: 'own@example.com', role: 'gm', fallbackAccessibleLocs: ['0005183'] });
+    expect((await row('own@example.com')).accessible_locs).toEqual(['0003708']);
+    await lib.stagePendingInvite({ email: 'all@example.com', role: 'do', accessibleLocs: null, fallbackAccessibleLocs: ['0003708'] });
+    expect((await row('all@example.com')).accessible_locs).toBe(null);
+  });
+
   it('a stagedGrant.loc of "0000000" (literally all zeros) does not collapse to an empty string', () => {
     // String(stagedGrant.loc).replace(/^0+/, '') || String(stagedGrant.loc) -- the `||` fallback
     // exists exactly for this edge case; assert it directly rather than only through the common path.

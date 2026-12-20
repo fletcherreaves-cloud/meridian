@@ -576,6 +576,7 @@ export function buildStagedInviteRows(pendingInvites = [], { profiles = [] } = {
       name: inv.stagedName || email, email, preferredEmail: email,
       role: inv.role || null, positionTag: inv.positionTag || null, accessibleLocs: inv.accessibleLocs ?? null,
       loc: inv.stagedLoc || null, invitedAt: inv.invitedAt || null, jobTitleCode: inv.stagedJobCode || null, accessType: inv.accessType || null,
+      grantAdmin: !!inv.grantAdmin, superAdmin: !!inv.superAdmin,
       stagedGrant: { year: inv.stagedGrantYear ?? null, vacation: inv.stagedVacationDays ?? null, pto: inv.stagedPtoDays ?? null, holiday: inv.stagedHolidayDays ?? null },
     });
   }
