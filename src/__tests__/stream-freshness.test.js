@@ -273,12 +273,14 @@ describe('severityColor() / streamByKey() -- shared primitives for per-panel fre
 });
 
 describe('coverage audit additions (2026-09-16) -- eBOS, Forecast Week Cache, and 6 month-keyed streams', () => {
-  it('eBOS and Forecast Week Cache use the default date field, checked like any daily stream', () => {
+  it('Forecast Week Cache uses the default date field; eBOS reads its pull date, checked like any daily stream', () => {
     const ebos = STREAMS.find(x => x.key === 'ebos');
     const fwc = STREAMS.find(x => x.key === 'forecastWeekCache');
     expect(ebos).toMatchObject({ dsField: 'ebosRows', cadenceDays: 1 });
     expect(fwc).toMatchObject({ dsField: 'forecastWeekCache', cadenceDays: 1 });
-    expect(ebos.dateField).toBeUndefined();
+    // 2026-12-19: eBOS reads `ebosPullDate` (src/lib/ebos-ledger-fallback.js) so Purchase Ledger rows merged
+    // into ds.ebosRows never move the retired pull's own last date.
+    expect(ebos.dateField).toBe('ebosPullDate');
     expect(fwc.dateField).toBeUndefined();
   });
 

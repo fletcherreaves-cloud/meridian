@@ -1650,7 +1650,10 @@ export function autoPopulateKPIs(review, ds) {
   // down — left reading ds.fobRows exactly as before. Only foodOB's own actual-fill switched
   // to the auto qsr_fob source (qsrFobRowsForLoc/fobByRange, just below).
   const fobM   = byMonth(ds.fobRows);
-  const ebosM  = byMonth(ds.ebosRows); // eBOS daily op-supplies purchases (Notes 32 #4)
+  // eBOS daily op-supplies purchases (Notes 32 #4) + Purchase Ledger residual rows. byMonth keys by month number only, so
+  // the review's own year is filtered first: Dec 2025 eBOS must not land in Dec 2026 (2026-12-19).
+  const _ebosYear = review.year || new Date().getFullYear();
+  const ebosM  = byMonth((ds.ebosRows || []).filter(r => { const d = r.date instanceof Date ? r.date : new Date(String(r.date).slice(0, 10) + 'T00:00:00'); return d.getFullYear() === _ebosYear; }));
   // Dispatch #161 — ds.qsrFobRows (auto-pulled qsr_fob stream), pre-filtered to this
   // review's own loc so fobByRange (which has no locs param — v5.203's own fix note) only
   // ever scans/aggregates this store's rows, called once per month inside the loop below.

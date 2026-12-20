@@ -161,22 +161,39 @@ function _fobWindowRatio(deltas, legKey, start, end) {
 function _ebosSum(ds, loc, range) {
   // Only a COMPLETE window: the automated eBOS stream is paused (last row 2026-11-17), so a window it only partly reaches would
   // silently total a partial period (Nov showed ~44% of the real full-month figure and graded green). Reach is judged on the whole
-  // stream's newest date, not this store's, since a store can legitimately have no purchase on a given day.
+  // stream's newest eBOS date, not this store's, since a store can legitimately have no purchase on a given day.
+  // Purchase Ledger residual rows (source:'ledger', src/lib/ebos-ledger-fallback.js) are one total for periodStart..periodEnd, so
+  // they never move the reach: a day past eBOS counts as covered only inside a ledger period the window contains WHOLE, and a
+  // window that cuts through a ledger period is incomplete (a period total cannot be split by day).
+  const _day = v => { const d = v instanceof Date ? v : new Date(v); return isNaN(d) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+  const rows = ds?.ebosRows || [];
   let reach = null;
-  for (const r of (ds?.ebosRows || [])) {
-    const d = r.date instanceof Date ? r.date : new Date(r.date);
-    if (!isNaN(d) && (reach == null || d > reach)) reach = d;
+  for (const r of rows) {
+    if (r.source === 'ledger') continue;
+    const d = _day(r.date);
+    if (d && (reach == null || d > reach)) reach = d;
   }
-  const eDay = new Date(range.e.getFullYear(), range.e.getMonth(), range.e.getDate());
-  if (reach == null || new Date(reach.getFullYear(), reach.getMonth(), reach.getDate()) < eDay) return null;
+  const sDay = _day(range.s), eDay = _day(range.e);
   const L = _normLoc(loc);
   let sum = 0, any = false;
-  for (const r of (ds?.ebosRows || [])) {
+  const periods = [];
+  for (const r of rows) {
     if (_normLoc(r.loc) !== L) continue;
+    if (r.source === 'ledger') {
+      const ps = _day(r.periodStart || r.date), pe = _day(r.periodEnd || r.date);
+      if (!ps || !pe || pe < sDay || ps > eDay) continue;
+      if (ps < sDay || pe > eDay) return null;
+      periods.push([ps, pe]); sum += r.opsPurchases || 0; any = true;
+      continue;
+    }
     const d = r.date instanceof Date ? r.date : new Date(r.date);
     if (isNaN(d) || d < range.s || d > range.e) continue;
     sum += r.opsPurchases || 0;
     any = true;
+  }
+  for (let d = new Date(sDay); d <= eDay; d.setDate(d.getDate() + 1)) {
+    if (reach && d <= reach) continue;
+    if (!periods.some(([a, b]) => d >= a && d <= b)) return null;
   }
   return any ? sum : null;
 }

@@ -339,7 +339,7 @@ export const STREAMS = [
   // by a live panel (Performance Reviews' auto-populate, One Pager, At-A-Glance's forecast) but
   // never covered here. Confirmed via a dedicated agent pass before adding, per this file's own
   // standing pattern of citing why each entry is safe to check, not just that a workflow exists.
-  { key: 'ebos', label: 'eBOS Purchases', dsField: 'ebosRows', cadenceDays: 1, group: 'foodcost', paused: true, retired: QSR_RETIRED_ON, pausedReason: QSR_RETIRED_REASON, vendor: 'QSRSoft API (credential-login)', what: 'Vendor purchase/invoice detail (eBOS) feeding food-cost.' },
+  { key: 'ebos', label: 'eBOS Purchases', dsField: 'ebosRows', dateField: 'ebosPullDate', cadenceDays: 1, group: 'foodcost', paused: true, retired: QSR_RETIRED_ON, pausedReason: QSR_RETIRED_REASON, vendor: 'QSRSoft API (credential-login)', what: 'Vendor purchase/invoice detail (eBOS) feeding food-cost.' },
   // Derived precompute artifact (computed FROM already-covered streams like labor/DAR), not a
   // raw external pull -- "stale" here means a stale forecast cache, still a real thing to catch
   // (At-A-Glance's weekProjections uses it as the PRIMARY current-week source, falling back to
