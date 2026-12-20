@@ -12,6 +12,8 @@
 //      added (covers the exact owner-report case: a balance row belonging to an admin/owner
 //      account, which buildEligibleRoster() deliberately excludes from `roster`).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach as _afterEachRealTimers } from 'vitest';
+_afterEachRealTimers(() => { vi.useRealTimers(); });
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
@@ -139,6 +141,9 @@ describe('AdminReportsTab -- PDF export (owner ask, 2026-12-07: "follow up on pd
 
 describe('AdminReportsTab -- at-risk "View people" drill-down (owner ask, 2026-12-07)', () => {
   it('is collapsed by default, and "View people →" reveals every at-risk person\'s resolved name', async () => {
+    // Forfeiture warnings only show in the last quarter of the current year (2026-12-20); pin the
+    // clock to November of the report year so this at-risk case is in that window.
+    { const _y = timeOffCurrentYear(); vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(_y, 10, 15, 12)); }
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, profilesById }));
     expect(container.textContent).not.toContain('At risk of forfeiture -- who');
 

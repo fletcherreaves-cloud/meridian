@@ -23,6 +23,8 @@
 //   6. RosterInviteModal / AddUserManuallyModal -- the real invite mechanisms (signInWithOtp),
 //      the honest no-email fallback, and the honest "Time Off only" deferred-toggle note.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach as _afterEachRealTimers } from 'vitest';
+_afterEachRealTimers(() => { vi.useRealTimers(); });
 vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -333,6 +335,9 @@ describe('AdminReportsTab render', () => {
   });
 
   it('shows the at-risk banner with the carryover-rule note when someone is at risk', async () => {
+    // Forfeiture warnings only show in the last quarter of the current year (2026-12-20); pin the
+    // clock to November of the report year so this at-risk case is in that window.
+    { const _y = timeOffCurrentYear(); vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(_y, 10, 15, 12)); }
     const { container } = await mount(h(AdminReportsTab, { balances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster }));
     expect(container.textContent).toContain('at risk of losing unused vacation/PTO days');
     expect(container.textContent).toContain('use-it-or-lose-it');

@@ -1404,7 +1404,18 @@ export function planEscalations({ requests = [], steps = [], now = new Date() } 
 // State/Patch/Location scope (there's no single loc to test against) and from the "Utilization by
 // store" breakdown's per-store rows -- grouped instead under a `loc:null` ("District/patch") row
 // so they're never silently dropped from the total, just not attributable to one store's bar.
-export function timeOffUtilizationReport({ balances = [], policies = null, scopeLocs = null, scopePersonId = null, year = new Date().getFullYear() } = {}) {
+// Forfeiture warnings only make sense close to the year's end (owner, 2026-12-20: Fletcher, Molly
+// and Zükarr showed as "at risk" on the FY2027 report in December 2026, before that year had even
+// started). Days only count as at risk while their year is the current one AND it is on or after
+// this month (1-12). A future year, a past year, or earlier in the current year shows no risk.
+export const FORFEIT_WARNING_FROM_MONTH = 10;
+export function forfeitWarningOpen(year, asOf = new Date()) {
+  const d = asOf instanceof Date ? asOf : new Date(asOf);
+  if (isNaN(+d)) return false;
+  return Number(year) === d.getFullYear() && d.getMonth() + 1 >= FORFEIT_WARNING_FROM_MONTH;
+}
+
+export function timeOffUtilizationReport({ balances = [], policies = null, scopeLocs = null, scopePersonId = null, year = new Date().getFullYear(), asOf = new Date() } = {}) {
   const rows = balances.filter(b => {
     if (b.year !== year || b.bucket === 'unpaid') return false;
     if (scopePersonId) return b.personId === scopePersonId;
@@ -1476,7 +1487,9 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
   // forfeits only the amount OVER the cap; unlimited_carryover never forfeits anything.
   const rule = policies?.carryoverRule || 'use_it_or_lose_it';
   const cap = policies?.carryoverCapDays;
+  const windowOpen = forfeitWarningOpen(year, asOf);
   const atRiskDaysOf = (p) => {
+    if (!windowOpen) return 0;
     if (rule === 'unlimited_carryover') return 0;
     if (rule === 'capped_carryover') return cap == null ? 0 : Math.max(0, p.available - cap);
     return Math.max(0, p.available); // use_it_or_lose_it (and any unrecognized value -- the safer default)
