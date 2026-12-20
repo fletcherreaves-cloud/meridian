@@ -115,9 +115,9 @@ describe('decideTimeOffRequest -- notifies the requester', () => {
     expect(notifs[0].detail).toContain('Blackout week');
   });
 
-  it('never throws and inserts nothing when the request row does not exist (the DB update itself is a silent no-op on no match)', async () => {
+  it('never throws, returns an error and inserts nothing when the request row does not exist (the DB update matches no row; since 2026-12-20 that is reported, not treated as success)', async () => {
     const { error } = await lib.decideTimeOffRequest({ id: 'does-not-exist', status: 'approved' });
-    expect(error).toBeNull();
+    expect(error).toMatch(/not changed/);
     expect(H.backend.table('app_notifications')).toHaveLength(0);
   });
 });

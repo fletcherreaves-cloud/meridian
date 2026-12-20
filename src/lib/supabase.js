@@ -11441,9 +11441,16 @@ export async function decideTimeOffRequest({ id, status, comment, overrideBucket
   const { data: before } = await supabase.from('time_off_requests').select('status, person_id, loc, bucket, start_date, end_date').eq('id', id).maybeSingle();
   const patch = { status, decided_at: new Date().toISOString() };
   if (overrideBucket && status === 'approved' && overrideBucket !== before?.bucket) patch.bucket = overrideBucket;
-  const { error } = await supabase.from('time_off_requests')
-    .update(patch).eq('id', id);
+  const { data: touched, error } = await supabase.from('time_off_requests')
+    .update(patch).eq('id', id).select('id');
   if (error) return { error: error.message };
+  // Row-level security turns an update the caller may not make into a silent 0-row update, not an
+  // error (e.g. a GM acting on a request routed to someone else, or a request that is gone). Without
+  // this check the app reported success, wrote an audit entry and sent the employee an "approved" /
+  // "denied" notice for a decision that never happened (found 2026-12-20, Time Off go-live review).
+  if (!Array.isArray(touched) || touched.length === 0) {
+    return { error: 'This request was not changed. It may be routed to another approver, or it was already decided or removed. Refresh and check who it is waiting on.' };
+  }
   // A reopen (status 'pending' coming FROM 'denied' -- see undoTimeOffDenial() below, the
   // Denied Requests report's "Undo" action, 2026-12-06) is a real, distinct event, not an
   // approve/deny -- label and notify it as its own thing rather than letting the ternary below
