@@ -7146,9 +7146,10 @@ function AdminDenialsTab({ requests, roster, nameOf, policies, onChanged, onOpen
 
   async function doUndo(id, note) {
     setBusyId(id);
-    await undoTimeOffDenial({ id, note });
+    const res = await undoTimeOffDenial({ id, note });
     setBusyId(null);
     setUndoTarget(null);
+    if (res?.error) alert(res.error);
     onChanged();
   }
 

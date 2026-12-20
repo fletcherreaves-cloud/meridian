@@ -251,7 +251,7 @@ export function mustSetPasswordAfterSignIn(session) {
 export const PASSWORD_SET_METADATA = { password_set: true };
 
 // ── Screen A: Email + password login ───────────────────────────────────────────
-function LoginScreen({ onForgot }) {
+function LoginScreen({ onForgot, onCode }) {
   const [email,   setEmail]   = useState('');
   const [pass,    setPass]    = useState('');
   const [loading, setLoading] = useState(false);
@@ -276,14 +276,19 @@ function LoginScreen({ onForgot }) {
       placeholder: '••••••••', autoComplete: 'current-password' }),
     h(ErrBox, { msg: error }),
     h(PrimaryBtn, { loading, disabled: !email.trim() || !pass }, 'Sign In'),
-    div({ style: { textAlign: 'center' } },
-      h(LinkBtn, { onClick: onForgot }, 'Forgot password?')
+    div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 } },
+      h(LinkBtn, { onClick: onForgot }, 'Forgot password?'),
+      // The invite / sign-in email shows a 6-digit code ("Or enter this code on the sign-in
+      // screen") for when the link has expired or a mail scanner used it up. Before 2026-12-20 the
+      // only code box was behind Forgot password?, which sends a NEW code first, so the emailed
+      // code could never be typed in. This goes straight to the code box.
+      onCode ? h(LinkBtn, { onClick: onCode }, 'Have a code from your email?') : null
     )
   );
 }
 
 // ── Screen B1: Forgot — enter email ────────────────────────────────────────────
-function ForgotEmailScreen({ onSent, onBack }) {
+function ForgotEmailScreen({ onSent, onBack, haveCode = false }) {
   const [email,   setEmail]   = useState('');
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState('');
@@ -291,6 +296,9 @@ function ForgotEmailScreen({ onSent, onBack }) {
   const submit = async e => {
     e.preventDefault();
     if (!email.trim()) return;
+    // Already holding a code from an invite or sign-in email: go straight to the code box. Asking
+    // for a new code here would replace the one they already have.
+    if (haveCode) { onSent(email.trim()); return; }
     setLoading(true); setError('');
     // No emailRedirectTo → Supabase sends a 6-digit OTP code instead of a magic link.
     // shouldCreateUser:false ensures only existing accounts can reset.
@@ -305,11 +313,13 @@ function ForgotEmailScreen({ onSent, onBack }) {
 
   return h('form', { onSubmit: submit, style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.6 } },
-      'Enter your email. We\'ll send a 6-digit verification code — no magic link, no redirect.'),
+      haveCode
+        ? 'Enter the email address the code was sent to. You will type the 6-digit code next.'
+        : 'Enter your email. We\'ll send a 6-digit verification code — no magic link, no redirect.'),
     h(TextInput, { label: 'Email', type: 'email', value: email, onChange: setEmail,
       placeholder: 'your@email.com', autoFocus: true, autoComplete: 'username' }),
     h(ErrBox, { msg: error }),
-    h(PrimaryBtn, { loading, disabled: !email.trim() }, 'Send Code'),
+    h(PrimaryBtn, { loading, disabled: !email.trim() }, haveCode ? 'Next' : 'Send Code'),
     div({ style: { textAlign: 'center' } },
       h(GhostBtn, { onClick: onBack }, '← Back to sign in')
     )
@@ -317,7 +327,7 @@ function ForgotEmailScreen({ onSent, onBack }) {
 }
 
 // ── Screen B2: Enter OTP code ───────────────────────────────────────────────────
-function ForgotOTPScreen({ email, onVerified, onBack }) {
+function ForgotOTPScreen({ email, onVerified, onBack, haveCode = false }) {
   const [code,      setCode]    = useState('');
   const [loading,   setLoading] = useState(false);
   const [error,     setError]   = useState('');
@@ -346,7 +356,8 @@ function ForgotOTPScreen({ email, onVerified, onBack }) {
 
   return h('form', { onSubmit: submit, style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.6 } },
-      'We sent a 6-digit code to ', h('strong', { style: { color: TEXT } }, email), '.'),
+      haveCode ? 'Enter the 6-digit code from the email sent to ' : 'We sent a 6-digit code to ',
+      h('strong', { style: { color: TEXT } }, email), '.'),
     h(TextInput, { label: 'Verification Code', type: 'text', value: code, onChange: setCode,
       placeholder: '123456', autoFocus: true, inputMode: 'numeric', autoComplete: 'one-time-code' }),
     h(ErrBox,  { msg: error }),
@@ -531,6 +542,7 @@ export function AuthGate({ children }) {
   const [loading,           setLoading]      = useState(true);
   const [screen,            setScreen]       = useState('login'); // login | forgot-email | forgot-otp | set-password
   const [forgotEmail,       setForgotEmail]  = useState('');
+  const [haveCode,          setHaveCode]     = useState(false); // came in via "Have a code from your email?"
   // pendingPasswordSet: true while user has just verified OTP and still needs to set a password.
   // Kept separate so we can show the Set Password screen even though session is now active.
   const [pendingPwSet,      setPendingPwSet] = useState(false);
@@ -687,18 +699,23 @@ export function AuthGate({ children }) {
     switch (screen) {
       case 'forgot-email':
         return h(ForgotEmailScreen, {
+          haveCode,
           onSent: email => { setForgotEmail(email); setScreen('forgot-otp'); },
           onBack: ()    => setScreen('login'),
         });
       case 'forgot-otp':
         return h(ForgotOTPScreen, {
           email:      forgotEmail,
+          haveCode,
           onVerified: () => { setPendingPwSet(true); }, // session set by verifyOtp
           onBack:     () => setScreen('forgot-email'),
         });
       case 'login':
       default:
-        return h(LoginScreen, { onForgot: () => setScreen('forgot-email') });
+        return h(LoginScreen, {
+          onForgot: () => { setHaveCode(false); setScreen('forgot-email'); },
+          onCode:   () => { setHaveCode(true);  setScreen('forgot-email'); },
+        });
     }
   })();
 
