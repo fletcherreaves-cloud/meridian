@@ -168,7 +168,7 @@ const KB_ARTICLES = {
       '',
       '### Approve or deny',
       '1. Tap the **check** to approve. The time comes off their balance right away.',
-      '2. Tap the **X** to deny. Add a short reason. It is optional, but the employee sees it and it is saved in the audit log.',
+      '2. Tap the **X** to deny. A short reason is required: the employee sees it and it is saved in the audit log.',
       '3. A yellow banner means the dates fall in a blackout. **Override & Approve** shows only if your role is allowed to override that blackout.',
       '4. If PTO is short but vacation can cover it, **Approve w/ Vacation in lieu** uses vacation instead.',
       '5. An approval that would take someone below zero is refused. Ask the Time Off admin to check their balance.',

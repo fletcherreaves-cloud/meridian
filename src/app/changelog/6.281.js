@@ -5,5 +5,6 @@ export default {version:'6.281', date:'2026-12-20', headline:'Time Off help is u
   'Time Off Help (the Help button at the top of Time Off) has a Step-by-step guides section with a link that opens the approver guide in place, so Time Off only accounts can read it too.',
   'Time Off Help topics are corrected: first sign-in asks for a password, a forgotten password or expired link uses Forgot password? and a 6-digit code, a deny reason comes with the bell notice, and email and phone alerts may not be on yet. Added: how to cancel a pending request.',
   'The request form no longer says a request cannot be sent when your store has no approver set up. It can, and a Time Off admin reviews it.',
+  'Time Off: denying a request now needs a reason. The Deny request button stays off until one is typed, and the reason goes to the employee and the audit log.',
   'Help articles now show numbered steps as numbered lists, and the help card fits a phone screen.',
 ]};

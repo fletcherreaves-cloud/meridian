@@ -79,7 +79,7 @@ describe('decideTimeOffRequest overrideBucket (vacation-in-lieu-of-PTO)', () => 
   });
 
   it('an override is ignored on a deny -- bucket stays pto', async () => {
-    const res = await lib.decideTimeOffRequest({ id: 'req-1', status: 'denied', overrideBucket: 'vacation' });
+    const res = await lib.decideTimeOffRequest({ id: 'req-1', status: 'denied', comment: 'Short-staffed', overrideBucket: 'vacation' });
     expect(res.error).toBe(null);
     const { data: req } = await H.backend.client.from('time_off_requests').select('*').eq('id', 'req-1').maybeSingle();
     expect(req.bucket).toBe('pto');

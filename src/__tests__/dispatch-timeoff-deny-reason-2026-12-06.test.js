@@ -128,7 +128,7 @@ describe('ApprovalsTab -- deny-reason prompt', () => {
     expect(onDecided).toHaveBeenCalled();
   });
 
-  it('an empty reason is sent as null, not an empty string, and Cancel denies nothing', async () => {
+  it('a reason is required (owner, 2026-12-20): Deny request stays disabled until one is typed, and Cancel denies nothing', async () => {
     const { container } = await mount(h(ApprovalsTab, {
       me: { id: 'approver' }, requests, profilesById, onDecided: () => {},
     }));
@@ -142,8 +142,16 @@ describe('ApprovalsTab -- deny-reason prompt', () => {
     const denyBtn2 = [...container.querySelectorAll('button')].find(b => b.title === 'Deny');
     await act(async () => { denyBtn2.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const confirmBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Deny request');
+    expect(confirmBtn.disabled).toBe(true);
     await act(async () => { confirmBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(decideTimeOffRequest).toHaveBeenCalledWith({ id: 'r1', status: 'denied', comment: null });
+    expect(decideTimeOffRequest).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Reason (required)');
+    const ta = container.querySelector('textarea');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(ta, '   ');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect([...container.querySelectorAll('button')].find(b => b.textContent === 'Deny request').disabled).toBe(true);
   });
 });
 

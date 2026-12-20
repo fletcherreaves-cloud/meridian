@@ -331,9 +331,8 @@ export function Banner(props = {}, children) {
 // logging + employee notification were ALREADY built (decideTimeOffRequest's own `comment`
 // param already writes it into time_off_audit_log's after_data and into the requester's
 // notifyTimeOffEvent detail) -- no UI call site ever passed one. This is the missing text box,
-// not new plumbing. Reason is optional (an approver denying for an obvious/already-discussed
-// reason shouldn't be blocked from doing so), matching this file's existing optional-note
-// conventions (RequestTab's own note field).
+// not new plumbing. Reason is REQUIRED (owner, 2026-12-20: "make the deny note a requirement for
+// records purposes"); decideTimeOffRequest also refuses a deny with no reason.
 function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
   const [reason, setReason] = useState('');
   return h(ToModal, {
@@ -342,7 +341,7 @@ function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
     onClose: onCancel,
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
-      div({ style: { fontSize: 12, fontWeight: 700 } }, 'Reason (optional, but recommended)'),
+      div({ style: { fontSize: 12, fontWeight: 700 } }, 'Reason (required)'),
       div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Shown to the employee and recorded in the audit log.'),
       h('textarea', {
         value: reason, onChange: e => setReason(e.target.value), rows: 3, autoFocus: true,
@@ -352,8 +351,8 @@ function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
       div({ style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 } },
         btn({ onClick: onCancel, type: 'button', disabled: busy,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } }, 'Cancel'),
-        btn({ onClick: () => onConfirm(reason.trim() || null), type: 'button', disabled: busy,
-          style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--crit)', color: '#fff', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } }, busy ? 'Denying…' : 'Deny request')),
+        btn({ onClick: () => onConfirm(reason.trim()), type: 'button', disabled: busy || !reason.trim(), 'data-deny-confirm': true,
+          style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--crit)', color: '#fff', cursor: (busy || !reason.trim()) ? 'not-allowed' : 'pointer', opacity: (busy || !reason.trim()) ? .55 : 1, fontWeight: 700, fontSize: 12.5 } }, busy ? 'Denying…' : 'Deny request')),
   ));
 }
 

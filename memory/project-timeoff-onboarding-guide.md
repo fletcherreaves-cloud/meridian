@@ -105,7 +105,7 @@ Reports → Invite Status and the Eligibility Worksheet's invite-status filter s
 - Balances (`enforce_time_off_balance`): approving books the days and refuses an overdraw;
   cancelling an approved request returns them. The app only has a Cancel button for the
   requester's own PENDING request; nobody has an in-app cancel for an approved one yet.
-- Deny reason (`DenyReasonModal`, optional) goes to the audit log and the requester's bell notice;
+- Deny reason (`DenyReasonModal`, REQUIRED since 2026-12-20, also enforced in `decideTimeOffRequest`) goes to the audit log and the requester's bell notice;
   it is not shown on the request row.
 - Email for Time Off still goes to one address only (`send-push` recipient gate not deployed), so
   both articles point people at the bell.
