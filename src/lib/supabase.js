@@ -11,6 +11,7 @@ import { ledgerOpsByLocMonth, ledgerWindowsFromReports, mergeEbosDailyWithLedger
 import { replaceDarStoreDays, darRowsToManualPayload, isRealStoreLoc } from './dar-replace.js';
 import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '../engine/report-asof.js';
 import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
+import { inventorySummaryDbRows, filterNotNewerWindow, preferLatestManualFile } from './inventory-summary-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { findPartialStoreDays } from '../engine/dar-completeness.js';
 import { businessDate } from '../utils/date.js';
@@ -8434,6 +8435,20 @@ export async function saveQsrInventorySummary(rows) {
   return _chunkUpsert('qsr_inventory_summary', up, 'loc,period,wrin');
 }
 
+// Manual "Inventory Summary and Usage.xlsx" upload (parseInventoryData's rows) -> qsr_inventory_summary.
+// The mapping (case->natural-unit scaling, 7-char loc, NULL blanks, window/period) is the SAME
+// function the email-parse 'inventory' HANDLER uses (inventory-summary-map.js). The retired pull's
+// rows are never overwritten by an OLDER window (filterNotNewerWindow). Needs the `source` column
+// (supabase/schema-qsr-inventory-summary-source-2026-12-17.sql).
+export async function saveInventorySummaryManual(rows, { fallbackDate = new Date().toISOString() } = {}) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const mapped = inventorySummaryDbRows(rows, { fallbackDate, source: 'manual' });
+  if (!mapped.rows.length) return { saved: 0, errors: [], skippedNoLoc: mapped.skippedNoLoc, skippedOther: mapped.skippedOther };
+  const toSave = await filterNotNewerWindow(supabase, mapped.rows);
+  const res = toSave.length ? await _chunkUpsert('qsr_inventory_summary', toSave, 'loc,period,wrin') : { saved: 0, errors: [] };
+  return { ...res, skippedNoLoc: mapped.skippedNoLoc, skippedOther: mapped.skippedOther, skippedOlderWindow: mapped.rows.length - toSave.length, periodSources: mapped.periodSources };
+}
+
 export async function loadQsrInventorySummary({ period } = {}) {
   if (!supabase) return [];
   const data = await fetchAll((from, to) => {
@@ -8441,8 +8456,8 @@ export async function loadQsrInventorySummary({ period } = {}) {
     if (period) q = q.eq('period', period);
     return q;
   }, 1000, 'qsr_inventory_summary');
-  return (data || []).map(r => ({
-    loc: r.loc, period: r.period, wrin: r.wrin, descr: r.descr, cls: r.cls,
+  return preferLatestManualFile(data || []).map(r => ({
+    loc: r.loc, period: r.period, wrin: r.wrin, descr: r.descr, cls: r.cls, source: r.source || 'auto',
     uom: r.uom, caseSz: r.case_sz, cost: r.cost, startInv: r.start_inv,
     purchases: r.purchases, endInv: r.end_inv, actualUsage: r.actual_usage,
     usagePerDay: r.usage_per_day, daysSupply: r.days_supply, range: r.rng, updatedAt: r.updated_at,

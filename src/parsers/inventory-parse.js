@@ -348,27 +348,52 @@ const INV_SVC_KW=['straw','lid','cup','carrier','drink','napkin','cutlery',
 // classifyInvArea now uses INV_MASTER (see above)
 export function parseInvUOM(uom){
   const s=String(uom||'');
-  const m=s.match(/\/\s*(\d+)/);
-  return{caseSize:m?parseInt(m[1]):1,unitType:s.split('/')[0].trim()};
+  // Case sizes >= 1,000 are written with a thousands comma ("Each / 23,400") and a few are fractional ("Gallon / 2.5"); \d+ alone read those as 23 and 2.
+  const m=s.match(/\/\s*(\d[\d,]*(?:\.\d+)?)/);
+  return{caseSize:m?parseFloat(m[1].replace(/,/g,'')):1,unitType:s.split('/')[0].trim()};
 }
+// Money/number cell -> number, or null when blank / not numeric. QSRSoft's "Display as Cases"
+// export writes Cost as a "$9.93" STRING (the older numeric-cost export did not), and
+// parseFloat("$9.93") is NaN -- which the old `parseFloat(x)||0` silently turned into a cost of 0
+// for every row of the file (measured on a real 2026-11 export: 472 of 472 rows cost 0).
+const _invNum=v=>{
+  if(typeof v==='number')return Number.isFinite(v)?v:null;
+  const s=String(v==null?'':v).replace(/[$,\s]/g,'');
+  if(s==='')return null;
+  const n=parseFloat(s);
+  return Number.isFinite(n)?n:null;
+};
+// The export's own title cell is "<loc>_Inventory Summary and Usage_<start>_to_<end>" -- the
+// filename carries the same text, but a renamed file loses it, the sheet does not.
+const _INV_WIN_RE=/(\d{4}-\d{2}-\d{2})\s*_?\s*to\s*_?\s*(\d{4}-\d{2}-\d{2})/i;
 export function parseInventoryData(wb, filename){
   const fn=filename||'';
-  const locMatch=fn.match(/^(\d{4,6})\s*[-\u2013]/);
-  const loc=locMatch?locMatch[1]:null;
-  // Detect Display as Each vs Display as Case from filename
-  // Each-format files have usageDay in eaches/day — must divide by caseSize for cases
-  const isEachFmt=fn.toLowerCase().includes('each')||fn.toLowerCase().includes('_ea');
   const sh=wb.SheetNames.find(s=>s.toLowerCase().includes('inventory'))||wb.SheetNames[0];
   if(!sh)return[];
   const raw=XLSX.utils.sheet_to_json(wb.Sheets[sh],{header:1,defval:''});
   // Find header row (contains 'WRIN')
   let hi=0;
   for(let i=0;i<Math.min(raw.length,10);i++){if(String(raw[i][0]||'').toUpperCase().includes('WRIN')){hi=i;break;}}
+  // Store + window: the filename's leading number ("3708 - ..." the old convention, and
+  // "05183_Inventory Summary and Usage_..." the real export's own), else the sheet's title cell.
+  const title=hi>0?String(raw[0]&&raw[0][0]||''):'';
+  const locMatch=fn.match(/^(\d{4,7})\s*[-\u2013_]/)||title.match(/^(\d{4,7})\s*[-\u2013_]/);
+  const loc=locMatch?String(parseInt(locMatch[1],10)):null;
+  const win=title.match(_INV_WIN_RE)||fn.match(_INV_WIN_RE);
+  const winStart=win?win[1]:null, winEnd=win?win[2]:null;
+  // "Display as Cases: true|Yes" in the metadata row: quantities are in CASES (Cost is per case).
+  // Absent => null, and the historical filename heuristic below decides.
+  let displayAsCases=null;
+  for(let i=0;i<hi;i++){const m=String(raw[i]&&raw[i][0]||'').match(/Display as Cases?:\s*(true|yes|false|no)/i);if(m){displayAsCases=/^(true|yes)$/i.test(m[1]);break;}}
+  // Detect Display as Each vs Display as Case from filename
+  // Each-format files have usageDay in eaches/day — must divide by caseSize for cases
+  const isEachFmt=fn.toLowerCase().includes('each')||fn.toLowerCase().includes('_ea');
   const hdrs=raw[hi].map(h=>String(h||'').trim());
   const ci=n=>{const i=hdrs.findIndex(h=>h.toLowerCase().includes(n.toLowerCase()));return i>=0?i:-1;};
   const C={wrin:ci('WRIN'),desc:ci('Desc'),class_:ci('Class'),uom:ci('UOM'),cost:ci('Cost'),
     startInv:ci('Starting'),purch:ci('Purch'),xfer:ci('Transf'),waste:ci('Waste'),endInv:ci('Ending'),
     actualUsage:ci('Actual Usage'),usageDay:ci('Usage /Day'),usage1000:ci('Usage /$1000'),daysSupply:ci('Days')};
+  const cell=(r,c)=>c>=0?r[c]:'';
   const rows=[];
   for(let i=hi+1;i<raw.length;i++){
     const r=raw[i];
@@ -378,18 +403,24 @@ export function parseInventoryData(wb, filename){
     const class_=String(r[C.class_]||'').trim();
     const uomRaw=String(r[C.uom]||'').trim();
     const{caseSize,unitType}=parseInvUOM(uomRaw);
-    const usageDay=parseFloat(r[C.usageDay])||0;
-    const usage1000=parseFloat(r[C.usage1000])||0;
-    const daysSupply=parseFloat(r[C.daysSupply])||0;
-    const cost=parseFloat(r[C.cost])||0;
+    const n={cost:_invNum(cell(r,C.cost)),startInv:_invNum(cell(r,C.startInv)),purchases:_invNum(cell(r,C.purch)),
+      endInv:_invNum(cell(r,C.endInv)),actualUsage:_invNum(cell(r,C.actualUsage)),
+      usageDay:_invNum(cell(r,C.usageDay)),daysSupply:_invNum(cell(r,C.daysSupply))};
+    const usageDay=n.usageDay||0;
+    const usage1000=_invNum(cell(r,C.usage1000))||0;
+    const daysSupply=n.daysSupply||0;
+    const cost=n.cost||0;
     const area=classifyInvArea(wrin,desc);
     const inactive=usageDay===0&&daysSupply>0;
     rows.push({loc,wrin,description:desc,class_,uom:uomRaw,caseSize,unitType,cost,
       usageDay,usage1000,daysSupply,area,inactive,
       eachFmt:isEachFmt,   // true = usageDay is in eaches/day, false = cases/day
-      actualUsage:parseFloat(r[C.actualUsage])||0,
-      startingInv:parseFloat(r[C.startInv])||0,
-      endingInv:parseFloat(r[C.endInv])||0
+      actualUsage:n.actualUsage||0,
+      startingInv:n.startInv||0,
+      endingInv:n.endInv||0,
+      // Save-to-Supabase side (src/lib/inventory-summary-map.js): blanks stay null, not 0, and the
+      // window/units the workbook itself declares travel with each row.
+      purchases:n.purchases||0, nullable:n, winStart, winEnd, displayAsCases
     });
   }
   return rows;
