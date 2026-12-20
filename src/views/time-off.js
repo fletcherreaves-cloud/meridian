@@ -62,7 +62,7 @@ import {
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
-  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear,} from '../engine/time-off.js';
+  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, foldName, nameMatches,} from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
@@ -1876,7 +1876,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
   const [positionTag, setPositionTag] = useState('');
   const candidates = useMemo(() => roster
     .filter(isManagerCandidate)
-    .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
+    .filter(r => nameMatches(r.name, search))
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, search]);
 
   async function invite(row, manualEmail) {
@@ -2030,7 +2030,7 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
   const candidates = useMemo(() => roster
     .filter(r => pickingPerson ? !!r.personId : (!r.personId && r.provenance === 'lifelenz'))
     .filter(r => r.key !== fixedSide.row.key)
-    .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
+    .filter(r => nameMatches(r.name, search))
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, search, pickingPerson, fixedSide.row.key]);
 
   async function confirm(other) {
@@ -2103,10 +2103,10 @@ function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose }) {
   const [searchA, setSearchA] = useState(''); const [pickA, setPickA] = useState(null);
   const [searchB, setSearchB] = useState(''); const [pickB, setPickB] = useState(null);
   const candidatesA = useMemo(() => !searchA.trim() ? [] : profiles
-    .filter(p => p.id !== pickB?.id && !p.merged_into && !p.disabled_at && p.name?.toLowerCase().includes(searchA.toLowerCase()))
+    .filter(p => p.id !== pickB?.id && !p.merged_into && !p.disabled_at && nameMatches(p.name, searchA))
     .slice(0, 8), [profiles, searchA, pickB]);
   const candidatesB = useMemo(() => !searchB.trim() ? [] : profiles
-    .filter(p => p.id !== pickA?.id && !p.merged_into && !p.disabled_at && p.name?.toLowerCase().includes(searchB.toLowerCase()))
+    .filter(p => p.id !== pickA?.id && !p.merged_into && !p.disabled_at && nameMatches(p.name, searchB))
     .slice(0, 8), [profiles, searchB, pickA]);
   const manualCheck = validateMergePair({ duplicate: pickB, canonical: pickA });
 
@@ -2278,9 +2278,9 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
   // already has an account isn't a duplicate risk here) surfaces that before the admin submits,
   // never blocking the manual path -- some people genuinely aren't on any roster at all.
   const nameMatches = useMemo(() => {
-    const q = name.trim().toLowerCase().replace(/\s+/g, ' ');
+    const q = foldName(name).trim().replace(/\s+/g, ' ');
     if (q.length < 3) return [];
-    return roster.filter(r => !r.personId && r.name && r.name.toLowerCase().replace(/\s+/g, ' ').includes(q)).slice(0, 5);
+    return roster.filter(r => !r.personId && r.name && foldName(r.name).replace(/\s+/g, ' ').includes(q)).slice(0, 5);
   }, [name, roster]);
   // Time Off Admin grant (owner's own question, 2026-12-06: "if i sent an invite through there
   // and wanted someone to have access to only admin functions in the time off section would that
@@ -2781,7 +2781,7 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
   }, [roster, pendingInvites, profiles, accountStatus]);
   const person = personId ? people.find(p => p.personId === personId) || null : null;
   const q = query.trim().toLowerCase();
-  const matches = !person && q ? people.filter(p => (p.name || '').toLowerCase().includes(q)).slice(0, 8) : [];
+  const matches = !person && q ? people.filter(p => nameMatches(p.name, q)).slice(0, 8) : [];
   const storeOf = p => (p.loc ? sName(p.loc) : 'District/patch');
 
   const vacBal = person ? balances.find(b => b.personId === person.personId && b.bucket === 'vacation' && Number(b.year) === Number(year)) || null : null;
@@ -3185,7 +3185,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       if (tp) { if (rosterTierOf(r) !== tp.tier) return false; }
       else if (r.role !== roleFilter) return false;
     }
-    if (search && !(r.name || '').toLowerCase().includes(search.toLowerCase()) && !(r.staged && (r.email || '').includes(search.toLowerCase()))) return false;
+    if (search && !nameMatches(r.name, search) && !(r.staged && (r.email || '').includes(search.toLowerCase()))) return false;
     if (scopeLocs && !rowInLocationScope(r, scopeLocs, _OK_LOCS)) return false;
     return true;
   }), [listRows, roleFilter, search, scopeLocs]);
@@ -7555,7 +7555,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
     const term = search.trim().toLowerCase();
     return report.rows
       .filter(r => !statusFilter || r.status === statusFilter)
-      .filter(r => !term || (r.name || '').toLowerCase().includes(term) || r.email.toLowerCase().includes(term) || (r.loc ? sName(r.loc).toLowerCase().includes(term) : false));
+      .filter(r => !term || nameMatches(r.name, term) || r.email.toLowerCase().includes(term) || (r.loc ? sName(r.loc).toLowerCase().includes(term) : false));
   }, [report.rows, statusFilter, search]);
   const chips = [
     { id: null, label: `All · ${report.counts.total}` },
@@ -8010,7 +8010,7 @@ function AdminAuditLogTab({ roster, nameOf, storeLabelOf, onOpenPerson }) {
         const summary = timeOffAuditEntrySummary(e, { nameOf, storeLabelOf, fmtDate });
         return { ...e, subjectId, actorName, subjectName, summary };
       })
-      .filter(e => !search || e.actorName.toLowerCase().includes(search) || (e.subjectName || '').toLowerCase().includes(search))
+      .filter(e => !search || nameMatches(e.actorName, search) || nameMatches(e.subjectName, search))
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   }, [auditLog, actionFilter, dateFrom, dateTo, personSearch, nameOf, storeLabelOf]);
 
@@ -8565,7 +8565,7 @@ function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
   const roleLabel = (id) => DEFAULT_ROLES.find(r => r.id === id)?.label || id;
 
   const individualCandidates = useMemo(() => roster
-    .filter(r => !individualSearch || r.name.toLowerCase().includes(individualSearch.toLowerCase()))
+    .filter(r => nameMatches(r.name, individualSearch))
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, individualSearch]);
 
   const audienceValue = useMemo(() => {

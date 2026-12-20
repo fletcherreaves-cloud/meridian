@@ -11,7 +11,7 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { createFakeTimeOffBackend } from '../test-utils/fake-time-off-supabase.js';
-import { timeOffCurrentYear, vacationDaysForRange, daysRequested } from '../engine/time-off.js';
+import { timeOffCurrentYear, vacationDaysForRange, daysRequested, foldName, nameMatches } from '../engine/time-off.js';
 
 const H = vi.hoisted(() => ({ backend: null }));
 vi.mock('@supabase/supabase-js', () => ({
@@ -42,6 +42,7 @@ const roster = [
   { key: 'p-a', personId: 'p-a', name: 'Test Person A', role: 'gm', loc: '3708', provenance: 'both' },
   { key: 'p-b', personId: 'p-b', name: 'Test Person B', role: 'gm', loc: '3708', provenance: 'both' },
   { key: 'p-gone', personId: 'p-gone', name: 'Test Person Gone', role: 'gm', loc: '3708', provenance: 'both' },
+  { key: 'p-u', personId: 'p-u', name: 'Tëst Zükarr Ümlaut', role: 'area_supervisor', loc: null, provenance: 'both' },
 ];
 const pendingInvites = [{ email: 'staged.only@example.test', name: 'Test Person Staged', status: 'staged', loc: '3708', role: 'manager' }];
 const accountStatus = [{ personId: 'p-gone', status: 'deactivated' }];
@@ -110,6 +111,22 @@ describe('vacationDaysForRange: 5 days per full week, counted by length not week
   });
 });
 
+describe('foldName / nameMatches: one accent-blind name search for every Time Off search box', () => {
+  it('folds accents and case', () => {
+    expect(foldName('Zükarr')).toBe('zukarr');
+    expect(foldName('José Ñúñez')).toBe('jose nunez');
+    expect(foldName(null)).toBe('');
+  });
+  it('matches either spelling, part of a name, and extra spaces; an empty search matches everyone', () => {
+    expect(nameMatches('ZüKarr Example', 'zukarr')).toBe(true);
+    expect(nameMatches('Zukarr Example', 'Zük')).toBe(true);
+    expect(nameMatches('Ana  María', 'ana maria')).toBe(true);
+    expect(nameMatches('Someone Else', 'zukarr')).toBe(false);
+    expect(nameMatches(undefined, 'a')).toBe(false);
+    expect(nameMatches('Anyone', '  ')).toBe(true);
+  });
+});
+
 describe('Record Vacation: look up a person', () => {
   it('type-ahead finds the person by part of their name and shows store and title', async () => {
     const c = await mount();
@@ -120,6 +137,14 @@ describe('Record Vacation: look up a person', () => {
     expect(results[0].textContent).toMatch(/General Manager/);
   });
 
+  it('ignores accents: "zukarr" finds Zükarr, and the accented spelling still works (owner, 2026-12-20)', async () => {
+    const c = await mount();
+    for (const typed of ['zukarr', 'Zukarr', 'Zükarr', 'umlaut']) {
+      await type(q(c, '[data-rv-search]'), typed);
+      const ids = [...c.querySelectorAll('[data-rv-result]')].map(r => r.getAttribute('data-rv-result'));
+      expect(ids, typed).toEqual(['p-u']);
+    }
+  });
   it('leaves out deactivated people and staged invites with no account', async () => {
     const c = await mount();
     await type(q(c, '[data-rv-search]'), 'test person');
