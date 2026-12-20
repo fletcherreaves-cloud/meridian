@@ -1,26 +1,87 @@
 # eBOS purchases -> Purchase Ledger fallback (2026-12-19, card req-1797520000007)
 
-## What changed
+Reworked the same day after an independent review (fidelity NO on the first version, which replaced
+whole eBOS months with the ledger). This file describes the reworked rule.
+
+## Rule
 `qsr_ebos_daily` (retired QSRSoft login pull) stops at 2026-11-17. `loadEbosDaily` and
-`loadEbosMonthlyByStore` (`src/lib/supabase.js`) now fall back to the owner's Purchase Ledger upload,
-which the `purchase-ledger` HANDLER writes to `fob_rows.ops_supplies` (one month-to-date total per
-store, stamped with the ledger window's end date, Total Purchases + Total Transfers per owner ruling D9).
-Shared logic: `src/lib/ebos-ledger-fallback.js`.
+`loadEbosMonthlyByStore` (`src/lib/supabase.js`) keep every eBOS day and fill only the days after it
+from the owner's Purchase Ledger upload (`fob_rows.ops_supplies`, written by the `purchase-ledger`
+handler: one month-to-date total per store, stamped with the ledger end date). Shared logic:
+`src/lib/ebos-ledger-fallback.js`.
 
-Rule per store and calendar month: eBOS when its newest date reaches the month's last day; otherwise
-the ledger month total replaces that month's eBOS rows (never added to them); otherwise eBOS as before.
-Only Ops Supplies is mapped: it is the only eBOS category any loader or panel reads, and the only one the
-ledger handler stores. The ledger in `fob_rows` is a period total, so November and December are monthly
-only; `ds.ebosRows` carries one `source:'ledger'` row per store-month, and the EOM Supervisor status line
-says "month total through <date>, no daily detail".
+- Per store-month the ledger covers past eBOS's newest date: ONE residual row = ledger month-to-date
+  total minus that store-month's eBOS sum, covering periodStart = the day after eBOS's newest date
+  (Nov 18), or the 1st when eBOS has nothing that month (December), to periodEnd = the ledger end date.
+  The row is dated periodEnd. Month totals equal the ledger; any window eBOS covers keeps its eBOS sum.
+- A negative residual is never served: eBOS stays, the store-month is flagged (console warning +
+  `__meta.negative` / `__ledgerFlags.negative`). None today.
+- `fob-reference.js`'s `_ebosSum` (Op Supply Target's eBOS leg) counts a residual only when the window
+  contains its whole period, returns null for a window that cuts through one, and judges eBOS reach from
+  eBOS rows only, so a residual can never make a window look complete.
+- Which `fob_rows` values count: only a (store, date) that a `pending_reports` Purchase Ledger report ends
+  on. `fob_rows.ops_supplies` shares its key with the FOB Excel upload, which wrote that column until
+  2026-12-17; store 5985's 2026-12-16 value (3,015.07) has no ledger report and is now ignored (its Dec
+  ledger, 2,761.78 through Dec 15, is used). `pending_reports` is readable by every tenant user. If that
+  read fails, the loaders return eBOS only, as before.
+- A ledger report whose window does not start on the 1st is skipped (its stored total would not be
+  month-to-date) and listed in `__meta.skipped`. All 54 ledger reports on file start on the 1st.
+- Only Ops Supplies is mapped (the only eBOS category any loader or panel reads, the only one stored).
+- `review-engine.js` now filters `ds.ebosRows` to the review's year before grouping by month number.
+- Stream Health's eBOS row reads `ebosPullDate`, so it still shows Nov 17.
 
-## Side by side, November 1-17 (live data)
-Credential: `SUPABASE_SERVICE_ROLE_KEY` (service role) for both the `qsr_ebos_daily` read and the
-download of the 27 real ledger files from the `qsr-reports` bucket (`pending_reports.report_type =
-'purchase-ledger'`, uploaded 2026-12-17). Ledger side = the file's own line items (Purchase, Credit and
-Adjustment records, the same record types the old pull summed; transfers excluded, as the old pull did)
-with a Posted date of Nov 1-17. Line items sum to each file's Total Purchases row to the cent on all 27.
-The old pull's `other_purchases` is the ledger's Non-Product Other column (exact on 25 stores).
+## Definition difference: October and earlier vs November onward
+**eBOS (Oct and earlier, and Nov 1-17) is purchases only. The ledger value the loaders serve is
+Purchases + Transfers (owner ruling D9, 2026-12-17).** So November and December include each store's
+ops-supply transfers; October does not. The gap is the transfers column below: November, 17 of 27 stores
+nonzero, from -45.10 to +45.10, net -21.30 across all stores; December (through Dec 15), 8 stores,
+-35.87 to +17.80, net -35.87.
+
+## Side by side on the SERVED value (live data, service-role key)
+Served = `fob_rows.ops_supplies` at the ledger end date, the number the loaders hand out. Compared with
+each real ledger file (27 stores x Nov and Dec, from the `qsr-reports` bucket) and with `qsr_ebos_daily`.
+
+- Served = file Total Purchases + Total Transfers to the cent on all 54 store-months.
+- Served − purchases = that store's transfers (the definition gap above).
+- The residual row minus the file's own Nov 18-30 line items equals the store's transfers on 26 stores.
+  The exception is 32525: +180.22, an invoice posted Nov 17 after the last eBOS pull ran, so the
+  residual carries it.
+
+| Store | eBOS Nov 1-17 | Ledger purchases Nov 1-30 (file) | Transfers (file) | **Served** Nov (fob_rows) | Served − purchases | Residual row (Nov 18-30) | Residual − Nov 18-30 line items | Ledger purchases Dec 1-15 | Transfers Dec | **Served** Dec | Served − purchases |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 3708 | 1,313.82 | 1,882.62 | 0.00 | 1,882.62 | 0.00 | 568.80 | 0.00 | 1,346.12 | 0.00 | 1,346.12 | 0.00 |
+| 5183 | 3,106.76 | 4,046.80 | -21.30 | 4,025.50 | -21.30 | 918.74 | -21.30 | 3,072.06 | 0.00 | 3,072.06 | 0.00 |
+| 5985 | 1,998.89 | 4,609.95 | 0.00 | 4,609.95 | 0.00 | 2,611.06 | 0.00 | 2,761.78 | 0.00 | 2,761.78 | 0.00 |
+| 6178 | 1,956.76 | 2,605.07 | 29.20 | 2,634.27 | 29.20 | 677.50 | 29.20 | 1,685.00 | 10.95 | 1,695.95 | 10.95 |
+| 6838 | 1,729.11 | 2,298.87 | 29.10 | 2,327.97 | 29.10 | 598.86 | 29.10 | 2,184.71 | -20.59 | 2,164.12 | -20.59 |
+| 6972 | 2,700.66 | 4,031.72 | 0.00 | 4,031.72 | 0.00 | 1,331.06 | 0.00 | 2,527.50 | 0.00 | 2,527.50 | 0.00 |
+| 10034 | 1,869.90 | 2,156.45 | -29.20 | 2,127.25 | -29.20 | 257.35 | -29.20 | 1,506.09 | 0.00 | 1,506.09 | 0.00 |
+| 10422 | 2,152.18 | 3,678.36 | 0.00 | 3,678.36 | 0.00 | 1,526.19 | 0.00 | 1,845.37 | 0.00 | 1,845.37 | 0.00 |
+| 10915 | 1,950.92 | 3,011.40 | -17.01 | 2,994.39 | -17.01 | 1,043.47 | -17.01 | 1,757.14 | -23.78 | 1,733.36 | -23.78 |
+| 11657 | 2,439.62 | 3,372.99 | 45.10 | 3,418.09 | 45.10 | 978.46 | 45.10 | 1,640.36 | 0.00 | 1,640.36 | 0.00 |
+| 13113 | 1,315.02 | 2,714.46 | 0.00 | 2,714.46 | 0.00 | 1,399.44 | 0.00 | 1,458.40 | 0.00 | 1,458.40 | 0.00 |
+| 20475 | 1,752.66 | 2,778.72 | -8.79 | 2,769.93 | -8.79 | 1,017.27 | -8.79 | 1,627.11 | -5.97 | 1,621.14 | -5.97 |
+| 24471 | 2,116.07 | 4,396.90 | 33.96 | 4,430.86 | 33.96 | 2,314.79 | 33.96 | 1,705.38 | 0.00 | 1,705.38 | 0.00 |
+| 29760 | 2,915.92 | 3,906.77 | -6.53 | 3,900.24 | -6.53 | 984.33 | -6.53 | 2,122.78 | 0.00 | 2,122.78 | 0.00 |
+| 31357 | 1,878.62 | 3,744.80 | -33.96 | 3,710.84 | -33.96 | 1,832.22 | -33.96 | 1,833.88 | -35.87 | 1,798.01 | -35.87 |
+| 32525 | 1,547.19 | 2,616.46 | 0.00 | 2,616.46 | 0.00 | 1,069.27 | 180.22 | 1,862.98 | 0.00 | 1,862.98 | 0.00 |
+| 33109 | 1,162.16 | 2,142.68 | 0.00 | 2,142.68 | 0.00 | 980.52 | 0.00 | 1,113.85 | 0.00 | 1,113.85 | 0.00 |
+| 33222 | 803.88 | 1,724.67 | 6.53 | 1,731.20 | 6.53 | 927.31 | 6.53 | 1,030.58 | 0.00 | 1,030.58 | 0.00 |
+| 33704 | 1,837.62 | 3,379.67 | 8.29 | 3,387.96 | 8.29 | 1,550.34 | 8.29 | 1,121.69 | 17.80 | 1,139.49 | 17.80 |
+| 34222 | 1,846.61 | 2,741.86 | 0.50 | 2,742.36 | 0.50 | 895.74 | 0.50 | 1,648.77 | 11.95 | 1,660.72 | 11.95 |
+| 35064 | 1,326.56 | 3,119.79 | 17.01 | 3,136.80 | 17.01 | 1,810.24 | 17.01 | 1,333.76 | 0.00 | 1,333.76 | 0.00 |
+| 35242 | 1,173.74 | 2,598.84 | 0.00 | 2,598.84 | 0.00 | 1,425.11 | 0.00 | 1,166.55 | 0.00 | 1,166.55 | 0.00 |
+| 37566 | 2,108.16 | 2,996.48 | -35.39 | 2,961.09 | -35.39 | 852.93 | -35.39 | 2,036.91 | 9.64 | 2,046.55 | 9.64 |
+| 38609 | 1,608.73 | 2,267.65 | 0.00 | 2,267.65 | 0.00 | 658.91 | 0.00 | 1,658.19 | 0.00 | 1,658.19 | 0.00 |
+| 43380 | 2,081.09 | 2,261.59 | 0.00 | 2,261.59 | 0.00 | 180.50 | 0.00 | 1,176.35 | 0.00 | 1,176.35 | 0.00 |
+| 43701 | 622.40 | 1,717.13 | 6.29 | 1,723.42 | 6.29 | 1,101.02 | 6.29 | 365.50 | 0.00 | 365.50 | 0.00 |
+| 44689 | 2,063.18 | 2,467.10 | -45.10 | 2,422.00 | -45.10 | 358.82 | -45.10 | 1,896.36 | 0.00 | 1,896.36 | 0.00 |
+
+## Side by side by category, November 1-17 (purchases only, both sides)
+Ledger side = the file's own line items (Purchase, Credit and Adjustment records, the same types the old
+pull summed; transfers excluded, as the old pull did) with a Posted date of Nov 1-17. Line items sum to
+each file's Total Purchases row to the cent on all 27. The old pull's `other_purchases` is the ledger's
+Non-Product Other column.
 
 | Store | eBOS days | Food eBOS / ledger | Paper eBOS / ledger | Ops Supplies eBOS / ledger | Kids Meal Premiums eBOS / ledger | Non-Product Other eBOS / ledger | Max miss |
 |---|---|---|---|---|---|---|---|
@@ -51,60 +112,18 @@ The old pull's `other_purchases` is the ledger's Non-Product Other column (exact
 | 43380 | 5 | 38,743.72 / 38,743.72 | 4,774.29 / 4,774.29 | 2,081.09 / 2,081.09 | 784.60 / 784.60 | 202.59 / 202.59 | 0.00 |
 | 43701 | 9 | 30,886.93 / 30,886.93 | 3,212.96 / 3,212.96 | 622.40 / 622.40 | 758.23 / 758.23 | 183.08 / 183.08 | 0.00 |
 | 44689 | 1 | 23,638.14 / 23,638.14 | 5,393.47 / 5,393.47 | 2,063.18 / 2,063.18 | 1,040.56 / 1,040.56 | 400.60 / 400.60 | 0.00 |
-**Result: Nov 1-16, every store and every category, within $0.01 (27 stores x 5 categories).**
-22 of 27 stores are within $0.01 for Nov 1-17 too. The five misses (5985, 6838, 31357, 32525, 34222)
-are all on Nov 17 alone: one or two invoices posted Nov 17 that the last eBOS pull ran before (four of
-the five have no eBOS row for Nov 17 at all). The ledger is right; the old pull's last day is partial.
-That is why the fallback replaces the whole month rather than starting the ledger on Nov 18.
 
-## Definition difference (expected, owner ruling)
-The ledger value in `fob_rows` is Total Purchases + Total Transfers (ruling D9, 2026-12-17); the old pull
-excluded transfers. So Oct and earlier (eBOS) are purchases only, Nov onward (ledger) includes the
-store's ops-supply transfers. Example: store 5183 Nov = 4,046.80 purchases - 21.30 transfers = 4,025.50.
-
-## What the purchase views now show
-| Store | Nov eBOS (old loader, Nov 1-17) | Nov ledger (new) | Dec (new, ledger through Dec 15) |
-|---|---|---|---|
-| 3708 | 1,313.82 | 1,882.62 | 1,346.12 (through 12-15) |
-| 5183 | 3,106.76 | 4,025.50 | 3,072.06 (through 12-15) |
-| 5985 | 1,998.89 | 4,609.95 | 3,015.07 (through 12-16*) |
-| 6178 | 1,956.76 | 2,634.27 | 1,695.95 (through 12-15) |
-| 6838 | 1,729.11 | 2,327.97 | 2,164.12 (through 12-15) |
-| 6972 | 2,700.66 | 4,031.72 | 2,527.50 (through 12-15) |
-| 10034 | 1,869.90 | 2,127.25 | 1,506.09 (through 12-15) |
-| 10422 | 2,152.18 | 3,678.36 | 1,845.37 (through 12-15) |
-| 10915 | 1,950.92 | 2,994.39 | 1,733.36 (through 12-15) |
-| 11657 | 2,439.62 | 3,418.09 | 1,640.36 (through 12-15) |
-| 13113 | 1,315.02 | 2,714.46 | 1,458.40 (through 12-15) |
-| 20475 | 1,752.66 | 2,769.93 | 1,621.14 (through 12-15) |
-| 24471 | 2,116.07 | 4,430.86 | 1,705.38 (through 12-15) |
-| 29760 | 2,915.92 | 3,900.24 | 2,122.78 (through 12-15) |
-| 31357 | 1,878.62 | 3,710.84 | 1,798.01 (through 12-15) |
-| 32525 | 1,547.19 | 2,616.46 | 1,862.98 (through 12-15) |
-| 33109 | 1,162.16 | 2,142.68 | 1,113.85 (through 12-15) |
-| 33222 | 803.88 | 1,731.20 | 1,030.58 (through 12-15) |
-| 33704 | 1,837.62 | 3,387.96 | 1,139.49 (through 12-15) |
-| 34222 | 1,846.61 | 2,742.36 | 1,660.72 (through 12-15) |
-| 35064 | 1,326.56 | 3,136.80 | 1,333.76 (through 12-15) |
-| 35242 | 1,173.74 | 2,598.84 | 1,166.55 (through 12-15) |
-| 37566 | 2,108.16 | 2,961.09 | 2,046.55 (through 12-15) |
-| 38609 | 1,608.73 | 2,267.65 | 1,658.19 (through 12-15) |
-| 43380 | 2,081.09 | 2,261.59 | 1,176.35 (through 12-15) |
-| 43701 | 622.40 | 1,723.42 | 365.50 (through 12-15) |
-| 44689 | 2,063.18 | 2,422.00 | 1,896.36 (through 12-15) |
-
-Before this change November read only Nov 1-17 (the "eBOS" column, 27-store total about $46k vs the
-ledger's about $82k) and December read nothing.
+**Nov 1-16: every store and every category within $0.01.** Nov 1-17: 22 of 27 exact; the five misses
+(5985, 6838, 31357, 32525, 34222) are all invoices posted Nov 17 after the last eBOS pull ran. Only
+32525's miss touches Ops Supplies (180.22), and the residual row carries it.
 
 ## Open items
-- **Store 5985, December:** the newest nonzero `fob_rows.ops_supplies` in December is a 2026-12-16 row
-  carrying 3,015.07 that the FOB Excel upload wrote (it still wrote ops_supplies until 2026-12-17); the
-  Purchase Ledger file for Dec 1-15 says 2,761.78. The fallback, like the existing Op Supply Target in
-  `fob-reference.js`, takes the newer row. Owner call: which is right, and should FOB-upload rows ever
-  count as ledger values. Every other store reads its ledger row.
-- A month whose ledger total is exactly $0 reads as "no ledger" (stored 0s are indistinguishable from the
-  old FOB template gap). No store has one today.
-- Food, Paper, Kids Meal Premiums and Non-Product Other are not stored from the ledger. No loader or panel
-  reads them from eBOS either; the ledger files carry them (see table above) if a consumer is ever built.
-- Daily detail is in the ledger files (Posted date on every line item), but the handler stores one total.
-  A daily feed would need a new table; not done.
+- Owner: confirm the D9 definition (purchases + transfers) is what Op Supply actuals should show from
+  November on, given October and earlier are purchases only.
+- A store-month whose ledger total is below its eBOS sum is flagged, not served. None today.
+- Food, Paper, Kids Meal Premiums and Non-Product Other are not stored from the ledger; no consumer reads
+  them. Daily detail is in the files (Posted date on every line item) but would need a new table.
+- `fob-reference.js`'s ledger-first Op Supply Target path (`_settledSnapshotValue`, stampedIsCoverage) still
+  reads any nonzero `fob_rows.ops_supplies`, including 5985's Dec 16 FOB-upload value. Not changed here.
+- `review-engine.js`'s other `byMonth` users (laborRows, fobRows) have the same missing year filter; only
+  ebosRows was fixed here.

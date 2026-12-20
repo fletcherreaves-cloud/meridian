@@ -28,8 +28,9 @@ vi.mock('@supabase/supabase-js', () => ({
           const res = { data: table === 'qsr_ebos_daily' ? __fakeConfig.rows : [], error: null };
           return { then: (ok, bad) => Promise.resolve(res).then(ok, bad), not: () => Promise.resolve(res) };
         },
-        // eBOS newest-date probe (same fallback): no rows -> no reach.
+        // eBOS newest-date probe and the pending_reports ledger list (same fallback): no rows.
         order() { return builder; },
+        eq() { return Promise.resolve({ data: [], error: null }); },
         limit() { return Promise.resolve({ data: [], error: null }); },
       };
       return builder;
