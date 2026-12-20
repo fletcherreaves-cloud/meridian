@@ -24,7 +24,7 @@ import * as React from 'react';
 import {
   supabase, loadTimeOffPolicies, saveTimeOffPolicies, loadTimeOffAdmins, grantTimeOffAdmin, revokeTimeOffAdmin,
   loadTimeOffBalances, saveTimeOffBalance, loadTimeOffRequests, submitTimeOffRequest, decideTimeOffRequest,
-  cancelTimeOffRequest, awardTimeOff, getTimeOffOverlapCount, loadTimeOffApprovalRouting, loadTimeOffBlackoutDates,
+  cancelTimeOffRequest, awardTimeOff, getTimeOffOverlapCount, loadTimeOffApprovalRouting, loadTimeOffBlackoutDates, loadDecidableTimeOffKeys,
   loadTimeOffRequestDraft, saveTimeOffRequestDraft, clearTimeOffRequestDraft, loadTimeOffAccountStatus,
   setTimeOffAccountStatus, loadTimeOffExceptionDismissals, dismissTimeOffException, undoTimeOffExceptionDismissal, setTimeOffDismissalsHiddenFromRecent,
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
@@ -583,6 +583,19 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
         title: 'New time off request to review',
         detail: `${me?.name || me?.email || 'Someone'} · ${startDate === endDate ? startDate : `${startDate} – ${endDate}`}`,
       });
+    } else {
+      // No approver set up (or the first step has no login yet): the request goes to the Time Off
+      // admins, so they get the notice instead (owner, 2026-12-20: "notifications should probably
+      // be sent here as well"). Best-effort -- a failed notice never blocks the submit.
+      try {
+        const admins = await loadTimeOffAdmins();
+        const ids = [...new Set((admins || []).map(a => a.personId).filter(pid => pid && pid !== me.id))];
+        await Promise.all(ids.map(pid => notifyTimeOffEvent({
+          userId: pid, loc, requestId: id,
+          title: 'New time off request (no approver set up)',
+          detail: `${me?.name || me?.email || 'Someone'} · ${startDate === endDate ? startDate : `${startDate} – ${endDate}`}`,
+        })));
+      } catch (e) { console.warn('[time_off] admin fallback notice failed:', e?.message || e); }
     }
     await clearTimeOffRequestDraft(me.id);
     setStartDate(''); setEndDate(''); setNote(''); setMsg('Request submitted.');
@@ -859,7 +872,7 @@ export function adminLandingSignals({
 export function ApprovalsTab({
   me, requests, profilesById, blackouts = [], onDecided, onOpenPerson,
   isAdmin = false, roster = [], balances = [], policies, accountStatus = [], dismissals = [], statusChanges, onGoToSync, onGoToReports,
-  balanceChangeRequests = [], highlightRequestId = null, demoMode = false,
+  balanceChangeRequests = [], highlightRequestId = null, demoMode = false, routedOnly = false,
 }) {
   const [busyId, setBusyId] = useState(null);
   const [balanceBusyId, setBalanceBusyId] = useState(null);
@@ -870,7 +883,26 @@ export function ApprovalsTab({
   useEffect(() => {
     if (highlightRequestId && highlightRef.current) highlightRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [highlightRequestId]);
-  const pending = requests.filter(r => r.status === 'pending' && r.personId !== me?.id);
+  const allPending = requests.filter(r => r.status === 'pending' && r.personId !== me?.id);
+  // Routed-to-me only (owner, 2026-12-20: "only requests routed to them would be good"). A GM or
+  // supervisor can READ every request at their stores, but may only decide the ones routing sends
+  // to them; the list now asks the database which those are. Time Off admins (and demo mode) still
+  // see everything. Until the check answers, a non-admin sees an empty list, never someone else's.
+  // `routedOnly` is set by TimeOffPanel for a real, non-admin, non-simulated viewer only: a
+  // "View as GM" simulation is the admin's own account, whose routing would hide everything.
+  const filterRouted = routedOnly && !isAdmin && !demoMode;
+  const pairKey = allPending.map(r => `${r.loc}|${r.personId}`).sort().join(',');
+  const [decidable, setDecidable] = useState(null);
+  useEffect(() => {
+    if (!filterRouted) return undefined;
+    let live = true;
+    loadDecidableTimeOffKeys(allPending.map(r => ({ loc: r.loc, personId: r.personId })))
+      .then(keys => { if (live) setDecidable(keys); })
+      .catch(() => { if (live) setDecidable(new Set()); });
+    return () => { live = false; };
+  }, [pairKey, filterRouted]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pending = !filterRouted ? allPending
+    : allPending.filter(r => decidable && decidable.has(`${r.loc}|${r.personId}`));
   const myLevel = roleLevel(me?.role);
   // Who may DECIDE a direct-report-proposed balance change (owner ask, 2026-12-06: "OM/DO or
   // higher") -- om=4, do=3, vp=2, admin/owner=1, so myLevel<=4 covers exactly that set; `isAdmin`
@@ -8912,7 +8944,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'approvals' && h(ApprovalsTab, { me: meView, requests: simRequests, profilesById, blackouts, demoMode,
         onDecided: (id, status) => { if (demoMode) { applyDemoDecision(id, status); return; } return loadAll(); }, onOpenPerson: openPerson,
         isAdmin: effectiveAdmin, roster: simRoster, balances: simBalances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
-        balanceChangeRequests, highlightRequestId: initialApprovalRequestId }),
+        balanceChangeRequests, highlightRequestId: initialApprovalRequestId, routedOnly: !effectiveAdmin && !demoMode && !simulating }),
       tab === 'team-balances' && h(TeamBalancesTab, {
         me, directReports: myDirectReports, balances, policies,
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,

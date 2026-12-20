@@ -11436,6 +11436,25 @@ export async function notifyTimeOffEvent({ userId, title, detail, loc, requestId
 // instead of the (zero) pto one -- no separate SQL re-derivation of that logic needed. Only valid
 // going INTO 'approved' -- an override on a deny/reopen is meaningless (nothing is being drawn
 // against) and is silently ignored rather than erroring, so a caller never has to special-case it.
+// Which pending requests the signed-in approver may actually decide (owner, 2026-12-20: approvers
+// should only see requests routed to them). Asks the database's own is_active_time_off_approver()
+// -- the SAME function the UPDATE policy uses -- once per distinct (loc, person) pair, so what the
+// Approvals list shows matches exactly what an approve/deny is allowed to change. Returns a Set of
+// `${loc}|${personId}` keys. A failed check leaves that pair out (fail closed).
+export async function loadDecidableTimeOffKeys(pairs = []) {
+  const keys = new Set();
+  if (!supabase) return keys;
+  const uniq = [...new Map(pairs.filter(p => p && p.personId).map(p => [`${p.loc}|${p.personId}`, p])).values()];
+  const results = await Promise.all(uniq.map(async (p) => {
+    try {
+      const { data, error } = await supabase.rpc('is_active_time_off_approver', { p_loc: p.loc == null ? null : String(p.loc), p_person_id: p.personId });
+      return !error && data === true ? `${p.loc}|${p.personId}` : null;
+    } catch { return null; }
+  }));
+  results.forEach(k => { if (k) keys.add(k); });
+  return keys;
+}
+
 export async function decideTimeOffRequest({ id, status, comment, overrideBucket }) {
   if (!supabase) return { error: 'Supabase not configured' };
   const { data: before } = await supabase.from('time_off_requests').select('status, person_id, loc, bucket, start_date, end_date').eq('id', id).maybeSingle();
