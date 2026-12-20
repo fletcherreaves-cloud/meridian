@@ -71,3 +71,19 @@ describe('decideTimeOffRequest refuses to report a decision that did not happen'
     expect((await rows('time_off_audit_log')).map(r => r.action)).toContain('request.approve');
   });
 });
+
+describe('cancelTimeOffRequest refuses to report a cancel that did not happen', () => {
+  it('a hidden (0-row) cancel returns an error and writes no audit entry', async () => {
+    H.hideUpdates = true;
+    const res = await lib.cancelTimeOffRequest('req-1');
+    expect(res.error).toMatch(/not cancelled/i);
+    expect((await rows('time_off_requests'))[0].status).toBe('pending');
+    expect(await rows('time_off_audit_log')).toHaveLength(0);
+  });
+  it('a real cancel still works and is audited', async () => {
+    const res = await lib.cancelTimeOffRequest('req-1');
+    expect(res.error).toBeNull();
+    expect((await rows('time_off_requests'))[0].status).toBe('cancelled');
+    expect((await rows('time_off_audit_log')).map(r => r.action)).toContain('request.cancel');
+  });
+});
