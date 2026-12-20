@@ -24,7 +24,7 @@ import * as React from 'react';
 import {
   supabase, loadTimeOffPolicies, saveTimeOffPolicies, loadTimeOffAdmins, grantTimeOffAdmin, revokeTimeOffAdmin,
   loadTimeOffBalances, saveTimeOffBalance, loadTimeOffRequests, submitTimeOffRequest, decideTimeOffRequest,
-  cancelTimeOffRequest, awardTimeOff, getTimeOffOverlapCount, loadTimeOffApprovalRouting, loadTimeOffBlackoutDates,
+  cancelTimeOffRequest, awardTimeOff, getTimeOffOverlapCount, loadTimeOffApprovalRouting, loadTimeOffBlackoutDates, loadDecidableTimeOffKeys,
   loadTimeOffRequestDraft, saveTimeOffRequestDraft, clearTimeOffRequestDraft, loadTimeOffAccountStatus,
   setTimeOffAccountStatus, loadTimeOffExceptionDismissals, dismissTimeOffException, undoTimeOffExceptionDismissal, setTimeOffDismissalsHiddenFromRecent,
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
@@ -62,7 +62,7 @@ import {
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
-  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, foldName, nameMatches,} from '../engine/time-off.js';
+  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, isApproverViewer, foldName, nameMatches,} from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
@@ -582,6 +582,19 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
         title: 'New time off request to review',
         detail: `${me?.name || me?.email || 'Someone'} · ${startDate === endDate ? startDate : `${startDate} – ${endDate}`}`,
       });
+    } else {
+      // No approver set up (or the first step has no login yet): the request goes to the Time Off
+      // admins, so they get the notice instead (owner, 2026-12-20: "notifications should probably
+      // be sent here as well"). Best-effort -- a failed notice never blocks the submit.
+      try {
+        const admins = await loadTimeOffAdmins();
+        const ids = [...new Set((admins || []).map(a => a.personId).filter(pid => pid && pid !== me.id))];
+        await Promise.all(ids.map(pid => notifyTimeOffEvent({
+          userId: pid, loc, requestId: id,
+          title: 'New time off request (no approver set up)',
+          detail: `${me?.name || me?.email || 'Someone'} · ${startDate === endDate ? startDate : `${startDate} – ${endDate}`}`,
+        })));
+      } catch (e) { console.warn('[time_off] admin fallback notice failed:', e?.message || e); }
     }
     await clearTimeOffRequestDraft(me.id);
     setStartDate(''); setEndDate(''); setNote(''); setMsg('Request submitted.');
@@ -858,7 +871,7 @@ export function adminLandingSignals({
 export function ApprovalsTab({
   me, requests, profilesById, blackouts = [], onDecided, onOpenPerson,
   isAdmin = false, roster = [], balances = [], policies, accountStatus = [], dismissals = [], statusChanges, onGoToSync, onGoToReports,
-  balanceChangeRequests = [], highlightRequestId = null, demoMode = false,
+  balanceChangeRequests = [], highlightRequestId = null, demoMode = false, routedOnly = false,
 }) {
   const [busyId, setBusyId] = useState(null);
   const [balanceBusyId, setBalanceBusyId] = useState(null);
@@ -869,7 +882,26 @@ export function ApprovalsTab({
   useEffect(() => {
     if (highlightRequestId && highlightRef.current) highlightRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [highlightRequestId]);
-  const pending = requests.filter(r => r.status === 'pending' && r.personId !== me?.id);
+  const allPending = requests.filter(r => r.status === 'pending' && r.personId !== me?.id);
+  // Routed-to-me only (owner, 2026-12-20: "only requests routed to them would be good"). A GM or
+  // supervisor can READ every request at their stores, but may only decide the ones routing sends
+  // to them; the list now asks the database which those are. Time Off admins (and demo mode) still
+  // see everything. Until the check answers, a non-admin sees an empty list, never someone else's.
+  // `routedOnly` is set by TimeOffPanel for a real, non-admin, non-simulated viewer only: a
+  // "View as GM" simulation is the admin's own account, whose routing would hide everything.
+  const filterRouted = routedOnly && !isAdmin && !demoMode;
+  const pairKey = allPending.map(r => `${r.loc}|${r.personId}`).sort().join(',');
+  const [decidable, setDecidable] = useState(null);
+  useEffect(() => {
+    if (!filterRouted) return undefined;
+    let live = true;
+    loadDecidableTimeOffKeys(allPending.map(r => ({ loc: r.loc, personId: r.personId })))
+      .then(keys => { if (live) setDecidable(keys); })
+      .catch(() => { if (live) setDecidable(new Set()); });
+    return () => { live = false; };
+  }, [pairKey, filterRouted]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pending = !filterRouted ? allPending
+    : allPending.filter(r => decidable && decidable.has(`${r.loc}|${r.personId}`));
   const myLevel = roleLevel(me?.role);
   // Who may DECIDE a direct-report-proposed balance change (owner ask, 2026-12-06: "OM/DO or
   // higher") -- om=4, do=3, vp=2, admin/owner=1, so myLevel<=4 covers exactly that set; `isAdmin`
@@ -9124,7 +9156,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // valid admin tab, so the current tab stays exactly where it was (lossless, no re-fetch).
   useEffect(() => {
     if (!viewingAsEmployee) return;
-    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending');
+    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending')
+      || isApproverViewer({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage });
     const employeeTabs = visibleTimeOffTabs({ isAdmin: false, iOversee: iOverseeNow, iManageDirectReports: myDirectReports.length > 0, iManageHierarchy: myHierarchyRoster.length > 0 });
     if (!employeeTabs.some(t => t.id === tab)) setTab('request');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -9139,7 +9172,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // effect's own inline `iOverseeNow` exists instead of reusing that later const).
   useEffect(() => {
     if (loading || !initialApprovalRequestId) return;
-    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending');
+    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending')
+      || isApproverViewer({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage });
     if (isAdmin || iOverseeNow) setTab('approvals');
   }, [loading, initialApprovalRequestId, isAdmin, requests, me?.id]);
 
@@ -9175,7 +9209,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   const meView = simulating ? { ...me, role: viewAsRole, accessible_locs: simAltitude === 'store' ? (Array.isArray(viewAsScope) ? viewAsScope : [viewAsScope]) : me?.accessible_locs } : me;
   const simScopeLabel = simulating ? (Array.isArray(viewAsScope) ? (viewAsScope.length === 1 ? sName(unpadLoc(viewAsScope[0])) : viewAsScope.length + ' stores') : simAltitude === 'store' ? sName(unpadLoc(viewAsScope)) : viewAsScope ? viewAsScope : null) : null;
 
-  const iOversee = simRequests.some(r => r.personId !== meView?.id && r.status === 'pending');
+  // Approvals shows while something is waiting, or for an approver-level viewer with nothing waiting (isApproverViewer).
+  // View as uses the simulated role, so "View as GM" shows it and "View as SM/AM/DM" does not.
+  const iOversee = simRequests.some(r => r.personId !== meView?.id && r.status === 'pending')
+    || isApproverViewer({ role: meView?.role, personId: meView?.id, routingRows: routing, tempCoverageRows: tempCoverage });
   // Flat, peer-level tab structure (owner, 2026-12-06: "the tabs at top... really want the look
   // and feel of the mockup here"). The mockup's own real nav (read directly from
   // AdminReports.dc.html/AdminUsers.dc.html) is an Employee/Admin ROLE-VIEW toggle, and in Admin
@@ -9288,7 +9325,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'approvals' && h(ApprovalsTab, { me: meView, requests: simRequests, profilesById, blackouts, demoMode,
         onDecided: (id, status) => { if (demoMode) { applyDemoDecision(id, status); return; } return loadAll(); }, onOpenPerson: openPerson,
         isAdmin: effectiveAdmin, roster: simRoster, balances: simBalances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
-        balanceChangeRequests, highlightRequestId: initialApprovalRequestId }),
+        balanceChangeRequests, highlightRequestId: initialApprovalRequestId, routedOnly: !effectiveAdmin && !demoMode && !simulating }),
       tab === 'team-balances' && h(TeamBalancesTab, {
         me, directReports: myDirectReports, balances, policies,
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
