@@ -41,6 +41,21 @@ export function roleLevel(roleId) {
   return r ? r.level : null;
 }
 
+// Approver-level viewers (owner, 2026-12-20: "gate its visibility to approver level roles"). The Approvals tab, and the
+// approver guide on it, used to show for a non-admin only while a request was waiting for them, so a GM with nothing
+// pending could not find the guide. Now it also shows for GM-level roles and above (roleLevel <= 6: GM, Area Supervisor,
+// OM, DO, VP, Owner, Admin) and for anyone named as an approver in routing or temporary coverage (a shift manager given
+// approver duty). Crew roles (level 7: SM/AM/DM, Manager, Office Staff) do not see it unless they are named approvers.
+// Visibility only: what a viewer can decide is still the database's is_active_time_off_approver check.
+export const APPROVER_ROLE_MAX_LEVEL = 6;
+export function isApproverViewer({ role, personId, routingRows = [], tempCoverageRows = [] } = {}) {
+  const lvl = roleLevel(role);
+  if (lvl != null && lvl <= APPROVER_ROLE_MAX_LEVEL) return true;
+  if (!personId) return false;
+  return (routingRows || []).some(r => r && r.approverPersonId === personId)
+    || (tempCoverageRows || []).some(t => t && t.coveringPersonId === personId);
+}
+
 // ============================================================================
 // View As Role scoping for Time Off (owner ask, 2026-12-07: "fix the me mimicking as role to
 // work in this time off section... simulate approving time off and other factors"). Pure

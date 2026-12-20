@@ -255,7 +255,24 @@ describe('TimeOffPanel under View As Role -- the owner\'s own verification path'
     expect(container.querySelector('textarea')).toBeNull();
   });
 
-  it('"View as GM" with nothing pending in scope sees no Settings tab (and no Approvals tab) at all', async () => {
+  // Owner, 2026-12-20: "gate its visibility to approver level roles". A GM (an approver-level role) now has the
+  // Approvals tab, its read-only Settings, and the approver guide even with nothing pending. A crew-level role
+  // (SM/AM/DM) with nothing pending still gets neither.
+  it('"View as GM" with nothing pending in scope still sees Approvals and its read-only Settings (approver-level role)', async () => {
+    meRef.current = realAdmin;
+    policiesRef.current = { vacationSelfServiceLocked: false };
+    blackoutsRef.current = [];
+    requestsRef.current = [{ id: 'r1', personId: 'admin-1', loc: '0003708', bucket: 'vacation', status: 'pending', startDate: '2026-12-15', endDate: '2026-12-16', createdAt: '2026-12-01' }];
+
+    const { container } = await mount(h(TimeOffPanel, { viewAsRole: 'gm', viewAsScope: '3708' }));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+
+    const tabBtns = () => [...container.querySelectorAll('button')];
+    expect(tabBtns().some(b => b.textContent === 'Approvals')).toBe(true);
+    expect(tabBtns().some(b => b.textContent === 'Settings')).toBe(true);
+  });
+
+  it('"View as SM/AM/DM" with nothing pending in scope sees no Settings tab (and no Approvals tab) at all', async () => {
     meRef.current = realAdmin;
     policiesRef.current = { vacationSelfServiceLocked: false };
     blackoutsRef.current = [];
@@ -263,7 +280,7 @@ describe('TimeOffPanel under View As Role -- the owner\'s own verification path'
     // self-exclusion rule iOversee already uses (`r.personId !== meView?.id`).
     requestsRef.current = [{ id: 'r1', personId: 'admin-1', loc: '0003708', bucket: 'vacation', status: 'pending', startDate: '2026-12-15', endDate: '2026-12-16', createdAt: '2026-12-01' }];
 
-    const { container } = await mount(h(TimeOffPanel, { viewAsRole: 'gm', viewAsScope: '3708' }));
+    const { container } = await mount(h(TimeOffPanel, { viewAsRole: 'sm_am_dm', viewAsScope: '3708' }));
     await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
 
     const tabBtns = () => [...container.querySelectorAll('button')];

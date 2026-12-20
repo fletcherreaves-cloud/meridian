@@ -56,3 +56,17 @@ describe('Approvals shows only requests routed to the approver', () => {
     expect(host.textContent).toContain('Bravo Person');
   });
 });
+
+// Owner, 2026-12-20: "gate its visibility to approver level roles" -- who gets the Approvals tab with nothing pending.
+import { isApproverViewer } from '../engine/time-off.js';
+describe('isApproverViewer: Approvals tab for approver-level roles and named approvers', () => {
+  it('GM and above are approver level; crew roles are not', () => {
+    for (const role of ['gm', 'area_supervisor', 'om', 'do', 'vp', 'owner', 'admin']) expect(isApproverViewer({ role }), role).toBe(true);
+    for (const role of ['sm_am_dm', 'manager', 'office_staff', undefined, 'not-a-role']) expect(isApproverViewer({ role }), String(role)).toBe(false);
+  });
+  it('a crew-role person named in routing or temporary coverage is an approver', () => {
+    expect(isApproverViewer({ role: 'sm_am_dm', personId: 'p1', routingRows: [{ approverPersonId: 'p1' }] })).toBe(true);
+    expect(isApproverViewer({ role: 'sm_am_dm', personId: 'p1', tempCoverageRows: [{ coveringPersonId: 'p1' }] })).toBe(true);
+    expect(isApproverViewer({ role: 'sm_am_dm', personId: 'p1', routingRows: [{ approverPersonId: 'p2' }], tempCoverageRows: [{ coveringPersonId: 'p3' }] })).toBe(false);
+  });
+});

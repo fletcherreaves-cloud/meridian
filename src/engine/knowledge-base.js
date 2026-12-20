@@ -161,7 +161,7 @@ const KB_ARTICLES = {
       '- If nobody is set up for a store, or the approver has not signed in yet, the request goes to the next approver set up, and finally to the Time Off admins.',
       '',
       '### Finding requests',
-      '1. Open Time Off. An **Approvals** tab shows up when something is waiting.',
+      '1. Open Time Off and tap **Approvals**. GMs and above always have this tab, and so does anyone set up as an approver; this guide opens from it too. Anyone else sees it only when a request is waiting for them.',
       '2. Each card shows the person, the type (vacation, PTO or holiday), the dates and how much time.',
       '3. You can also approve or deny from **Team Calendar** (tap a day) or from a person\'s card (tap their name).',
       '',

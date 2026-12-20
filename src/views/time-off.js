@@ -62,7 +62,7 @@ import {
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
-  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, foldName, nameMatches,} from '../engine/time-off.js';
+  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, isApproverViewer, foldName, nameMatches,} from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
@@ -9156,7 +9156,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // valid admin tab, so the current tab stays exactly where it was (lossless, no re-fetch).
   useEffect(() => {
     if (!viewingAsEmployee) return;
-    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending');
+    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending')
+      || isApproverViewer({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage });
     const employeeTabs = visibleTimeOffTabs({ isAdmin: false, iOversee: iOverseeNow, iManageDirectReports: myDirectReports.length > 0, iManageHierarchy: myHierarchyRoster.length > 0 });
     if (!employeeTabs.some(t => t.id === tab)) setTab('request');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -9171,7 +9172,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // effect's own inline `iOverseeNow` exists instead of reusing that later const).
   useEffect(() => {
     if (loading || !initialApprovalRequestId) return;
-    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending');
+    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending')
+      || isApproverViewer({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage });
     if (isAdmin || iOverseeNow) setTab('approvals');
   }, [loading, initialApprovalRequestId, isAdmin, requests, me?.id]);
 
@@ -9207,7 +9209,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   const meView = simulating ? { ...me, role: viewAsRole, accessible_locs: simAltitude === 'store' ? (Array.isArray(viewAsScope) ? viewAsScope : [viewAsScope]) : me?.accessible_locs } : me;
   const simScopeLabel = simulating ? (Array.isArray(viewAsScope) ? (viewAsScope.length === 1 ? sName(unpadLoc(viewAsScope[0])) : viewAsScope.length + ' stores') : simAltitude === 'store' ? sName(unpadLoc(viewAsScope)) : viewAsScope ? viewAsScope : null) : null;
 
-  const iOversee = simRequests.some(r => r.personId !== meView?.id && r.status === 'pending');
+  // Approvals shows while something is waiting, or for an approver-level viewer with nothing waiting (isApproverViewer).
+  // View as uses the simulated role, so "View as GM" shows it and "View as SM/AM/DM" does not.
+  const iOversee = simRequests.some(r => r.personId !== meView?.id && r.status === 'pending')
+    || isApproverViewer({ role: meView?.role, personId: meView?.id, routingRows: routing, tempCoverageRows: tempCoverage });
   // Flat, peer-level tab structure (owner, 2026-12-06: "the tabs at top... really want the look
   // and feel of the mockup here"). The mockup's own real nav (read directly from
   // AdminReports.dc.html/AdminUsers.dc.html) is an Employee/Admin ROLE-VIEW toggle, and in Admin
