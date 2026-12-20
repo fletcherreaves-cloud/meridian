@@ -278,27 +278,28 @@ function LoginScreen({ onForgot, onCode }) {
     h(PrimaryBtn, { loading, disabled: !email.trim() || !pass }, 'Sign In'),
     div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 } },
       h(LinkBtn, { onClick: onForgot }, 'Forgot password?'),
-      // The invite / sign-in email shows a 6-digit code ("Or enter this code on the sign-in
-      // screen") for when the link has expired or a mail scanner used it up. Before 2026-12-20 the
-      // only code box was behind Forgot password?, which sends a NEW code first, so the emailed
-      // code could never be typed in. This goes straight to the code box.
-      onCode ? h(LinkBtn, { onClick: onCode }, 'Have a code from your email?') : null
+      // Second way in besides the password (owner, 2026-12-20: "include the option to get code on
+      // email as another way in addition to forgot password"). Signs in with a 6-digit email code
+      // and does NOT reset the password. Also takes the code already printed in an invite email
+      // ("I already have a code"), for when its link expired or a mail scanner used it up.
+      onCode ? h(LinkBtn, { onClick: onCode }, 'Sign in with an email code') : null
     )
   );
 }
 
 // ── Screen B1: Forgot — enter email ────────────────────────────────────────────
-function ForgotEmailScreen({ onSent, onBack, haveCode = false }) {
+function ForgotEmailScreen({ onSent, onBack, codeSignIn = false }) {
   const [email,   setEmail]   = useState('');
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState('');
 
+  // Already holding a code from an invite or sign-in email: go straight to the code box without
+  // sending. Asking for a new code would replace the one they already have.
+  const useExisting = () => { if (email.trim()) onSent(email.trim(), { sent: false }); };
+
   const submit = async e => {
     e.preventDefault();
     if (!email.trim()) return;
-    // Already holding a code from an invite or sign-in email: go straight to the code box. Asking
-    // for a new code here would replace the one they already have.
-    if (haveCode) { onSent(email.trim()); return; }
     setLoading(true); setError('');
     // No emailRedirectTo → Supabase sends a 6-digit OTP code instead of a magic link.
     // shouldCreateUser:false ensures only existing accounts can reset.
@@ -308,18 +309,20 @@ function ForgotEmailScreen({ onSent, onBack, haveCode = false }) {
     });
     setLoading(false);
     if (err) setError(friendlyAuthError(err));
-    else     onSent(email.trim());
+    else     onSent(email.trim(), { sent: true });
   };
 
   return h('form', { onSubmit: submit, style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.6 } },
-      haveCode
-        ? 'Enter the email address the code was sent to. You will type the 6-digit code next.'
+      codeSignIn
+        ? 'Enter your email and we\'ll send you a 6-digit code to sign in with. Your password stays the same.'
         : 'Enter your email. We\'ll send a 6-digit verification code — no magic link, no redirect.'),
     h(TextInput, { label: 'Email', type: 'email', value: email, onChange: setEmail,
       placeholder: 'your@email.com', autoFocus: true, autoComplete: 'username' }),
     h(ErrBox, { msg: error }),
-    h(PrimaryBtn, { loading, disabled: !email.trim() }, haveCode ? 'Next' : 'Send Code'),
+    h(PrimaryBtn, { loading, disabled: !email.trim() }, codeSignIn ? 'Email me a code' : 'Send Code'),
+    codeSignIn ? div({ style: { textAlign: 'center' } },
+      h(LinkBtn, { onClick: useExisting }, 'I already have a code')) : null,
     div({ style: { textAlign: 'center' } },
       h(GhostBtn, { onClick: onBack }, '← Back to sign in')
     )
@@ -327,7 +330,7 @@ function ForgotEmailScreen({ onSent, onBack, haveCode = false }) {
 }
 
 // ── Screen B2: Enter OTP code ───────────────────────────────────────────────────
-function ForgotOTPScreen({ email, onVerified, onBack, haveCode = false }) {
+function ForgotOTPScreen({ email, onVerified, onBack, codeWasSent = true }) {
   const [code,      setCode]    = useState('');
   const [loading,   setLoading] = useState(false);
   const [error,     setError]   = useState('');
@@ -356,7 +359,7 @@ function ForgotOTPScreen({ email, onVerified, onBack, haveCode = false }) {
 
   return h('form', { onSubmit: submit, style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.6 } },
-      haveCode ? 'Enter the 6-digit code from the email sent to ' : 'We sent a 6-digit code to ',
+      codeWasSent ? 'We sent a 6-digit code to ' : 'Enter the 6-digit code from the email sent to ',
       h('strong', { style: { color: TEXT } }, email), '.'),
     h(TextInput, { label: 'Verification Code', type: 'text', value: code, onChange: setCode,
       placeholder: '123456', autoFocus: true, inputMode: 'numeric', autoComplete: 'one-time-code' }),
@@ -542,7 +545,8 @@ export function AuthGate({ children }) {
   const [loading,           setLoading]      = useState(true);
   const [screen,            setScreen]       = useState('login'); // login | forgot-email | forgot-otp | set-password
   const [forgotEmail,       setForgotEmail]  = useState('');
-  const [haveCode,          setHaveCode]     = useState(false); // came in via "Have a code from your email?"
+  const [codeSignIn,        setCodeSignIn]   = useState(false); // came in via "Sign in with an email code"
+  const [codeWasSent,       setCodeWasSent]  = useState(true);  // false = "I already have a code"
   // pendingPasswordSet: true while user has just verified OTP and still needs to set a password.
   // Kept separate so we can show the Set Password screen even though session is now active.
   const [pendingPwSet,      setPendingPwSet] = useState(false);
@@ -625,6 +629,12 @@ export function AuthGate({ children }) {
             return;
           }
           onFreshSignIn(s.user.id);
+          // A password sign-in proves the account has a password. Accounts that set theirs before
+          // the marker existed (v6.269) lack it, and "Sign in with an email code" would then ask
+          // them to choose a password again. Record it now; best-effort, never blocks sign-in.
+          if (sessionAuthMethods(s).includes('password') && s.user?.user_metadata?.password_set !== true) {
+            supabase.auth.updateUser({ data: PASSWORD_SET_METADATA }).catch(() => {});
+          }
         }
         if (cancelled) return;
         // Signed in from an emailed link with no password yet: set one before entering the app.
@@ -699,22 +709,25 @@ export function AuthGate({ children }) {
     switch (screen) {
       case 'forgot-email':
         return h(ForgotEmailScreen, {
-          haveCode,
-          onSent: email => { setForgotEmail(email); setScreen('forgot-otp'); },
+          codeSignIn,
+          onSent: (email, { sent = true } = {}) => { setForgotEmail(email); setCodeWasSent(sent); setScreen('forgot-otp'); },
           onBack: ()    => setScreen('login'),
         });
       case 'forgot-otp':
         return h(ForgotOTPScreen, {
           email:      forgotEmail,
-          haveCode,
-          onVerified: () => { setPendingPwSet(true); }, // session set by verifyOtp
+          codeWasSent,
+          // Forgot password: verified -> choose a new password. Code sign-in: verified -> straight
+          // in; the password stays. A first-time person with no password yet is still sent to set
+          // one by the mustSetPasswordAfterSignIn check in the auth listener above.
+          onVerified: () => { if (!codeSignIn) setPendingPwSet(true); }, // session set by verifyOtp
           onBack:     () => setScreen('forgot-email'),
         });
       case 'login':
       default:
         return h(LoginScreen, {
-          onForgot: () => { setHaveCode(false); setScreen('forgot-email'); },
-          onCode:   () => { setHaveCode(true);  setScreen('forgot-email'); },
+          onForgot: () => { setCodeSignIn(false); setScreen('forgot-email'); },
+          onCode:   () => { setCodeSignIn(true);  setScreen('forgot-email'); },
         });
     }
   })();
