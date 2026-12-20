@@ -188,7 +188,7 @@ describe('visibleTimeOffTabs (pure)', () => {
     // Consolidated 2026-12-06 (same-night follow-up): 'sync' moved under 'reports' as a
     // sub-section, 'routing' + 'policies' merged into 'settings' -- six flat peer tabs, not eight.
     // 'announcements' added 2026-12-12 (Time Off Announcements dispatch) -- same isAdmin-only tier as users/reports.
-    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar', 'approvals', 'users', 'reports', 'announcements', 'settings']);
+    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar', 'approvals', 'users', 'record-vacation', 'reports', 'announcements', 'settings']);
   });
 
   it('never produces a nested "admin" wrapper tab id', () => {

@@ -49,7 +49,7 @@ import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { ChangeEmailBtn } from '../components/AuthGate.js';
 import {
   buildEligibleRoster, detectSyncExceptions, exceptionDismissLoc, resolveApprovalChain, availableDays, balanceForRequest, blackoutConflicts,
-  daysRequested, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
+  daysRequested, vacationDaysForRange, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
   inviteAcceptanceReport, payrollManualEntryList, currentOpenPayPeriod, recentPayPeriodsFromAnchor,
@@ -2721,6 +2721,235 @@ function LogPartialDayModal({ row, onClose, onSaved, me }) {
         style: { padding: '10px 20px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: (saving || !valid) ? .6 : 1, alignSelf: 'flex-start' } },
         saving ? 'Logging…' : 'Log entry'),
     ));
+}
+
+// ── Record Vacation (owner ask, 2026-12-20) ─────────────────────────────────────────────────────
+// Vacation is locked to admins (employees can't request it -- see the vacation self-service
+// lockdown), so an admin needs one plain screen to record the dates someone takes: look the person
+// up, see what they have left for the year, enter First day / Last day, save. Wording on this screen
+// says "Remaining" rather than "Available" (owner, same day).
+// Save path is exactly LogPartialDayModal's: submitTimeOffRequest then decideTimeOffRequest
+// 'approved'. The approval is what deducts the balance (enforce_time_off_balance), and the same
+// two calls write the audit log, put it on the Team Calendar/Reports/history and notify the
+// employee. Remove = cancelTimeOffRequest; the same trigger hands an approved entry's days back
+// (its "Transition OUT of approved" branch).
+// The balance trigger (enforce_time_off_balance) refuses an approval larger than what is left, so
+// an entry over the remaining days can never save: the button is disabled and the screen says to
+// add days with Adjust on the Users tab first.
+const _rvInput = { width: '100%', padding: '10px 10px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 14, boxSizing: 'border-box' };
+const _rvLabel = { fontSize: 11, color: 'var(--text2)', fontWeight: 700, display: 'block', marginBottom: 4 };
+function _rvRange(start, end) {
+  if (!start || !end) return '';
+  const md = iso => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const y2 = end.slice(0, 4);
+  if (start === end) return `${md(start)}, ${y2}`;
+  if (start.slice(0, 4) === y2) return `${md(start)} – ${md(end)}, ${y2}`;
+  return `${fmtDate(start)} – ${fmtDate(end)}`;
+}
+// The database's own wording, in office-staff words.
+function _rvPlainError(err) {
+  const s = String(err || '');
+  let m = /Insufficient \w+ balance: ([\d.]+) available/i.exec(s);
+  if (m) return `They don't have enough vacation left (${Number(m[1])} days remaining).`;
+  if (/No \w+ balance on file/i.test(s)) return 'No vacation allotment is on file for that year.';
+  return s;
+}
+export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profiles = [], accountStatus = [], balances = [], requests = [], policies, me, onChanged, demoMode = false }) {
+  const yearOptions = [YEAR(), YEAR() + 1];
+  const [year, setYear] = useState(YEAR());
+  const [query, setQuery] = useState('');
+  const [personId, setPersonId] = useState(null);
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [daysStr, setDaysStr] = useState('');
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState(null); // { tone: 'good'|'crit', text }
+  const [confirmRemoveId, setConfirmRemoveId] = useState(null);
+  const [removingId, setRemovingId] = useState(null);
+
+  // Same people list as the Users tab (usersPanelRows over the roster + staged invites), minus
+  // deactivated people and staged-only rows that have no account yet (nothing to record against).
+  const people = useMemo(() => {
+    const staged = buildStagedInviteRows(pendingInvites, { profiles });
+    const deactivated = new Set((accountStatus || []).filter(s => s.status === 'deactivated').map(s => s.personId));
+    const seen = new Set();
+    return usersPanelRows(roster, staged).filter(r => {
+      if (!r.personId || deactivated.has(r.personId) || seen.has(r.personId)) return false;
+      seen.add(r.personId); return true;
+    }).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }, [roster, pendingInvites, profiles, accountStatus]);
+  const person = personId ? people.find(p => p.personId === personId) || null : null;
+  const q = query.trim().toLowerCase();
+  const matches = !person && q ? people.filter(p => (p.name || '').toLowerCase().includes(q)).slice(0, 8) : [];
+  const storeOf = p => (p.loc ? sName(p.loc) : 'District/patch');
+
+  const vacBal = person ? balances.find(b => b.personId === person.personId && b.bucket === 'vacation' && Number(b.year) === Number(year)) || null : null;
+  const remaining = vacBal ? availableDays(vacBal) : null;
+  const granted = vacBal ? (Number(vacBal.grantedDays) || 0) + (Number(vacBal.carriedInDays) || 0) + (Number(vacBal.adjustedDays) || 0) : null;
+  const entries = person ? requests.filter(r => r.personId === person.personId && r.bucket === 'vacation' && String(r.startDate || '').slice(0, 4) === String(year))
+    .slice().sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))) : [];
+
+  const days = Number(daysStr);
+  const spanDays = daysRequested(start, end);
+  const yMin = `${year}-01-01`, yMax = `${year}-12-31`;
+  let problem = null;
+  if (!start || !end) problem = 'Pick a First day and a Last day.';
+  else if (start > end) problem = 'First day must be on or before Last day.';
+  else if (start < yMin || end > yMax) problem = `Both days must be in ${year}.`;
+  else if (!isValidPartialDays(days)) problem = 'Days must be more than 0, in steps of 0.25 (for example 1, 2.5 or 4.75).';
+  else if (days > spanDays) problem = `Days can't be more than the ${spanDays} calendar days from First day to Last day.`;
+  else if (!vacBal) problem = `No vacation allotment is on file for ${person?.name || 'this person'} in ${year}. Set it on the Users tab (Adjust) first.`;
+  const over = !problem && remaining != null && days > remaining;
+  const overlaps = !problem ? entries.filter(r => (r.status === 'approved' || r.status === 'pending') && r.startDate <= end && r.endDate >= start) : [];
+  const canSave = !!person && !problem && !over && !saving && !demoMode;
+
+  function pickPerson(p) { setPersonId(p.personId); setQuery(p.name || ''); clearForm(); setMsg(null); setConfirmRemoveId(null); }
+  function changePerson() { setPersonId(null); setQuery(''); clearForm(); setMsg(null); setConfirmRemoveId(null); }
+  function clearForm() { setStart(''); setEnd(''); setDaysStr(''); setNote(''); }
+  // Days follows the dates: 5 per full week + up to 5 leftover days (vacationDaysForRange, owner
+  // 2026-12-20); an admin can still type over it afterwards.
+  function setDates(s, e) {
+    setStart(s); setEnd(e);
+    const n = vacationDaysForRange(s, e);
+    setDaysStr(n > 0 ? String(n) : '');
+  }
+
+  async function record() {
+    if (!canSave) return;
+    const who = person.name;
+    const range = _rvRange(start, end);
+    const after = remaining - days;
+    setSaving(true); setMsg(null);
+    const { error, id } = await submitTimeOffRequest({
+      personId: person.personId, loc: person.loc, bucket: 'vacation', startDate: start, endDate: end, daysRequested: days,
+      note: note.trim() || `Recorded by ${me?.name || me?.email || 'admin'}`,
+    });
+    if (error) { setSaving(false); setMsg({ tone: 'crit', text: `Not saved. Nothing was recorded. ${_rvPlainError(error)}` }); return; }
+    const dec = await decideTimeOffRequest({ id, status: 'approved' });
+    if (dec?.error) {
+      if (onChanged) await onChanged();
+      setSaving(false);
+      setMsg({ tone: 'crit', text: `The entry was created but NOT approved, so nothing was taken off ${who}'s balance. ${_rvPlainError(dec.error)} It is listed below as Pending: remove it, or fix their balance on the Users tab and approve it in Approvals.` });
+      return;
+    }
+    if (onChanged) await onChanged();
+    setSaving(false);
+    clearForm();
+    setMsg({ tone: 'good', text: `Saved. ${fmtDaysCount(days, policies, 'vacation')} of vacation recorded for ${who}, ${range}. Remaining now: ${fmtDaysCount(after, policies, 'vacation')}.` });
+  }
+
+  async function remove(r) {
+    setRemovingId(r.id); setMsg(null);
+    const res = await cancelTimeOffRequest(r.id);
+    if (res?.error) { setRemovingId(null); setMsg({ tone: 'crit', text: `Not removed. ${res.error}` }); return; }
+    if (onChanged) await onChanged();
+    setRemovingId(null); setConfirmRemoveId(null);
+    setMsg({ tone: 'good', text: `Removed ${_rvRange(r.startDate, r.endDate)}.` + (r.status === 'approved' ? ` ${fmtDaysCount(r.daysRequested, policies, 'vacation')} went back to their balance.` : '') });
+  }
+
+  const statBox = (label, value, big) => div({ 'data-rv-stat': label, style: { flex: '1 1 110px', minWidth: 0, padding: '12px 14px', borderRadius: 10, background: big ? 'var(--surf2)' : 'transparent', border: '.5px solid var(--bdr)' } },
+    div({ style: { fontSize: 10.5, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text3)' } }, label),
+    div({ 'data-rv-value': true, style: { fontSize: big ? 30 : 18, fontWeight: 900, marginTop: 2, color: big && remaining != null && remaining < 0 ? 'var(--crit)' : 'var(--text)' } }, value));
+
+  return div({ 'data-record-vacation': true, style: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 760 } },
+    div({ style: { display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Vacation records'), h(PageTitle, null, 'Record Vacation'),
+        div({ style: { fontSize: 12, color: 'var(--text3)', marginTop: 2 } }, 'Find the person, check what they have left, enter the days they are taking.')),
+      lbl({ style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: 'var(--text2)' } }, 'Year',
+        h('select', { 'data-rv-year': true, value: year, onChange: e => { setYear(Number(e.target.value)); clearForm(); setMsg(null); },
+          style: { padding: '7px 10px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontWeight: 700 } },
+          yearOptions.map(y => h('option', { key: y, value: y }, String(y)))))),
+    demoMode && Banner({ tone: 'warn' }, 'Demo data is showing. Recording and removing are turned off until demo data is off.'),
+
+    // 1. Find the person
+    card([
+      lbl({ style: _rvLabel, htmlFor: 'rv-search' }, '1. Who is taking vacation?'),
+      person
+        ? div({ 'data-rv-person': person.personId, style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+            h(Avatar, { name: person.name, color: roleColor(person.role) }),
+            div({ style: { flex: 1, minWidth: 0 } },
+              div({ style: { fontWeight: 800, fontSize: 15 } }, person.name),
+              div({ style: { fontSize: 12, color: 'var(--text3)' } }, `${storeOf(person)} · ${rosterTierOf(person)}`)),
+            btn({ type: 'button', onClick: changePerson, style: { padding: '8px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Change person'))
+        : div(null,
+            h('input', { id: 'rv-search', 'data-rv-search': true, type: 'text', value: query, autoComplete: 'off', placeholder: 'Start typing a name…',
+              onChange: e => setQuery(e.target.value), style: _rvInput }),
+            q && div({ style: { marginTop: 6, display: 'flex', flexDirection: 'column', border: '.5px solid var(--bdr)', borderRadius: 8, overflow: 'hidden' } },
+              matches.length ? matches.map((p, i) => btn({ key: p.personId, type: 'button', 'data-rv-result': p.personId, onClick: () => pickPerson(p),
+                style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', border: 'none', borderTop: i ? '.5px solid var(--bdr)' : 'none', background: i % 2 ? 'var(--surf2)' : 'var(--surf)', color: 'var(--text)', textAlign: 'left', cursor: 'pointer', width: '100%' } },
+                h(Avatar, { name: p.name, color: roleColor(p.role), size: 28 }),
+                div({ style: { minWidth: 0 } },
+                  div({ style: { fontWeight: 700, fontSize: 13 } }, p.name),
+                  div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, `${storeOf(p)} · ${rosterTierOf(p)}`))))
+                : div({ style: { padding: '10px 12px', fontSize: 12, color: 'var(--text3)' } }, 'No one by that name. Deactivated people and invites not yet accepted are not listed.'))),
+    ], { padding: 14 }),
+
+    // 2. Balance + entries
+    person && card([
+      div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 8 } }, `2. ${person.name}'s vacation for ${year}`),
+      vacBal
+        ? div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+            statBox('Remaining', fmtDaysAmount(remaining, policies, 'vacation'), true),
+            statBox('Granted', fmtDaysAmount(granted, policies, 'vacation')),
+            statBox('Already used', fmtDaysAmount(vacBal.usedDays, policies, 'vacation')))
+        : Banner({ tone: 'warn' }, `No vacation allotment is on file for ${year} yet. Set it on the Users tab (Adjust), then come back here.`),
+      vacBal && div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 6 } }, 'Granted includes days carried in from last year and any adjustments.'),
+      div({ style: { marginTop: 12 } },
+        div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 6 } }, 'Vacation on record'),
+        !entries.length
+          ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, `Nothing recorded for ${year} yet.`)
+          : div({ style: { display: 'flex', flexDirection: 'column', border: '.5px solid var(--bdr)', borderRadius: 8, overflow: 'hidden' } },
+              entries.map((r, i) => {
+                const removable = r.status === 'approved' || r.status === 'pending';
+                const confirming = confirmRemoveId === r.id;
+                return div({ key: r.id, 'data-rv-entry': r.id, style: { padding: '10px 12px', borderTop: i ? '.5px solid var(--bdr)' : 'none', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
+                  div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+                    div({ style: { flex: 1, minWidth: 150 } },
+                      div({ style: { fontWeight: 700, fontSize: 13 } }, _rvRange(r.startDate, r.endDate)),
+                      div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, fmtDaysCount(r.daysRequested, policies, 'vacation') + (r.note ? ' · ' + r.note : ''))),
+                    h(StatusPill, { tone: STATUS_TONE[r.status] || 'muted', label: r.status ? r.status[0].toUpperCase() + r.status.slice(1) : '' }),
+                    removable && !confirming && btn({ type: 'button', 'data-rv-remove': r.id, disabled: demoMode || !!removingId, onClick: () => setConfirmRemoveId(r.id),
+                      style: { padding: '6px 10px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Remove')),
+                  confirming && div({ 'data-rv-remove-confirm': r.id, style: { marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--text2)' } },
+                    span(null, r.status === 'approved'
+                      ? `Remove this entry? The ${fmtDaysCount(r.daysRequested, policies, 'vacation')} go back to their balance.`
+                      : 'Remove this entry? It was never approved, so their balance does not change.'),
+                    btn({ type: 'button', 'data-rv-remove-yes': r.id, disabled: removingId === r.id, onClick: () => remove(r),
+                      style: { padding: '6px 12px', borderRadius: 8, border: 'none', background: 'var(--crit)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer' } },
+                      removingId === r.id ? 'Removing…' : 'Yes, remove'),
+                    btn({ type: 'button', onClick: () => setConfirmRemoveId(null),
+                      style: { padding: '6px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Keep it')));
+              }))),
+    ], { padding: 14 }),
+
+    // 3. Enter the dates
+    person && card([
+      div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 8 } }, '3. Enter the vacation dates'),
+      div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 } },
+        div(null, lbl({ style: _rvLabel, htmlFor: 'rv-start' }, 'First day'),
+          h('input', { id: 'rv-start', 'data-rv-start': true, type: 'date', min: yMin, max: yMax, value: start, onChange: e => setDates(e.target.value, end && end >= e.target.value ? end : e.target.value), style: _rvInput })),
+        div(null, lbl({ style: _rvLabel, htmlFor: 'rv-end' }, 'Last day'),
+          h('input', { id: 'rv-end', 'data-rv-end': true, type: 'date', min: start || yMin, max: yMax, value: end, onChange: e => setDates(start, e.target.value), style: _rvInput })),
+        div(null, lbl({ style: _rvLabel, htmlFor: 'rv-days' }, 'Days'),
+          h('input', { id: 'rv-days', 'data-rv-days': true, type: 'number', step: '0.25', min: '0.25', value: daysStr, onChange: e => setDaysStr(e.target.value), style: _rvInput }))),
+      div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 4 } }, 'Counts 5 days per full week. Change it if needed.'),
+      div({ style: { marginTop: 10 } }, lbl({ style: _rvLabel, htmlFor: 'rv-note' }, 'Note (optional)'),
+        h('input', { id: 'rv-note', 'data-rv-note': true, type: 'text', value: note, maxLength: 500, placeholder: `Recorded by ${me?.name || me?.email || 'admin'}`, onChange: e => setNote(e.target.value), style: _rvInput })),
+      (start || end) && problem && div({ 'data-rv-problem': true, style: { marginTop: 10, fontSize: 12.5, color: 'var(--crit)', fontWeight: 600 } }, problem),
+      overlaps.length > 0 && div({ 'data-rv-overlap': true, style: { marginTop: 10 } }, Banner({ tone: 'warn' },
+        `Heads up: ${person.name} already has vacation on record for ${overlaps.map(r => `${_rvRange(r.startDate, r.endDate)} (${r.status})`).join(', ')}, which overlaps these dates. Check you are not recording the same days twice.`)),
+      over && div({ 'data-rv-over': true, style: { marginTop: 10, padding: '10px 14px', borderRadius: 10, border: '1px solid var(--crit)', background: 'var(--surf2)', color: 'var(--crit)', fontSize: 12.5, fontWeight: 700, lineHeight: 1.5 } },
+        `${person.name} has only ${Number(remaining)} vacation day${Number(remaining) === 1 ? '' : 's'} remaining. To record more, add days with Adjust on the Users tab first.`),
+      !problem && !over && div({ 'data-rv-confirm': true, style: { marginTop: 12, fontSize: 14, lineHeight: 1.5, color: 'var(--text)' } },
+        `This will record ${fmtDaysCount(days, policies, 'vacation')} of vacation for ${person.name}, ${_rvRange(start, end)}. Remaining after: ${fmtDaysCount(remaining - days, policies, 'vacation')}.`),
+      btn({ type: 'button', 'data-rv-record': true, onClick: record, disabled: !canSave,
+        style: { marginTop: 12, width: '100%', padding: '14px 20px', borderRadius: 10, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 800, fontSize: 15, cursor: canSave ? 'pointer' : 'not-allowed', opacity: canSave ? 1 : .5 } },
+        saving ? 'Saving…' : 'Record vacation'),
+    ], { padding: 14 }),
+
+    msg && div({ 'data-rv-msg': msg.tone, role: 'status', style: { padding: '12px 14px', borderRadius: 10, fontSize: 13, fontWeight: 600, lineHeight: 1.5, background: 'var(--surf2)', border: `1px solid ${msg.tone === 'good' ? 'var(--good)' : 'var(--crit)'}`, color: msg.tone === 'good' ? 'var(--good)' : 'var(--crit)' } }, msg.text),
+  );
 }
 
 const _TIER_COLOR = {
@@ -7980,6 +8209,8 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
     iManageDirectReports && { id: 'team-balances', label: 'My Team' },
     iManageHierarchy && { id: 'my-people', label: 'My People' },
     isAdmin && { id: 'users', label: 'Users' },
+    // Record Vacation (owner ask, 2026-12-20) -- same admin gate as Users.
+    isAdmin && { id: 'record-vacation', label: 'Record Vacation' },
     (isAdmin || scopedReports) && { id: 'reports', label: 'Reports' },
     // Announcements (owner ask, live, 2026-12-12) -- admin-only, same tier as Users/Reports, not
     // the approver's lighter (isAdmin || iOversee) tier Settings gets: composing a forced-splash
@@ -8928,6 +9159,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // `scopeLock` is null for a real admin (full, unrestricted Reports, unchanged) and the
       // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
+      tab === 'record-vacation' && effectiveAdmin && h(AdminRecordVacationTab, { roster: eligibleRoster, pendingInvites, profiles, accountStatus, balances: balancesBothYears, requests, policies, me, onChanged: loadAll, demoMode }),
       tab === 'reports' && (effectiveAdmin || scopedReportsAccess) && h(AdminReportsTab, { balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster }),
       // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but

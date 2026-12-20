@@ -1094,6 +1094,17 @@ export function daysRequested(startDate, endDate) {
   return Math.round((e - s) / 86400000) + 1;
 }
 
+// Default vacation days for an admin-recorded date range on the Record Vacation screen (owner,
+// 2026-12-20): crew work 5 days a week, so a full week off is 5 vacation days. Counted by length,
+// not by weekday (crew often work weekends, so a Sat-Sun absence must not come out as 0):
+// 5 per full 7-day week + min(leftover days, 5). Both dates inclusive; 0 for a missing/backwards
+// range. Only that screen's default -- daysRequested() above and the employee form are unchanged.
+export function vacationDaysForRange(startDate, endDate) {
+  const n = daysRequested(startDate, endDate);
+  if (n <= 0) return 0;
+  return 5 * Math.floor(n / 7) + Math.min(n % 7, 5);
+}
+
 // ── Admin-entered partial (fractional) day amounts (owner ask, 2026-12-08) ───────────────────────
 // Self-service RequestTab stays whole-day-only (daysRequested() above, unchanged) -- this is the
 // one path an admin can use to log a real, already-approved time_off_requests row for a
