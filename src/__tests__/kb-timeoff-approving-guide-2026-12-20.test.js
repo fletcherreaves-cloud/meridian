@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 // @ts-nocheck
 // Time Off go-live (2026-12-20): a Knowledge Base article for GMs and other approvers,
-// `timeoff_approving_guide`, opened from an InfoIcon on the Approvals tab and from Time Off's own
-// Help window -- the only help a Time-Off-only account can reach (the Knowledge Base panel is denied
-// to that account). Covers the article's content against the code it describes, the Approvals-tab
-// icon, and the Help window link, all through the real components.
+// `timeoff_approving_guide`, opened from the Approvals tab only (a "?" next to Pending approvals and a
+// labelled link under it), so only approvers and Time Off admins see it; Time Off Help no longer lists
+// it (owner, 2026-12-20). Covers the article's content against the code it describes and that
+// placement, all through the real components.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -86,14 +86,24 @@ describe('timeoff_approving_guide -- wiring', () => {
     expect(container.textContent).toContain('What the employee sees');
   });
 
-  it("a Time-Off-only user's Help window links to it and opens it in place", async () => {
-    await mount(h(TimeOffHelpModal, { me: { id: 'emp1', name: 'Test Employee' }, onClose: () => {} }));
-    expect(document.body.textContent).toContain('Step-by-step guides');
-    const link = document.body.querySelector('button[data-kb-article="timeoff_approving_guide"]');
+  // Owner, 2026-12-20: the approver guide lives on the Approvals tab only ("force gate it to approvers only, and
+  // other users will not see it at all"), so the tab carries a labelled link and Help no longer lists it.
+  it('the Approvals tab also has a labelled "Open the approver guide" link that opens it in place', async () => {
+    await mount(h(ApprovalsTab, { me: { id: 'gm1', role: 'gm' }, requests: [], profilesById: {}, onDecided: () => {} }));
+    const link = container.querySelector('[data-approver-guide-link] button[data-kb-article="timeoff_approving_guide"]');
     expect(link).toBeTruthy();
     expect(link.textContent).toBe('Open the approver guide');
     await click(link);
     await vi.waitFor(() => expect(document.body.textContent).toContain('How a request reaches you'));
+  });
+
+  it('Time Off Help no longer lists or links either guide', async () => {
+    await mount(h(TimeOffHelpModal, { me: { id: 'emp1', name: 'Test Employee' }, onClose: () => {} }));
+    expect(document.body.textContent).toContain('Requesting time off');
+    expect(document.body.textContent).not.toContain('Step-by-step guides');
+    expect(document.body.querySelector('[data-kb-article]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Open the approver guide');
+    expect(document.body.textContent).not.toContain('Open the admin guide');
   });
 
   it("Help topics no longer promise a magic-link-only sign-in or email notices", async () => {

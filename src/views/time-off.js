@@ -999,7 +999,11 @@ export function ApprovalsTab({
       // How approving works (approver guide, 2026-12-20) -- on the one label this tab always shows, empty or not.
       div({ style: { display: 'flex', alignItems: 'center', fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } },
         'Pending approvals', h(InfoIcon, { articleKey: 'timeoff_approving_guide' })),
-      div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, pending.length))),
+      div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, pending.length),
+      // A labelled link too (owner, 2026-12-20): the approver guide lives only on this tab, which only
+      // approvers and Time Off admins can open, so nobody else sees it. A 14px "?" alone is hard to find on a phone.
+      div({ 'data-approver-guide-link': '', style: { fontSize: 12, marginTop: 6 } },
+        h(InfoIcon, { articleKey: 'timeoff_approving_guide', label: 'Open the approver guide' })))),
     card(div({ style: { padding: 14 } },
       div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Off this week'),
       div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, offThisWeekCount))),
@@ -8070,14 +8074,11 @@ const HELP_CATEGORIES = [
 // reads as the same house style, grounded in how THIS app's real Time Off system actually works
 // (routing/escalation, carryover rules, the forced-fresh-login security design) rather than
 // generic placeholder text.
+// The step-by-step guides are NOT listed here (owner, 2026-12-20: "lets add the approval guide to the approval
+// screen which wil force gate it to approvers only, and other users will not see it at all and teh admin guide
+// should be the same way"). The approver guide opens from the Approvals tab (ApprovalsTab) and the admin guide
+// from the Admin guide button Time Off admins see at the top of Time Off, so each reaches only its audience.
 const TIME_OFF_HELP_SECTIONS = [
-  // Step-by-step guides (2026-12-20): full Knowledge Base articles, opened in place. An `articleKey` item renders a
-  // link that opens the article card (InfoIcon with a label) -- the one way a Time-Off-only account reaches them, since
-  // the Knowledge Base panel itself is denied to that account.
-  { heading: 'Step-by-step guides', color: '#8b5cf6', items: [
-    { q: 'Approving time off (for GMs and other approvers)', a: 'How a request reaches you, approving and denying, what happens when two approvers act, and what the employee sees.', articleKey: 'timeoff_approving_guide', linkLabel: 'Open the approver guide' },
-    { q: 'Running Time Off (for Time Off admins)', a: 'Sign-in, inviting people in waves, Users and Adjust, deactivating, and reports.', articleKey: 'timeoff_onboarding_guide', linkLabel: 'Open the admin guide', adminOnly: true },
-  ]},
   { heading: 'Requesting time off', color: '#3b82f6', items: [
     { q: 'How do I request time off?', a: 'On the My Time Off tab, tap + Request Time Off, pick the type (vacation, PTO or holiday) and the dates, add a note if you want, and tap Submit request. If your store has an approver set up, the form shows who will review it before you send it. It stays Pending until an approver acts.' },
     { q: 'Can I cancel a request?', a: 'Yes, while it is still Pending: tap Cancel next to it under Your requests. Once a request is approved, ask your manager or a Time Off admin to change it.' },
@@ -8097,19 +8098,15 @@ const TIME_OFF_HELP_SECTIONS = [
   ]},
 ];
 
-function TimeOffHelpTopics({ isAdmin = false } = {}) {
+function TimeOffHelpTopics() {
   const [q, setQ] = useState('');
   const filtered = React.useMemo(() => {
     const needle = q.trim().toLowerCase();
-    // The admin guide is listed for Time Off admins only (owner, 2026-12-20), so crew never see it.
-    const base = TIME_OFF_HELP_SECTIONS
-      .map(sec => ({ ...sec, items: sec.items.filter(it => !it.adminOnly || isAdmin) }))
-      .filter(sec => sec.items.length);
-    if (!needle) return base;
-    return base
+    if (!needle) return TIME_OFF_HELP_SECTIONS;
+    return TIME_OFF_HELP_SECTIONS
       .map(sec => ({ ...sec, items: sec.items.filter(it => (it.q + ' ' + it.a).toLowerCase().includes(needle)) }))
       .filter(sec => sec.items.length);
-  }, [q, isAdmin]);
+  }, [q]);
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } },
     h('input', {
@@ -8129,7 +8126,6 @@ function TimeOffHelpTopics({ isAdmin = false } = {}) {
             ...sec.items.map((it, ii) => div({ key: ii, style: { marginBottom: 10 } },
               div({ style: { fontWeight: 700, fontSize: 11, color: 'var(--text)', marginBottom: 3 } }, it.q),
               div({ style: { color: 'var(--text2)', fontSize: 10, lineHeight: 1.6 } }, it.a),
-              it.articleKey && div({ style: { fontSize: 11, marginTop: 4 } }, h(InfoIcon, { articleKey: it.articleKey, label: it.linkLabel || 'Open the guide' })),
             )),
           ),
         )),
@@ -8155,7 +8151,7 @@ export function helpRequestStamp(now = new Date()) {
   return ['--', `App version: ${version}`, `Device: ${device}`, `Sent: ${sent}`].join('\n');
 }
 
-export function TimeOffHelpModal({ me, onClose, isAdmin = false }) {
+export function TimeOffHelpModal({ me, onClose }) {
   const [helpTab, setHelpTab] = useState('topics');
   const [cat, setCat] = useState('question');
   const [desc, setDesc] = useState('');
@@ -8188,7 +8184,7 @@ export function TimeOffHelpModal({ me, onClose, isAdmin = false }) {
       { id: 'contact', label: phLabel('envelope-simple', 'Contact Us') },
     ] }),
     div({ style: { marginTop: 14 } },
-      helpTab === 'topics' ? h(TimeOffHelpTopics, { isAdmin })
+      helpTab === 'topics' ? h(TimeOffHelpTopics)
       : sent
       ? div({ style: { display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' } },
           div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--good)' } }, 'Sent -- thanks.'),
@@ -8989,6 +8985,6 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         if (res?.error) alert(res.error);
       },
     }),
-    helpOpen && h(TimeOffHelpModal, { me, isAdmin: effectiveAdmin, onClose: () => setHelpOpen(false) }),
+    helpOpen && h(TimeOffHelpModal, { me, onClose: () => setHelpOpen(false) }),
   );
 }

@@ -5,7 +5,8 @@
 //  (b) "record the app version from the user if a problem is reported or any time a request is made in help" --
 //      every Contact Us request carries App version / Device / Sent in its description, "unknown" when missing;
 //  (c) "add a button in admin section for direct link to this help article" -- an Admin guide button at the top
-//      of Time Off for Time Off admins only, opening timeoff_onboarding_guide in place;
+//      of Time Off for Time Off admins only, opening timeoff_onboarding_guide in place; and (follow-up, same day)
+//      "the admin guide should be the same way": nothing else links to it, Time Off Help included;
 //  (d) "for all help articles, allow for print and export" -- Print and Export on the article card InfoIcon opens.
 // All through the real components (TimeOffHelpModal, TimeOffPanel, InfoIcon), not just the helpers.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -206,6 +207,21 @@ describe('(c) Admin guide button at the top of Time Off', () => {
     expect(c.textContent).toContain('Help');
     expect(guideBtn(c)).toBeNull();
     expect(c.querySelector('[data-timeoff-admin-guide]')).toBeNull();
+    // No other way in either: nothing a non-admin sees links to the admin guide, Help included.
+    expect(c.querySelector('[data-kb-article="timeoff_onboarding_guide"]')).toBeNull();
+    await click(buttons(c).find(x => x.getAttribute('title') === 'Help & Support'));
+    expect(document.body.textContent).toContain('Help Topics');
+    expect(document.body.querySelector('[data-kb-article="timeoff_onboarding_guide"]')).toBeNull();
+  });
+
+  it("an admin's Help window does not list the admin guide either (it lives on the Admin guide button)", async () => {
+    meRef.current = admin;
+    const c = await mount(h(TimeOffPanel, {}));
+    await settle();
+    await click(buttons(c).find(x => x.getAttribute('title') === 'Help & Support'));
+    expect(document.body.textContent).toContain('Help Topics');
+    expect(document.body.textContent).not.toContain('Step-by-step guides');
+    expect(document.body.querySelectorAll('[data-kb-article="timeoff_onboarding_guide"]').length).toBe(1); // the header button only
   });
 });
 

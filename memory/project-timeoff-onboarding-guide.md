@@ -14,12 +14,23 @@ invitee's own first click, Apply Auto Grants was the only way to get balances, a
 magic link with no password. None of that is true now.
 
 The in-app versions are `KB_ARTICLES.timeoff_onboarding_guide` (admins) and
-`KB_ARTICLES.timeoff_approving_guide` (approvers) in `src/engine/knowledge-base.js`. The admin one
-opens from the `?` next to Apply Auto Grants (Users → More); the approver one from the `?` next to
-"Pending approvals" on the Approvals tab, and from the "Step-by-step guides" link in Time Off's own
-Help window (`TIME_OFF_HELP_SECTIONS`, the only help a Time-Off-only account can reach). Tests:
+`KB_ARTICLES.timeoff_approving_guide` (approvers) in `src/engine/knowledge-base.js`. Each guide opens only where its readers already are, so nobody else sees it (owner,
+2026-12-20: "lets add the approval guide to the approval screen which wil force gate it to approvers
+only, and other users will not see it at all and teh admin guide should be the same way"). The admin
+one opens from the **Admin guide** button in Time Off's header row (Time Off admins only,
+`effectiveAdmin`, so hidden in Employee view and View As) and from the `?` next to Apply Auto Grants
+(Users → More). The approver one opens from the Approvals tab: the `?` next to "Pending approvals"
+and the "Open the approver guide" link under the count (`data-approver-guide-link`). The Approvals
+tab shows only for Time Off admins and for someone with a pending request from another person to act
+on (`visibleTimeOffTabs`' `iOversee`), so an approver with nothing pending does not see the tab or
+the guide until a request arrives. Neither guide is listed in Time Off Help
+(`TIME_OFF_HELP_SECTIONS`); a "Step-by-step guides" section was there briefly on 2026-12-20 and was
+removed the same day. Every KB article card has Print and Export (PDF) buttons
+(`src/utils/kb-article-export.js`). Tests:
 `src/__tests__/dispatch-kb-timeoff-onboarding-guide-2026-12-08.test.js` and
-`src/__tests__/kb-timeoff-approving-guide-2026-12-20.test.js` read the code each claim rests on.
+`src/__tests__/kb-timeoff-approving-guide-2026-12-20.test.js` read the code each claim rests on;
+`src/__tests__/timeoff-help-batch-2026-12-20.test.js` covers placement, the Help request stamp and
+Print/Export.
 
 ## Sign-in (verified in code)
 
@@ -40,7 +51,8 @@ Help window (`TIME_OFF_HELP_SECTIONS`, the only help a Time-Off-only account can
   call site are what to change, and both KB tests will flag the articles.
 - **Time-Off-only accounts sign in fresh each visit** (`resolveSessionSecurityGate`: a restored
   session without this tab's fresh-login proof is signed out).
-- Full-access users opening Time Off also hit the per-tab Time Off PIN (`TimeOffPinGate`).
+- Full-access users opening Time Off also hit the per-tab Time Off PIN (`TimeOffPinGate`). Left out of
+  the admin guide on purpose (owner, 2026-12-20: "remove for now").
 
 ## Accounts are made server-side, at invite time
 
@@ -88,7 +100,10 @@ Reports → Invite Status and the Eligibility Worksheet's invite-status filter s
   (`deletePendingInvites`).
 - Apply Auto Grants and Merge Duplicate Profiles live under More. Hand-set values
   (`grant_source:'manual'`) are never overwritten.
-- Reports year selector (first year through next year). Version shown next to Help.
+- Reports year selector (first year through next year). The app version still shows next to Help, but
+  the guide no longer asks anyone to report it (owner, 2026-12-20): every Contact Us request in Time Off
+  Help records it on its own, with the device and the time sent (`helpRequestStamp`, appended to the
+  feature request's `description`).
 
 ## Approver side (timeoff_approving_guide)
 
