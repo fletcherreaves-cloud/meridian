@@ -86,7 +86,7 @@ const KB_ARTICLES = {
       '- Nobody can make their own account. An account is made on the server only when a Time Off admin sends an invite to someone who is already staged.',
       '- The invite email has a **Sign in** button and a **6-digit code**. Each is good for **7 days** and works once.',
       '- The first time someone signs in from the email, the app asks them to **create a password** (at least eight characters). There is no skip. After that they sign in with their email and that password.',
-      '- Link already used or expired? On the sign-in screen tap **Have a code from your email?**, enter the email, then type the 6-digit code from the invite email. If that code is also used or expired, tap **Forgot password?** instead for a new one.',
+      '- Rather not type a password, or the invite link already used or expired? On the sign-in screen tap **Sign in with an email code**, enter the email, then tap **Email me a code** and type the 6-digit code from that email. The password stays the same. Already holding the code from the invite email? Tap **I already have a code** instead.',
       '- Password forgotten? On the sign-in screen tap **Forgot password?**, enter the email, and type the 6-digit code from the new email. Then set a new password.',
       '- Time Off only accounts have to sign in again each time they open the app fresh (a new tab, or after closing the browser). That is on purpose, for shared phones and computers.',
       '- Every invite sent from Time Off is **Time Off only**. The lock is saved on the server before the email goes out. Full Meridian access is given from the main Admin app, not from Time Off.',

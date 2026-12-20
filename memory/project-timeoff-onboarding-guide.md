@@ -30,10 +30,11 @@ Help window (`TIME_OFF_HELP_SECTIONS`, the only help a Time-Off-only account can
   `src/components/AuthGate.js`, owner ask 2026-12-19, v6.269): a session from a link or code with no
   password set goes to the set-password screen, no skip, at least 8 characters. After that the
   login screen is email + password. "Forgot password?" emails a new 6-digit code
-  (`ForgotEmailScreen`/`ForgotOTPScreen`), then a new password. "Have a code from your email?"
-  (v6.283, PR #2635) goes to the same code box WITHOUT sending a new code, so the code printed in the
-  invite email works when its link expired or a mail scanner used it (measured 2026-12-20: a
-  magiclink `email_otp` verifies with `verifyOtp({type:'email'})`).
+  (`ForgotEmailScreen`/`ForgotOTPScreen`), then a new password. "Sign in with an email code"
+  (v6.283 + v6.284, owner decision 2026-12-20: keep passwords, add a code as a second way in) has
+  "Email me a code" (sends one) and "I already have a code" (uses the invite email's code, sends
+  nothing); either signs in WITHOUT changing the password. First-timers still must set one.
+  Measured 2026-12-20: a magiclink `email_otp` verifies with `verifyOtp({type:'email'})`.
   ⚠️ The go-live brief (2026-12-20) said "no password"; the code on `main` says otherwise. The
   articles follow the code. If the owner wants no passwords, `mustSetPasswordAfterSignIn` and its
   call site are what to change, and both KB tests will flag the articles.

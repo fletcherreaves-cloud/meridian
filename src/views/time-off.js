@@ -8092,7 +8092,7 @@ const TIME_OFF_HELP_SECTIONS = [
   { heading: 'Signing in & getting help', color: '#10b981', items: [
     { q: 'How do I sign in the first time?', a: 'Tap the sign-in button in your invite email. The app then asks you to create a password (at least eight characters). From then on, sign in with your email and that password.' },
     { q: 'Why do I have to sign in again every time?', a: 'Time-Off-only accounts don\'t stay signed in on purpose -- it\'s a deliberate security choice for shared phones and computers, not a bug. Each time you open the app fresh, sign in with your email and password.' },
-    { q: 'I forgot my password, or my link says it expired', a: 'If your invite link expired or was already used, tap Have a code from your email? on the sign-in screen and type the 6-digit code from that email. Forgot your password? Tap Forgot password?, enter your email, and type the 6-digit code from the email we send. Then set a new password.' },
+    { q: 'I forgot my password, or my link says it expired', a: 'Tap Sign in with an email code on the sign-in screen, enter your email, tap Email me a code, and type the 6-digit code we send. Your password stays the same. Still have the code from your invite email? Tap I already have a code instead. Want a new password? Tap Forgot password?, enter your email, and type the 6-digit code from the email we send. Then set a new password.' },
     { q: 'Something looks wrong, or I have an idea for a change', a: 'Use the Contact Us tab right here in this Help window -- it goes straight into the same queue the team already triages, whether it\'s a bug, a question, an access issue, or a feature idea.' },
   ]},
 ];
