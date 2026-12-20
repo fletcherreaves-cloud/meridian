@@ -1701,6 +1701,9 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // ============================================================================
 // Admin > Users & Balances
 // ============================================================================
+// ⚠️ 2026-12-20: "Invite from Employee Roster" now STAGES only (stageRosterInvite, below) and sends no email; the
+// invite goes out from Users > Staged. The send description in the rest of this paragraph is history; sendRosterInvite
+// still sends, for the per-row Invite on Users and for Sync Exceptions.
 // "Invite from Employee Roster" (renamed 2026-12-06, owner ask -- was "Invite from LifeLenz
 // Roster") -- picks an eligibleRoster row that doesn't have a Time Off account yet
 // (!row.personId) and sends it a REAL magic-link sign-in (supabase.auth.signInWithOtp,
@@ -1830,6 +1833,64 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
   return { ok: true, msg: note };
 }
 
+// Stage only, no email (owner, 2026-12-20: "this should allow selecting from here and then that selection moves it to
+// staged under users. this will keep the flow consistent"). Used by "Invite from Employee Roster" and "+ Add User
+// Manually". Go-live is Jan 1 and nobody may get an email by accident, so these two only ever write pending_invites;
+// the invite itself goes out later from Users > Staged (sendStagedInvite), one person or a whole wave.
+// Everything the old immediate send applied is staged on the row instead: role, stores, position tag, Time Off only
+// (access_type), Time Off Admin / Super Admin (grant_admin / super_admin), the computed allotments (stagedGrant), and the
+// name and home store the Staged list shows. handle_new_user applies role, stores, position tag and allotments when the
+// account is created; sendStagedInvite applies Time Off only and Time Off Admin.
+// An email that already has an account is never staged (a staged row is only read when an account is first created):
+// role and stores are applied to it directly, plus Time Off only and Time Off Admin when chosen, and nothing is sent.
+// The plain per-row Invite on Users and the Sync Exceptions Invite still use sendRosterInvite above, unchanged.
+async function _applyTimeOffAccess(personId, { timeOffOnly, grantAdmin, superAdmin, note }) {
+  let msg = '';
+  if (timeOffOnly) {
+    const ovRes = await savePanelAccessOverridesBatch(supabase, buildTimeOffOnlyOverrideRows(personId, { note }));
+    msg += tenantNote(ovRes);
+    msg += ovRes.error
+      ? ` Time Off only lockdown could not be saved (${ovRes.error}). It is not applied yet.`
+      : ' Time Off only lockdown applied.';
+  }
+  if (grantAdmin) {
+    const grRes = await grantTimeOffAdmin({ personId, superAdmin });
+    msg += tenantNote(grRes);
+    msg += grRes.error
+      ? ` Time Off Admin could not be granted (${grRes.error}). Grant it from their Users row.`
+      : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
+  }
+  return msg;
+}
+
+export async function stageRosterInvite(row, manualEmail, { role, accessibleLocs, positionTag, timeOffOnly, grantAdmin, superAdmin, createdBy, stagedGrant } = {}) {
+  const email = manualEmail || row?.preferredEmail || row?.email;
+  const who = row?.name || email || 'This person';
+  if (!row || !email) return { ok: false, msg: 'No email on file, so they cannot be staged. Add an email, or use "+ Add User Manually".' };
+  if (manualEmail) {
+    const saveRes = await saveOrgEmailDirectoryEntry({ name: row.name, email: manualEmail });
+    if (saveRes?.error) console.warn('[org_email_directory] could not persist manually-supplied email:', saveRes.error);
+  }
+  const existing = await applyInviteToExistingProfile(supabase, email, { role, accessibleLocs, positionTag });
+  if (existing.existing && existing.error) return { ok: false, msg: `Could not apply role/stores to their existing account (${existing.error.message}). Nothing was changed.` };
+  if (existing.existing) {
+    let msg = `${who} already has an account; role and stores updated.` + tenantNote(existing);
+    if (existing.id && (timeOffOnly || grantAdmin)) msg += await _applyTimeOffAccess(existing.id, { timeOffOnly, grantAdmin, superAdmin, note: 'Invited from Employee Roster, Time Off only' });
+    await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
+    return { ok: true, existing: true, msg };
+  }
+  const stageRes = await stagePendingInvite({
+    email, role, accessibleLocs, positionTag,
+    accessType: timeOffOnly === undefined ? undefined : (timeOffOnly ? 'timeoff_only' : 'full'),
+    grantAdmin, superAdmin, createdBy, stagedGrant,
+    fallbackAccessibleLocs: row.loc ? [row.loc] : null,
+    stagedName: row.name || undefined, stagedJobCode: row.jobTitleCode || undefined, stagedLoc: row.loc || undefined,
+  });
+  if (stageRes?.error) return { ok: false, msg: `Could not stage ${who} (${stageRes.error}). Try again.` };
+  await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
+  return { ok: true, staged: true, msg: `${who} is staged. Send the invite from Users when you're ready.` + (existing.limitedViewNote ? ' ' + existing.limitedViewNote : '') };
+}
+
 // Owner-reported 2026-12-06: GMs were missing from this picker entirely. Root cause was the
 // `!r.personId` filter -- it was written as "show who still needs an invite", but most GMs
 // already have a Time Off account by now, so they were silently dropped from the list rather
@@ -1841,11 +1902,16 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
 // options here"). Full app access is granted from the main Admin app's own invite, not from Time Off.
 const TIME_OFF_INVITE_ACCESS_OPTIONS = [{ id: 'timeoff_only', label: 'Time Off only' }];
 
-export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, profileDatesByPersonId, jobCodeTable }) {
+// Stages only (2026-12-20): picking someone here puts them under Users > Staged; the invite is sent from there.
+// `stagedEmails` (lower-cased) marks people who are already staged, so they are not staged twice by accident.
+export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, profileDatesByPersonId, jobCodeTable, stagedEmails = [] }) {
   const customGroups = useCustomLocationGroups();
   const [search, setSearch] = useState('');
   const [busyKey, setBusyKey] = useState(null);
   const [msgByKey, setMsgByKey] = useState({});
+  // Staged in this sitting, so the row shows "Staged" right away, before the parent reloads its staged list.
+  const [justStaged, setJustStaged] = useState(() => new Set());
+  const stagedSet = useMemo(() => new Set((stagedEmails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)), [stagedEmails]);
   // Inline "no email on file" prompt (owner ask, 2026-12-06) -- keyed by row.key so only ONE
   // candidate's input shows at a time, and typing for one person never leaks into another's.
   const [emailPromptKey, setEmailPromptKey] = useState(null);
@@ -1904,28 +1970,31 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
         stagedGrant = { loc: row.loc, year: YEAR(), vacationDays: auto.vacationDays, ptoDays: auto.ptoDaysPerYear, holidayDays: auto.holidaysPerYear };
       }
     }
-    const res = await sendRosterInvite(row, manualEmail, {
+    const res = await stageRosterInvite(row, manualEmail, {
       role, accessibleLocs, positionTag: positionTag.trim() || null,
       timeOffOnly: access === 'timeoff_only', grantAdmin, superAdmin, stagedGrant,
     });
     setMsgByKey(m => ({ ...m, [row.key]: res.msg }));
     setBusyKey(null);
-    if (res.ok) { setEmailPromptKey(null); setEmailDraft(''); onChanged(); }
+    if (res.ok) {
+      if (res.staged) setJustStaged(prev => new Set(prev).add(row.key));
+      setEmailPromptKey(null); setEmailDraft(''); onChanged();
+    }
   }
 
   return h(ToModal, {
-    title: 'Invite from Employee Roster', subtitle: `${candidates.length} manager-level+`, onClose,
+    title: 'Invite from Employee Roster', subtitle: `${candidates.length} manager-level+ · picks are staged under Users, no email is sent`, onClose,
     headerExtra: h(InfoDot, { title: 'Sourced from LifeLenz’s roster + Meridian’s own org assignments + the Organization Structure workbook’s Operator/Supervisor/GM email columns. LifeLenz refreshes daily via the automated pull; the org structure file and assignments update whenever the owner re-uploads/edits them.' }),
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { background: 'var(--surf2)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 } },
         div(null,
-          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Role -- applies to whoever you invite below'),
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Role -- applies to whoever you stage below'),
           h('select', { value: role, onChange: e => setRole(e.target.value),
             style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
             DEFAULT_ROLES.map(r => h('option', { key: r.id, value: r.id }, r.label)))),
         div(null,
-          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Store scope -- applies to whoever you invite below'),
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Store scope -- applies to whoever you stage below'),
           h(SegmentedPills, { value: storeScope, onChange: setStoreScope, options: [
             { id: 'own', label: 'Their own store' }, { id: 'all', label: 'All stores' }, { id: 'custom', label: 'Specific stores…' },
           ] }),
@@ -1934,12 +2003,12 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
           storeScope === 'custom' && div({ style: { marginTop: 6 } },
             h(LocationSelector, { stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: customLocValue, onChange: setCustomLocValue }))),
         div(null,
-          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Position tag (optional) -- applies to whoever you invite below'),
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Position tag (optional) -- applies to whoever you stage below'),
           h('input', { type: 'text', list: 'roster-invite-position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
             style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
           h('datalist', { id: 'roster-invite-position-tag-options' }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
         div(null,
-          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- applies to whoever you invite below'),
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- applies to whoever you stage below'),
           h(SegmentedPills, { value: access, onChange: setAccess, options: TIME_OFF_INVITE_ACCESS_OPTIONS }),
           access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
             'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- holds for any role below admin/owner. Does nothing for an admin/owner role, who always see everything.')),
@@ -1956,6 +2025,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
       !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } }, 'Nobody matches -- this list is manager-level and above only (hourly crew excluded for now).')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row => {
           const hasAccount = !!row.personId;
+          const isStaged = justStaged.has(row.key) || [row.preferredEmail, row.email].some(e => e && stagedSet.has(String(e).trim().toLowerCase()));
           // Preferred email shown first/bold when present; the other email on file (LifeLenz
           // contact / personal) shown as a second, muted line -- "list both in user profile"
           // (owner ask, 2026-12-06). Collapsed to one line when only one exists. LifeLenz email
@@ -1980,10 +2050,12 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
               ),
               hasAccount
                 ? h(StatusPill, { label: 'Already has an account', tone: 'good' })
+                : isStaged
+                  ? h(StatusPill, { label: 'Staged', tone: 'warn' })
                 : pref
                   ? btn({ onClick: () => invite(row), disabled: busyKey === row.key,
                       style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busyKey === row.key ? .6 : 1 } },
-                      busyKey === row.key ? 'Sending…' : 'Invite')
+                      busyKey === row.key ? 'Staging…' : 'Stage')
                   : emailPromptKey === row.key
                     ? null // input row renders below instead of a button, to keep this row's layout stable
                     : btn({ onClick: () => { setEmailPromptKey(row.key); setEmailDraft(''); }, type: 'button',
@@ -1994,12 +2066,12 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
             // their login to them once supplied") -- collecting an email here persists it
             // (sendRosterInvite's own manualEmail handling) so this prompt never shows for this
             // person again once answered.
-            !hasAccount && !pref && emailPromptKey === row.key && div({ style: { display: 'flex', gap: 6, padding: '0 10px' } },
+            !hasAccount && !isStaged && !pref && emailPromptKey === row.key && div({ style: { display: 'flex', gap: 6, padding: '0 10px' } },
               h('input', { type: 'email', value: emailDraft, onChange: e => setEmailDraft(e.target.value), placeholder: 'their.name@company.com', autoFocus: true,
                 style: { flex: 1, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 11.5 } }),
               btn({ onClick: () => invite(row, emailDraft.trim()), disabled: busyKey === row.key || !emailDraft.trim(), type: 'button',
                 style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: (busyKey === row.key || !emailDraft.trim()) ? .6 : 1 } },
-                busyKey === row.key ? 'Sending…' : 'Save & Invite'),
+                busyKey === row.key ? 'Staging…' : 'Save & Stage'),
               btn({ onClick: () => { setEmailPromptKey(null); setEmailDraft(''); }, type: 'button',
                 style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'transparent', color: 'var(--text3)', cursor: 'pointer' } }, 'Cancel')),
             msgByKey[row.key] && div({ style: { fontSize: 11, color: msgByKey[row.key].startsWith('Could not') || msgByKey[row.key].startsWith('No email') ? 'var(--crit)' : 'var(--good)', padding: '0 10px' } }, msgByKey[row.key]),
@@ -2340,70 +2412,47 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
   // panel list in a trigger would be exactly the kind of drift this codebase's standing rules
   // warn against), so those two stay a short post-send poll, same as before -- but that's a
   // UI-visibility concern, not a cross-store DATA-scope one, so the stakes are lower.
-  async function send() {
+  // Stage only, no email (owner, 2026-12-20: keep the flow consistent with "Invite from Employee Roster"). The person
+  // lands under Users > Staged and the invite is sent from there; see stageRosterInvite's header for what is staged
+  // and what applies it later. An email that already has an account is updated directly and nothing is sent.
+  async function stage() {
     if (!name.trim() || !email.trim()) { setMsg('Full name and email are both required.'); return; }
     setSaving(true); setMsg('');
     const emailTrim = email.trim();
     const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, locTree());
+    const timeOffOnly = access === 'timeoff_only';
 
     const existing = await applyInviteToExistingProfile(supabase, emailTrim, {
       role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null });
     if (existing.existing && existing.error) {
-      setMsg(`Could not apply role/stores to their existing account (${existing.error.message}) -- nothing was changed and no invite was sent.`);
+      setMsg(`Could not apply role/stores to their existing account (${existing.error.message}). Nothing was changed.`);
       setSaving(false);
       return;
     }
-    const stageRes = existing.existing ? { error: null } : await stagePendingInvite({
+    if (existing.existing) {
+      let note = 'They already have an account; role and stores updated.' + tenantNote(existing);
+      if (existing.id && (timeOffOnly || grantAdmin)) note += await _applyTimeOffAccess(existing.id, { timeOffOnly, grantAdmin, superAdmin, note: 'Added via Time Off > Users, Time Off only' });
+      setSaving(false);
+      setMsg(note);
+      onChanged();
+      return;
+    }
+    const stageRes = await stagePendingInvite({
       email: emailTrim, role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null,
       accessType: access, grantAdmin, superAdmin, createdBy,
+      stagedName: name.trim(), stagedLoc: accessLocs && accessLocs.length === 1 ? accessLocs[0] : undefined,
     });
     if (stageRes?.error) {
-      setMsg(`Could not stage role/store (${stageRes.error}) -- invite NOT sent, to avoid them landing unrestricted. Try again.`);
+      setMsg(`Could not stage ${name.trim()} (${stageRes.error}). Try again.`);
       setSaving(false);
       return;
     }
-
-    const { error: inviteErr } = await sendInviteLink(supabase, emailTrim, { redirectTo: _inviteRedirectTo(), name: name.trim(), accessType: access === 'timeoff_only' ? 'timeoff_only' : undefined });
-    if (inviteErr) { setMsg('Could not send invite: ' + inviteErr.message); setSaving(false); return; }
-
-    let applyNote = existing.existing
-      ? existing.note + tenantNote(existing)
-      : (existing.limitedViewNote || 'Role, store and position tag are locked in -- applied automatically the instant their account is created, no further action needed.');
-    if (access === 'timeoff_only' || grantAdmin) {
-      if (!existing.existing) await new Promise(r => setTimeout(r, 1500));
-      const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', emailTrim).maybeSingle();
-      if (findErr || !prof?.id) {
-        applyNote += ' Their account hasn’t shown up here yet -- apply ' +
-          (access === 'timeoff_only' && grantAdmin ? '"Time Off only" and Time Off Admin ' : access === 'timeoff_only' ? '"Time Off only" ' : 'Time Off Admin ') +
-          'from their Users row once it appears.';
-      } else {
-        if (access === 'timeoff_only') {
-          const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Added via Time Off > Users, Time Off only' });
-          const ovRes = await savePanelAccessOverridesBatch(supabase, rows);
-          const overrideErr = ovRes.error;
-          applyNote += tenantNote(ovRes);
-          // "🧩 Panel Access" is now is_developer-gated (2026-12-10) -- naming a button whoever
-          // is reading this may not have access to would be more misleading than naming none.
-          applyNote += overrideErr
-            ? ` Time Off only lockdown could not be saved (${overrideErr}) -- they will see everything their role allows, not just Time Off, until this is applied.`
-            : ` Time Off only lockdown applied (${rows.length} panel rules).`;
-        }
-        if (grantAdmin) {
-          const grRes = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
-          const grantErr = grRes.error;
-          applyNote += tenantNote(grRes);
-          applyNote += grantErr
-            ? ` Time Off Admin could not be granted automatically (${grantErr}) -- grant it from their Users row.`
-            : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
-        }
-      }
-    }
     setSaving(false);
-    setMsg(`Invite sent to ${emailTrim}. ${applyNote}`);
+    setMsg(`${name.trim()} is staged. Send the invite from Users when you're ready.` + (existing.limitedViewNote ? ' ' + existing.limitedViewNote : ''));
     onChanged();
   }
 
-  return h(ToModal, { title: 'Add a user manually', subtitle: 'Sends a real sign-in link -- the same invite Admin > Users sends', onClose },
+  return h(ToModal, { title: 'Add a user manually', subtitle: 'Stages them under Users. No email is sent; send the invite from Users when you are ready.', onClose },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Full name'),
         h('input', { type: 'text', value: name, onChange: e => setName(e.target.value),
@@ -2453,7 +2502,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
         h(SegmentedPills, { value: grantAdmin ? 'admin' : 'user', onChange: v => setGrantAdmin(v === 'admin'), options: [{ id: 'user', label: 'Regular user' }, { id: 'admin', label: 'Time Off Admin' }] }),
         div({ style: { fontSize: 11, color: 'var(--text2)', marginTop: 6 } },
           grantAdmin
-            ? 'Grants Time Off Admin on invite -- full access to Users, Reports, Settings, and every request.'
+            ? 'Grants Time Off Admin when their invite is sent -- full access to Users, Reports, Settings, and every request.'
             : 'No Time Off Admin access -- sees and requests their own time off (plus whoever they oversee via Role, if anyone).'),
         grantAdmin && div({ style: { marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 } },
           h('input', { type: 'checkbox', id: 'super-admin-toggle', checked: superAdmin, onChange: e => setSuperAdmin(e.target.checked),
@@ -2463,8 +2512,8 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
       msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--text2)' } }, msg),
       div({ style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
         btn({ onClick: onClose, style: { padding: '10px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontWeight: 700 } }, 'Cancel'),
-        btn({ onClick: send, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
-          saving ? 'Sending…' : 'Send Invite')),
+        btn({ onClick: stage, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+          saving ? 'Staging…' : 'Stage')),
     ),
   );
 }
@@ -3116,7 +3165,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [waveProgress, setWaveProgress] = useState(null); // { done, total, sent, failed } while sending / after
   async function sendStagedRow(row) {
     setInviteBusy(row.key);
-    const res = await sendStagedInvite(supabase, { email: row.email, accessType: row.accessType, stagedName: row.name !== row.email ? row.name : null });
+    const res = await sendStagedInvite(supabase, { email: row.email, accessType: row.accessType, stagedName: row.name !== row.email ? row.name : null, grantAdmin: row.grantAdmin, superAdmin: row.superAdmin });
     setInviteMsg(m => ({ ...m, [row.key]: res.ok ? res.msg : res.msg }));
     setInviteBusy(null);
     if (res.ok) onChanged();
@@ -3124,7 +3173,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   async function sendWave(rows) {
     setWaveConfirm(false);
     setWaveProgress({ done: 0, total: rows.length, sent: 0, failed: 0 });
-    const { results } = await sendStagedInvites(supabase, rows.map(r => ({ email: r.email, accessType: r.accessType, stagedName: r.name !== r.email ? r.name : null })),
+    const { results } = await sendStagedInvites(supabase, rows.map(r => ({ email: r.email, accessType: r.accessType, stagedName: r.name !== r.email ? r.name : null, grantAdmin: r.grantAdmin, superAdmin: r.superAdmin })),
       { onProgress: p => setWaveProgress(p) });
     setInviteMsg(m => { const n = { ...m }; for (const r of rows) { const x = results[r.email]; if (x && !x.ok) n[r.key] = x.msg; } return n; });
     onChanged();
@@ -3856,7 +3905,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           btn({ onClick: () => reactivatePerson(d), 'data-reactivate': d.personId,
             style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12 } },
             'Reactivate'))))),
-    rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false), hireDateByKey, profileDatesByPersonId, jobCodeTable }),
+    rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false), hireDateByKey, profileDatesByPersonId, jobCodeTable,
+      stagedEmails: stagedRows.map(r => r.email) }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
     bulkImportOpen && h(BulkImportTool, { profiles, onChanged, onClose: () => setBulkImportOpen(false), createdBy: me?.id }),
     dupMergeOpen && canMergeProfiles && h(MergeDuplicateProfilesModal, { profiles, pairs: duplicatePairs, onChanged, onClose: () => setDupMergeOpen(false) }),

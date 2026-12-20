@@ -6,9 +6,12 @@
 //      applies the staged role, stores, home store and allotments) and, for Time Off only, writes the lock server-side.
 //   2. markPendingInviteSent -> invited_at, so a reload can't make it look un-sent.
 //   3. Time Off only: the panel-hiding rows the lock relies on in the app (buildTimeOffOnlyOverrideRows).
+//   4. Time Off Admin staged on the invite (grantAdmin / superAdmin, 2026-12-20): granted once the account exists.
+//      handle_new_user does not apply grant_admin, so before this a person staged as a Time Off Admin from
+//      "Invite from Employee Roster" or "+ Add User Manually" and sent from Users would have arrived without it.
 // Never changes the staged role or stores, unlike the per-row roster Invite.
 import { sendInviteLink } from './invite-send.js';
-import { markPendingInviteSent, savePanelAccessOverridesBatch } from './supabase.js';
+import { markPendingInviteSent, savePanelAccessOverridesBatch, grantTimeOffAdmin } from './supabase.js';
 import { buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { tenantNote } from './profile-tenant.js';
 
@@ -19,7 +22,7 @@ export function inviteRedirectTo() {
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-// invite: { email, accessType, stagedName? }. Returns { ok, msg }.
+// invite: { email, accessType, stagedName?, grantAdmin?, superAdmin? }. Returns { ok, msg }.
 export async function sendStagedInvite(supabase, invite, { name, note = 'Invited from Time Off, Time Off only', pauseMs = 1500 } = {}) {
   const email = String(invite?.email || '').trim().toLowerCase();
   if (!email) return { ok: false, msg: 'No email on this invite.' };
@@ -28,14 +31,23 @@ export async function sendStagedInvite(supabase, invite, { name, note = 'Invited
   if (error) return { ok: false, msg: 'Could not send: ' + error.message };
   await markPendingInviteSent(email);
   let msg = 'Sign-in link sent.';
-  if (timeOffOnly) {
+  const grantAdmin = !!invite.grantAdmin;
+  if (timeOffOnly || grantAdmin) {
     if (pauseMs) await wait(pauseMs);
     const { data: prof } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
     if (prof?.id) {
-      const res = await savePanelAccessOverridesBatch(supabase, buildTimeOffOnlyOverrideRows(prof.id, { note }));
-      msg += res.error ? ` Time Off only lockdown could not be saved (${res.error}).` : ' Time Off only lockdown applied.' + tenantNote(res);
+      if (timeOffOnly) {
+        const res = await savePanelAccessOverridesBatch(supabase, buildTimeOffOnlyOverrideRows(prof.id, { note }));
+        msg += res.error ? ` Time Off only lockdown could not be saved (${res.error}).` : ' Time Off only lockdown applied.' + tenantNote(res);
+      }
+      if (grantAdmin) {
+        const gr = await grantTimeOffAdmin({ personId: prof.id, superAdmin: !!invite.superAdmin });
+        msg += gr.error ? ` Time Off Admin could not be granted (${gr.error}); grant it from their Users row.`
+          : (invite.superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.') + tenantNote(gr);
+      }
     } else {
-      msg += ' Their account hasn’t shown up yet; the server-side Time Off only lock is already in place.';
+      if (timeOffOnly) msg += ' Their account hasn’t shown up yet; the server-side Time Off only lock is already in place.';
+      if (grantAdmin) msg += ' Grant Time Off Admin from their Users row once their account shows up.';
     }
   }
   return { ok: true, msg };

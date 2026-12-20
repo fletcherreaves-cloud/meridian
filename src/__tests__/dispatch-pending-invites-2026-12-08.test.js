@@ -126,12 +126,13 @@ describe('RosterInviteModal -- Role + Store scope controls (owner ask 2026-12-08
 
   it('defaults to "Their own store" -- stages the candidate\'s own loc, not unrestricted', async () => {
     const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: () => {} }));
-    const inviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Invite');
+    const inviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Stage');
     await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(stagePendingInvite).toHaveBeenCalledTimes(1);
     // storeScope 'own' (the default) passes accessibleLocs as undefined on purpose -- a single
     // modal-level scope can't represent "each candidate's own store" for a multi-candidate
-    // picklist, so sendRosterInvite's own per-row fallback (fallbackAccessibleLocs) carries it.
+    // picklist, so stageRosterInvite's own per-row fallback (fallbackAccessibleLocs) carries it. (2026-12-20: the
+    // modal stages only now; its button reads "Stage".)
     expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({ accessibleLocs: undefined, fallbackAccessibleLocs: ['0003708'], role: 'manager' });
   });
 
@@ -139,7 +140,7 @@ describe('RosterInviteModal -- Role + Store scope controls (owner ask 2026-12-08
     const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: () => {} }));
     const allStoresPill = [...container.querySelectorAll('button')].find(b => b.textContent === 'All stores');
     await act(async () => { allStoresPill.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const inviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Invite');
+    const inviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Stage');
     await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(stagePendingInvite.mock.calls[0][0].accessibleLocs).toBeNull();
   });
@@ -154,7 +155,7 @@ describe('RosterInviteModal -- Role + Store scope controls (owner ask 2026-12-08
     const tagInput = [...container.querySelectorAll('input[type="text"]')].find(i => i.placeholder?.includes('GM, AM'));
     const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     await act(async () => { nativeSetter.call(tagInput, 'DO'); tagInput.dispatchEvent(new Event('input', { bubbles: true })); });
-    const inviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Invite');
+    const inviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Stage');
     await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({ role: 'do', positionTag: 'DO' });
   });

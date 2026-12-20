@@ -11099,7 +11099,15 @@ export async function loadProfileRosterDates() {
 // set a real `null`/`false`), fall back to what's already staged rather than a hardcoded default.
 // A genuinely new email (no existing row) behaves exactly as before: `existing` is null and every
 // field falls back to the same defaults this function always had.
-export async function stagePendingInvite({ email, role, accessibleLocs, positionTag, accessType, grantAdmin, superAdmin, createdBy, stagedGrant } = {}) {
+// `stagedName` / `stagedJobCode` / `stagedLoc` (2026-12-20, owner: staging from the roster should land the person
+// under Users > Staged, the same as everyone else). Optional; left out, the row's existing values are kept. The
+// name is what the Staged list shows and what the account is created with when the invite is later sent from Users.
+// `stagedLoc` is the home store, used only when no stagedGrant is given (a stagedGrant carries its own loc).
+// `fallbackAccessibleLocs` (fixed 2026-12-20): callers have passed this since 2026-12-12 as the store scope for a brand-new
+// invite whose caller left accessibleLocs unset ("Their own store"), but this function never read it, so those invites
+// were staged with accessible_locs null. Used only when accessibleLocs is undefined AND no row is staged yet; an
+// already-staged scope still wins.
+export async function stagePendingInvite({ email, role, accessibleLocs, positionTag, accessType, grantAdmin, superAdmin, createdBy, stagedGrant, stagedName, stagedJobCode, stagedLoc, fallbackAccessibleLocs } = {}) {
   if (!supabase || !email) return { error: 'No email given.' };
   const emailNorm = email.trim().toLowerCase();
   const { data: existing } = await supabase.from('pending_invites').select('*').eq('email', emailNorm).is('consumed_at', null).maybeSingle();
@@ -11109,7 +11117,8 @@ export async function stagePendingInvite({ email, role, accessibleLocs, position
     role: role !== undefined ? (role || null) : (existing?.role ?? null),
     accessible_locs: accessibleLocs !== undefined
       ? (accessibleLocs && accessibleLocs.length ? accessibleLocs : null)
-      : (existing?.accessible_locs ?? null),
+      : existing ? (existing.accessible_locs ?? null)
+        : (fallbackAccessibleLocs && fallbackAccessibleLocs.length ? fallbackAccessibleLocs : null),
     position_tag: positionTag !== undefined ? (positionTag || null) : (existing?.position_tag ?? null),
     access_type: accessType !== undefined ? accessType : (existing?.access_type ?? 'full'),
     grant_admin: grantAdmin !== undefined ? !!grantAdmin : !!(existing?.grant_admin),
@@ -11118,11 +11127,16 @@ export async function stagePendingInvite({ email, role, accessibleLocs, position
     consumed_at: null,
     staged_loc: sg
       ? (sg.loc ? String(sg.loc).replace(/^0+/, '') || String(sg.loc) : null)
-      : (stagedGrant === undefined ? (existing?.staged_loc ?? null) : null),
+      : stagedLoc !== undefined
+        ? (stagedLoc ? String(stagedLoc).replace(/^0+/, '') || String(stagedLoc) : null)
+        : (stagedGrant === undefined ? (existing?.staged_loc ?? null) : null),
     staged_grant_year: sg ? (sg.year ?? null) : (stagedGrant === undefined ? (existing?.staged_grant_year ?? null) : null),
     staged_vacation_days: sg ? (sg.vacationDays ?? null) : (stagedGrant === undefined ? (existing?.staged_vacation_days ?? null) : null),
     staged_pto_days: sg ? (sg.ptoDays ?? null) : (stagedGrant === undefined ? (existing?.staged_pto_days ?? null) : null),
     staged_holiday_days: sg ? (sg.holidayDays ?? null) : (stagedGrant === undefined ? (existing?.staged_holiday_days ?? null) : null),
+    // Only sent when given, so a caller that never passes them leaves the stored values alone (upsert updates only these keys).
+    ...(stagedName !== undefined ? { staged_name: String(stagedName || '').trim() || null } : {}),
+    ...(stagedJobCode !== undefined ? { staged_job_code: String(stagedJobCode || '').trim() || null } : {}),
   };
   const { error } = await supabase.from('pending_invites').upsert(row, { onConflict: 'email' });
   if (error) return { error: error.message };
