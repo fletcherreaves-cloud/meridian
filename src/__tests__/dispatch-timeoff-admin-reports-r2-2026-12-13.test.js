@@ -14,6 +14,8 @@
 // functions work in isolation (this repo's own "would this verification still pass if the wiring
 // were deleted?" standing rule).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach as _afterEachRealTimers } from 'vitest';
+_afterEachRealTimers(() => { vi.useRealTimers(); });
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
@@ -318,6 +320,9 @@ describe('AdminReportsTab -- new tabs (rendered)', () => {
   });
 
   it('At Risk of Forfeiture promotes the same report.atRisk data Balances Report already computes, with its own export', async () => {
+    // Forfeiture warnings only show in the last quarter of the current year (2026-12-20); pin the
+    // clock to November of the report year so this at-risk case is in that window.
+    { const _y = timeOffCurrentYear(); vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(_y, 10, 15, 12)); }
     const { AdminReportsTab } = await import('../views/time-off.js');
     const h = React.createElement;
     const YEAR = timeOffCurrentYear();
