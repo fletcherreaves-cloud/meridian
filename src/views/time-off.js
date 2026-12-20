@@ -1045,6 +1045,10 @@ export function ApprovalsTab({
       const who = profilesById[r.personId];
       const bl = blackoutInfo(r);
       const vil = vacationInLieuInfo(r);
+      // Balance preview (owner, 2026-12-20): what approving takes off. Shown only when this viewer can see the
+      // person's balance row for the request's year; nothing comes off until it is approved, hence "if approved".
+      const prevBal = r.bucket !== 'unpaid' ? balances.find(b => b.personId === r.personId && b.bucket === r.bucket && Number(b.year) === Number(String(r.startDate).slice(0, 4))) : null;
+      const prevBefore = prevBal ? availableDays(prevBal) : null;
       const isHighlighted = !!highlightRequestId && r.id === highlightRequestId;
       return card(div({
         ref: isHighlighted ? highlightRef : undefined,
@@ -1063,6 +1067,7 @@ export function ApprovalsTab({
             div(null,
               div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || r.personId) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
               div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${fmtDaysCount(r.daysRequested, policies, r.bucket)}`),
+              prevBefore != null && div({ style: { marginTop: 3 } }, h(BalancePreview, { before: prevBefore, after: prevBefore - (Number(r.daysRequested) || 0), days: r.daysRequested, bucket: r.bucket, policies, label: 'If approved', compact: true })),
               r.note && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 4 } }, r.note),
             ),
           ),
@@ -2673,7 +2678,27 @@ export function TimeOffProfileScreen({ me, onBack }) {
 // Holiday bucket is deliberately NOT offered here (owner-confirmed, 2026-12-08) -- it's already
 // hard-locked to exactly 1 whole day by its own CHECK constraint
 // (schema-time-off-holiday-2026-12-08.sql), a separate schema decision from this feature.
-function LogPartialDayModal({ row, onClose, onSaved, me }) {
+// Balance preview (owner, 2026-12-20: "show the removal from allotment prior to hitting record ... on all the screens
+// like it"). One line: current balance -> balance after, with the change. `label` says when it happens ("After you log
+// it", "If approved"): on a request nothing comes off until it is approved. `before` null = no allotment on file.
+export function BalancePreview({ before, after, days, bucket, policies, label = 'After', missing = null, compact = false }) {
+  if (before == null) return missing ? div({ 'data-balance-preview': 'missing', style: { fontSize: 11.5, color: 'var(--text3)' } }, missing) : null;
+  const neg = after != null && after < 0;
+  const small = { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' };
+  if (compact) {
+    return div({ 'data-balance-preview': bucket, style: { fontSize: 11.5, color: 'var(--text2)' } },
+      `${BUCKET_LABEL[bucket] || bucket}: ${fmtDaysAmount(before, policies, bucket)} \u2192 `,
+      span({ style: { fontWeight: 800, color: neg ? 'var(--crit)' : 'var(--text)' } }, after != null ? fmtDaysAmount(after, policies, bucket) : '\u2014'),
+      ` ${label.toLowerCase()}`);
+  }
+  return div({ 'data-balance-preview': bucket, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px', borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--bdr)' } },
+    div(null, div({ style: small }, 'Current balance'), div({ style: { fontSize: 16, fontWeight: 800 } }, fmtDaysAmount(before, policies, bucket))),
+    span({ style: { color: 'var(--text3)', display: 'inline-flex' }, 'aria-hidden': 'true' }, h(Ph, { name: 'arrow-right', size: 'lg' })),
+    div(null, div({ style: small }, label), div({ 'data-balance-after': true, style: { fontSize: 16, fontWeight: 800, color: neg ? 'var(--crit)' : 'var(--text)' } }, after != null ? fmtDaysAmount(after, policies, bucket) : '\u2014')),
+    div({ style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, `\u2212${fmtDaysCount(days, policies, bucket)}`));
+}
+
+function LogPartialDayModal({ row, onClose, onSaved, me, balances = [], policies }) {
   const [bucket, setBucket] = useState('vacation');
   const [date, setDate] = useState(dKey(new Date()));
   const [daysStr, setDaysStr] = useState('0.5');
@@ -2683,6 +2708,11 @@ function LogPartialDayModal({ row, onClose, onSaved, me }) {
 
   const days = Number(daysStr);
   const valid = isValidPartialDays(days);
+  // Balance preview (owner, 2026-12-20): what this entry takes off, before Log entry. The balance row is the one
+  // for the date's year, which is the year enforce_time_off_balance deducts from.
+  const bal = balances.find(b => b.personId === row.personId && b.bucket === bucket && Number(b.year) === Number(String(date || '').slice(0, 4))) || null;
+  const before = bal ? availableDays(bal) : null;
+  const after = before != null && valid ? before - days : null;
 
   async function submit() {
     if (!valid) { setMsg('Enter a positive number of days in 0.25-day increments (e.g. 0.5, 0.75, 1.25).'); return; }
@@ -2716,6 +2746,7 @@ function LogPartialDayModal({ row, onClose, onSaved, me }) {
           style: { width: '100%', padding: 8, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
       h('textarea', { value: note, onChange: e => setNote(e.target.value), placeholder: 'Note (optional)', rows: 2,
         style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', resize: 'vertical' } }),
+      valid && h(BalancePreview, { before, after, days, bucket, policies, label: 'After you log it', missing: `No ${BUCKET_LABEL[bucket] || bucket} allotment is on file for ${String(date || '').slice(0, 4)}.` }),
       msg && div({ style: { fontSize: 12, color: 'var(--crit)' } }, msg),
       btn({ onClick: submit, disabled: saving || !valid,
         style: { padding: '10px 20px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: (saving || !valid) ? .6 : 1, alignSelf: 'flex-start' } },
@@ -2848,9 +2879,15 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
     setMsg({ tone: 'good', text: `Removed ${_rvRange(r.startDate, r.endDate)}.` + (r.status === 'approved' ? ` ${fmtDaysCount(r.daysRequested, policies, 'vacation')} went back to their balance.` : '') });
   }
 
-  const statBox = (label, value, big) => div({ 'data-rv-stat': label, style: { flex: '1 1 110px', minWidth: 0, padding: '12px 14px', borderRadius: 10, background: big ? 'var(--surf2)' : 'transparent', border: '.5px solid var(--bdr)' } },
+  // Preview (owner, 2026-12-20): once the dates and days are valid, Remaining and Already used show what they will be
+  // after Record vacation, before anything is saved. Cleared with the form, so the cards always fall back to the real
+  // numbers. `after` is the post-save value; `delta` the signed change shown beside it.
+  const preview = !!person && !!vacBal && !problem && days > 0;
+  const statBox = (label, value, big, after = null, delta = null) => div({ 'data-rv-stat': label, style: { flex: '1 1 110px', minWidth: 0, padding: '12px 14px', borderRadius: 10, background: big ? 'var(--surf2)' : 'transparent', border: '.5px solid ' + (after != null ? 'var(--accent)' : 'var(--bdr)') } },
     div({ style: { fontSize: 10.5, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text3)' } }, label),
-    div({ 'data-rv-value': true, style: { fontSize: big ? 30 : 18, fontWeight: 900, marginTop: 2, color: big && remaining != null && remaining < 0 ? 'var(--crit)' : 'var(--text)' } }, value));
+    div({ 'data-rv-value': true, style: { fontSize: big ? 30 : 18, fontWeight: 900, marginTop: 2, color: big && remaining != null && remaining < 0 ? 'var(--crit)' : 'var(--text)' } }, value),
+    after != null && div({ 'data-rv-after': label, style: { marginTop: 4, fontSize: big ? 14 : 12.5, fontWeight: 800, color: big && over ? 'var(--crit)' : 'var(--text)' } },
+      `\u2192 ${after}`, span({ style: { fontWeight: 600, color: 'var(--text3)' } }, ` (${delta}) after you record`)));
 
   return div({ 'data-record-vacation': true, style: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 760 } },
     div({ style: { display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
@@ -2890,9 +2927,11 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
       div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 8 } }, `2. ${person.name}'s vacation for ${year}`),
       vacBal
         ? div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-            statBox('Remaining', fmtDaysAmount(remaining, policies, 'vacation'), true),
+            statBox('Remaining', fmtDaysAmount(remaining, policies, 'vacation'), true,
+              preview ? fmtDaysAmount(remaining - days, policies, 'vacation') : null, preview ? '\u2212' + fmtDaysAmount(days, policies, 'vacation') : null),
             statBox('Granted', fmtDaysAmount(granted, policies, 'vacation')),
-            statBox('Already used', fmtDaysAmount(vacBal.usedDays, policies, 'vacation')))
+            statBox('Already used', fmtDaysAmount(vacBal.usedDays, policies, 'vacation'), false,
+              preview ? fmtDaysAmount((Number(vacBal.usedDays) || 0) + days, policies, 'vacation') : null, preview ? '+' + fmtDaysAmount(days, policies, 'vacation') : null))
         : Banner({ tone: 'warn' }, `No vacation allotment is on file for ${year} yet. Set it on the Users tab (Adjust), then come back here.`),
       vacBal && div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 6 } }, 'Granted includes days carried in from last year and any adjustments.'),
       div({ style: { marginTop: 12 } },
@@ -3296,6 +3335,22 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   function openEdit(row) {
     setForm({ ...balancesForYear(row, year), year: row.staged ? (row.stagedGrant?.year || year + 1) : year });
     setEditing(row.key);
+  }
+
+  // Adjust preview (owner, 2026-12-20): while editing, each allotment shows what Remaining becomes once saved.
+  // Remaining moves by exactly the change in granted days (used, carried-in and adjustments are untouched by Save).
+  // Accounts only: a staged person has no balance yet, so their cell keeps the plain input.
+  function adjustPreview(row, bucket) {
+    if (row.staged || !row.personId) return null;
+    const raw = String(form[bucket] ?? '').trim();
+    if (raw === '' || !isFinite(Number(raw))) return null;
+    const y = form.year || year;
+    const b = balances.find(x => x.personId === row.personId && x.bucket === bucket && Number(x.year) === Number(y));
+    const before = b ? availableDays(b) : 0;
+    const after = before - (b ? Number(b.grantedDays) || 0 : 0) + Number(raw);
+    if (Math.abs(after - before) < 1e-9) return null;
+    return div({ 'data-adjust-preview': bucket, style: { fontSize: 10, color: after < 0 ? 'var(--crit)' : 'var(--text3)', marginTop: 2, whiteSpace: 'nowrap' } },
+      `Remaining ${toDisplayAmount(before, policies, bucket).toFixed(1)} \u2192 `, span({ style: { fontWeight: 800, color: after < 0 ? 'var(--crit)' : 'var(--text)' } }, toDisplayAmount(after, policies, bucket).toFixed(1)));
   }
 
   function retargetEditYear(row, newYear) {
@@ -3720,7 +3775,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                       style: { fontSize: 10, padding: '2px 4px', borderRadius: 4, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text3)' } },
                     [year - 2, year - 1, year, year + 1].map(y => h('option', { key: y, value: y }, String(y)))),
                   h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
-                      style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }))
+                      style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+                  adjustPreview(row, 'vacation'))
               : div(null,
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
                     div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.vacation) : vac ? fmtDaysAmount(availableDays(vac), policies, 'vacation') : '—'),
@@ -3737,8 +3793,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                     style: { marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, background: 'var(--good)', color: '#fff', fontSize: 10.5, fontWeight: 700 } },
                     phLabel('check', savedFlash.text))),
             isEditing
-              ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
-                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
+              ? div(null, h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
+                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+                  adjustPreview(row, 'pto'))
               : div(null,
                   // Adjust on PTO and Holiday too (owner ask, 2026-12-19); it opens the same editor as Vacation's.
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
@@ -3747,8 +3804,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                       style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust')),
                   h(GrantSourceBadge, { grantSource: pto?.grantSource })),
             isEditing
-              ? h('input', { type: 'number', min: 0, value: form.holiday, placeholder: '0', 'aria-label': 'Holiday days', onChange: e => setForm({ ...form, holiday: e.target.value }),
-                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
+              ? div(null, h('input', { type: 'number', min: 0, value: form.holiday, placeholder: '0', 'aria-label': 'Holiday days', onChange: e => setForm({ ...form, holiday: e.target.value }),
+                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+                  adjustPreview(row, 'holiday'))
               : div({ 'data-holiday-cell': row.key },
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
                     div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.holiday) : hol ? fmtDaysAmount(availableDays(hol), policies, 'holiday') : '—'),
@@ -3807,7 +3865,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       row: roleStoresTarget, profiles, onChanged, onClose: () => setRoleStoresTarget(null),
     }),
     partialDayTarget && h(LogPartialDayModal, {
-      row: partialDayTarget, me, onSaved: onChanged, onClose: () => setPartialDayTarget(null),
+      row: partialDayTarget, me, balances, policies, onSaved: onChanged, onClose: () => setPartialDayTarget(null),
     }),
   );
 }

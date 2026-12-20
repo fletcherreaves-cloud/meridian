@@ -170,6 +170,25 @@ describe('Record Vacation: look up a person', () => {
   });
 });
 
+describe('Record Vacation: balance preview before saving (owner, 2026-12-20)', () => {
+  it('shows what Remaining and Already used become once the dates are in, then clears with the form', async () => {
+    seed({ balances: [balRow('p-a', 15)] });
+    const c = await mount();
+    await pick(c, 'Person A', 'p-a');
+    expect(q(c, '[data-rv-after]')).toBeNull();
+    await enterDates(c, `${Y}-01-18`, `${Y}-01-28`); // 11 calendar days -> 9 vacation days
+    expect(q(c, '[data-rv-after="Remaining"]').textContent).toContain('6.0 days');
+    expect(q(c, '[data-rv-after="Remaining"]').textContent).toContain('9.0 days) after you record');
+    expect(q(c, '[data-rv-after="Already used"]').textContent).toContain('9.0 days');
+    expect(q(c, '[data-rv-after="Granted"]')).toBeNull();
+    // The real numbers are unchanged until Record vacation.
+    expect(stat(c, 'Remaining')).toBe('15.0 days');
+    expect(rows('time_off_requests')).toHaveLength(0);
+    await type(q(c, '[data-rv-end]'), '');
+    expect(q(c, '[data-rv-after]')).toBeNull();
+  });
+});
+
 describe('Record Vacation: entering the dates and saving', () => {
   it('fills Days from the dates and words the confirmation with "Remaining after:"', async () => {
     const c = await mount();
