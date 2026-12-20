@@ -4,5 +4,6 @@ export default {version:'6.281', date:'2026-12-20', headline:'Time Off help is u
   'New guide, Approving time off, for GMs and other approvers: how a request reaches the Primary and then the Secondary approver, where to find it, approve or deny with a reason, blackout overrides, first decision wins, cancelling and balances, what you can see, and what the employee sees. It opens from a ? next to Pending approvals on the Approvals tab.',
   'Time Off Help (the Help button at the top of Time Off) has a Step-by-step guides section with a link that opens the approver guide in place, so Time Off only accounts can read it too.',
   'Time Off Help topics are corrected: first sign-in asks for a password, a forgotten password or expired link uses Forgot password? and a 6-digit code, a deny reason comes with the bell notice, and email and phone alerts may not be on yet. Added: how to cancel a pending request.',
+  'The request form no longer says a request cannot be sent when your store has no approver set up. It can, and a Time Off admin reviews it.',
   'Help articles now show numbered steps as numbered lists, and the help card fits a phone screen.',
 ]};

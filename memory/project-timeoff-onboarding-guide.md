@@ -30,7 +30,10 @@ Help window (`TIME_OFF_HELP_SECTIONS`, the only help a Time-Off-only account can
   `src/components/AuthGate.js`, owner ask 2026-12-19, v6.269): a session from a link or code with no
   password set goes to the set-password screen, no skip, at least 8 characters. After that the
   login screen is email + password. "Forgot password?" emails a new 6-digit code
-  (`ForgotEmailScreen`/`ForgotOTPScreen`), then a new password.
+  (`ForgotEmailScreen`/`ForgotOTPScreen`), then a new password. "Have a code from your email?"
+  (v6.283, PR #2635) goes to the same code box WITHOUT sending a new code, so the code printed in the
+  invite email works when its link expired or a mail scanner used it (measured 2026-12-20: a
+  magiclink `email_otp` verifies with `verifyOtp({type:'email'})`).
   ⚠️ The go-live brief (2026-12-20) said "no password"; the code on `main` says otherwise. The
   articles follow the code. If the owner wants no passwords, `mustSetPasswordAfterSignIn` and its
   call site are what to change, and both KB tests will flag the articles.
@@ -106,12 +109,15 @@ Reports → Invite Status and the Eligibility Worksheet's invite-status filter s
 - Email for Time Off still goes to one address only (`send-push` recipient gate not deployed), so
   both articles point people at the bell.
 
-## Open items found while writing this (not fixed here)
+## Open items found while writing this
 
-- A GM whose `accessible_locs` covers a store sees that store's pending requests in Approvals even
-  when routing sends them elsewhere. The UPDATE policy refuses a non-approver, but
-  `decideTimeOffRequest` does `.update().eq('id')` with no row check, so a refused update returns
-  no error and the requester is still sent an "approved"/"denied" bell. Not measured live.
-- The request form still says "No approver is configured for your store yet -- an admin needs to set
-  up Routing before this can be sent" when there is no chain, but the request can be sent and goes to
-  the Time Off admins (the Profile screen says that correctly).
+- FIXED in v6.282 (PR #2634): a GM whose `accessible_locs` covers a store could act on a request routed
+  elsewhere; the UPDATE policy refused it but `decideTimeOffRequest` reported success and sent the
+  bell. Measured live through real RLS (GM test login, canary rows): HTTP 200, 0 rows, no error. It
+  now checks the touched row; `cancelTimeOffRequest` got the same guard.
+- FIXED in this PR: the request form's no-approver warning said the request could not be sent; it can,
+  and Time Off admins review it. Text now says so. Still open: no bell notice goes to anyone for a
+  no-approver request.
+- FIXED in v6.283 (PR #2635): the invite email said "enter this code on the sign-in screen" but the
+  sign-in screen had no code box.
+- Still open: Approvals cards do not show who a request is routed to.
