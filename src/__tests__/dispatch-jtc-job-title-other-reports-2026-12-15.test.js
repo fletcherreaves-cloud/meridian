@@ -16,7 +16,7 @@
 // subtotal grid was judged too high-blast-radius to touch for this dispatch (see the memory file
 // for the full reasoning); it's tested separately below via the pure engine function (a/b/c only,
 // no (d) since there's nothing on-screen to disagree with).
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
@@ -75,6 +75,10 @@ const admin = { id: 'admin1', role: 'admin' };
 const YEAR = timeOffCurrentYear();
 
 describe('AdminReportsTab > At Risk of Forfeiture -- JTC + Job Title', () => {
+  // Forfeiture warnings only show from October of the report year (2026-12-20); pin the clock to
+  // November of the report year so these at-risk cases are inside that window.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(timeOffCurrentYear(), 10, 15, 12)); });
+  afterEach(() => { vi.useRealTimers(); });
   const balances = [
     { personId: 'p-jtc', loc: '0003708', bucket: 'vacation', year: YEAR, grantedDays: 10, usedDays: 2 },
     { personId: 'p-none', loc: '0003708', bucket: 'vacation', year: YEAR, grantedDays: 5, usedDays: 1 },
