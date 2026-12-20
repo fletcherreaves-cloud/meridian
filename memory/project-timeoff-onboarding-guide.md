@@ -1,106 +1,117 @@
 ---
 name: project-timeoff-onboarding-guide
-description: Step-by-step reference for onboarding a new employee into Time Off -- stage vs invite, why a profile can't exist before first login, and exactly when Apply Auto Grants takes effect.
+description: Reference for onboarding people into Time Off as of the go-live (rewritten 2026-12-20) -- sign-in, staged/invited/signed in, the Users tools, and the approver side. Source for the in-app KB articles timeoff_onboarding_guide and timeoff_approving_guide.
 metadata:
   node_type: project
   type: project
 ---
 
-# Onboarding someone into Time Off -- the simplified, correct process
+# Onboarding people into Time Off (go-live version, 2026-12-20)
 
-Written in response to the owner's own question (2026-12-08): "until someone is setup as a user
-(not necessarily invited yet) then the auto balances cannot be applied, correct?" -- **confirmed
-true, and sharper than that.** It isn't just "set up as a user" -- a real account can only come
-into existence the moment someone actually clicks their sign-in link and authenticates. Nothing
-short of that creates the row Apply Auto Grants needs. This doc exists so that fact doesn't have
-to be re-derived from the code every time.
+First written 2026-12-08. Rewritten 2026-12-20 for the go-live (test invite Dec 23, live Jan 1),
+because the Dec 8 version described a flow that no longer exists: accounts were created by the
+invitee's own first click, Apply Auto Grants was the only way to get balances, and sign-in was a
+magic link with no password. None of that is true now.
 
-## The one rule everything else follows
+The in-app versions are `KB_ARTICLES.timeoff_onboarding_guide` (admins) and
+`KB_ARTICLES.timeoff_approving_guide` (approvers) in `src/engine/knowledge-base.js`. The admin one
+opens from the `?` next to Apply Auto Grants (Users → More); the approver one from the `?` next to
+"Pending approvals" on the Approvals tab, and from the "Step-by-step guides" link in Time Off's own
+Help window (`TIME_OFF_HELP_SECTIONS`, the only help a Time-Off-only account can reach). Tests:
+`src/__tests__/dispatch-kb-timeoff-onboarding-guide-2026-12-08.test.js` and
+`src/__tests__/kb-timeoff-approving-guide-2026-12-20.test.js` read the code each claim rests on.
 
-**`profiles.id` is a foreign key to `auth.users.id`.** A profile — and therefore a `personId` —
-cannot exist until Supabase's `auth.users` table has a real row for that person, which only
-happens the instant they click their magic-link email and sign in for the first time.
-`handle_new_user()`'s database trigger then fires automatically and creates their `profiles` row
-in the same transaction, pulling in whatever role/store/position-tag was staged for them in
-`pending_invites`.
+## Sign-in (verified in code)
 
-So there are really **three distinct states** a person can be in, not two:
+- **Email**: `supabase/functions/auth-send-email` sends a button AND a 6-digit code
+  (`CODE_BLOCK`); `LINK_EXPIRY_NOTE`: both good for 7 days, each works once. Time-Off-only people
+  get the Time Off wording.
+- **Password is required after the first emailed sign-in** (`mustSetPasswordAfterSignIn` in
+  `src/components/AuthGate.js`, owner ask 2026-12-19, v6.269): a session from a link or code with no
+  password set goes to the set-password screen, no skip, at least 8 characters. After that the
+  login screen is email + password. "Forgot password?" emails a new 6-digit code
+  (`ForgotEmailScreen`/`ForgotOTPScreen`), then a new password.
+  ⚠️ The go-live brief (2026-12-20) said "no password"; the code on `main` says otherwise. The
+  articles follow the code. If the owner wants no passwords, `mustSetPasswordAfterSignIn` and its
+  call site are what to change, and both KB tests will flag the articles.
+- **Time-Off-only accounts sign in fresh each visit** (`resolveSessionSecurityGate`: a restored
+  session without this tab's fresh-login proof is signed out).
+- Full-access users opening Time Off also hit the per-tab Time Off PIN (`TimeOffPinGate`).
 
-| State | What exists | Shows as | Apply Auto Grants? |
-|---|---|---|---|
-| **Staged** | `pending_invites` row only. No email sent yet. | Not on the Users list yet (or, if added via roster match, still "NO LOGIN YET") | No -- skipped, no `personId` |
-| **Invited** | Same as above, PLUS a sign-in email has gone out | "NO LOGIN YET" | No -- still skipped, no `personId` yet |
-| **Logged in** | Real `profiles` row exists (`auth.users` row created the moment they first signed in) | Shows their actual status (Active, etc.) | **Yes** |
+## Accounts are made server-side, at invite time
 
-The "NO LOGIN YET" pill you see on the Users screen is literally telling you this: the invite
-may already be sent, but nothing in `time_off_balances` can be written against them until they
-complete that first sign-in.
+- `supabase/functions/invite-ensure-user` creates the auth user only for an email with an
+  un-consumed staged invite (or an existing account), and writes the Time Off only sentinel
+  override before returning, so the lock exists before any email does.
+- `handle_new_user()` (latest: `supabase/schema-rls-hardening-d-2026-12-16.sql`) fires on that
+  insert and applies the staged role, stores, position tag, home store and staged allotments
+  (`staged_*` → `time_off_balances`, `grant_source:'auto'`), then marks the invite consumed.
+- So **allotments land when the invite is sent**, not at the first sign-in. Some code comments
+  (`buildStagedInviteRows`, the Users "More" comment) still say "at first sign-in"; they predate
+  server-side accounts.
+- Open sign-up OFF is a Supabase Auth setting (`disable_signup`), not in the repo. The owner session
+  reported it off; not re-measured here.
 
-## Step-by-step: onboarding one person
+## Three states
 
-1. **Add them.** Either:
-   - **Invite from Employee Roster** -- picks them up from LifeLenz automatically (name, store,
-     suggested role). Sends the sign-in email immediately.
-   - **+ Add User Manually** -- for someone not on any roster, or to set role/store/position tag
-     by hand. Also sends the sign-in email immediately.
-   - Either path also supports **Time Off only** access and granting **Time Off Admin** /
-     **Super Admin** at the same moment, if needed -- no separate step required.
-   - Note: **neither of these two "stage" without inviting.** Both call Supabase's
-     `signInWithOtp` in the same action that locks in their role/store, so clicking either button
-     sends the email right then. If you want to prepare several people without any emails going
-     out yet, use Bulk Import instead (below).
-2. **Wait for them to actually sign in.** Nothing else to do here -- no polling, no manual step.
-   The moment they click the link, their account and role/store/position-tag are all applied
-   atomically. Their row on the Users screen will stop showing "NO LOGIN YET."
-3. **Apply Auto Grants.** Now, and only now, will this person actually receive a grant. Run it
-   from either:
-   - **Users tab → Apply Auto Grants** (bulk, runs over whoever is currently visible under your
-     filters -- narrow the filter first if you only want to catch a few new people), or
-   - **Eligibility Worksheet** (same engine, worksheet view with per-store/patch breakdown), or
-   - the per-row **Adjust** action for just that one person.
-   It computes vacation + PTO from their job title + hire/promotion date against the Manager
-   Benefit Guide table (or your own custom benefit tiers in Settings, if set), and writes it as
-   `grant_source: 'auto'`.
-4. **Done.** Their balance now shows under Vacation/PTO on the Users row and in their own My Time
-   Off tab.
+| State | What exists | Users shows |
+|---|---|---|
+| Staged | `pending_invites` row with staged allotments, no email | Staged pill, allotments in the columns |
+| Invited | account + balances (created at send), never signed in | Active, "Last login: Never" |
+| Signed in | same, with a sign-in | Last login date and time (viewer's time zone, `fmtLastLogin`) |
 
-## Step-by-step: onboarding a batch of people, staged first
+Reports → Invite Status and the Eligibility Worksheet's invite-status filter split these too.
 
-This is the process for "stage everyone now, send invites later/in waves" -- the only tool in the
-app built for that:
+## Scope rules
 
-1. **Admin → Users → Bulk Import** (or Time Off → Users → Bulk Import -- same tool).
-2. **Upload a CSV** (or download the template first and fill it in). Columns: Name, Email, and
-   optionally Role / Position Tag / Store(s) / Account Access.
-3. **Review the table.** Each row is checked against both existing profiles and existing
-   un-consumed pending invites -- a real match shows the field-level diff and must be explicitly
-   acknowledged before Stage All will touch it. Nothing is silently overwritten.
-4. **Stage All.** This writes to `pending_invites` (or updates an existing profile directly, for a
-   real match) -- **zero emails sent.** Everyone staged this way sits exactly in the "Staged"
-   state in the table above: no account, no `personId`, Apply Auto Grants will skip them if run
-   now.
-5. **Send in waves, whenever you're ready.** A separate list shows everyone staged-but-unsent;
-   select however many you want and send. This is the step that actually emails the sign-in link.
-6. From here, it's identical to the single-person flow above: wait for each person to actually
-   sign in, then Apply Auto Grants picks them up (bulk run, or Eligibility Worksheet, or
-   individually) the moment their account exists.
+- First Time Off year: `TIME_OFF_FIRST_YEAR = 2027` (`src/engine/time-off.js`); `timeOffCurrentYear`
+  never returns earlier.
+- Oklahoma only until Settings → Grant & Carryover → "Florida stores in Time Off"
+  (`time_off_policies.enabled_states`).
+- Owners exempt (`TIME_OFF_EXEMPT_ROLES = ['owner']`, `time-off-grants.js`); admins keep grants.
+- Time off starts the calendar year after hire/promotion.
+- Days or hours per type: `unitsByBucket` in Grant & Carryover.
 
-## If a grant comes out wrong
+## Users tab (AdminUsersTab)
 
-- **Apply Auto Grants never overwrites a value an admin has set by hand** (`grant_source:
-  'manual'`) -- it's always safe to re-run.
-- To correct a specific person's number, edit their balance directly (Adjust, on their row, or via
-  Grant & Carryover). That edit both fixes the number immediately and marks it `manual`, so it's
-  permanently protected from being changed by a future bulk run.
-- Every auto-grant is logged in the Time Off audit log (`balance.auto_grant`) with who/what/when,
-  even though there's no single "undo all" button.
+- Send invites (wave over the current filter, staged + not yet emailed + real email), Send invite /
+  Resend invite per row, "Needs a real email" blocks a row from waves.
+- Invite from Employee Roster (computes allotments from job title + hire date), + Add User Manually
+  (no allotments; use Adjust), Bulk Import (Stage All, no emails; sets role/stores only).
+- Adjust → green "Saved <year>" flash (`flashSaved`); a refused save alerts the reason.
+- Tap a staged name: name, home store, job title, invite email, allotments.
+- Deactivate → Deactivated section (collapsed), Reactivate; Remove invite for staged rows
+  (`deletePendingInvites`).
+- Apply Auto Grants and Merge Duplicate Profiles live under More. Hand-set values
+  (`grant_source:'manual'`) are never overwritten.
+- Reports year selector (first year through next year). Version shown next to Help.
 
-## Work-domain emails (a separate, optional nicety)
+## Approver side (timeoff_approving_guide)
 
-If someone's work email (an `mcdok.com`/`emeraldarches.com` work-domain address) is in the Organization
-Structure workbook's Operator/Supervisor/GM columns or its broader contact-list sheet, it's
-matched by **normalized full name** against the roster and shown as their preferred email for
-invites. This has no bearing on whether Apply Auto Grants can run for them -- it only affects
-which address an invite gets sent to. Match quality depends entirely on the name spelling being
-identical (case/spacing aside) between the workbook and whatever name Meridian already has for
-that person.
+- Routing: `resolveApprovalChain` -- temp coverage, then a person rule, store, patch, org-wide;
+  waiting rules (approver not signed in) are skipped (`isWaitingRoutingRow`); the requester is
+  never their own approver. No rules at all → Time Off admins (and **no bell goes out**, because
+  `RequestTab.submit` only notifies `chain[0].approverPersonId`).
+- Primary gets the bell on submit; the hourly escalation job (`scripts/time-off-escalate.mjs`)
+  moves an overdue request to the Secondary and bells them. Both Primary and Secondary may decide at
+  any time (`is_active_time_off_approver`, step_order 1 or 2).
+- Database rules (`supabase/schema-timeoff-write-authority-2026-12-19.sql`): no self-approval for
+  non-admins; first decision wins (losing racer gets PT409); requester may cancel own pending or
+  approved; decider may cancel too.
+- Balances (`enforce_time_off_balance`): approving books the days and refuses an overdraw;
+  cancelling an approved request returns them. The app only has a Cancel button for the
+  requester's own PENDING request; nobody has an in-app cancel for an approved one yet.
+- Deny reason (`DenyReasonModal`, optional) goes to the audit log and the requester's bell notice;
+  it is not shown on the request row.
+- Email for Time Off still goes to one address only (`send-push` recipient gate not deployed), so
+  both articles point people at the bell.
+
+## Open items found while writing this (not fixed here)
+
+- A GM whose `accessible_locs` covers a store sees that store's pending requests in Approvals even
+  when routing sends them elsewhere. The UPDATE policy refuses a non-approver, but
+  `decideTimeOffRequest` does `.update().eq('id')` with no row check, so a refused update returns
+  no error and the requester is still sent an "approved"/"denied" bell. Not measured live.
+- The request form still says "No approver is configured for your store yet -- an admin needs to set
+  up Routing before this can be sent" when there is no chain, but the request can be sent and goes to
+  the Time Off admins (the Profile screen says that correctly).

@@ -997,7 +997,9 @@ export function ApprovalsTab({
 
   const kpiRow = div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
     card(div({ style: { padding: 14 } },
-      div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Pending approvals'),
+      // How approving works (approver guide, 2026-12-20) -- on the one label this tab always shows, empty or not.
+      div({ style: { display: 'flex', alignItems: 'center', fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } },
+        'Pending approvals', h(InfoIcon, { articleKey: 'timeoff_approving_guide' })),
       div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, pending.length))),
     card(div({ style: { padding: 14 } },
       div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Off this week'),
@@ -8069,19 +8071,28 @@ const HELP_CATEGORIES = [
 // (routing/escalation, carryover rules, the forced-fresh-login security design) rather than
 // generic placeholder text.
 const TIME_OFF_HELP_SECTIONS = [
+  // Step-by-step guides (2026-12-20): full Knowledge Base articles, opened in place. An `articleKey` item renders a
+  // link that opens the article card (InfoIcon with a label) -- the one way a Time-Off-only account reaches them, since
+  // the Knowledge Base panel itself is denied to that account.
+  { heading: 'Step-by-step guides', color: '#8b5cf6', items: [
+    { q: 'Approving time off (for GMs and other approvers)', a: 'How a request reaches you, approving and denying, what happens when two approvers act, and what the employee sees.', articleKey: 'timeoff_approving_guide', linkLabel: 'Open the approver guide' },
+  ]},
   { heading: 'Requesting time off', color: '#3b82f6', items: [
-    { q: 'How do I request time off?', a: 'Open the My Time Off tab, pick the date range and the type of time off (vacation, PTO, etc.), add a note if you want, and submit. Your request shows as Pending until an approver acts on it.' },
-    { q: 'How does my balance work?', a: 'Your available balance by type (vacation, PTO) is shown on the My Time Off tab. How unused days carry into the new year (use-it-or-lose-it, a capped carryover, or unlimited) is set org-wide by an admin — the same tab shows which rule applies to you and how many days, if any, are at risk.' },
-    { q: 'Can I request a date that falls in a blackout period?', a: 'Blackout dates are periods the org has restricted (often a seasonal high-volume stretch). The app will flag a request that overlaps one — it may still go through with an admin override, but expect it to take longer or need a conversation with your approver first.' },
+    { q: 'How do I request time off?', a: 'On the My Time Off tab, tap + Request Time Off, pick the type (vacation, PTO or holiday) and the dates, add a note if you want, and tap Submit request. The form shows who will review it before you send it. It stays Pending until an approver acts.' },
+    { q: 'Can I cancel a request?', a: 'Yes, while it is still Pending: tap Cancel next to it under Your requests. Once a request is approved, ask your manager or a Time Off admin to change it.' },
+    { q: 'How does my balance work?', a: 'Your available balance by type (vacation, PTO, holiday) is shown on the My Time Off tab. Pending requests show as pending approval; approved time comes off the balance. How unused days carry into the new year (use-it-or-lose-it, a capped carryover, or unlimited) is set org-wide by an admin -- the same tab shows which rule applies to you.' },
+    { q: 'Can I request a date that falls in a blackout period?', a: 'Blackout dates are periods the org has restricted (often a seasonal high-volume stretch). The app will flag a request that overlaps one -- it may still go through with an approver override, but expect it to take longer or need a conversation with your approver first.' },
   ]},
   { heading: 'Approvals & what happens next', color: '#f59e0b', items: [
-    { q: 'Who approves my request, and how long does it take?', a: 'Each location has its own approval routing — usually your direct manager first. If that approver doesn\'t act within the configured window, the request automatically escalates to a backup approver so it never silently sits forever.' },
-    { q: 'Why was my request denied?', a: 'An approver can leave a short reason when denying a request — it shows directly on that request in your My Time Off tab. If it isn\'t clear, ask your approver directly; a denial isn\'t final in every case and can often be resubmitted for different dates.' },
-    { q: 'Will I be notified when something changes?', a: 'Yes — approvals, denials, and escalations all trigger a notification (the bell icon, plus push/email where you\'ve enabled it) so you don\'t have to keep checking back.' },
+    { q: 'Who approves my request, and how long does it take?', a: 'Usually your manager first, with a backup. The request form shows who will review it. If a wait time is set and the first approver has not acted, it moves to the backup. If no approver is set up for your store, a Time Off admin approves it.' },
+    { q: 'Why was my request denied?', a: 'An approver can add a short reason when denying a request. It comes with the denied notice in the bell. If it isn\'t clear, ask your approver; you can send a new request for different dates.' },
+    { q: 'Will I be notified when something changes?', a: 'Yes -- approvals and denials show in the bell in the app. Email and phone alerts may not be on yet, so check the bell or your requests on My Time Off.' },
   ]},
   { heading: 'Signing in & getting help', color: '#10b981', items: [
-    { q: 'Why do I have to sign in again every time?', a: 'Time-Off-only accounts don\'t keep a persisted sign-in on purpose — it\'s a deliberate security choice for this kind of restricted access, not a bug. Each time you open the app you\'ll get a fresh magic-link email to sign in with; there\'s no password to remember or reset.' },
-    { q: 'Something looks wrong, or I have an idea for a change', a: 'Use the Contact Us tab right here in this Help window — it goes straight into the same queue the team already triages, whether it\'s a bug, a question, an access issue, or a feature idea.' },
+    { q: 'How do I sign in the first time?', a: 'Tap the sign-in button in your invite email. The app then asks you to create a password (at least eight characters). From then on, sign in with your email and that password.' },
+    { q: 'Why do I have to sign in again every time?', a: 'Time-Off-only accounts don\'t stay signed in on purpose -- it\'s a deliberate security choice for shared phones and computers, not a bug. Each time you open the app fresh, sign in with your email and password.' },
+    { q: 'I forgot my password, or my link says it expired', a: 'On the sign-in screen tap Forgot password?, enter your email, and type the 6-digit code from the email we send. Then set a new password.' },
+    { q: 'Something looks wrong, or I have an idea for a change', a: 'Use the Contact Us tab right here in this Help window -- it goes straight into the same queue the team already triages, whether it\'s a bug, a question, an access issue, or a feature idea.' },
   ]},
 ];
 
@@ -8113,6 +8124,7 @@ function TimeOffHelpTopics() {
             ...sec.items.map((it, ii) => div({ key: ii, style: { marginBottom: 10 } },
               div({ style: { fontWeight: 700, fontSize: 11, color: 'var(--text)', marginBottom: 3 } }, it.q),
               div({ style: { color: 'var(--text2)', fontSize: 10, lineHeight: 1.6 } }, it.a),
+              it.articleKey && div({ style: { fontSize: 11, marginTop: 4 } }, h(InfoIcon, { articleKey: it.articleKey, label: it.linkLabel || 'Open the guide' })),
             )),
           ),
         )),

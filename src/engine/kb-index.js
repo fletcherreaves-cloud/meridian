@@ -7,6 +7,7 @@ export const KB_INDEX = {
  "roles_and_permissions": "Roles & Default Permissions",
  "workflow": "Workflow Guide",
  "timeoff_onboarding_guide": "Onboarding a new employee into Time Off",
+ "timeoff_approving_guide": "Approving time off",
  "model_health": "Model Health Score",
  "oepe": "OEPE (w/o Parked) — Order End to Present End",
  "tpph": "TPPH — Transactions Per Punched Hour",

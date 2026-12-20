@@ -1,0 +1,8 @@
+// @ts-nocheck
+export default {version:'6.281', date:'2026-12-20', headline:'Time Off help is up to date for go-live, with a new guide for approvers.', changes:[
+  'The Time Off admin guide (the ? next to Apply Auto Grants, under More on Users) is rewritten for go-live: sign-in by the emailed link or 6-digit code and then a password, staged to invited to signed in, Oklahoma only with the Florida switch, the first Time Off year, owners exempt, invite waves, Adjust and its Saved tag, Deactivate and Reactivate, Remove invite, Last login, the Reports year selector and the version next to Help.',
+  'New guide, Approving time off, for GMs and other approvers: how a request reaches the Primary and then the Secondary approver, where to find it, approve or deny with a reason, blackout overrides, first decision wins, cancelling and balances, what you can see, and what the employee sees. It opens from a ? next to Pending approvals on the Approvals tab.',
+  'Time Off Help (the Help button at the top of Time Off) has a Step-by-step guides section with a link that opens the approver guide in place, so Time Off only accounts can read it too.',
+  'Time Off Help topics are corrected: first sign-in asks for a password, a forgotten password or expired link uses Forgot password? and a 6-digit code, a deny reason comes with the bell notice, and email and phone alerts may not be on yet. Added: how to cancel a pending request.',
+  'Help articles now show numbered steps as numbered lists, and the help card fits a phone screen.',
+]};
