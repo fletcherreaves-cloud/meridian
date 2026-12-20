@@ -10,7 +10,7 @@ import { defaultVisibilityFor } from '../constants.js';
 import { replaceDarStoreDays, darRowsToManualPayload, isRealStoreLoc } from './dar-replace.js';
 import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '../engine/report-asof.js';
 import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
-import { inventorySummaryDbRows, filterNotNewerWindow } from './inventory-summary-map.js';
+import { inventorySummaryDbRows, filterNotNewerWindow, preferLatestManualFile } from './inventory-summary-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { findPartialStoreDays } from '../engine/dar-completeness.js';
 import { businessDate } from '../utils/date.js';
@@ -8431,8 +8431,8 @@ export async function loadQsrInventorySummary({ period } = {}) {
     if (period) q = q.eq('period', period);
     return q;
   }, 1000, 'qsr_inventory_summary');
-  return (data || []).map(r => ({
-    loc: r.loc, period: r.period, wrin: r.wrin, descr: r.descr, cls: r.cls,
+  return preferLatestManualFile(data || []).map(r => ({
+    loc: r.loc, period: r.period, wrin: r.wrin, descr: r.descr, cls: r.cls, source: r.source || 'auto',
     uom: r.uom, caseSz: r.case_sz, cost: r.cost, startInv: r.start_inv,
     purchases: r.purchases, endInv: r.end_inv, actualUsage: r.actual_usage,
     usagePerDay: r.usage_per_day, daysSupply: r.days_supply, range: r.rng, updatedAt: r.updated_at,

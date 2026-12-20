@@ -102,6 +102,28 @@ export async function filterNotNewerWindow(client, rows) {
   });
 }
 
+// Owner ruling 2026-12-19: a manual Inventory Summary file is a whole-month snapshot, so for any (loc, period) that
+// has manual rows, readers use ONLY the rows from the newest manual file (newest window end). That drops (a) rows the
+// retired automatic pull left for items the file doesn't carry, and (b) rows from an earlier, shorter manual file
+// (e.g. a Dec 1-17 file under a later month-end file). Nothing is deleted from the table; this is a read-side rule.
+// Groups with no manual rows are returned unchanged. Works on raw table rows (`source`, `rng`).
+export function preferLatestManualFile(rows) {
+  const list = rows || [];
+  const newest = new Map();
+  for (const r of list) {
+    if (r && r.source === 'manual') {
+      const k = r.loc + '|' + r.period, e = _rngEnd(r.rng) || '';
+      if (!newest.has(k) || e > newest.get(k)) newest.set(k, e);
+    }
+  }
+  if (!newest.size) return list;
+  return list.filter(r => {
+    const k = r.loc + '|' + r.period;
+    if (!newest.has(k)) return true;
+    return r.source === 'manual' && (_rngEnd(r.rng) || '') === newest.get(k);
+  });
+}
+
 // As-of for a panel header: the newest period present and the newest write time, from rows in
 // either shape (loader camelCase `updatedAt` or raw `updated_at`).
 export function inventorySummaryAsOf(rows) {
