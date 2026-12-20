@@ -383,7 +383,7 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
       const pend = readyToSend.find(p => p.email === email);
       const nameMatch = rows.find(r => r.email === email)?.name;
       // Shared with the Time Off Users panel (src/lib/staged-invite-send.js) so both send the same way.
-      const res = await sendStagedInvite(supabase, { email, accessType: pend?.accessType, stagedName: pend?.stagedName }, { name: nameMatch, note: 'Invited via Bulk Import, Time Off only' });
+      const res = await sendStagedInvite(supabase, { email, accessType: pend?.accessType, stagedName: pend?.stagedName, grantAdmin: pend?.grantAdmin, superAdmin: pend?.superAdmin }, { name: nameMatch, note: 'Invited via Bulk Import, Time Off only' });
       if (!res.ok) {
         msgs[email] = res.msg + ' (the account may already exist -- it stays in this list so you can send the link again)';
         setRetryEmails(prev => new Set(prev).add(email));

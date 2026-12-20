@@ -109,8 +109,8 @@ Reports → Invite Status and the Eligibility Worksheet's invite-status filter s
 
 - Routing: `resolveApprovalChain` -- temp coverage, then a person rule, store, patch, org-wide;
   waiting rules (approver not signed in) are skipped (`isWaitingRoutingRow`); the requester is
-  never their own approver. No rules at all → Time Off admins (and **no bell goes out**, because
-  `RequestTab.submit` only notifies `chain[0].approverPersonId`).
+  never their own approver. No rules at all → Time Off admins, and since v6.286 (PR #2638)
+  `RequestTab.submit` bells every Time Off admin except the requester when `chain[0]` has no approver.
 - Primary gets the bell on submit; the hourly escalation job (`scripts/time-off-escalate.mjs`)
   moves an overdue request to the Secondary and bells them. Both Primary and Secondary may decide at
   any time (`is_active_time_off_approver`, step_order 1 or 2).
@@ -132,8 +132,10 @@ Reports → Invite Status and the Eligibility Worksheet's invite-status filter s
   bell. Measured live through real RLS (GM test login, canary rows): HTTP 200, 0 rows, no error. It
   now checks the touched row; `cancelTimeOffRequest` got the same guard.
 - FIXED in this PR: the request form's no-approver warning said the request could not be sent; it can,
-  and Time Off admins review it. Text now says so. Still open: no bell notice goes to anyone for a
-  no-approver request.
+  and Time Off admins review it. Text now says so. FIXED in v6.286 (PR #2638): every Time Off admin
+  now gets the bell for a no-approver request.
 - FIXED in v6.283 (PR #2635): the invite email said "enter this code on the sign-in screen" but the
   sign-in screen had no code box.
-- Still open: Approvals cards do not show who a request is routed to.
+- Moot since v6.286 (PR #2638): a non-admin approver's Approvals list only shows requests routed to them.
+- Still open (owner decision): the Approvals tab, and so the approver guide link on it, only shows for a
+  non-admin when a request is pending for them (`iOversee`).

@@ -49,7 +49,7 @@ import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { ChangeEmailBtn } from '../components/AuthGate.js';
 import {
   buildEligibleRoster, detectSyncExceptions, exceptionDismissLoc, resolveApprovalChain, availableDays, balanceForRequest, blackoutConflicts,
-  daysRequested, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
+  daysRequested, vacationDaysForRange, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
   inviteAcceptanceReport, payrollManualEntryList, currentOpenPayPeriod, recentPayPeriodsFromAnchor,
@@ -62,7 +62,7 @@ import {
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
-  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear,} from '../engine/time-off.js';
+  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, foldName, nameMatches,} from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
@@ -1050,6 +1050,10 @@ export function ApprovalsTab({
       const who = profilesById[r.personId];
       const bl = blackoutInfo(r);
       const vil = vacationInLieuInfo(r);
+      // Balance preview (owner, 2026-12-20): what approving takes off. Shown only when this viewer can see the
+      // person's balance row for the request's year; nothing comes off until it is approved, hence "if approved".
+      const prevBal = r.bucket !== 'unpaid' ? balances.find(b => b.personId === r.personId && b.bucket === r.bucket && Number(b.year) === Number(String(r.startDate).slice(0, 4))) : null;
+      const prevBefore = prevBal ? availableDays(prevBal) : null;
       const isHighlighted = !!highlightRequestId && r.id === highlightRequestId;
       return card(div({
         ref: isHighlighted ? highlightRef : undefined,
@@ -1068,6 +1072,7 @@ export function ApprovalsTab({
             div(null,
               div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || r.personId) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
               div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${fmtDaysCount(r.daysRequested, policies, r.bucket)}`),
+              prevBefore != null && div({ style: { marginTop: 3 } }, h(BalancePreview, { before: prevBefore, after: prevBefore - (Number(r.daysRequested) || 0), days: r.daysRequested, bucket: r.bucket, policies, label: 'If approved', compact: true })),
               r.note && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 4 } }, r.note),
             ),
           ),
@@ -1701,6 +1706,9 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // ============================================================================
 // Admin > Users & Balances
 // ============================================================================
+// ⚠️ 2026-12-20: "Invite from Employee Roster" now STAGES only (stageRosterInvite, below) and sends no email; the
+// invite goes out from Users > Staged. The send description in the rest of this paragraph is history; sendRosterInvite
+// still sends, for the per-row Invite on Users and for Sync Exceptions.
 // "Invite from Employee Roster" (renamed 2026-12-06, owner ask -- was "Invite from LifeLenz
 // Roster") -- picks an eligibleRoster row that doesn't have a Time Off account yet
 // (!row.personId) and sends it a REAL magic-link sign-in (supabase.auth.signInWithOtp,
@@ -1830,6 +1838,64 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
   return { ok: true, msg: note };
 }
 
+// Stage only, no email (owner, 2026-12-20: "this should allow selecting from here and then that selection moves it to
+// staged under users. this will keep the flow consistent"). Used by "Invite from Employee Roster" and "+ Add User
+// Manually". Go-live is Jan 1 and nobody may get an email by accident, so these two only ever write pending_invites;
+// the invite itself goes out later from Users > Staged (sendStagedInvite), one person or a whole wave.
+// Everything the old immediate send applied is staged on the row instead: role, stores, position tag, Time Off only
+// (access_type), Time Off Admin / Super Admin (grant_admin / super_admin), the computed allotments (stagedGrant), and the
+// name and home store the Staged list shows. handle_new_user applies role, stores, position tag and allotments when the
+// account is created; sendStagedInvite applies Time Off only and Time Off Admin.
+// An email that already has an account is never staged (a staged row is only read when an account is first created):
+// role and stores are applied to it directly, plus Time Off only and Time Off Admin when chosen, and nothing is sent.
+// The plain per-row Invite on Users and the Sync Exceptions Invite still use sendRosterInvite above, unchanged.
+async function _applyTimeOffAccess(personId, { timeOffOnly, grantAdmin, superAdmin, note }) {
+  let msg = '';
+  if (timeOffOnly) {
+    const ovRes = await savePanelAccessOverridesBatch(supabase, buildTimeOffOnlyOverrideRows(personId, { note }));
+    msg += tenantNote(ovRes);
+    msg += ovRes.error
+      ? ` Time Off only lockdown could not be saved (${ovRes.error}). It is not applied yet.`
+      : ' Time Off only lockdown applied.';
+  }
+  if (grantAdmin) {
+    const grRes = await grantTimeOffAdmin({ personId, superAdmin });
+    msg += tenantNote(grRes);
+    msg += grRes.error
+      ? ` Time Off Admin could not be granted (${grRes.error}). Grant it from their Users row.`
+      : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
+  }
+  return msg;
+}
+
+export async function stageRosterInvite(row, manualEmail, { role, accessibleLocs, positionTag, timeOffOnly, grantAdmin, superAdmin, createdBy, stagedGrant } = {}) {
+  const email = manualEmail || row?.preferredEmail || row?.email;
+  const who = row?.name || email || 'This person';
+  if (!row || !email) return { ok: false, msg: 'No email on file, so they cannot be staged. Add an email, or use "+ Add User Manually".' };
+  if (manualEmail) {
+    const saveRes = await saveOrgEmailDirectoryEntry({ name: row.name, email: manualEmail });
+    if (saveRes?.error) console.warn('[org_email_directory] could not persist manually-supplied email:', saveRes.error);
+  }
+  const existing = await applyInviteToExistingProfile(supabase, email, { role, accessibleLocs, positionTag });
+  if (existing.existing && existing.error) return { ok: false, msg: `Could not apply role/stores to their existing account (${existing.error.message}). Nothing was changed.` };
+  if (existing.existing) {
+    let msg = `${who} already has an account; role and stores updated.` + tenantNote(existing);
+    if (existing.id && (timeOffOnly || grantAdmin)) msg += await _applyTimeOffAccess(existing.id, { timeOffOnly, grantAdmin, superAdmin, note: 'Invited from Employee Roster, Time Off only' });
+    await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
+    return { ok: true, existing: true, msg };
+  }
+  const stageRes = await stagePendingInvite({
+    email, role, accessibleLocs, positionTag,
+    accessType: timeOffOnly === undefined ? undefined : (timeOffOnly ? 'timeoff_only' : 'full'),
+    grantAdmin, superAdmin, createdBy, stagedGrant,
+    fallbackAccessibleLocs: row.loc ? [row.loc] : null,
+    stagedName: row.name || undefined, stagedJobCode: row.jobTitleCode || undefined, stagedLoc: row.loc || undefined,
+  });
+  if (stageRes?.error) return { ok: false, msg: `Could not stage ${who} (${stageRes.error}). Try again.` };
+  await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
+  return { ok: true, staged: true, msg: `${who} is staged. Send the invite from Users when you're ready.` + (existing.limitedViewNote ? ' ' + existing.limitedViewNote : '') };
+}
+
 // Owner-reported 2026-12-06: GMs were missing from this picker entirely. Root cause was the
 // `!r.personId` filter -- it was written as "show who still needs an invite", but most GMs
 // already have a Time Off account by now, so they were silently dropped from the list rather
@@ -1841,11 +1907,16 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
 // options here"). Full app access is granted from the main Admin app's own invite, not from Time Off.
 const TIME_OFF_INVITE_ACCESS_OPTIONS = [{ id: 'timeoff_only', label: 'Time Off only' }];
 
-export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, profileDatesByPersonId, jobCodeTable }) {
+// Stages only (2026-12-20): picking someone here puts them under Users > Staged; the invite is sent from there.
+// `stagedEmails` (lower-cased) marks people who are already staged, so they are not staged twice by accident.
+export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, profileDatesByPersonId, jobCodeTable, stagedEmails = [] }) {
   const customGroups = useCustomLocationGroups();
   const [search, setSearch] = useState('');
   const [busyKey, setBusyKey] = useState(null);
   const [msgByKey, setMsgByKey] = useState({});
+  // Staged in this sitting, so the row shows "Staged" right away, before the parent reloads its staged list.
+  const [justStaged, setJustStaged] = useState(() => new Set());
+  const stagedSet = useMemo(() => new Set((stagedEmails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)), [stagedEmails]);
   // Inline "no email on file" prompt (owner ask, 2026-12-06) -- keyed by row.key so only ONE
   // candidate's input shows at a time, and typing for one person never leaks into another's.
   const [emailPromptKey, setEmailPromptKey] = useState(null);
@@ -1881,7 +1952,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
   const [positionTag, setPositionTag] = useState('');
   const candidates = useMemo(() => roster
     .filter(isManagerCandidate)
-    .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
+    .filter(r => nameMatches(r.name, search))
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, search]);
 
   async function invite(row, manualEmail) {
@@ -1904,28 +1975,31 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
         stagedGrant = { loc: row.loc, year: YEAR(), vacationDays: auto.vacationDays, ptoDays: auto.ptoDaysPerYear, holidayDays: auto.holidaysPerYear };
       }
     }
-    const res = await sendRosterInvite(row, manualEmail, {
+    const res = await stageRosterInvite(row, manualEmail, {
       role, accessibleLocs, positionTag: positionTag.trim() || null,
       timeOffOnly: access === 'timeoff_only', grantAdmin, superAdmin, stagedGrant,
     });
     setMsgByKey(m => ({ ...m, [row.key]: res.msg }));
     setBusyKey(null);
-    if (res.ok) { setEmailPromptKey(null); setEmailDraft(''); onChanged(); }
+    if (res.ok) {
+      if (res.staged) setJustStaged(prev => new Set(prev).add(row.key));
+      setEmailPromptKey(null); setEmailDraft(''); onChanged();
+    }
   }
 
   return h(ToModal, {
-    title: 'Invite from Employee Roster', subtitle: `${candidates.length} manager-level+`, onClose,
+    title: 'Invite from Employee Roster', subtitle: `${candidates.length} manager-level+ · picks are staged under Users, no email is sent`, onClose,
     headerExtra: h(InfoDot, { title: 'Sourced from LifeLenz’s roster + Meridian’s own org assignments + the Organization Structure workbook’s Operator/Supervisor/GM email columns. LifeLenz refreshes daily via the automated pull; the org structure file and assignments update whenever the owner re-uploads/edits them.' }),
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { background: 'var(--surf2)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 } },
         div(null,
-          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Role -- applies to whoever you invite below'),
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Role -- applies to whoever you stage below'),
           h('select', { value: role, onChange: e => setRole(e.target.value),
             style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
             DEFAULT_ROLES.map(r => h('option', { key: r.id, value: r.id }, r.label)))),
         div(null,
-          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Store scope -- applies to whoever you invite below'),
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Store scope -- applies to whoever you stage below'),
           h(SegmentedPills, { value: storeScope, onChange: setStoreScope, options: [
             { id: 'own', label: 'Their own store' }, { id: 'all', label: 'All stores' }, { id: 'custom', label: 'Specific stores…' },
           ] }),
@@ -1934,12 +2008,12 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
           storeScope === 'custom' && div({ style: { marginTop: 6 } },
             h(LocationSelector, { stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: customLocValue, onChange: setCustomLocValue }))),
         div(null,
-          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Position tag (optional) -- applies to whoever you invite below'),
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Position tag (optional) -- applies to whoever you stage below'),
           h('input', { type: 'text', list: 'roster-invite-position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
             style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
           h('datalist', { id: 'roster-invite-position-tag-options' }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
         div(null,
-          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- applies to whoever you invite below'),
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- applies to whoever you stage below'),
           h(SegmentedPills, { value: access, onChange: setAccess, options: TIME_OFF_INVITE_ACCESS_OPTIONS }),
           access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
             'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- holds for any role below admin/owner. Does nothing for an admin/owner role, who always see everything.')),
@@ -1956,6 +2030,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
       !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } }, 'Nobody matches -- this list is manager-level and above only (hourly crew excluded for now).')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row => {
           const hasAccount = !!row.personId;
+          const isStaged = justStaged.has(row.key) || [row.preferredEmail, row.email].some(e => e && stagedSet.has(String(e).trim().toLowerCase()));
           // Preferred email shown first/bold when present; the other email on file (LifeLenz
           // contact / personal) shown as a second, muted line -- "list both in user profile"
           // (owner ask, 2026-12-06). Collapsed to one line when only one exists. LifeLenz email
@@ -1980,10 +2055,12 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
               ),
               hasAccount
                 ? h(StatusPill, { label: 'Already has an account', tone: 'good' })
+                : isStaged
+                  ? h(StatusPill, { label: 'Staged', tone: 'warn' })
                 : pref
                   ? btn({ onClick: () => invite(row), disabled: busyKey === row.key,
                       style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busyKey === row.key ? .6 : 1 } },
-                      busyKey === row.key ? 'Sending…' : 'Invite')
+                      busyKey === row.key ? 'Staging…' : 'Stage')
                   : emailPromptKey === row.key
                     ? null // input row renders below instead of a button, to keep this row's layout stable
                     : btn({ onClick: () => { setEmailPromptKey(row.key); setEmailDraft(''); }, type: 'button',
@@ -1994,12 +2071,12 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
             // their login to them once supplied") -- collecting an email here persists it
             // (sendRosterInvite's own manualEmail handling) so this prompt never shows for this
             // person again once answered.
-            !hasAccount && !pref && emailPromptKey === row.key && div({ style: { display: 'flex', gap: 6, padding: '0 10px' } },
+            !hasAccount && !isStaged && !pref && emailPromptKey === row.key && div({ style: { display: 'flex', gap: 6, padding: '0 10px' } },
               h('input', { type: 'email', value: emailDraft, onChange: e => setEmailDraft(e.target.value), placeholder: 'their.name@company.com', autoFocus: true,
                 style: { flex: 1, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 11.5 } }),
               btn({ onClick: () => invite(row, emailDraft.trim()), disabled: busyKey === row.key || !emailDraft.trim(), type: 'button',
                 style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: (busyKey === row.key || !emailDraft.trim()) ? .6 : 1 } },
-                busyKey === row.key ? 'Sending…' : 'Save & Invite'),
+                busyKey === row.key ? 'Staging…' : 'Save & Stage'),
               btn({ onClick: () => { setEmailPromptKey(null); setEmailDraft(''); }, type: 'button',
                 style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'transparent', color: 'var(--text3)', cursor: 'pointer' } }, 'Cancel')),
             msgByKey[row.key] && div({ style: { fontSize: 11, color: msgByKey[row.key].startsWith('Could not') || msgByKey[row.key].startsWith('No email') ? 'var(--crit)' : 'var(--good)', padding: '0 10px' } }, msgByKey[row.key]),
@@ -2035,7 +2112,7 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
   const candidates = useMemo(() => roster
     .filter(r => pickingPerson ? !!r.personId : (!r.personId && r.provenance === 'lifelenz'))
     .filter(r => r.key !== fixedSide.row.key)
-    .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
+    .filter(r => nameMatches(r.name, search))
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, search, pickingPerson, fixedSide.row.key]);
 
   async function confirm(other) {
@@ -2108,10 +2185,10 @@ function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose }) {
   const [searchA, setSearchA] = useState(''); const [pickA, setPickA] = useState(null);
   const [searchB, setSearchB] = useState(''); const [pickB, setPickB] = useState(null);
   const candidatesA = useMemo(() => !searchA.trim() ? [] : profiles
-    .filter(p => p.id !== pickB?.id && !p.merged_into && !p.disabled_at && p.name?.toLowerCase().includes(searchA.toLowerCase()))
+    .filter(p => p.id !== pickB?.id && !p.merged_into && !p.disabled_at && nameMatches(p.name, searchA))
     .slice(0, 8), [profiles, searchA, pickB]);
   const candidatesB = useMemo(() => !searchB.trim() ? [] : profiles
-    .filter(p => p.id !== pickA?.id && !p.merged_into && !p.disabled_at && p.name?.toLowerCase().includes(searchB.toLowerCase()))
+    .filter(p => p.id !== pickA?.id && !p.merged_into && !p.disabled_at && nameMatches(p.name, searchB))
     .slice(0, 8), [profiles, searchB, pickA]);
   const manualCheck = validateMergePair({ duplicate: pickB, canonical: pickA });
 
@@ -2283,9 +2360,9 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
   // already has an account isn't a duplicate risk here) surfaces that before the admin submits,
   // never blocking the manual path -- some people genuinely aren't on any roster at all.
   const nameMatches = useMemo(() => {
-    const q = name.trim().toLowerCase().replace(/\s+/g, ' ');
+    const q = foldName(name).trim().replace(/\s+/g, ' ');
     if (q.length < 3) return [];
-    return roster.filter(r => !r.personId && r.name && r.name.toLowerCase().replace(/\s+/g, ' ').includes(q)).slice(0, 5);
+    return roster.filter(r => !r.personId && r.name && foldName(r.name).replace(/\s+/g, ' ').includes(q)).slice(0, 5);
   }, [name, roster]);
   // Time Off Admin grant (owner's own question, 2026-12-06: "if i sent an invite through there
   // and wanted someone to have access to only admin functions in the time off section would that
@@ -2340,70 +2417,47 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
   // panel list in a trigger would be exactly the kind of drift this codebase's standing rules
   // warn against), so those two stay a short post-send poll, same as before -- but that's a
   // UI-visibility concern, not a cross-store DATA-scope one, so the stakes are lower.
-  async function send() {
+  // Stage only, no email (owner, 2026-12-20: keep the flow consistent with "Invite from Employee Roster"). The person
+  // lands under Users > Staged and the invite is sent from there; see stageRosterInvite's header for what is staged
+  // and what applies it later. An email that already has an account is updated directly and nothing is sent.
+  async function stage() {
     if (!name.trim() || !email.trim()) { setMsg('Full name and email are both required.'); return; }
     setSaving(true); setMsg('');
     const emailTrim = email.trim();
     const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, locTree());
+    const timeOffOnly = access === 'timeoff_only';
 
     const existing = await applyInviteToExistingProfile(supabase, emailTrim, {
       role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null });
     if (existing.existing && existing.error) {
-      setMsg(`Could not apply role/stores to their existing account (${existing.error.message}) -- nothing was changed and no invite was sent.`);
+      setMsg(`Could not apply role/stores to their existing account (${existing.error.message}). Nothing was changed.`);
       setSaving(false);
       return;
     }
-    const stageRes = existing.existing ? { error: null } : await stagePendingInvite({
+    if (existing.existing) {
+      let note = 'They already have an account; role and stores updated.' + tenantNote(existing);
+      if (existing.id && (timeOffOnly || grantAdmin)) note += await _applyTimeOffAccess(existing.id, { timeOffOnly, grantAdmin, superAdmin, note: 'Added via Time Off > Users, Time Off only' });
+      setSaving(false);
+      setMsg(note);
+      onChanged();
+      return;
+    }
+    const stageRes = await stagePendingInvite({
       email: emailTrim, role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null,
       accessType: access, grantAdmin, superAdmin, createdBy,
+      stagedName: name.trim(), stagedLoc: accessLocs && accessLocs.length === 1 ? accessLocs[0] : undefined,
     });
     if (stageRes?.error) {
-      setMsg(`Could not stage role/store (${stageRes.error}) -- invite NOT sent, to avoid them landing unrestricted. Try again.`);
+      setMsg(`Could not stage ${name.trim()} (${stageRes.error}). Try again.`);
       setSaving(false);
       return;
     }
-
-    const { error: inviteErr } = await sendInviteLink(supabase, emailTrim, { redirectTo: _inviteRedirectTo(), name: name.trim(), accessType: access === 'timeoff_only' ? 'timeoff_only' : undefined });
-    if (inviteErr) { setMsg('Could not send invite: ' + inviteErr.message); setSaving(false); return; }
-
-    let applyNote = existing.existing
-      ? existing.note + tenantNote(existing)
-      : (existing.limitedViewNote || 'Role, store and position tag are locked in -- applied automatically the instant their account is created, no further action needed.');
-    if (access === 'timeoff_only' || grantAdmin) {
-      if (!existing.existing) await new Promise(r => setTimeout(r, 1500));
-      const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', emailTrim).maybeSingle();
-      if (findErr || !prof?.id) {
-        applyNote += ' Their account hasn’t shown up here yet -- apply ' +
-          (access === 'timeoff_only' && grantAdmin ? '"Time Off only" and Time Off Admin ' : access === 'timeoff_only' ? '"Time Off only" ' : 'Time Off Admin ') +
-          'from their Users row once it appears.';
-      } else {
-        if (access === 'timeoff_only') {
-          const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Added via Time Off > Users, Time Off only' });
-          const ovRes = await savePanelAccessOverridesBatch(supabase, rows);
-          const overrideErr = ovRes.error;
-          applyNote += tenantNote(ovRes);
-          // "🧩 Panel Access" is now is_developer-gated (2026-12-10) -- naming a button whoever
-          // is reading this may not have access to would be more misleading than naming none.
-          applyNote += overrideErr
-            ? ` Time Off only lockdown could not be saved (${overrideErr}) -- they will see everything their role allows, not just Time Off, until this is applied.`
-            : ` Time Off only lockdown applied (${rows.length} panel rules).`;
-        }
-        if (grantAdmin) {
-          const grRes = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
-          const grantErr = grRes.error;
-          applyNote += tenantNote(grRes);
-          applyNote += grantErr
-            ? ` Time Off Admin could not be granted automatically (${grantErr}) -- grant it from their Users row.`
-            : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
-        }
-      }
-    }
     setSaving(false);
-    setMsg(`Invite sent to ${emailTrim}. ${applyNote}`);
+    setMsg(`${name.trim()} is staged. Send the invite from Users when you're ready.` + (existing.limitedViewNote ? ' ' + existing.limitedViewNote : ''));
     onChanged();
   }
 
-  return h(ToModal, { title: 'Add a user manually', subtitle: 'Sends a real sign-in link -- the same invite Admin > Users sends', onClose },
+  return h(ToModal, { title: 'Add a user manually', subtitle: 'Stages them under Users. No email is sent; send the invite from Users when you are ready.', onClose },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Full name'),
         h('input', { type: 'text', value: name, onChange: e => setName(e.target.value),
@@ -2453,7 +2507,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
         h(SegmentedPills, { value: grantAdmin ? 'admin' : 'user', onChange: v => setGrantAdmin(v === 'admin'), options: [{ id: 'user', label: 'Regular user' }, { id: 'admin', label: 'Time Off Admin' }] }),
         div({ style: { fontSize: 11, color: 'var(--text2)', marginTop: 6 } },
           grantAdmin
-            ? 'Grants Time Off Admin on invite -- full access to Users, Reports, Settings, and every request.'
+            ? 'Grants Time Off Admin when their invite is sent -- full access to Users, Reports, Settings, and every request.'
             : 'No Time Off Admin access -- sees and requests their own time off (plus whoever they oversee via Role, if anyone).'),
         grantAdmin && div({ style: { marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 } },
           h('input', { type: 'checkbox', id: 'super-admin-toggle', checked: superAdmin, onChange: e => setSuperAdmin(e.target.checked),
@@ -2463,8 +2517,8 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
       msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--text2)' } }, msg),
       div({ style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
         btn({ onClick: onClose, style: { padding: '10px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontWeight: 700 } }, 'Cancel'),
-        btn({ onClick: send, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
-          saving ? 'Sending…' : 'Send Invite')),
+        btn({ onClick: stage, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+          saving ? 'Staging…' : 'Stage')),
     ),
   );
 }
@@ -2678,7 +2732,27 @@ export function TimeOffProfileScreen({ me, onBack }) {
 // Holiday bucket is deliberately NOT offered here (owner-confirmed, 2026-12-08) -- it's already
 // hard-locked to exactly 1 whole day by its own CHECK constraint
 // (schema-time-off-holiday-2026-12-08.sql), a separate schema decision from this feature.
-function LogPartialDayModal({ row, onClose, onSaved, me }) {
+// Balance preview (owner, 2026-12-20: "show the removal from allotment prior to hitting record ... on all the screens
+// like it"). One line: current balance -> balance after, with the change. `label` says when it happens ("After you log
+// it", "If approved"): on a request nothing comes off until it is approved. `before` null = no allotment on file.
+export function BalancePreview({ before, after, days, bucket, policies, label = 'After', missing = null, compact = false }) {
+  if (before == null) return missing ? div({ 'data-balance-preview': 'missing', style: { fontSize: 11.5, color: 'var(--text3)' } }, missing) : null;
+  const neg = after != null && after < 0;
+  const small = { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' };
+  if (compact) {
+    return div({ 'data-balance-preview': bucket, style: { fontSize: 11.5, color: 'var(--text2)' } },
+      `${BUCKET_LABEL[bucket] || bucket}: ${fmtDaysAmount(before, policies, bucket)} \u2192 `,
+      span({ style: { fontWeight: 800, color: neg ? 'var(--crit)' : 'var(--text)' } }, after != null ? fmtDaysAmount(after, policies, bucket) : '\u2014'),
+      ` ${label.toLowerCase()}`);
+  }
+  return div({ 'data-balance-preview': bucket, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px', borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--bdr)' } },
+    div(null, div({ style: small }, 'Current balance'), div({ style: { fontSize: 16, fontWeight: 800 } }, fmtDaysAmount(before, policies, bucket))),
+    span({ style: { color: 'var(--text3)', display: 'inline-flex' }, 'aria-hidden': 'true' }, h(Ph, { name: 'arrow-right', size: 'lg' })),
+    div(null, div({ style: small }, label), div({ 'data-balance-after': true, style: { fontSize: 16, fontWeight: 800, color: neg ? 'var(--crit)' : 'var(--text)' } }, after != null ? fmtDaysAmount(after, policies, bucket) : '\u2014')),
+    div({ style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, `\u2212${fmtDaysCount(days, policies, bucket)}`));
+}
+
+function LogPartialDayModal({ row, onClose, onSaved, me, balances = [], policies }) {
   const [bucket, setBucket] = useState('vacation');
   const [date, setDate] = useState(dKey(new Date()));
   const [daysStr, setDaysStr] = useState('0.5');
@@ -2688,6 +2762,11 @@ function LogPartialDayModal({ row, onClose, onSaved, me }) {
 
   const days = Number(daysStr);
   const valid = isValidPartialDays(days);
+  // Balance preview (owner, 2026-12-20): what this entry takes off, before Log entry. The balance row is the one
+  // for the date's year, which is the year enforce_time_off_balance deducts from.
+  const bal = balances.find(b => b.personId === row.personId && b.bucket === bucket && Number(b.year) === Number(String(date || '').slice(0, 4))) || null;
+  const before = bal ? availableDays(bal) : null;
+  const after = before != null && valid ? before - days : null;
 
   async function submit() {
     if (!valid) { setMsg('Enter a positive number of days in 0.25-day increments (e.g. 0.5, 0.75, 1.25).'); return; }
@@ -2721,11 +2800,249 @@ function LogPartialDayModal({ row, onClose, onSaved, me }) {
           style: { width: '100%', padding: 8, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
       h('textarea', { value: note, onChange: e => setNote(e.target.value), placeholder: 'Note (optional)', rows: 2,
         style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', resize: 'vertical' } }),
+      valid && h(BalancePreview, { before, after, days, bucket, policies, label: 'After you log it', missing: `No ${BUCKET_LABEL[bucket] || bucket} allotment is on file for ${String(date || '').slice(0, 4)}.` }),
       msg && div({ style: { fontSize: 12, color: 'var(--crit)' } }, msg),
       btn({ onClick: submit, disabled: saving || !valid,
         style: { padding: '10px 20px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: (saving || !valid) ? .6 : 1, alignSelf: 'flex-start' } },
         saving ? 'Logging…' : 'Log entry'),
     ));
+}
+
+// ── Record Vacation (owner ask, 2026-12-20) ─────────────────────────────────────────────────────
+// Vacation is locked to admins (employees can't request it -- see the vacation self-service
+// lockdown), so an admin needs one plain screen to record the dates someone takes: look the person
+// up, see what they have left for the year, enter First day / Last day, save. Wording on this screen
+// says "Remaining" rather than "Available" (owner, same day).
+// Save path is exactly LogPartialDayModal's: submitTimeOffRequest then decideTimeOffRequest
+// 'approved'. The approval is what deducts the balance (enforce_time_off_balance), and the same
+// two calls write the audit log, put it on the Team Calendar/Reports/history and notify the
+// employee. Remove = cancelTimeOffRequest; the same trigger hands an approved entry's days back
+// (its "Transition OUT of approved" branch).
+// The balance trigger (enforce_time_off_balance) refuses an approval larger than what is left, so
+// an entry over the remaining days can never save: the button is disabled and the screen says to
+// add days with Adjust on the Users tab first.
+const _rvInput = { width: '100%', padding: '10px 10px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 14, boxSizing: 'border-box' };
+const _rvLabel = { fontSize: 11, color: 'var(--text2)', fontWeight: 700, display: 'block', marginBottom: 4 };
+function _rvRange(start, end) {
+  if (!start || !end) return '';
+  const md = iso => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const y2 = end.slice(0, 4);
+  if (start === end) return `${md(start)}, ${y2}`;
+  if (start.slice(0, 4) === y2) return `${md(start)} – ${md(end)}, ${y2}`;
+  return `${fmtDate(start)} – ${fmtDate(end)}`;
+}
+// The database's own wording, in office-staff words.
+function _rvPlainError(err) {
+  const s = String(err || '');
+  let m = /Insufficient \w+ balance: ([\d.]+) available/i.exec(s);
+  if (m) return `They don't have enough vacation left (${Number(m[1])} days remaining).`;
+  if (/No \w+ balance on file/i.test(s)) return 'No vacation allotment is on file for that year.';
+  return s;
+}
+export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profiles = [], accountStatus = [], balances = [], requests = [], policies, me, onChanged, demoMode = false }) {
+  const yearOptions = [YEAR(), YEAR() + 1];
+  const [year, setYear] = useState(YEAR());
+  const [query, setQuery] = useState('');
+  const [personId, setPersonId] = useState(null);
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [daysStr, setDaysStr] = useState('');
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState(null); // { tone: 'good'|'crit', text }
+  const [confirmRemoveId, setConfirmRemoveId] = useState(null);
+  const [removingId, setRemovingId] = useState(null);
+
+  // Same people list as the Users tab (usersPanelRows over the roster + staged invites), minus
+  // deactivated people and staged-only rows that have no account yet (nothing to record against).
+  const people = useMemo(() => {
+    const staged = buildStagedInviteRows(pendingInvites, { profiles });
+    const deactivated = new Set((accountStatus || []).filter(s => s.status === 'deactivated').map(s => s.personId));
+    const seen = new Set();
+    return usersPanelRows(roster, staged).filter(r => {
+      if (!r.personId || deactivated.has(r.personId) || seen.has(r.personId)) return false;
+      seen.add(r.personId); return true;
+    }).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }, [roster, pendingInvites, profiles, accountStatus]);
+  const person = personId ? people.find(p => p.personId === personId) || null : null;
+  const q = query.trim().toLowerCase();
+  const matches = !person && q ? people.filter(p => nameMatches(p.name, q)).slice(0, 8) : [];
+  const storeOf = p => (p.loc ? sName(p.loc) : 'District/patch');
+
+  const vacBal = person ? balances.find(b => b.personId === person.personId && b.bucket === 'vacation' && Number(b.year) === Number(year)) || null : null;
+  const remaining = vacBal ? availableDays(vacBal) : null;
+  const granted = vacBal ? (Number(vacBal.grantedDays) || 0) + (Number(vacBal.carriedInDays) || 0) + (Number(vacBal.adjustedDays) || 0) : null;
+  const entries = person ? requests.filter(r => r.personId === person.personId && r.bucket === 'vacation' && String(r.startDate || '').slice(0, 4) === String(year))
+    .slice().sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))) : [];
+
+  const days = Number(daysStr);
+  const spanDays = daysRequested(start, end);
+  const yMin = `${year}-01-01`, yMax = `${year}-12-31`;
+  let problem = null;
+  if (!start || !end) problem = 'Pick a First day and a Last day.';
+  else if (start > end) problem = 'First day must be on or before Last day.';
+  else if (start < yMin || end > yMax) problem = `Both days must be in ${year}.`;
+  else if (!isValidPartialDays(days)) problem = 'Days must be more than 0, in steps of 0.25 (for example 1, 2.5 or 4.75).';
+  else if (days > spanDays) problem = `Days can't be more than the ${spanDays} calendar days from First day to Last day.`;
+  else if (!vacBal) problem = `No vacation allotment is on file for ${person?.name || 'this person'} in ${year}. Set it on the Users tab (Adjust) first.`;
+  const over = !problem && remaining != null && days > remaining;
+  const overlaps = !problem ? entries.filter(r => (r.status === 'approved' || r.status === 'pending') && r.startDate <= end && r.endDate >= start) : [];
+  const canSave = !!person && !problem && !over && !saving && !demoMode;
+
+  function pickPerson(p) { setPersonId(p.personId); setQuery(p.name || ''); clearForm(); setMsg(null); setConfirmRemoveId(null); }
+  function changePerson() { setPersonId(null); setQuery(''); clearForm(); setMsg(null); setConfirmRemoveId(null); }
+  function clearForm() { setStart(''); setEnd(''); setDaysStr(''); setNote(''); }
+  // Days follows the dates: 5 per full week + up to 5 leftover days (vacationDaysForRange, owner
+  // 2026-12-20); an admin can still type over it afterwards.
+  function setDates(s, e) {
+    setStart(s); setEnd(e);
+    const n = vacationDaysForRange(s, e);
+    setDaysStr(n > 0 ? String(n) : '');
+  }
+
+  async function record() {
+    if (!canSave) return;
+    const who = person.name;
+    const range = _rvRange(start, end);
+    const after = remaining - days;
+    setSaving(true); setMsg(null);
+    const { error, id } = await submitTimeOffRequest({
+      personId: person.personId, loc: person.loc, bucket: 'vacation', startDate: start, endDate: end, daysRequested: days,
+      note: note.trim() || `Recorded by ${me?.name || me?.email || 'admin'}`,
+    });
+    if (error) { setSaving(false); setMsg({ tone: 'crit', text: `Not saved. Nothing was recorded. ${_rvPlainError(error)}` }); return; }
+    const dec = await decideTimeOffRequest({ id, status: 'approved' });
+    if (dec?.error) {
+      if (onChanged) await onChanged();
+      setSaving(false);
+      setMsg({ tone: 'crit', text: `The entry was created but NOT approved, so nothing was taken off ${who}'s balance. ${_rvPlainError(dec.error)} It is listed below as Pending: remove it, or fix their balance on the Users tab and approve it in Approvals.` });
+      return;
+    }
+    if (onChanged) await onChanged();
+    setSaving(false);
+    clearForm();
+    setMsg({ tone: 'good', text: `Saved. ${fmtDaysCount(days, policies, 'vacation')} of vacation recorded for ${who}, ${range}. Remaining now: ${fmtDaysCount(after, policies, 'vacation')}.` });
+  }
+
+  async function remove(r) {
+    setRemovingId(r.id); setMsg(null);
+    const res = await cancelTimeOffRequest(r.id);
+    if (res?.error) { setRemovingId(null); setMsg({ tone: 'crit', text: `Not removed. ${res.error}` }); return; }
+    if (onChanged) await onChanged();
+    setRemovingId(null); setConfirmRemoveId(null);
+    setMsg({ tone: 'good', text: `Removed ${_rvRange(r.startDate, r.endDate)}.` + (r.status === 'approved' ? ` ${fmtDaysCount(r.daysRequested, policies, 'vacation')} went back to their balance.` : '') });
+  }
+
+  // Preview (owner, 2026-12-20): once the dates and days are valid, Remaining and Already used show what they will be
+  // after Record vacation, before anything is saved. Cleared with the form, so the cards always fall back to the real
+  // numbers. `after` is the post-save value; `delta` the signed change shown beside it.
+  const preview = !!person && !!vacBal && !problem && days > 0;
+  const statBox = (label, value, big, after = null, delta = null) => div({ 'data-rv-stat': label, style: { flex: '1 1 110px', minWidth: 0, padding: '12px 14px', borderRadius: 10, background: big ? 'var(--surf2)' : 'transparent', border: '.5px solid ' + (after != null ? 'var(--accent)' : 'var(--bdr)') } },
+    div({ style: { fontSize: 10.5, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text3)' } }, label),
+    div({ 'data-rv-value': true, style: { fontSize: big ? 30 : 18, fontWeight: 900, marginTop: 2, color: big && remaining != null && remaining < 0 ? 'var(--crit)' : 'var(--text)' } }, value),
+    after != null && div({ 'data-rv-after': label, style: { marginTop: 4, fontSize: big ? 14 : 12.5, fontWeight: 800, color: big && over ? 'var(--crit)' : 'var(--text)' } },
+      `\u2192 ${after}`, span({ style: { fontWeight: 600, color: 'var(--text3)' } }, ` (${delta}) after you record`)));
+
+  return div({ 'data-record-vacation': true, style: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 760 } },
+    div({ style: { display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Vacation records'), h(PageTitle, null, 'Record Vacation'),
+        div({ style: { fontSize: 12, color: 'var(--text3)', marginTop: 2 } }, 'Find the person, check what they have left, enter the days they are taking.')),
+      lbl({ style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: 'var(--text2)' } }, 'Year',
+        h('select', { 'data-rv-year': true, value: year, onChange: e => { setYear(Number(e.target.value)); clearForm(); setMsg(null); },
+          style: { padding: '7px 10px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontWeight: 700 } },
+          yearOptions.map(y => h('option', { key: y, value: y }, String(y)))))),
+    demoMode && Banner({ tone: 'warn' }, 'Demo data is showing. Recording and removing are turned off until demo data is off.'),
+
+    // 1. Find the person
+    card([
+      lbl({ style: _rvLabel, htmlFor: 'rv-search' }, '1. Who is taking vacation?'),
+      person
+        ? div({ 'data-rv-person': person.personId, style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+            h(Avatar, { name: person.name, color: roleColor(person.role) }),
+            div({ style: { flex: 1, minWidth: 0 } },
+              div({ style: { fontWeight: 800, fontSize: 15 } }, person.name),
+              div({ style: { fontSize: 12, color: 'var(--text3)' } }, `${storeOf(person)} · ${rosterTierOf(person)}`)),
+            btn({ type: 'button', onClick: changePerson, style: { padding: '8px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Change person'))
+        : div(null,
+            h('input', { id: 'rv-search', 'data-rv-search': true, type: 'text', value: query, autoComplete: 'off', placeholder: 'Start typing a name…',
+              onChange: e => setQuery(e.target.value), style: _rvInput }),
+            q && div({ style: { marginTop: 6, display: 'flex', flexDirection: 'column', border: '.5px solid var(--bdr)', borderRadius: 8, overflow: 'hidden' } },
+              matches.length ? matches.map((p, i) => btn({ key: p.personId, type: 'button', 'data-rv-result': p.personId, onClick: () => pickPerson(p),
+                style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', border: 'none', borderTop: i ? '.5px solid var(--bdr)' : 'none', background: i % 2 ? 'var(--surf2)' : 'var(--surf)', color: 'var(--text)', textAlign: 'left', cursor: 'pointer', width: '100%' } },
+                h(Avatar, { name: p.name, color: roleColor(p.role), size: 28 }),
+                div({ style: { minWidth: 0 } },
+                  div({ style: { fontWeight: 700, fontSize: 13 } }, p.name),
+                  div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, `${storeOf(p)} · ${rosterTierOf(p)}`))))
+                : div({ style: { padding: '10px 12px', fontSize: 12, color: 'var(--text3)' } }, 'No one by that name. Deactivated people and invites not yet accepted are not listed.'))),
+    ], { padding: 14 }),
+
+    // 2. Balance + entries
+    person && card([
+      div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 8 } }, `2. ${person.name}'s vacation for ${year}`),
+      vacBal
+        ? div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+            statBox('Remaining', fmtDaysAmount(remaining, policies, 'vacation'), true,
+              preview ? fmtDaysAmount(remaining - days, policies, 'vacation') : null, preview ? '\u2212' + fmtDaysAmount(days, policies, 'vacation') : null),
+            statBox('Granted', fmtDaysAmount(granted, policies, 'vacation')),
+            statBox('Already used', fmtDaysAmount(vacBal.usedDays, policies, 'vacation'), false,
+              preview ? fmtDaysAmount((Number(vacBal.usedDays) || 0) + days, policies, 'vacation') : null, preview ? '+' + fmtDaysAmount(days, policies, 'vacation') : null))
+        : Banner({ tone: 'warn' }, `No vacation allotment is on file for ${year} yet. Set it on the Users tab (Adjust), then come back here.`),
+      vacBal && div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 6 } }, 'Granted includes days carried in from last year and any adjustments.'),
+      div({ style: { marginTop: 12 } },
+        div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 6 } }, 'Vacation on record'),
+        !entries.length
+          ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, `Nothing recorded for ${year} yet.`)
+          : div({ style: { display: 'flex', flexDirection: 'column', border: '.5px solid var(--bdr)', borderRadius: 8, overflow: 'hidden' } },
+              entries.map((r, i) => {
+                const removable = r.status === 'approved' || r.status === 'pending';
+                const confirming = confirmRemoveId === r.id;
+                return div({ key: r.id, 'data-rv-entry': r.id, style: { padding: '10px 12px', borderTop: i ? '.5px solid var(--bdr)' : 'none', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
+                  div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+                    div({ style: { flex: 1, minWidth: 150 } },
+                      div({ style: { fontWeight: 700, fontSize: 13 } }, _rvRange(r.startDate, r.endDate)),
+                      div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, fmtDaysCount(r.daysRequested, policies, 'vacation') + (r.note ? ' · ' + r.note : ''))),
+                    h(StatusPill, { tone: STATUS_TONE[r.status] || 'muted', label: r.status ? r.status[0].toUpperCase() + r.status.slice(1) : '' }),
+                    removable && !confirming && btn({ type: 'button', 'data-rv-remove': r.id, disabled: demoMode || !!removingId, onClick: () => setConfirmRemoveId(r.id),
+                      style: { padding: '6px 10px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Remove')),
+                  confirming && div({ 'data-rv-remove-confirm': r.id, style: { marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--text2)' } },
+                    span(null, r.status === 'approved'
+                      ? `Remove this entry? The ${fmtDaysCount(r.daysRequested, policies, 'vacation')} go back to their balance.`
+                      : 'Remove this entry? It was never approved, so their balance does not change.'),
+                    btn({ type: 'button', 'data-rv-remove-yes': r.id, disabled: removingId === r.id, onClick: () => remove(r),
+                      style: { padding: '6px 12px', borderRadius: 8, border: 'none', background: 'var(--crit)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer' } },
+                      removingId === r.id ? 'Removing…' : 'Yes, remove'),
+                    btn({ type: 'button', onClick: () => setConfirmRemoveId(null),
+                      style: { padding: '6px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Keep it')));
+              }))),
+    ], { padding: 14 }),
+
+    // 3. Enter the dates
+    person && card([
+      div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 8 } }, '3. Enter the vacation dates'),
+      div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 } },
+        div(null, lbl({ style: _rvLabel, htmlFor: 'rv-start' }, 'First day'),
+          h('input', { id: 'rv-start', 'data-rv-start': true, type: 'date', min: yMin, max: yMax, value: start, onChange: e => setDates(e.target.value, end && end >= e.target.value ? end : e.target.value), style: _rvInput })),
+        div(null, lbl({ style: _rvLabel, htmlFor: 'rv-end' }, 'Last day'),
+          h('input', { id: 'rv-end', 'data-rv-end': true, type: 'date', min: start || yMin, max: yMax, value: end, onChange: e => setDates(start, e.target.value), style: _rvInput })),
+        div(null, lbl({ style: _rvLabel, htmlFor: 'rv-days' }, 'Days'),
+          h('input', { id: 'rv-days', 'data-rv-days': true, type: 'number', step: '0.25', min: '0.25', value: daysStr, onChange: e => setDaysStr(e.target.value), style: _rvInput }))),
+      div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 4 } }, 'Counts 5 days per full week. Change it if needed.'),
+      div({ style: { marginTop: 10 } }, lbl({ style: _rvLabel, htmlFor: 'rv-note' }, 'Note (optional)'),
+        h('input', { id: 'rv-note', 'data-rv-note': true, type: 'text', value: note, maxLength: 500, placeholder: `Recorded by ${me?.name || me?.email || 'admin'}`, onChange: e => setNote(e.target.value), style: _rvInput })),
+      (start || end) && problem && div({ 'data-rv-problem': true, style: { marginTop: 10, fontSize: 12.5, color: 'var(--crit)', fontWeight: 600 } }, problem),
+      overlaps.length > 0 && div({ 'data-rv-overlap': true, style: { marginTop: 10 } }, Banner({ tone: 'warn' },
+        `Heads up: ${person.name} already has vacation on record for ${overlaps.map(r => `${_rvRange(r.startDate, r.endDate)} (${r.status})`).join(', ')}, which overlaps these dates. Check you are not recording the same days twice.`)),
+      over && div({ 'data-rv-over': true, style: { marginTop: 10, padding: '10px 14px', borderRadius: 10, border: '1px solid var(--crit)', background: 'var(--surf2)', color: 'var(--crit)', fontSize: 12.5, fontWeight: 700, lineHeight: 1.5 } },
+        `${person.name} has only ${Number(remaining)} vacation day${Number(remaining) === 1 ? '' : 's'} remaining. To record more, add days with Adjust on the Users tab first.`),
+      !problem && !over && div({ 'data-rv-confirm': true, style: { marginTop: 12, fontSize: 14, lineHeight: 1.5, color: 'var(--text)' } },
+        `This will record ${fmtDaysCount(days, policies, 'vacation')} of vacation for ${person.name}, ${_rvRange(start, end)}. Remaining after: ${fmtDaysCount(remaining - days, policies, 'vacation')}.`),
+      btn({ type: 'button', 'data-rv-record': true, onClick: record, disabled: !canSave,
+        style: { marginTop: 12, width: '100%', padding: '14px 20px', borderRadius: 10, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 800, fontSize: 15, cursor: canSave ? 'pointer' : 'not-allowed', opacity: canSave ? 1 : .5 } },
+        saving ? 'Saving…' : 'Record vacation'),
+    ], { padding: 14 }),
+
+    msg && div({ 'data-rv-msg': msg.tone, role: 'status', style: { padding: '12px 14px', borderRadius: 10, fontSize: 13, fontWeight: 600, lineHeight: 1.5, background: 'var(--surf2)', border: `1px solid ${msg.tone === 'good' ? 'var(--good)' : 'var(--crit)'}`, color: msg.tone === 'good' ? 'var(--good)' : 'var(--crit)' } }, msg.text),
+  );
 }
 
 const _TIER_COLOR = {
@@ -2853,7 +3170,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [waveProgress, setWaveProgress] = useState(null); // { done, total, sent, failed } while sending / after
   async function sendStagedRow(row) {
     setInviteBusy(row.key);
-    const res = await sendStagedInvite(supabase, { email: row.email, accessType: row.accessType, stagedName: row.name !== row.email ? row.name : null });
+    const res = await sendStagedInvite(supabase, { email: row.email, accessType: row.accessType, stagedName: row.name !== row.email ? row.name : null, grantAdmin: row.grantAdmin, superAdmin: row.superAdmin });
     setInviteMsg(m => ({ ...m, [row.key]: res.ok ? res.msg : res.msg }));
     setInviteBusy(null);
     if (res.ok) onChanged();
@@ -2861,7 +3178,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   async function sendWave(rows) {
     setWaveConfirm(false);
     setWaveProgress({ done: 0, total: rows.length, sent: 0, failed: 0 });
-    const { results } = await sendStagedInvites(supabase, rows.map(r => ({ email: r.email, accessType: r.accessType, stagedName: r.name !== r.email ? r.name : null })),
+    const { results } = await sendStagedInvites(supabase, rows.map(r => ({ email: r.email, accessType: r.accessType, stagedName: r.name !== r.email ? r.name : null, grantAdmin: r.grantAdmin, superAdmin: r.superAdmin })),
       { onProgress: p => setWaveProgress(p) });
     setInviteMsg(m => { const n = { ...m }; for (const r of rows) { const x = results[r.email]; if (x && !x.ok) n[r.key] = x.msg; } return n; });
     onChanged();
@@ -2961,7 +3278,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       if (tp) { if (rosterTierOf(r) !== tp.tier) return false; }
       else if (r.role !== roleFilter) return false;
     }
-    if (search && !(r.name || '').toLowerCase().includes(search.toLowerCase()) && !(r.staged && (r.email || '').includes(search.toLowerCase()))) return false;
+    if (search && !nameMatches(r.name, search) && !(r.staged && (r.email || '').includes(search.toLowerCase()))) return false;
     if (scopeLocs && !rowInLocationScope(r, scopeLocs, _OK_LOCS)) return false;
     return true;
   }), [listRows, roleFilter, search, scopeLocs]);
@@ -3072,6 +3389,22 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   function openEdit(row) {
     setForm({ ...balancesForYear(row, year), year: row.staged ? (row.stagedGrant?.year || year + 1) : year });
     setEditing(row.key);
+  }
+
+  // Adjust preview (owner, 2026-12-20): while editing, each allotment shows what Remaining becomes once saved.
+  // Remaining moves by exactly the change in granted days (used, carried-in and adjustments are untouched by Save).
+  // Accounts only: a staged person has no balance yet, so their cell keeps the plain input.
+  function adjustPreview(row, bucket) {
+    if (row.staged || !row.personId) return null;
+    const raw = String(form[bucket] ?? '').trim();
+    if (raw === '' || !isFinite(Number(raw))) return null;
+    const y = form.year || year;
+    const b = balances.find(x => x.personId === row.personId && x.bucket === bucket && Number(x.year) === Number(y));
+    const before = b ? availableDays(b) : 0;
+    const after = before - (b ? Number(b.grantedDays) || 0 : 0) + Number(raw);
+    if (Math.abs(after - before) < 1e-9) return null;
+    return div({ 'data-adjust-preview': bucket, style: { fontSize: 10, color: after < 0 ? 'var(--crit)' : 'var(--text3)', marginTop: 2, whiteSpace: 'nowrap' } },
+      `Remaining ${toDisplayAmount(before, policies, bucket).toFixed(1)} \u2192 `, span({ style: { fontWeight: 800, color: after < 0 ? 'var(--crit)' : 'var(--text)' } }, toDisplayAmount(after, policies, bucket).toFixed(1)));
   }
 
   function retargetEditYear(row, newYear) {
@@ -3496,7 +3829,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                       style: { fontSize: 10, padding: '2px 4px', borderRadius: 4, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text3)' } },
                     [year - 2, year - 1, year, year + 1].map(y => h('option', { key: y, value: y }, String(y)))),
                   h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
-                      style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }))
+                      style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+                  adjustPreview(row, 'vacation'))
               : div(null,
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
                     div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.vacation) : vac ? fmtDaysAmount(availableDays(vac), policies, 'vacation') : '—'),
@@ -3513,8 +3847,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                     style: { marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, background: 'var(--good)', color: '#fff', fontSize: 10.5, fontWeight: 700 } },
                     phLabel('check', savedFlash.text))),
             isEditing
-              ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
-                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
+              ? div(null, h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
+                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+                  adjustPreview(row, 'pto'))
               : div(null,
                   // Adjust on PTO and Holiday too (owner ask, 2026-12-19); it opens the same editor as Vacation's.
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
@@ -3523,8 +3858,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                       style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust')),
                   h(GrantSourceBadge, { grantSource: pto?.grantSource })),
             isEditing
-              ? h('input', { type: 'number', min: 0, value: form.holiday, placeholder: '0', 'aria-label': 'Holiday days', onChange: e => setForm({ ...form, holiday: e.target.value }),
-                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
+              ? div(null, h('input', { type: 'number', min: 0, value: form.holiday, placeholder: '0', 'aria-label': 'Holiday days', onChange: e => setForm({ ...form, holiday: e.target.value }),
+                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+                  adjustPreview(row, 'holiday'))
               : div({ 'data-holiday-cell': row.key },
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
                     div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.holiday) : hol ? fmtDaysAmount(availableDays(hol), policies, 'holiday') : '—'),
@@ -3574,7 +3910,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           btn({ onClick: () => reactivatePerson(d), 'data-reactivate': d.personId,
             style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12 } },
             'Reactivate'))))),
-    rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false), hireDateByKey, profileDatesByPersonId, jobCodeTable }),
+    rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false), hireDateByKey, profileDatesByPersonId, jobCodeTable,
+      stagedEmails: stagedRows.map(r => r.email) }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
     bulkImportOpen && h(BulkImportTool, { profiles, onChanged, onClose: () => setBulkImportOpen(false), createdBy: me?.id }),
     dupMergeOpen && canMergeProfiles && h(MergeDuplicateProfilesModal, { profiles, pairs: duplicatePairs, onChanged, onClose: () => setDupMergeOpen(false) }),
@@ -3583,7 +3920,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       row: roleStoresTarget, profiles, onChanged, onClose: () => setRoleStoresTarget(null),
     }),
     partialDayTarget && h(LogPartialDayModal, {
-      row: partialDayTarget, me, onSaved: onChanged, onClose: () => setPartialDayTarget(null),
+      row: partialDayTarget, me, balances, policies, onSaved: onChanged, onClose: () => setPartialDayTarget(null),
     }),
   );
 }
@@ -7331,7 +7668,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
     const term = search.trim().toLowerCase();
     return report.rows
       .filter(r => !statusFilter || r.status === statusFilter)
-      .filter(r => !term || (r.name || '').toLowerCase().includes(term) || r.email.toLowerCase().includes(term) || (r.loc ? sName(r.loc).toLowerCase().includes(term) : false));
+      .filter(r => !term || nameMatches(r.name, term) || r.email.toLowerCase().includes(term) || (r.loc ? sName(r.loc).toLowerCase().includes(term) : false));
   }, [report.rows, statusFilter, search]);
   const chips = [
     { id: null, label: `All · ${report.counts.total}` },
@@ -7786,7 +8123,7 @@ function AdminAuditLogTab({ roster, nameOf, storeLabelOf, onOpenPerson }) {
         const summary = timeOffAuditEntrySummary(e, { nameOf, storeLabelOf, fmtDate });
         return { ...e, subjectId, actorName, subjectName, summary };
       })
-      .filter(e => !search || e.actorName.toLowerCase().includes(search) || (e.subjectName || '').toLowerCase().includes(search))
+      .filter(e => !search || nameMatches(e.actorName, search) || nameMatches(e.subjectName, search))
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   }, [auditLog, actionFilter, dateFrom, dateTo, personSearch, nameOf, storeLabelOf]);
 
@@ -7985,6 +8322,8 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
     iManageDirectReports && { id: 'team-balances', label: 'My Team' },
     iManageHierarchy && { id: 'my-people', label: 'My People' },
     isAdmin && { id: 'users', label: 'Users' },
+    // Record Vacation (owner ask, 2026-12-20) -- same admin gate as Users.
+    isAdmin && { id: 'record-vacation', label: 'Record Vacation' },
     (isAdmin || scopedReports) && { id: 'reports', label: 'Reports' },
     // Announcements (owner ask, live, 2026-12-12) -- admin-only, same tier as Users/Reports, not
     // the approver's lighter (isAdmin || iOversee) tier Settings gets: composing a forced-splash
@@ -8365,7 +8704,7 @@ function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
   const roleLabel = (id) => DEFAULT_ROLES.find(r => r.id === id)?.label || id;
 
   const individualCandidates = useMemo(() => roster
-    .filter(r => !individualSearch || r.name.toLowerCase().includes(individualSearch.toLowerCase()))
+    .filter(r => nameMatches(r.name, individualSearch))
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, individualSearch]);
 
   const audienceValue = useMemo(() => {
@@ -8965,6 +9304,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // `scopeLock` is null for a real admin (full, unrestricted Reports, unchanged) and the
       // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
+      tab === 'record-vacation' && effectiveAdmin && h(AdminRecordVacationTab, { roster: eligibleRoster, pendingInvites, profiles, accountStatus, balances: balancesBothYears, requests, policies, me, onChanged: loadAll, demoMode }),
       tab === 'reports' && (effectiveAdmin || scopedReportsAccess) && h(AdminReportsTab, { balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster }),
       // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but
