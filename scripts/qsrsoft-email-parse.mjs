@@ -23,7 +23,8 @@ import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '
 import { opsSalesRowToDb } from '../src/lib/ops-sales-map.js';
 import { replaceDarStoreDays } from '../src/lib/dar-replace.js';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseOpsSalesData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
-import { parseOnHandData, parseVarianceData, parseFobContributors, parsePurchaseLedger, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
+import { parseOnHandData, parseVarianceData, parseFobContributors, parsePurchaseLedger, parseInventoryData, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
+import { inventorySummaryDbRow, filterNotNewerWindow } from '../src/lib/inventory-summary-map.js';
 import { parseTransfers, parseWasteDetail, parseWasteEntries, parseRawItemDetail, ensureManualInventoryXLSXReady } from '../src/parsers/manual-inventory-detail-parse.js';
 import { mapTransfersManual, mapWastePeriodManual, mapWasteEntriesManual, writeTransfersManual, writeWastePeriodManual, writeWasteEntriesManual, writeRawItemManual } from '../src/lib/manual-inventory-write.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
@@ -59,7 +60,8 @@ const DEBUG = args.includes('--debug');
 const DAYS  = (() => { const a = args.find(x => x.startsWith('--days=')); return a ? parseInt(a.split('=')[1], 10) : 4; })();
 
 // --types=a,b limits a run to those report types (a targeted backfill / verification run; default = every handler).
-const ONLY_TYPES = (() => { const a = args.find(x => x.startsWith('--types=')); return a ? a.split('=')[1].split(',').filter(Boolean) : null; })();
+// --only=a,b is the same flag under the name the workflow's `only` input passes (kept as an alias, not a second filter).
+const ONLY_TYPES = (() => { const a = args.find(x => x.startsWith('--types=') || x.startsWith('--only=')); return a ? a.split('=')[1].split(',').filter(Boolean) : null; })();
 
 const sb = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
 const BUCKET = 'qsr-reports';
@@ -216,6 +218,18 @@ export const HANDLERS = {
   // in qsr_onhand/qsr_variance_stat (cross-device, same table the automated pull writes),
   // instead of staying session-only on whichever device drag-dropped it.
   'onhand':   { table: 'qsr_onhand',        parse: (wb, fn) => parseOnHandData(wb, fn),   map: mapOnHandManual,   onConflict: 'loc,period,wrin', requireKeys: ['period', 'wrin'] },
+  // Added 2026-12-17: the manual "Inventory Summary and Usage.xlsx" export had NO writer at all once
+  // the QSRSoft login pull was retired (src/lib/supabase.js's saver had zero callers), so
+  // qsr_inventory_summary froze at 2026-11-16. Same mapper as the in-app upload
+  // (src/lib/inventory-summary-map.js): cases scaled to the table's natural unit, loc padded to 7,
+  // blanks NULL, period/rng from the workbook's own title window, else this report's upload date
+  // (pending_reports.uploaded_at, passed as parse()'s 3rd arg). enrich never lets an older window
+  // overwrite a newer one already stored.
+  'inventory': { table: 'qsr_inventory_summary',
+    parse: (wb, fn, p) => parseInventoryData(wb, fn).map(r => ({ ...r, _fallbackDate: p && p.uploaded_at })),
+    map: (r) => inventorySummaryDbRow(r, { fallbackDate: r._fallbackDate, source: 'manual' }),
+    enrich: (rows) => filterNotNewerWindow(sb, rows.filter(r => r.loc).map(({ _periodSource, ...x }) => x)),
+    onConflict: 'loc,period,wrin', requireKeys: ['period', 'wrin'] },
   'variance': { table: 'qsr_variance_stat', parse: (wb, fn) => parseVarianceData(wb, fn), map: mapVarianceManual, onConflict: 'loc,period,wrin', requireKeys: ['period', 'wrin'] },
   // Added 2026-11-30 (owner supplied a real "Contributors Current Month" sample, asking how to
   // feed the EOM Dashboard Diagnose report's FOB dollar layer during the same compliance pause
@@ -629,7 +643,7 @@ async function main() {
         if (DEBUG) console.log(`  · skip ${p.filename} (ops_report: period-summary, no Business Date column)`);
         continue;
       }
-      const parsed = h.parse(wb, p.filename) || [];
+      const parsed = h.parse(wb, p.filename, p) || [];
       let rows = parsed.map(h.map);
       if (h.enrich) rows = await h.enrich(rows);
       // ops_report -> ops_rows (Service sheet): newest report wins, same guard as ctrl_rows / ops_sales_daily (src/engine/report-asof.js).

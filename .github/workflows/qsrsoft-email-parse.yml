@@ -58,6 +58,10 @@ on:
         description: 'Rolling window of report days to (re)parse'
         required: false
         default: '4'
+      only:
+        description: 'Only (re)parse these report_type(s), comma-separated (e.g. inventory) -- for a --days back-fill of one stuck type'
+        required: false
+        default: ''
       debug:
         description: 'Verbose per-file logging (1 = on)'
         required: false
@@ -84,7 +88,7 @@ jobs:
         run: npm ci
 
       - name: Parse ingested QSRSoft email reports
-        run: node scripts/qsrsoft-email-parse.mjs --days=${{ github.event.inputs.days || '4' }} ${{ github.event.inputs.debug == '1' && '--debug' || '' }}
+        run: node scripts/qsrsoft-email-parse.mjs --days=${{ github.event.inputs.days || '4' }} ${{ github.event.inputs.only && format('--only={0}', github.event.inputs.only) || '' }} ${{ github.event.inputs.debug == '1' && '--debug' || '' }}
         env:
           VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
