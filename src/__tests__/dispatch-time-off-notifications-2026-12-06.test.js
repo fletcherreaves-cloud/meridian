@@ -103,7 +103,8 @@ describe('decideTimeOffRequest -- notifies the requester', () => {
     expect(notifs).toHaveLength(1);
     expect(notifs[0].target_user_ids).toEqual(['requester-1']);
     expect(notifs[0].title).toBe('Time off request approved');
-    expect(notifs[0].detail).toContain('2026-12-10');
+    // The real dates, now written for people ("Dec 10 – Dec 11, 2026", timeOffNoticeDetail, 2026-12-21).
+    expect(notifs[0].detail).toMatch(/Dec 10.*2026/);
     expect(notifs[0].loc).toBe('3708');
   });
 

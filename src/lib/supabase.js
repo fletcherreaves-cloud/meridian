@@ -11476,7 +11476,7 @@ export async function decideTimeOffRequest({ id, status, comment, overrideBucket
   if (status === 'denied' && !String(comment || '').trim()) {
     return { error: 'Add a reason to deny this request. The employee sees it and it is kept in the audit log.' };
   }
-  const { data: before } = await supabase.from('time_off_requests').select('status, person_id, loc, bucket, start_date, end_date').eq('id', id).maybeSingle();
+  const { data: before } = await supabase.from('time_off_requests').select('status, person_id, loc, bucket, start_date, end_date, days_requested').eq('id', id).maybeSingle();
   const patch = { status, decided_at: new Date().toISOString() };
   if (overrideBucket && status === 'approved' && overrideBucket !== before?.bucket) patch.bucket = overrideBucket;
   const { data: touched, error } = await supabase.from('time_off_requests')
@@ -11513,10 +11513,30 @@ export async function decideTimeOffRequest({ id, status, comment, overrideBucket
       : 'Time off request reopened for review';
     const _bucketLabel = b => ({ vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid', holiday: 'Holiday' })[b] || b;
     const bucketNote = bucketOverridden ? `Approved as ${_bucketLabel(patch.bucket)} in lieu of ${_bucketLabel(before.bucket)} (PTO balance was insufficient).` : null;
-    await notifyTimeOffEvent({
-      userId: before.person_id, loc: before.loc, title,
-      detail: [when, bucketNote, comment].filter(Boolean).join(' · ') || null,
-    });
+    // Richer text (owner, 2026-12-21): type, dates and amount, and what is left after an approval. Best effort -- the
+    // balance read may be refused or fail; then the line is left out. The engine is imported lazily so this eager
+    // module does not pull the whole Time Off engine into the entry chunk.
+    let detail = [when, bucketNote, comment].filter(Boolean).join(' · ') || null;
+    try {
+      const eng = await import('../engine/time-off.js');
+      const bucketNow = patch.bucket || before.bucket;
+      let balanceAfter = null, policies = null;
+      if (status === 'approved' && bucketNow !== 'unpaid' && before.start_date) {
+        const year = Number(String(before.start_date).slice(0, 4));
+        const [{ data: bal }, pol] = await Promise.all([
+          supabase.from('time_off_balances').select('granted_days, carried_in_days, adjusted_days, used_days')
+            .eq('person_id', before.person_id).eq('bucket', bucketNow).eq('year', year).maybeSingle(),
+          loadTimeOffPolicies().catch(() => null),
+        ]);
+        policies = pol;
+        if (bal) balanceAfter = eng.availableDays({ grantedDays: Number(bal.granted_days) || 0, carriedInDays: Number(bal.carried_in_days) || 0, adjustedDays: Number(bal.adjusted_days) || 0, usedDays: Number(bal.used_days) || 0 });
+      }
+      detail = eng.timeOffNoticeDetail({
+        mode: 'decision', bucket: bucketNow, startDate: before.start_date, endDate: before.end_date,
+        days: before.days_requested, policies, balanceAfter, extra: bucketNote, comment,
+      }) || detail;
+    } catch (e) { console.warn('[time_off] decision notice detail fell back to the short form:', e?.message || e); }
+    await notifyTimeOffEvent({ userId: before.person_id, loc: before.loc, title, detail });
   }
   return { error: null };
 }
