@@ -1080,6 +1080,30 @@ export function availableDays(balanceRow) {
   return grantedDays + carriedInDays + adjustedDays - usedDays;
 }
 
+// Taken vs Scheduled (owner, 2026-12-21: preloaded vacation should read as planned until it is actually taken).
+// Approving or recording time off still deducts at approval (enforce_time_off_balance), so Remaining keeps meaning
+// "free to book" and nothing can be double-booked. This only splits the balance's used days for display:
+//   scheduled = approved entries for this person/bucket/year whose first day is still in the future (asOf),
+//   taken     = used - scheduled (so taken + scheduled always equals the balance's own usedDays; adjustments or
+//               history recorded outside requests land in taken).
+// An entry counts as taken from its first day on. Pending requests are neither; they show as pending elsewhere.
+export function takenScheduledSplit({ balance, requests = [], personId, bucket, year, asOf = new Date() } = {}) {
+  const used = Math.max(0, Number(balance?.usedDays) || 0);
+  const today = typeof asOf === 'string' ? asOf.slice(0, 10)
+    : `${asOf.getFullYear()}-${String(asOf.getMonth() + 1).padStart(2, '0')}-${String(asOf.getDate()).padStart(2, '0')}`;
+  const pid = personId ?? balance?.personId;
+  const b = bucket ?? balance?.bucket;
+  const y = String(year ?? balance?.year ?? '');
+  const entries = (requests || [])
+    .filter(r => r && r.personId === pid && r.bucket === b && r.status === 'approved'
+      && String(r.startDate || '').slice(0, 4) === y && String(r.startDate || '') > today)
+    .map(r => ({ id: r.id, startDate: r.startDate, endDate: r.endDate || r.startDate, days: Number(r.daysRequested) || 0 }))
+    .sort((a, c) => a.startDate.localeCompare(c.startDate));
+  const scheduledRaw = entries.reduce((s, e) => s + e.days, 0);
+  const scheduled = Math.min(scheduledRaw, used);
+  return { used, taken: Math.max(0, used - scheduled), scheduled, entries };
+}
+
 // The balance row the DB will actually check for a request: enforce_time_off_balance() keys on
 // extract(year from start_date), not on "today's" year. A Dec-2026 request for Jan-2027 dates
 // therefore needs a 2027 row, and until one exists approval fails with "No <bucket> balance on
@@ -1655,11 +1679,21 @@ export function timeOffReportCsvRows(report, { nameOf = (id) => id, storeLabelOf
 export function timeOffBalanceDetailRows(report, {
   nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null,
   jobTitleCodeByPersonId = null, jobCodeTable = undefined, roleByPersonId = null,
+  // Taken / Scheduled (owner, 2026-12-21): pass the requests and the report year to add two columns at the end that
+  // split Used into days already taken and approved days still ahead. Left out, the export is unchanged.
+  requests = null, year = null, asOf = new Date(),
 } = {}) {
-  const headers = ['Name', 'Store', 'Bucket', 'Granted', 'Carried-in', 'Used', 'Adjusted', 'Available', 'JTC', 'Job Title'];
+  const withSplit = Array.isArray(requests) && year != null;
+  const headers = ['Name', 'Store', 'Bucket', 'Granted', 'Carried-in', 'Used', 'Adjusted', 'Available', 'JTC', 'Job Title', ...(withSplit ? ['Taken', 'Scheduled'] : [])];
   const n1 = (x) => Number((x || 0).toFixed(1));
-  const bucketRow = (name, store, bucket, granted, carriedIn, used, adjusted, available, jtc = '', jobTitle = '') =>
-    [name, store, bucket, n1(granted), n1(carriedIn), n1(used), n1(adjusted), n1(available), jtc, jobTitle];
+  const splitOf = (personId, bucket, used) => {
+    if (!withSplit || !personId) return [];
+    const ts = takenScheduledSplit({ balance: { personId, bucket, year, usedDays: used || 0 }, requests, asOf });
+    return [n1(ts.taken), n1(ts.scheduled)];
+  };
+  const bucketRow = (name, store, bucket, granted, carriedIn, used, adjusted, available, jtc = '', jobTitle = '', split = null) =>
+    [name, store, bucket, n1(granted), n1(carriedIn), n1(used), n1(adjusted), n1(available), jtc, jobTitle,
+      ...(withSplit ? (split && split.length ? split : ['', '']) : [])];
 
   const groups = new Map();
   for (const p of (report?.byPerson || [])) {
@@ -1682,9 +1716,9 @@ export function timeOffBalanceDetailRows(report, {
       const { jtc, jobTitle } = resolveJobTitleDisplay({
         jobTitleCode: jobTitleCodeByPersonId?.get(p.personId), jobCodeTable, role: roleByPersonId?.get(p.personId),
       });
-      rows.push(bucketRow(nameOf(p.personId), storeLabel, 'Vacation', p.vacationGrantedRaw, p.vacationCarriedIn, p.vacationUsed, p.vacationAdjusted, p.vacationAvailable, jtc || '', jobTitle || ''));
-      rows.push(bucketRow('', '', 'PTO', p.ptoGrantedRaw, p.ptoCarriedIn, p.ptoUsed, p.ptoAdjusted, p.ptoAvailable));
-      rows.push(bucketRow('', '', 'Holiday', p.holidayGrantedRaw || 0, p.holidayCarriedIn || 0, p.holidayUsed || 0, p.holidayAdjusted || 0, p.holidayAvailable || 0));
+      rows.push(bucketRow(nameOf(p.personId), storeLabel, 'Vacation', p.vacationGrantedRaw, p.vacationCarriedIn, p.vacationUsed, p.vacationAdjusted, p.vacationAvailable, jtc || '', jobTitle || '', splitOf(p.personId, 'vacation', p.vacationUsed)));
+      rows.push(bucketRow('', '', 'PTO', p.ptoGrantedRaw, p.ptoCarriedIn, p.ptoUsed, p.ptoAdjusted, p.ptoAvailable, '', '', splitOf(p.personId, 'pto', p.ptoUsed)));
+      rows.push(bucketRow('', '', 'Holiday', p.holidayGrantedRaw || 0, p.holidayCarriedIn || 0, p.holidayUsed || 0, p.holidayAdjusted || 0, p.holidayAvailable || 0, '', '', splitOf(p.personId, 'holiday', p.holidayUsed || 0)));
     }
     if (showSubtotals) {
       const agg = storeAgg.get(g.loc || '__district');

@@ -226,9 +226,11 @@ describe('AdminReportsTab -- "Balances Report" (owner ask, 2026-12-07: polished,
     // Updated 2026-12-14/15 (JTC + Job Title columns dispatch) -- 'JTC'/'Job Title' appended;
     // blank here since this fixture's roster/profileRosterDates/benefitTiers carry no job-title
     // data for Alex Rivera.
-    expect(headers).toEqual(['Name', 'Store', 'Bucket', 'Granted', 'Carried-in', 'Used', 'Adjusted', 'Available', 'JTC', 'Job Title']);
+    // Updated 2026-12-21 (Taken / Scheduled split) -- 'Taken'/'Scheduled' appended last so existing
+    // column positions don't move; no requests in this fixture, so all 2 used days read as Taken.
+    expect(headers).toEqual(['Name', 'Store', 'Bucket', 'Granted', 'Carried-in', 'Used', 'Adjusted', 'Available', 'JTC', 'Job Title', 'Taken', 'Scheduled']);
     const p1Vac = rows.find(r => r[0] === 'Alex Rivera' && r[2] === 'Vacation');
-    expect(p1Vac).toEqual(['Alex Rivera', '3708 — Ardmore-Broadway', 'Vacation', 10, 2, 2, 0, 10, '', '']);
+    expect(p1Vac).toEqual(['Alex Rivera', '3708 — Ardmore-Broadway', 'Vacation', 10, 2, 2, 0, 10, '', '', 2, 0]);
   });
 
   it('"⬇ Balance Detail (PDF)" calls exportReportPDF with the same headers/rows as the CSV export, plus title/subtitle naming the scope and year', async () => {
