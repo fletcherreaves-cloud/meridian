@@ -51,7 +51,7 @@ has an owner answer. A "not yet" in D does not block Jan 1.
 |---|---|---|
 | C1 | Dec 23 test group: names, and their emails confirmed | Dec 22 |
 | C2 | What the 14 no-store support staff can see beyond Time Off | Dec 23 |
-| C3 | Who approves the 3 office staff (owner is asking the office lead), and whether the 4 owners need an approver at all; until then they stay on the admin bell | Dec 23 |
+| C3 | Who approves the 3 office staff (owner is asking the office lead; until then they stay on the admin bell). Owners: decided Dec 21, owners do not need approvers. | Dec 23 |
 | C4 | "Start emails": until then send-push stays on HOLD and the email path goes to the owner only | Before wave 1 invites |
 | C5 | Taken / Scheduled split | Done: merged Dec 21 as v6.290 under the owner's rule that verified changes merge to main until the first invite batch goes out |
 | C6 | Payback rule: how earned days are counted when someone leaves before their 1-year anniversary | Not blocking Jan 1 |
