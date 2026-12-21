@@ -31,3 +31,29 @@ named approver who signs in.
 
 **Prewired rows:** until both the person and the approver have signed in, `isWaitingRoutingRow` drops the rule and the store
 chain applies by design; the database fills `person_id` / `approver_person_id` at first sign-in.
+
+## Follow-up (same day, v6.295): approver NAME, and the sign-in order
+
+After v6.294 the owner's phone showed the right chain but the step read "Assigned approver". Cause: the
+requester could read the routing rule but not the approver's profile. `profiles: scoped read` only lets a
+non-admin read profiles whose `accessible_locs` overlap theirs, and the test approver (an admin with no store
+list) has none. `previewApprovalChain` falls back to `APPROVER_NOT_VISIBLE_NAME` by design (RLS hardening D).
+
+Fix: `supabase/schema-timeoff-approver-names-2026-12-21.sql` adds `public.time_off_my_approver_names()`
+(SECURITY DEFINER, returns id + name only, for approvers on rules the caller can already read plus steps on
+the caller's own requests, same tenant). `loadTimeOffApprovalRouting` attaches `approverName`;
+`approverNamesFromRouting` feeds `previewApprovalChain`'s new third argument. The loader tolerates the
+function being absent, so the client can ship before the DDL runs.
+
+Measured live (Management API, service connection), Dec 21, against `time_off_approval_routing`:
+- 9 of 170 rules have an approver who has signed in (5 personal store-scoped, 1 personal admin = the test
+  route, 3 store). 161 rules (104 personal / 11 approvers, 57 store / 26 approvers) wait for an approver
+  whose first sign-in has not happened; none of those 37 approver addresses has a login yet.
+- A waiting rule is dropped (`isWaitingRoutingRow`), so until an approver signs in, their people's
+  requests go to the org-wide catch-all (one rule, an office_staff approver with a store list).
+- Go-live consequence: invite approvers before their crews, or early requests land on the catch-all.
+  Added to the go/no-go checklist as an ordering item.
+
+Also in v6.295: the End box still overflowed on iPhone. iOS Safari sizes a date input to its content while
+its native appearance is on, ignoring width:100% and minWidth 0. The inputs now use appearance:none (16px
+font so iOS does not zoom on focus), and the row wraps to one column below 2 x 150px.
