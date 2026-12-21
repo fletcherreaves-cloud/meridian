@@ -7,6 +7,9 @@
 //   **bold**   *italic*   [link text](https://example.com)   "- " or "* " at line start = bullet
 //   {red:text} {orange:text} {green:text} {blue:text} = colored text (owner ask 2026-12-21)
 //   ==text== = highlighted text
+//   ![description](https://<project>.supabase.co/storage/v1/object/public/announcement-images/...)
+//     on its own line = a picture. Only pictures from the announcement-images bucket are allowed,
+//     never an arbitrary image URL (owner ask 2026-12-21; one picture per announcement in the UI).
 //   blank line = new paragraph, single newline = line break
 // Styles nest: **{red:Closed}** is bold red. Colors are a fixed palette, never a free value.
 // Never raw HTML: every renderer here escapes text, and links are https:// only.
@@ -59,14 +62,24 @@ export function parseInline(text, depth = 0) {
 }
 
 const BULLET_RE = /^\s*[-*]\s+(.*)$/;
+export const ANNOUNCEMENT_IMAGE_BUCKET = 'announcement-images';
+const IMAGE_RE = /^\s*!\[([^\]\n]*)\]\((https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\/announcement-images\/[A-Za-z0-9/_.-]+)\)\s*$/;
+export function isAnnouncementImageUrl(url) {
+  return IMAGE_RE.test(`![](${url})`);
+}
+export function imageMarkup(url, alt = 'Picture') {
+  return `![${String(alt).replace(/[\[\]\n]/g, '')}](${url})`;
+}
 
-// -> [{ type: 'p', lines: Inline[][] } | { type: 'ul', items: Inline[][] }]
+// -> [{ type: 'p', lines: Inline[][] } | { type: 'ul', items: Inline[][] } | { type: 'img', src, alt }]
 export function parseBlocks(text) {
   const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   const blocks = [];
   let cur = null;
   for (const line of lines) {
     if (!line.trim()) { cur = null; continue; }
+    const im = line.match(IMAGE_RE);
+    if (im) { blocks.push({ type: 'img', alt: im[1] || 'Picture', src: im[2] }); cur = null; continue; }
     const bm = line.match(BULLET_RE);
     if (bm) {
       if (!cur || cur.type !== 'ul') { cur = { type: 'ul', items: [] }; blocks.push(cur); }
@@ -81,7 +94,7 @@ export function parseBlocks(text) {
 
 // True when the text uses any markup, so callers can skip the formatted path for plain messages.
 export function hasFormatting(text) {
-  return parseBlocks(text).some(b => b.type === 'ul'
+  return parseBlocks(text).some(b => b.type === 'ul' || b.type === 'img'
     || b.lines.some(l => l.some(tok => tok.t !== 'text')));
 }
 
@@ -102,7 +115,9 @@ function inlineHtml(tokens) {
 
 // Email-safe HTML. `pStyle` lets the email template keep its own paragraph styling.
 export function formatToHtml(text, { pStyle = 'margin:0 0 10px' } = {}) {
-  return parseBlocks(text).map(b => b.type === 'ul'
+  return parseBlocks(text).map(b => b.type === 'img'
+    ? `<p style="margin:0 0 12px"><img src="${escapeHtmlText(b.src)}" alt="${escapeHtmlText(b.alt)}" style="display:block;max-width:100%;height:auto;border-radius:6px;border:0"></p>`
+    : b.type === 'ul'
     ? `<ul style="margin:0 0 10px;padding-left:20px">${b.items.map(it => `<li>${inlineHtml(it)}</li>`).join('')}</ul>`
     : `<p style="${pStyle}">${b.lines.map(inlineHtml).join('<br>')}</p>`).join('\n');
 }
@@ -114,7 +129,7 @@ function inlinePlain(tokens) {
 // Plain text for every channel that can't render formatting (bell, device notification, email
 // text part): markers removed, bullets as "• ", links as "text (url)".
 export function formatToPlain(text) {
-  return parseBlocks(text).map(b => b.type === 'ul'
+  return parseBlocks(text).filter(b => b.type !== 'img').map(b => b.type === 'ul'
     ? b.items.map(it => `• ${inlinePlain(it)}`).join('\n')
     : b.lines.map(inlinePlain).join('\n')).join('\n\n');
 }

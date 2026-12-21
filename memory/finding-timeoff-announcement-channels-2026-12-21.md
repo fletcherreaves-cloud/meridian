@@ -25,3 +25,14 @@ Open
 - Email formatting needs a send-push redeploy to take effect.
 - v6.300 added colors ({red:..} {orange:..} {green:..} {blue:..}, theme tokens in app, fixed hex in email) and ==highlight== (fixed pale yellow + dark text in both modes).
 - Device push is not offered: send-push has no VAPID keys.
+
+## v6.301: one picture per announcement
+- Picture is a line in the message: `![alt](https://<ref>.supabase.co/storage/v1/object/public/announcement-images/...)`.
+  simple-format.js only accepts that bucket's public URLs (https, supabase.co, announcement-images),
+  so no arbitrary image hosts. No new column on time_off_announcements.
+- Upload: src/lib/announcement-image.js shrinks in the browser (longest side 1600px, JPEG 0.85 ->
+  0.6 until <= 5 MB) and uploads to the public `announcement-images` bucket.
+- Needs supabase/schema-announcement-images-2026-12-21.sql applied (bucket + admin-only
+  insert/delete policies via is_time_off_admin()). Public bucket = anyone with the link can view.
+- Email: send-push v10 already renders formattedBody through simple-format.js, but the picture
+  line is new parser code, so send-push needs another redeploy for the picture to show in email.

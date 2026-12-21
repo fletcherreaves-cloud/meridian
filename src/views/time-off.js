@@ -73,7 +73,7 @@ import { avgHoursPerDayByGeid, classifyAndAverage } from '../engine/payroll-hour
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveAnnouncementAudience, canReceiveAnnouncement, stagedInviteMatcher } from '../engine/time-off-announcements.js';
 import { FormattedText } from '../components/FormattedText.js';
-import { FORMAT_COLORS, FORMAT_HIGHLIGHT } from '../engine/simple-format.js';
+import { FORMAT_COLORS, FORMAT_HIGHLIGHT, parseBlocks, imageMarkup } from '../engine/simple-format.js';
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
 import { sName, sNameC, unpadLoc, STORE_NAMES, OFFICE_LOC, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
@@ -8993,6 +8993,23 @@ function ComposeAnnouncementModal({ roster = [], stagedInvites = [], onClose, on
   const [channels, setChannels] = useState(() => new Set(['alert', 'email']));
   const [showPreview, setShowPreview] = useState(false);
   const bodyRef = useRef(null);
+  // One picture per announcement (owner ask, 2026-12-21). It lives in the message as an image
+  // line, so picking a new one replaces the old line.
+  const [imgBusy, setImgBusy] = useState(false);
+  const fileRef = useRef(null);
+  const hasPicture = useMemo(() => parseBlocks(body).some(b => b.type === 'img'), [body]);
+  const stripPicture = (text) => text.split('\n').filter(l => !parseBlocks(l).some(b => b.type === 'img')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  async function onPickPicture(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErr(''); setImgBusy(true);
+    const { uploadAnnouncementImage } = await import('../lib/announcement-image.js');
+    const res = await uploadAnnouncementImage(file);
+    setImgBusy(false);
+    if (res.error) { setErr(res.error); return; }
+    setBody(prev => { const rest = stripPicture(prev); return (rest ? rest + '\n\n' : '') + imageMarkup(res.url, title.trim() || 'Picture'); });
+  }
   const [audienceType, setAudienceType] = useState('bulk');
   const [groupRoles, setGroupRoles] = useState(new Set());
   const [groupLocValue, setGroupLocValue] = useState({ level: 'all', id: null });
@@ -9103,6 +9120,14 @@ function ComposeAnnouncementModal({ roster = [], stagedInvites = [], onClose, on
           btn({ type: 'button', onClick: () => setShowPreview(p => !p),
             style: { marginLeft: 'auto', padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: showPreview ? 'var(--accent,#f5bc00)' : 'var(--surf)', color: showPreview ? '#000' : 'var(--text2)', fontSize: 12, cursor: 'pointer', fontWeight: showPreview ? 700 : 500 } },
             showPreview ? 'Edit' : 'Preview')),
+        div({ 'data-announce-picture': true, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 6 } },
+          h('input', { ref: fileRef, type: 'file', accept: 'image/jpeg,image/png,image/webp', onChange: onPickPicture, style: { display: 'none' } }),
+          btn({ type: 'button', disabled: imgBusy, onClick: () => fileRef.current?.click(),
+            style: { padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12, cursor: imgBusy ? 'default' : 'pointer', opacity: imgBusy ? .6 : 1 } },
+            imgBusy ? 'Uploading…' : hasPicture ? 'Replace picture' : 'Add picture'),
+          hasPicture && !imgBusy && btn({ type: 'button', onClick: () => setBody(prev => stripPicture(prev)),
+            style: { background: 'none', border: 'none', color: 'var(--text3)', fontSize: 11.5, cursor: 'pointer', textDecoration: 'underline', padding: 0 } }, 'Remove picture'),
+          span({ style: { fontSize: 10.5, color: 'var(--text3)' } }, 'One picture. Anyone with the link can view it, so nothing private.')),
         // Colors and highlight (owner ask 2026-12-21). A fixed palette from simple-format.js.
         div({ 'data-announce-colors': true, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } },
           span({ style: { fontSize: 10.5, color: 'var(--text3)' } }, 'Text color'),
