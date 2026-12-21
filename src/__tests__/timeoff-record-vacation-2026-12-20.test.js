@@ -160,7 +160,8 @@ describe('Record Vacation: look up a person', () => {
     await pick(c, 'Person A', 'p-a');
     expect(stat(c, 'Remaining')).toBe('10.0 days');
     expect(stat(c, 'Granted')).toBe('12.0 days');
-    expect(stat(c, 'Already used')).toBe('2.0 days');
+    expect(stat(c, 'Taken')).toBe('2.0 days');
+    expect(stat(c, 'Scheduled')).toBe('0.0 days');
     expect(q(c, '[data-rv-stat="Available"]')).toBeNull();
   });
 
@@ -171,7 +172,7 @@ describe('Record Vacation: look up a person', () => {
 });
 
 describe('Record Vacation: balance preview before saving (owner, 2026-12-20)', () => {
-  it('shows what Remaining and Already used become once the dates are in, then clears with the form', async () => {
+  it('shows what Remaining and Scheduled become once the dates are in, then clears with the form', async () => {
     seed({ balances: [balRow('p-a', 15)] });
     const c = await mount();
     await pick(c, 'Person A', 'p-a');
@@ -179,7 +180,9 @@ describe('Record Vacation: balance preview before saving (owner, 2026-12-20)', (
     await enterDates(c, `${Y}-01-18`, `${Y}-01-28`); // 11 calendar days -> 9 vacation days
     expect(q(c, '[data-rv-after="Remaining"]').textContent).toContain('6.0 days');
     expect(q(c, '[data-rv-after="Remaining"]').textContent).toContain('9.0 days) after you record');
-    expect(q(c, '[data-rv-after="Already used"]').textContent).toContain('9.0 days');
+    // Jan 18-28 of next year is in the future, so it previews as Scheduled, not Taken (owner, 2026-12-21).
+    expect(q(c, '[data-rv-after="Scheduled"]').textContent).toContain('9.0 days');
+    expect(q(c, '[data-rv-after="Taken"]')).toBeNull();
     expect(q(c, '[data-rv-after="Granted"]')).toBeNull();
     // The real numbers are unchanged until Record vacation.
     expect(stat(c, 'Remaining')).toBe('15.0 days');

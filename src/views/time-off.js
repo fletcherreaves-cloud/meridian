@@ -62,7 +62,7 @@ import {
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
-  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, isApproverViewer, foldName, nameMatches,} from '../engine/time-off.js';
+  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, takenScheduledSplit, isApproverViewer, foldName, nameMatches,} from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
@@ -743,6 +743,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
             div({ style: { display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 } },
               span({ style: { fontSize: 40, fontWeight: 900, letterSpacing: '-0.03em', color: accent } }, toDisplayAmount(avail, policies, b.bucket).toFixed(1)),
               span({ style: { fontSize: 15, fontWeight: 600, color: 'var(--text2)' } }, `${displayUnitLabel(policies, b.bucket)} left`)),
+            h(TakenScheduledLine, { balance: b, requests: myRequests, policies }),
             div({ style: { height: 8, borderRadius: 5, background: 'var(--surf3)', marginTop: 10, overflow: 'hidden' } },
               div({ style: { width: pct + '%', height: '100%', background: accent, borderRadius: 5 } })),
             note && div({ style: { fontSize: 13, color: 'var(--text2)', marginTop: 6 } }, note),
@@ -1635,6 +1636,16 @@ export function PersonCardEditor({ person, balances = [], onSaved }) {
       msg && span({ style: { fontSize: 11.5, color: msg.ok ? 'var(--good)' : 'var(--crit)' } }, msg.text)));
 }
 
+// "3.0 taken · 9.0 scheduled (Jul 6 – Jul 16)" under a balance (owner, 2026-12-21). Nothing when both are zero.
+export function TakenScheduledLine({ balance, requests = [], policies, maxDates = 3 }) {
+  const ts = takenScheduledSplit({ balance, requests });
+  if (!(ts.taken > 0 || ts.scheduled > 0)) return null;
+  const dates = ts.entries.slice(0, maxDates).map(e => e.startDate === e.endDate ? fmtDate(e.startDate) : `${fmtDate(e.startDate)} – ${fmtDate(e.endDate)}`);
+  return div({ 'data-taken-scheduled': balance.bucket, style: { fontSize: 11.5, color: 'var(--text2)', marginTop: 3 } },
+    `${toDisplayAmount(ts.taken, policies, balance.bucket).toFixed(1)} taken · ${toDisplayAmount(ts.scheduled, policies, balance.bucket).toFixed(1)} scheduled`
+    + (dates.length ? ` (${dates.join(', ')}${ts.entries.length > maxDates ? ', …' : ''})` : ''));
+}
+
 export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], roster = [], policies, onClose, onDecide, onPersonSaved }) {
   const [busyId, setBusyId] = useState(null);
   if (!person) return null;
@@ -1701,10 +1712,12 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
       person.personId && div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
         card(div({ style: { padding: 12 } },
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Vacation available'),
-          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, vacBal ? fmtDaysAmount(availableDays(vacBal), policies, 'vacation') : '—'))),
+          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, vacBal ? fmtDaysAmount(availableDays(vacBal), policies, 'vacation') : '—'),
+          vacBal && h(TakenScheduledLine, { balance: vacBal, requests: history, policies }))),
         card(div({ style: { padding: 12 } },
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'PTO available'),
-          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, ptoBal ? fmtDaysAmount(availableDays(ptoBal), policies, 'pto') : '—')))),
+          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, ptoBal ? fmtDaysAmount(availableDays(ptoBal), policies, 'pto') : '—'),
+          ptoBal && h(TakenScheduledLine, { balance: ptoBal, requests: history, policies })))),
       person.personId && myStatus && myStatus.status === 'deactivated' && Banner({ tone: 'crit' }, `Account deactivated${myStatus.reason ? ': ' + myStatus.reason : ''}.`),
       person.personId && div(null,
         div({ style: { fontSize: 13, fontWeight: 700, marginBottom: 8 } }, `Request history · ${history.length}`),
@@ -2969,6 +2982,8 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
   // after Record vacation, before anything is saved. Cleared with the form, so the cards always fall back to the real
   // numbers. `after` is the post-save value; `delta` the signed change shown beside it.
   const preview = !!person && !!vacBal && !problem && days > 0;
+  const split = takenScheduledSplit({ balance: vacBal, requests, personId: person?.personId, bucket: 'vacation', year });
+  const previewFuture = preview && start > dKey(new Date());
   const statBox = (label, value, big, after = null, delta = null) => div({ 'data-rv-stat': label, style: { flex: '1 1 110px', minWidth: 0, padding: '12px 14px', borderRadius: 10, background: big ? 'var(--surf2)' : 'transparent', border: '.5px solid ' + (after != null ? 'var(--accent)' : 'var(--bdr)') } },
     div({ style: { fontSize: 10.5, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text3)' } }, label),
     div({ 'data-rv-value': true, style: { fontSize: big ? 30 : 18, fontWeight: 900, marginTop: 2, color: big && remaining != null && remaining < 0 ? 'var(--crit)' : 'var(--text)' } }, value),
@@ -3016,10 +3031,15 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
             statBox('Remaining', fmtDaysAmount(remaining, policies, 'vacation'), true,
               preview ? fmtDaysAmount(remaining - days, policies, 'vacation') : null, preview ? '\u2212' + fmtDaysAmount(days, policies, 'vacation') : null),
             statBox('Granted', fmtDaysAmount(granted, policies, 'vacation')),
-            statBox('Already used', fmtDaysAmount(vacBal.usedDays, policies, 'vacation'), false,
-              preview ? fmtDaysAmount((Number(vacBal.usedDays) || 0) + days, policies, 'vacation') : null, preview ? '+' + fmtDaysAmount(days, policies, 'vacation') : null))
+            // Taken / Scheduled (owner, 2026-12-21): recorded dates still ahead read as Scheduled until they arrive.
+            statBox('Taken', fmtDaysAmount(split.taken, policies, 'vacation'), false,
+              preview && !previewFuture ? fmtDaysAmount(split.taken + days, policies, 'vacation') : null, preview && !previewFuture ? '+' + fmtDaysAmount(days, policies, 'vacation') : null),
+            statBox('Scheduled', fmtDaysAmount(split.scheduled, policies, 'vacation'), false,
+              preview && previewFuture ? fmtDaysAmount(split.scheduled + days, policies, 'vacation') : null, preview && previewFuture ? '+' + fmtDaysAmount(days, policies, 'vacation') : null))
         : Banner({ tone: 'warn' }, `No vacation allotment is on file for ${year} yet. Set it on the Users tab (Adjust), then come back here.`),
-      vacBal && div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 6 } }, 'Granted includes days carried in from last year and any adjustments.'),
+      vacBal && div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 6 } }, 'Granted includes days carried in from last year and any adjustments. Scheduled days are already set aside, so they are not in Remaining; they move to Taken when the dates arrive.'),
+      vacBal && split.entries.length > 0 && div({ 'data-rv-scheduled-dates': true, style: { fontSize: 11.5, color: 'var(--text2)', marginTop: 4 } },
+        'Scheduled: ' + split.entries.map(e => `${_rvRange(e.startDate, e.endDate)} (${fmtDaysCount(e.days, policies, 'vacation')})`).join(' · ')),
       div({ style: { marginTop: 12 } },
         div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 6 } }, 'Vacation on record'),
         !entries.length
@@ -3094,7 +3114,7 @@ export function isOmRow(row) {
 }
 
 export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, identityLinks = [], onOpenPerson,
-  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], profileRosterDates = [], policies, lastLogins = {}, benefitTiers = [], me, profiles = [], pendingInvites = [] }) {
+  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], profileRosterDates = [], policies, lastLogins = {}, benefitTiers = [], me, profiles = [], pendingInvites = [], requests = [] }) {
   // People listed here: accounts plus staged invites (owner, 2026-12-19). `roster` stays the full list for
   // Sync Exceptions, duplicates, identity linking and approver suggestions.
   const stagedRows = useMemo(() => buildStagedInviteRows(pendingInvites, { profiles }), [pendingInvites, profiles]);
@@ -3865,7 +3885,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   adjustPreview(row, 'vacation'))
               : div(null,
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
-                    div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.vacation) : vac ? fmtDaysAmount(availableDays(vac), policies, 'vacation') : '—'),
+                    div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.vacation) : vac ? fmtDaysAmount(availableDays(vac), policies, 'vacation') : '—',
+                      // Scheduled (owner, 2026-12-21): approved days still ahead, already out of the number shown.
+                      !sg && vac && (() => { const ts = takenScheduledSplit({ balance: vac, requests }); return ts.scheduled > 0
+                        ? span({ 'data-users-scheduled': 'vacation', title: 'Approved days still ahead: ' + ts.entries.map(e => fmtDate(e.startDate)).join(', '), style: { display: 'block', fontSize: 10, fontWeight: 600, color: 'var(--text3)' } }, `${toDisplayAmount(ts.scheduled, policies, 'vacation').toFixed(1)} scheduled`) : null; })()),
                     (row.personId || row.staged) && btn({ onClick: () => openEdit(row), title: row.staged ? 'Edit home store and staged Vacation/PTO/Holiday' : 'Adjust Vacation/PTO/Holiday',
                       style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust'),
                     // "Log Partial Day" (owner ask, 2026-12-08) -- distinct from "Adjust" just to
@@ -3885,7 +3908,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               : div(null,
                   // Adjust on PTO and Holiday too (owner ask, 2026-12-19); it opens the same editor as Vacation's.
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
-                    div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.pto) : pto ? fmtDaysAmount(availableDays(pto), policies, 'pto') : '—'),
+                    div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, sg ? stagedCell(sg.pto) : pto ? fmtDaysAmount(availableDays(pto), policies, 'pto') : '—',
+                      // Scheduled (owner, 2026-12-21): approved days still ahead, already out of the number shown.
+                      !sg && pto && (() => { const ts = takenScheduledSplit({ balance: pto, requests }); return ts.scheduled > 0
+                        ? span({ 'data-users-scheduled': 'pto', title: 'Approved days still ahead: ' + ts.entries.map(e => fmtDate(e.startDate)).join(', '), style: { display: 'block', fontSize: 10, fontWeight: 600, color: 'var(--text3)' } }, `${toDisplayAmount(ts.scheduled, policies, 'pto').toFixed(1)} scheduled`) : null; })()),
                     (row.personId || row.staged) && btn({ onClick: () => openEdit(row), 'data-adjust': 'pto', title: 'Adjust Vacation/PTO/Holiday',
                       style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust')),
                   h(GrantSourceBadge, { grantSource: pto?.grantSource })),
@@ -6099,6 +6125,7 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
     const { headers, rows } = timeOffBalanceDetailRows(report, {
       nameOf, storeLabelOf, generatedAt: new Date().toLocaleString(),
       jobTitleCodeByPersonId: jtJobTitleCodeByPersonId, jobCodeTable: jtJobCodeTable, roleByPersonId: jtRoleByPersonId,
+      requests, year,
     });
     exportReportCSV({ filename: `time-off-balances-detail_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`, headers, rows });
   }
@@ -6110,6 +6137,7 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
       const { headers, rows } = timeOffBalanceDetailRows(report, {
         nameOf, storeLabelOf, generatedAt,
         jobTitleCodeByPersonId: jtJobTitleCodeByPersonId, jobCodeTable: jtJobCodeTable, roleByPersonId: jtRoleByPersonId,
+        requests, year,
       });
       await exportReportPDF({
         filename: `time-off-balances-detail_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`,
@@ -9337,7 +9365,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // Admin view" posture 'team-balances' just above already has.
       tab === 'my-people' && h(MyPeopleTab, { roster: myHierarchyRoster }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, pendingInvites, balances: balancesBothYears, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
-        staffAssignments, routing, onSuggestRouting: TEAMS_SETTINGS_ENABLED ? (s => { setRoutingPrefill({ ...s }); setTab('settings'); }) : undefined, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
+        staffAssignments, routing, onSuggestRouting: TEAMS_SETTINGS_ENABLED ? (s => { setRoutingPrefill({ ...s }); setTab('settings'); }) : undefined, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles, requests }),
       // `scopeLock` is null for a real admin (full, unrestricted Reports, unchanged) and the
       // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
