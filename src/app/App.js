@@ -1848,6 +1848,7 @@ function App() {
   // on mount, same "raw param, once" shape as crewTab/aboveStoreInit above -- TimeOffPanel's own
   // `initialApprovalRequestId` prop (below) decides what to do with it (switch to Approvals,
   // scroll/highlight the matching card), this is just the URL read.
+  const [timeOffProfileOpen, setTimeOffProfileOpen] = useState(false); // Time Off only avatar -> profile screen
   const [timeOffReqId] = useState(() => {
     const sp = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
     return sp.get('panel') === 'time-off' ? sp.get('req') : null;
@@ -6125,8 +6126,10 @@ function App() {
     // fallback (a small sign-out-only dropdown) covers this gap until it lands. Once that PR
     // merges, wire a real callback here (e.g. a goRoute/openModal call into that screen) — that
     // one prop is the entire remaining integration step on this side.
-    const _minimalShell = h(MinimalTimeOffShell, { perm, seesPanel, onOpenModal: () => {} },
-      h(TimeOffPanel, { onClose: () => {}, initialApprovalRequestId: timeOffReqId, viewAsRole, viewAsScope }),
+    // Avatar opens the Time Off profile screen (owner, 2026-12-21): who approves you, notification settings, change
+    // email, sign out. Tapping the avatar again, or Back on that screen, returns to Time Off.
+    const _minimalShell = h(MinimalTimeOffShell, { perm, seesPanel, onOpenModal: () => {}, onOpenProfile: () => setTimeOffProfileOpen(o => !o) },
+      h(TimeOffPanel, { onClose: () => {}, initialApprovalRequestId: timeOffReqId, viewAsRole, viewAsScope, profileOpen: timeOffProfileOpen, onCloseProfile: () => setTimeOffProfileOpen(false) }),
     );
     // A previewer on the Time-Off-only shell still needs the Viewing as bar and its Exit (the real shell is not mounted here).
     return viewAsActive
