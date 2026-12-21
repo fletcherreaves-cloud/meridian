@@ -1084,7 +1084,7 @@ function GenericNotificationRow({ row, onClick, onDismiss }) {
       span({ style: { fontSize: '9px', color: 'var(--text3)', marginLeft: 'auto', whiteSpace: 'nowrap' } }, timeAgoShort(row.created_at)),
       h(DismissBtn, { onDismiss: () => onDismiss(row) })
     ),
-    row.detail && div({ style: { fontSize: '10px', color: 'var(--text3)', lineHeight: 1.4 } }, row.detail)
+    row.detail && div({ style: { fontSize: '10px', color: 'var(--text3)', lineHeight: 1.4, whiteSpace: 'pre-line' } }, row.detail)
   );
 }
 

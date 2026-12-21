@@ -131,14 +131,20 @@ function escapeHtml(s) {
 // resend-notify.mjs's richly-templated EOM-digest HTML — a Time Off event has no class-status
 // table or FOB breakdown to render, just a title/detail and a link back into the app. Reuses
 // buildPushUrl() rather than re-deriving the same link-building logic a third time.
+// Time Off emails carry the Time Off name, not Meridian (owner, 2026-12-21: Time Off only people should see "Time
+// Off" instead of "Meridian"). The detail's lines ("\n"-separated, built by engine/time-off.js's
+// timeOffNoticeDetail) each get their own line.
+export const TIME_OFF_FROM_NAME = 'Time Off';
+export function emailFromName(row) { return row?.type === 'time_off' ? TIME_OFF_FROM_NAME : 'Meridian'; }
 export function buildEmailContent(row, appUrl) {
   const url = buildPushUrl(row, appUrl);
-  const title = escapeHtml(row?.title || 'Meridian');
-  const detail = escapeHtml(row?.detail || '');
+  const timeOff = row?.type === 'time_off';
+  const title = escapeHtml(row?.title || (timeOff ? 'Time Off' : 'Meridian'));
+  const detail = escapeHtml(row?.detail || '').replace(/\r?\n/g, '<br>');
   const html = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:14px;color:#222;max-width:480px">
 <p style="margin:0 0 10px;font-weight:700;font-size:16px">${title}</p>
-${detail ? `<p style="margin:0 0 14px;color:#555">${detail}</p>` : ''}
-<p style="margin:0"><a href="${url}" style="color:#0a66c2">Open in Meridian</a></p>
+${detail ? `<p style="margin:0 0 14px;color:#555;line-height:1.5">${detail}</p>` : ''}
+<p style="margin:0"><a href="${url}" style="color:#0a66c2">${timeOff ? 'Open Time Off' : 'Open in Meridian'}</a></p>
 </div>`;
   // subject stays the raw (unescaped) title -- a mail header/JSON string field, not HTML, so
   // HTML-escaping it would literally show "&amp;" etc. in the subject line.

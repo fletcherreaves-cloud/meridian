@@ -3205,3 +3205,61 @@ export const TIME_OFF_FIRST_YEAR = 2027;
 export function timeOffCurrentYear(now = new Date()) {
   return Math.max(now.getFullYear(), TIME_OFF_FIRST_YEAR);
 }
+
+// ── Time Off notice text (owner, 2026-12-21, after the first live phone test) ─────────────────
+// The email and bell text for a Time Off event used to be one line ("Maria Chen · 2027-01-21"). Owner: "you can
+// also offer more info such as balances and time off history or at least current history". These build the detail
+// as short lines joined with "\n": the bell renders them with white-space: pre-line, and send-push turns them into
+// <br> in the email. Pure: every number is passed in by the caller, nothing is fetched here.
+const _NOTICE_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid', holiday: 'Holiday' };
+function _noticeDate(iso) {
+  return new Date(String(iso).slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+export function noticeRange(start, end) {
+  if (!start) return '';
+  if (!end || end === start) return _noticeDate(start);
+  if (String(start).slice(0, 4) === String(end).slice(0, 4)) {
+    const md = new Date(String(start).slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    return `${md} – ${_noticeDate(end)}`;
+  }
+  return `${_noticeDate(start)} – ${_noticeDate(end)}`;
+}
+// Current and upcoming time off for one person (ends today or later, pending or approved), soonest first, excluding
+// `excludeId` (the request the notice is about).
+export function upcomingTimeOffFor(requests = [], personId, { today, excludeId = null, limit = 3 } = {}) {
+  const t = today || dKey(new Date());
+  return (requests || [])
+    .filter(r => r && r.personId === personId && r.id !== excludeId && (r.status === 'pending' || r.status === 'approved') && String(r.endDate || r.startDate || '') >= t)
+    .sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)))
+    .slice(0, limit);
+}
+// mode 'request' (to the approver): who/store, type + dates + amount, balance now and if approved, other current and
+// upcoming time off, note. mode 'decision' (to the requester): type + dates + amount, what is left, the bucket note
+// and the approver's comment.
+export function timeOffNoticeDetail({
+  mode = 'request', who = null, storeLabel = null, bucket, startDate, endDate, days = null,
+  balanceNow = null, balanceAfter = null, policies = null, others = null, note = null, comment = null, extra = null,
+} = {}) {
+  const label = _NOTICE_LABEL[bucket] || bucket || 'Time off';
+  const lines = [];
+  if (mode === 'request' && who) lines.push(storeLabel ? `${who} · ${storeLabel}` : who);
+  const amount = days != null && Number(days) > 0 ? ` (${fmtDaysCount(Number(days), policies, bucket)})` : '';
+  if (startDate) lines.push(`${label}: ${noticeRange(startDate, endDate)}${amount}`);
+  if (bucket !== 'unpaid') {
+    if (mode === 'request' && balanceNow != null) {
+      lines.push(`${label} balance: ${fmtDaysAmount(balanceNow, policies, bucket)} now` + (balanceAfter != null ? `, ${fmtDaysAmount(balanceAfter, policies, bucket)} if approved` : ''));
+    } else if (mode === 'decision' && balanceAfter != null) {
+      lines.push(`${label} left: ${fmtDaysAmount(balanceAfter, policies, bucket)}`);
+    }
+  }
+  if (extra) lines.push(String(extra));
+  if (mode === 'request' && Array.isArray(others)) {
+    lines.push(others.length
+      ? 'Also on file: ' + others.map(r => `${_NOTICE_LABEL[r.bucket] || r.bucket} ${noticeRange(r.startDate, r.endDate)} (${r.status})`).join('; ')
+      : 'No other time off on file.');
+  }
+  const clip = s => { const t = String(s).trim(); return t.length > 200 ? t.slice(0, 197) + '…' : t; };
+  if (note && String(note).trim()) lines.push(`Note: ${clip(note)}`);
+  if (comment && String(comment).trim()) lines.push(`Comment: ${clip(comment)}`);
+  return lines.join('\n');
+}

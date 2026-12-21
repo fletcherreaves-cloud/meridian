@@ -2822,6 +2822,8 @@ function App() {
   // (there is no Home to settle), so usage logging starts immediately.  Everything operational stays in the full startup effect below.
   React.useEffect(() => {
     if (!LEAN || !supabase) return;
+    // Time Off only people see "Time Off", not "Meridian", in the browser tab (owner, 2026-12-21).
+    try { document.title = 'Time Off'; } catch { /* no document (tests) */ }
     homeSettledGateRef.current.resolve();
     setSupabaseClient(supabase);
     syncOrgRolesFromSupabase(supabase).then(roles => { if (roles) setOrgRoles(roles); }).catch(()=>{});

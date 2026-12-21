@@ -61,7 +61,7 @@ import {
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows, isWaitingRoutingRow, inviteEmailProblem, roleForStagedJobCode, rowInLocationScope, reportingChainForStore,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, fromDisplayAmount, viewAsSimState, inSimScope,
   recordDefaultDays, canBackdateTimeOff,
-  buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, approverNamesFromRouting, isTempCoverageActive, computeCoverageGaps,
+  buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, approverNamesFromRouting, timeOffNoticeDetail, upcomingTimeOffFor, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
   buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, takenScheduledSplit, isApproverViewer, foldName, nameMatches,} from '../engine/time-off.js';
 import {
@@ -589,6 +589,15 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
       return { stepOrder: step.stepOrder, approverPersonId, escalateAfterHours: step.escalateAfterHours, approverRole: profilesById[approverPersonId]?.role || 'manager' };
     });
     if (chain.length) await saveTimeOffApprovalSteps(id, chain);
+    // Email/bell text for the approver (owner, 2026-12-21: "offer more info such as balances and time off history or
+    // at least current history"): who and where, type, dates and amount, balance now and if approved, their other
+    // current and upcoming time off, and their note. Built from what this screen already shows; nothing new is fetched.
+    const noticeDetail = timeOffNoticeDetail({
+      mode: 'request', who: me?.name || me?.email || 'Someone', storeLabel: loc ? sName(loc) : null,
+      bucket, startDate, endDate, days: nDays, policies,
+      balanceNow: bucket !== 'unpaid' ? currentAvail : null, balanceAfter: bucket !== 'unpaid' ? afterApproval : null,
+      others: upcomingTimeOffFor(requests, me?.id, { excludeId: id }), note,
+    });
     // In-app bell notification for the FIRST approver (2026-12-06 dispatch) -- a graph-only step
     // (approverPersonId null, e.g. an overseer with no Meridian login yet) has nobody to notify,
     // so this is a no-op then, same as notifyTimeOffEvent()'s own guard.
@@ -599,7 +608,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
       await notifyTimeOffEvent({
         userId: chain[0].approverPersonId, loc, requestId: id,
         title: 'New time off request to review',
-        detail: `${me?.name || me?.email || 'Someone'} · ${startDate === endDate ? startDate : `${startDate} – ${endDate}`}`,
+        detail: noticeDetail,
       });
     } else {
       // No approver set up (or the first step has no login yet): the request goes to the Time Off
@@ -611,7 +620,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
         await Promise.all(ids.map(pid => notifyTimeOffEvent({
           userId: pid, loc, requestId: id,
           title: 'New time off request (no approver set up)',
-          detail: `${me?.name || me?.email || 'Someone'} · ${startDate === endDate ? startDate : `${startDate} – ${endDate}`}`,
+          detail: noticeDetail,
         })));
       } catch (e) { console.warn('[time_off] admin fallback notice failed:', e?.message || e); }
     }

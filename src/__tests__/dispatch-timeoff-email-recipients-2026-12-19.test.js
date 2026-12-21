@@ -90,7 +90,9 @@ describe('index.ts wiring (revert check: the hardcode must not come back, the pl
     expect(src).toMatch(/readTimeOffEmailConfig\(Deno\.env\)/);
     expect(src).toMatch(/planTimeOffEmails\(/);
     expect(src).toMatch(/for \(const to of emailPlan\.to\)/);
-    expect(src).toMatch(/body: JSON\.stringify\(\{ from: RESEND_FROM, to: \[to\]/);
+    // Sender display name now comes from emailFromName(row) ('Time Off' for Time Off events, 2026-12-21); still one
+    // message per planned recipient.
+    expect(src).toMatch(/body: JSON\.stringify\(\{ from: `\$\{emailFromName\(row\)\} <\$\{RESEND_FROM_ADDRESS\}>`, to: \[to\]/);
   });
   it('the per-user opt-out still runs before any recipient is planned', () => {
     expect(src.indexOf('filterByPersonalEmailPrefs(eligibleUserIds')).toBeGreaterThan(0);

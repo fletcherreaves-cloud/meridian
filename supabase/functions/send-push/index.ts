@@ -64,7 +64,7 @@ import webpush from 'npm:web-push@3.6.7';
 import {
   resolveTargetUserIds, filterSubscriptionsByUserIds, usesPersonalPushPrefs,
   filterByPersonalPushPrefs, usesPersonalEmailPrefs, filterByPersonalEmailPrefs,
-  buildPushPayload, buildEmailContent, readTimeOffEmailConfig, planTimeOffEmails,
+  buildPushPayload, buildEmailContent, emailFromName, readTimeOffEmailConfig, planTimeOffEmails,
 } from './push-targets.js';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -84,6 +84,8 @@ const VAPID_SUBJECT = 'mailto:fletcher.reaves@mcreaves.com';
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY');
 const RESEND_URL = 'https://api.resend.com/emails';
 const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
+// The sender address alone; the display name comes from emailFromName(row) ('Time Off' for Time Off events).
+const RESEND_FROM_ADDRESS = 'notifications@notify.meridianbi.app';
 // Recipient policy: see the file header's "EMAIL RECIPIENT GATE" comment (readTimeOffEmailConfig).
 
 const CORS = {
@@ -216,7 +218,7 @@ Deno.serve(async (req: Request) => {
           const resp = await fetch(RESEND_URL, {
             method: 'POST',
             headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ from: RESEND_FROM, to: [to], subject, html }),
+            body: JSON.stringify({ from: `${emailFromName(row)} <${RESEND_FROM_ADDRESS}>`, to: [to], subject, html }),
           });
           if (resp.ok) emailsSent++; else {
             emailsFailed++;
