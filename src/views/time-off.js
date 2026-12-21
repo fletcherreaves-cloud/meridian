@@ -82,6 +82,9 @@ import { ModalShell } from '../components/ModalShell.js';
 import { Ph, phLabel, registerPhIcons } from '../components/Ph.js';
 import { PH_TIMEOFF } from './time-off-icons.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
+// Person Browse + forgiving name search (2026-12-21), kept on their own lines so they don't collide with other edits to the imports above.
+import { simpleSelectStyle } from '../components/PanelControls.js';
+import { searchPeopleByName, browsePeople, browseTierOptions } from '../engine/time-off.js';
 import { exportReportCSV, exportReportPDF, printReportHTML } from '../utils/report-export.js';
 import { printHtml } from '../utils/print-html.js';
 import { withAlpha } from '../utils/fmt.js';
@@ -2208,6 +2211,57 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
   );
 }
 
+// ── Browse people (owner ask, 2026-12-21) ──────────────────────────────────────────────────────────
+// "should we offer a way to search a list of active people through a dropdown or something? Like an advanced
+// search option out to the side ... selecting scope and narrowing down lists and allowing to select when the
+// individual is found." Opened from a "Browse" button beside a single-person search box. `rows` is exactly the
+// list that search box already searches (the caller's own filtering decides who is listable, so Browse can never
+// show someone the screen itself would not). Scope uses the same LocationSelector + allScopeLocs/locTree every
+// other Time Off scope filter uses; membership is browsePeople's rowInLocationScope rule. Picking a row calls
+// onPick(row), the same handler a search result's click calls.
+export function PersonBrowsePanel({ rows = [], onPick, onClose, title = 'Browse people', describe = null, rowKey = r => r.personId || r.id }) {
+  const [locValue, setLocValue] = useState({ level: 'all', id: null });
+  const [tier, setTier] = useState('all');
+  const [q, setQ] = useState('');
+  const scopeLocs = useMemo(() => locValue.level === 'all' ? allScopeLocs() : locationSelectorLocs(locValue, locTree()), [locValue, _enabledStates.join(',')]);
+  const tiers = useMemo(() => browseTierOptions(rows), [rows]);
+  const { rows: list, approximate } = useMemo(() => browsePeople(rows, { scopeLocs, okLocs: _OK_LOCS, tier, query: q }), [rows, scopeLocs, tier, q]);
+  const sub = r => describe ? describe(r) : `${r.loc ? sName(r.loc) : 'District/patch'} · ${rosterTierOf(r)}`;
+  const tierLabel = t => t === JOB_TIER.UNCLASSIFIED ? 'Other' : t;
+  return div({ 'data-person-browse': true, style: { border: '.5px solid var(--bdr)', borderRadius: 10, background: 'var(--surf)', padding: 12, display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 } },
+      div(null, h(Eyebrow, null, 'Browse'), div({ style: { fontWeight: 800, fontSize: 14 } }, title)),
+      btn({ type: 'button', onClick: onClose, 'data-browse-close': true, 'aria-label': 'Close browse', style: { background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', display: 'inline-flex', padding: 4 } }, h(Ph, { name: 'x', size: 'md' }))),
+    div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
+      lbl({ style: { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10.5, fontWeight: 700, color: 'var(--text3)' } }, 'Where',
+        h(LocationSelector, { stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', value: locValue, onChange: setLocValue })),
+      lbl({ style: { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10.5, fontWeight: 700, color: 'var(--text3)' } }, 'Role',
+        h('select', { 'data-browse-tier': true, value: tier, onChange: e => setTier(e.target.value), style: simpleSelectStyle },
+          h('option', { value: 'all' }, 'All roles'),
+          tiers.map(t => h('option', { key: t, value: t }, tierLabel(t))))),
+      lbl({ style: { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', flex: '1 1 160px', minWidth: 0 } }, 'Name',
+        h('input', { 'data-browse-search': true, type: 'text', value: q, onChange: e => setQ(e.target.value), placeholder: 'Any part of the name…', autoComplete: 'off',
+          style: { padding: '5px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12, width: '100%', boxSizing: 'border-box' } }))),
+    div({ 'data-browse-count': list.length, style: { fontSize: 11, color: 'var(--text3)' } },
+      `${list.length} ${list.length === 1 ? 'person' : 'people'}` + (approximate && list.length ? ' with a close spelling' : '') + ', A to Z'),
+    !list.length
+      ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '6px 0' } }, 'No one here. Try All Locations, All roles, or fewer letters.')
+      : div({ style: { display: 'flex', flexDirection: 'column', border: '.5px solid var(--bdr)', borderRadius: 8, overflowY: 'auto', maxHeight: 300 } },
+          list.map((r, i) => btn({ key: rowKey(r), type: 'button', 'data-browse-row': rowKey(r), onClick: () => onPick(r),
+            style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', border: 'none', borderTop: i ? '.5px solid var(--bdr)' : 'none', background: i % 2 ? 'var(--surf2)' : 'var(--surf)', color: 'var(--text)', textAlign: 'left', cursor: 'pointer', width: '100%', flexShrink: 0 } },
+            h(Avatar, { name: r.name, color: roleColor(r.role), size: 26 }),
+            div({ style: { minWidth: 0 } },
+              div({ style: { fontWeight: 700, fontSize: 12.5 } }, r.name),
+              div({ style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, sub(r)))))),
+  );
+}
+// The small "Browse" button that sits beside a person search box.
+function _browseBtn(onClick, open, extra = {}) {
+  return btn({ type: 'button', onClick, 'aria-expanded': open, ...extra,
+    style: { padding: '7px 12px', borderRadius: 8, border: `.5px solid ${open ? 'var(--accent)' : 'var(--bdr)'}`, background: open ? 'var(--surf2)' : 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 } },
+    'Browse');
+}
+
 // ── Merge Duplicate Profiles (owner ask, 2026-12-12) ────────────────────────────────────────────
 // Two REAL accounts (two profiles rows, each with its own Supabase auth login) for the same
 // human -- a manually-invited account and one picked up through LifeLenz roster/bulk-onboarding
@@ -2223,19 +2277,28 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
 // suggestions; "Or merge two people you pick" below is the admin-only manual override for a case
 // the detector misses entirely or mismatches -- it needs no detected pair at all, just two
 // distinct profiles.
-function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose }) {
+export function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose, roster = [] }) {
   const [busyKey, setBusyKey]   = useState(null); // pairKey + '::a' or '::b' (which side is being KEPT)
   const [msg, setMsg]           = useState('');
   const [result, setResult]     = useState(null); // last successful merge's reassigned_counts, for a plain confirmation
   // Manual picker state -- two independent search boxes, each resolving to a chosen profile.
   const [searchA, setSearchA] = useState(''); const [pickA, setPickA] = useState(null);
   const [searchB, setSearchB] = useState(''); const [pickB, setPickB] = useState(null);
-  const candidatesA = useMemo(() => !searchA.trim() ? [] : profiles
-    .filter(p => p.id !== pickB?.id && !p.merged_into && !p.disabled_at && nameMatches(p.name, searchA))
-    .slice(0, 8), [profiles, searchA, pickB]);
-  const candidatesB = useMemo(() => !searchB.trim() ? [] : profiles
-    .filter(p => p.id !== pickA?.id && !p.merged_into && !p.disabled_at && nameMatches(p.name, searchB))
-    .slice(0, 8), [profiles, searchB, pickA]);
+  // Who either picker can list: active, un-merged profiles, each carrying its roster row's home store and job code
+  // (when it has one) so Browse can narrow by store and role. Search and Browse both read this one list.
+  const pickable = useMemo(() => {
+    const byPerson = new Map((roster || []).filter(r => r && r.personId).map(r => [r.personId, r]));
+    return (profiles || []).filter(p => !p.merged_into && !p.disabled_at).map(p => {
+      const rr = byPerson.get(p.id);
+      return { ...p, loc: rr?.loc ?? null, jobTitleCode: rr?.jobTitleCode ?? null, accessibleLocs: p.accessible_locs || rr?.accessibleLocs || null };
+    });
+  }, [profiles, roster]);
+  const sideSearch = (search, otherPick) => !search.trim() ? { rows: [], approximate: false }
+    : searchPeopleByName(pickable.filter(p => p.id !== otherPick?.id), search);
+  const resA = useMemo(() => sideSearch(searchA, pickB), [pickable, searchA, pickB]);
+  const resB = useMemo(() => sideSearch(searchB, pickA), [pickable, searchB, pickA]);
+  const candidatesA = resA.rows.slice(0, 8), candidatesB = resB.rows.slice(0, 8);
+  const [browseSide, setBrowseSide] = useState(null); // 'A' | 'B' | null -- which picker's Browse list is open
   const manualCheck = validateMergePair({ duplicate: pickB, canonical: pickA });
 
   async function doMerge(duplicate, canonical, busyTag) {
@@ -2291,9 +2354,9 @@ function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose }) {
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 8 } },
           'Or merge two people you pick'),
         div({ style: { fontSize: 11, color: 'var(--text3)', marginBottom: 8 } }, 'For a case the detector missed, or mismatched -- pick any two profiles directly.'),
-        div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
-          [{ label: 'Duplicate (will be disabled)', search: searchA, setSearch: setSearchA, pick: pickA, setPick: setPickA, cands: candidatesA },
-           { label: 'Keep (canonical)', search: searchB, setSearch: setSearchB, pick: pickB, setPick: setPickB, cands: candidatesB }].map(col =>
+        div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 } },
+          [{ side: 'A', label: 'Duplicate (will be disabled)', search: searchA, setSearch: setSearchA, pick: pickA, setPick: setPickA, cands: candidatesA, res: resA },
+           { side: 'B', label: 'Keep (canonical)', search: searchB, setSearch: setSearchB, pick: pickB, setPick: setPickB, cands: candidatesB, res: resB }].map(col =>
             div({ key: col.label, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
               div({ style: { fontSize: 10.5, color: 'var(--text3)', fontWeight: 700 } }, col.label),
               col.pick
@@ -2301,12 +2364,25 @@ function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose }) {
                     div({ style: { fontSize: 12, fontWeight: 700 } }, col.pick.name),
                     btn({ onClick: () => col.setPick(null), style: { background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 14, display: 'inline-flex' }, 'aria-label': 'Clear selection' }, h(Ph, { name: 'x', size: 'md' })))
                 : h(React.Fragment, null,
-                    h('input', { type: 'text', value: col.search, onChange: e => col.setSearch(e.target.value), placeholder: 'Search by name…',
-                      style: { padding: '7px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 } }),
+                    div({ style: { display: 'flex', gap: 6 } },
+                      h('input', { type: 'text', value: col.search, onChange: e => col.setSearch(e.target.value), placeholder: 'Search by name…', 'data-merge-search': col.side,
+                        style: { flex: 1, minWidth: 0, padding: '7px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 } }),
+                      _browseBtn(() => setBrowseSide(browseSide === col.side ? null : col.side), browseSide === col.side, { 'data-merge-browse': col.side })),
+                    col.res.approximate && !!col.cands.length && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, 'No exact match. Close spellings:'),
                     !!col.cands.length && div({ style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 140, overflowY: 'auto' } },
                       col.cands.map(p => btn({ key: p.id, onClick: () => { col.setPick(p); col.setSearch(''); },
                         style: { textAlign: 'left', padding: '5px 8px', borderRadius: 4, border: 'none', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5 } },
-                        p.name + (p.email ? ` (${p.email})` : '')))))))),
+                        p.name + (p.email ? ` (${p.email})` : '')))),
+                    col.res.rows.length > col.cands.length && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `${col.res.rows.length - col.cands.length} more. Use Browse to see everyone.`))))),
+        browseSide && !(browseSide === 'A' ? pickA : pickB) && div({ style: { marginTop: 10 } },
+          h(PersonBrowsePanel, {
+            title: browseSide === 'A' ? 'Pick the duplicate (will be disabled)' : 'Pick the one to keep',
+            rows: pickable.filter(p => p.id !== (browseSide === 'A' ? pickB : pickA)?.id),
+            rowKey: p => p.id,
+            describe: p => [p.loc ? sName(p.loc) : null, p.email || roleLabelOf(p.role)].filter(Boolean).join(' · '),
+            onPick: p => { if (browseSide === 'A') { setPickA(p); setSearchA(''); } else { setPickB(p); setSearchB(''); } setBrowseSide(null); },
+            onClose: () => setBrowseSide(null),
+          })),
         div({ style: { marginTop: 10, display: 'flex', alignItems: 'center', gap: 10 } },
           btn({ onClick: () => doMerge(pickA, pickB, 'manual'), disabled: !manualCheck.ok || !!busyKey,
             style: { fontSize: 12, padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: (!manualCheck.ok || busyKey) ? .6 : 1 } },
@@ -2912,7 +2988,11 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
   }, [roster, pendingInvites, profiles, accountStatus]);
   const person = personId ? people.find(p => p.personId === personId) || null : null;
   const q = query.trim().toLowerCase();
-  const matches = !person && q ? people.filter(p => nameMatches(p.name, q)).slice(0, 8) : [];
+  // Every word in any order, then close spellings if nobody matches (searchPeopleByName, 2026-12-21). Still shows 8;
+  // Browse lists everyone.
+  const search = useMemo(() => !person && q ? searchPeopleByName(people, q) : { rows: [], approximate: false }, [people, person, q]);
+  const matches = search.rows.slice(0, 8);
+  const [browseOpen, setBrowseOpen] = useState(false);
   const storeOf = p => (p.loc ? sName(p.loc) : 'District/patch');
 
   const vacBal = person ? balances.find(b => b.personId === person.personId && b.bucket === 'vacation' && Number(b.year) === Number(year)) || null : null;
@@ -2935,7 +3015,7 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
   const overlaps = !problem ? entries.filter(r => (r.status === 'approved' || r.status === 'pending') && r.startDate <= end && r.endDate >= start) : [];
   const canSave = !!person && !problem && !over && !saving && !demoMode;
 
-  function pickPerson(p) { setPersonId(p.personId); setQuery(p.name || ''); clearForm(); setMsg(null); setConfirmRemoveId(null); }
+  function pickPerson(p) { setPersonId(p.personId); setQuery(p.name || ''); setBrowseOpen(false); clearForm(); setMsg(null); setConfirmRemoveId(null); }
   function changePerson() { setPersonId(null); setQuery(''); clearForm(); setMsg(null); setConfirmRemoveId(null); }
   function clearForm() { setStart(''); setEnd(''); setDaysStr(''); setNote(''); }
   // Days follows the dates: 5 per full week + up to 5 leftover days (vacationDaysForRange, owner
@@ -3012,16 +3092,24 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
               div({ style: { fontSize: 12, color: 'var(--text3)' } }, `${storeOf(person)} · ${rosterTierOf(person)}`)),
             btn({ type: 'button', onClick: changePerson, style: { padding: '8px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Change person'))
         : div(null,
-            h('input', { id: 'rv-search', 'data-rv-search': true, type: 'text', value: query, autoComplete: 'off', placeholder: 'Start typing a name…',
-              onChange: e => setQuery(e.target.value), style: _rvInput }),
-            q && div({ style: { marginTop: 6, display: 'flex', flexDirection: 'column', border: '.5px solid var(--bdr)', borderRadius: 8, overflow: 'hidden' } },
+            div({ style: { display: 'flex', gap: 8, alignItems: 'stretch' } },
+              h('input', { id: 'rv-search', 'data-rv-search': true, type: 'text', value: query, autoComplete: 'off', placeholder: 'Start typing a name…',
+                onChange: e => setQuery(e.target.value), style: { ..._rvInput, flex: 1, minWidth: 0, width: 'auto' } }),
+              _browseBtn(() => setBrowseOpen(o => !o), browseOpen, { 'data-rv-browse': true, title: 'See everyone, narrowed by store and role' })),
+            browseOpen && div({ style: { marginTop: 8 } },
+              h(PersonBrowsePanel, { title: 'Who is taking vacation?', rows: people, onPick: pickPerson, onClose: () => setBrowseOpen(false),
+                describe: p => `${storeOf(p)} · ${rosterTierOf(p)}` })),
+            !browseOpen && q && search.approximate && matches.length > 0 && div({ 'data-rv-approx': true, style: { marginTop: 6, fontSize: 11.5, color: 'var(--text3)' } }, 'No exact match. Close spellings:'),
+            !browseOpen && q && div({ style: { marginTop: 6, display: 'flex', flexDirection: 'column', border: '.5px solid var(--bdr)', borderRadius: 8, overflow: 'hidden' } },
               matches.length ? matches.map((p, i) => btn({ key: p.personId, type: 'button', 'data-rv-result': p.personId, onClick: () => pickPerson(p),
                 style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', border: 'none', borderTop: i ? '.5px solid var(--bdr)' : 'none', background: i % 2 ? 'var(--surf2)' : 'var(--surf)', color: 'var(--text)', textAlign: 'left', cursor: 'pointer', width: '100%' } },
                 h(Avatar, { name: p.name, color: roleColor(p.role), size: 28 }),
                 div({ style: { minWidth: 0 } },
                   div({ style: { fontWeight: 700, fontSize: 13 } }, p.name),
                   div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, `${storeOf(p)} · ${rosterTierOf(p)}`))))
-                : div({ style: { padding: '10px 12px', fontSize: 12, color: 'var(--text3)' } }, 'No one by that name. Deactivated people and invites not yet accepted are not listed.'))),
+                : div({ style: { padding: '10px 12px', fontSize: 12, color: 'var(--text3)' } }, 'No one by that name. Try Browse to pick from a list. Deactivated people and invites not yet accepted are not listed.')),
+            !browseOpen && q && search.rows.length > matches.length && div({ 'data-rv-more': true, style: { marginTop: 4, fontSize: 11.5, color: 'var(--text3)' } },
+              `${search.rows.length - matches.length} more match. Keep typing, or use Browse to see everyone.`)),
     ], { padding: 14 }),
 
     // 2. Balance + entries
@@ -3973,7 +4061,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       stagedEmails: stagedRows.map(r => r.email) }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
     bulkImportOpen && h(BulkImportTool, { profiles, onChanged, onClose: () => setBulkImportOpen(false), createdBy: me?.id }),
-    dupMergeOpen && canMergeProfiles && h(MergeDuplicateProfilesModal, { profiles, pairs: duplicatePairs, onChanged, onClose: () => setDupMergeOpen(false) }),
+    dupMergeOpen && canMergeProfiles && h(MergeDuplicateProfilesModal, { profiles, roster, pairs: duplicatePairs, onChanged, onClose: () => setDupMergeOpen(false) }),
     linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
     roleStoresTarget && h(RoleStoresEditModal, {
       row: roleStoresTarget, profiles, onChanged, onClose: () => setRoleStoresTarget(null),

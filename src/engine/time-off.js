@@ -1404,10 +1404,62 @@ export function daysRequested(startDate, endDate) {
 export function foldName(s) {
   return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
+// Every word of the query must appear somewhere in the name, in any order (owner, 2026-12-21: "make it where they
+// have to know the exact spelling?"). "smith jo" finds "Joann Smith"; one word behaves exactly as before (a plain
+// accent/case-blind substring, so "Zuk" still finds "Zükarr"). Sync Exceptions does NOT use this -- suggestSyncMatch
+// keeps its exact folded-name rule.
+function _queryWords(query) { return foldName(query).trim().split(/\s+/).filter(Boolean); }
 export function nameMatches(name, query) {
-  const q = foldName(query).trim().replace(/\s+/g, ' ');
-  if (!q) return true;
-  return foldName(name).replace(/\s+/g, ' ').includes(q);
+  const words = _queryWords(query);
+  if (!words.length) return true;
+  const n = foldName(name).replace(/\s+/g, ' ');
+  return words.every(w => n.includes(w));
+}
+
+// True when a and b differ by at most one inserted, deleted or changed letter.
+function _withinOneEdit(a, b) {
+  if (a === b) return true;
+  const la = a.length, lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < la && j < lb) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (la > lb) i++; else if (lb > la) j++; else { i++; j++; }
+  }
+  return edits + (la - i) + (lb - j) <= 1;
+}
+// The typo-tolerant fallback: every query word either appears in the name (as nameMatches), or is 4+ letters and
+// is one letter away from a whole word of the name ("Zukar" -> "Zükarr", "obrien" -> "O'Brien"). Two swapped
+// letters ("Jhon") count as two edits, so they are not caught. Only used when the plain match finds nobody -- see searchPeopleByName.
+export function nameMatchesApprox(name, query) {
+  const words = _queryWords(query);
+  if (!words.length) return true;
+  const folded = foldName(name).replace(/\s+/g, ' ');
+  const nameWords = folded.split(/[\s-]+/).filter(Boolean);
+  return words.every(w => folded.includes(w) || (w.length >= 4 && nameWords.some(nw => _withinOneEdit(w, nw))));
+}
+// One search over a list of people. Plain matches (nameMatches) when there are any; otherwise the close spellings
+// (nameMatchesApprox), flagged `approximate` so the screen can say so. Input order is kept.
+export function searchPeopleByName(rows = [], query, getName = r => r && r.name) {
+  const list = rows || [];
+  if (!_queryWords(query).length) return { rows: list.slice(), approximate: false };
+  const exact = list.filter(r => nameMatches(getName(r), query));
+  if (exact.length) return { rows: exact, approximate: false };
+  return { rows: list.filter(r => nameMatchesApprox(getName(r), query)), approximate: true };
+}
+// The Browse list beside a person search (owner, 2026-12-21): everyone in `rows` (the caller passes only the people
+// that screen already shows) inside the chosen store scope and role/tier, narrowed by an optional name, A to Z.
+// scopeLocs null = every store; scope membership is the Users list's own rowInLocationScope rule.
+export function browsePeople(rows = [], { scopeLocs = null, okLocs = [], tier = 'all', query = '' } = {}) {
+  const inScope = (rows || []).filter(r => r && (tier === 'all' || rosterTierOf(r) === tier) && rowInLocationScope(r, scopeLocs, okLocs));
+  const { rows: hits, approximate } = searchPeopleByName(inScope, query);
+  return { rows: hits.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))), approximate };
+}
+// The role/tier choices the Browse list offers: only tiers somebody in `rows` actually has, in roster order.
+export function browseTierOptions(rows = []) {
+  const present = new Set((rows || []).map(rosterTierOf));
+  return ROSTER_TIER_ORDER.filter(t => present.has(t));
 }
 
 // Default vacation days for an admin-recorded date range on the Record Vacation screen (owner,
