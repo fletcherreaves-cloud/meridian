@@ -55,6 +55,10 @@ describe('Time-Off-only lean startup (real App, recording client)', () => {
   it('requests only Time Off / identity / notification tables, no storage, and renders the Time Off shell', async () => {
     setLeanTimeOffStartup('u1', true);
     await mount();
+    // The Time Off panel is a lazy chunk. mount() waits a fixed ~0.6s, which is not always enough
+    // under a loaded full-suite run (seen 2026-12-21: the shell still said "Loading…"). Wait for
+    // the panel itself (up to ~6s more) instead of a fixed time, then check everything as before.
+    for (let i = 0; i < 150 && !/Help/.test(container.textContent); i++) await act(async () => { await new Promise(r => setTimeout(r, 40)); });
     const tables = [...new Set(calls.map(c => c.tbl))];
     expect(tables.filter(t => OPERATIONAL.includes(t)), 'operational tables requested').toEqual([]);
     expect(storage, 'storage fetches').toEqual([]);

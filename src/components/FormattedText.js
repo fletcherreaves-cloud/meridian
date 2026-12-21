@@ -23,7 +23,9 @@ function inline(tokens, keyBase) {
 export function FormattedText({ text, style }) {
   const blocks = parseBlocks(text);
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, ...(style || {}) } },
-    blocks.map((b, bi) => b.type === 'ul'
+    blocks.map((b, bi) => b.type === 'img'
+      ? h('img', { key: bi, src: b.src, alt: b.alt, loading: 'lazy', style: { display: 'block', maxWidth: '100%', height: 'auto', borderRadius: 8 } })
+      : b.type === 'ul'
       ? h('ul', { key: bi, style: { margin: 0, paddingLeft: 20 } },
           b.items.map((it, ii) => h('li', { key: ii }, inline(it, `${bi}-${ii}`))))
       : h('p', { key: bi, style: { margin: 0 } },
