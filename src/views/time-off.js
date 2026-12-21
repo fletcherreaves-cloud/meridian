@@ -9208,7 +9208,9 @@ export function AdminAnnouncementsTab({ roster = [] }) {
 // `profileOpen` / `onCloseProfile` (owner, 2026-12-21: "Should we add change email as an option here. Anything else"):
 // the Time Off only avatar opens TimeOffProfileScreen (who approves you, notification settings, change email, sign
 // out) in place of the panel. The screen existed but was never mounted; the minimal shell's avatar now opens it.
-export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsRole = null, viewAsScope = null, profileOpen = false, onCloseProfile = null }) {
+// `compactHeader` (owner, 2026-12-21): inside the Time Off only shell, whose top bar already says TIME OFF and holds the
+// bell and the profile initial, the panel drops its own TIME OFF title. Help, the admin controls and the version stay.
+export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsRole = null, viewAsScope = null, profileOpen = false, onCloseProfile = null, compactHeader = false }) {
   const [me, setMe] = useState(null);
   const [profiles, setProfiles] = useState([]);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -9572,8 +9574,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
 
   return div({ ..._toRoot, style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, background: 'var(--bg)' } },
     error && div({ style: { padding: '8px 14px', color: 'var(--crit)', fontSize: 12 } }, error),
-    div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', padding: '14px 14px 0' } },
-      h(TimeOffBrandMark),
+    div({ 'data-timeoff-header': true, style: { display: 'flex', alignItems: 'center', justifyContent: compactHeader ? 'flex-end' : 'space-between', gap: 10, flexWrap: 'wrap', padding: compactHeader ? '4px 14px 0' : '14px 14px 0' } },
+      !compactHeader && h(TimeOffBrandMark),
       // Simulation label (owner ask, 2026-12-07) -- the shell-level "View As" banner already
       // shows above this whole panel, but this file forces its own fixed light palette
       // (_toRoot) and is often opened as a full RoutePanelShell, so a second, concrete reminder
