@@ -535,6 +535,12 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
   useEffect(() => {
     if (bucket === 'holiday' && startDate && endDate !== startDate) setEndDate(startDate);
   }, [bucket, startDate, endDate]);
+  // End follows Start when it is empty or earlier (owner phone test, 2026-12-21: Start Jan 21 2027 next to an End of
+  // Dec 22 2026). Picking Start first now gives a one-day range the person can stretch, never a backwards one.
+  function onStartChange(v) {
+    setStartDate(v);
+    if (v && (!endDate || endDate < v)) setEndDate(v);
+  }
 
   async function submit() {
     // Defense in depth -- the UI below never renders a submit button while vacationLocked, but
@@ -658,12 +664,13 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
                 style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
               div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'Holidays are always a single day -- any day within the holiday\'s own month (Memorial Day → May, Thanksgiving → November, Christmas → December).'))
           : div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
-              div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
-                h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
-                  style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
-              div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
-                h('input', { type: 'date', value: endDate, onChange: e => setEndDate(e.target.value),
-                  style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+              // minWidth 0 + boxSizing: iOS date inputs carry an intrinsic width that pushed End past the card edge.
+              div({ style: { minWidth: 0 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
+                h('input', { type: 'date', value: startDate, 'data-req-start': true, onChange: e => onStartChange(e.target.value),
+                  style: { width: '100%', minWidth: 0, boxSizing: 'border-box', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+              div({ style: { minWidth: 0 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
+                h('input', { type: 'date', value: endDate, min: startDate || undefined, 'data-req-end': true, onChange: e => setEndDate(e.target.value),
+                  style: { width: '100%', minWidth: 0, boxSizing: 'border-box', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
             ),
         nDays > 0 && div({ style: {
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
