@@ -14,6 +14,7 @@
 // proceeds only once the whole queue is empty.
 import * as React from 'react';
 import { ModalShell } from '../components/ModalShell.js';
+import { FormattedText } from '../components/FormattedText.js';
 import { acknowledgeTimeOffAnnouncement } from '../lib/supabase.js';
 
 const h = React.createElement;
@@ -66,7 +67,7 @@ export function TimeOffAnnouncementGate({ announcements, onAcknowledged }) {
       }, busy ? 'Working…' : "I've read this"),
     ),
   },
-    div({ style: { padding: 18, fontSize: 13.5, color: 'var(--text)', whiteSpace: 'pre-wrap', lineHeight: 1.5 } },
-      current.body),
+    div({ style: { padding: 18, fontSize: 13.5, color: 'var(--text)', lineHeight: 1.5 } },
+      h(FormattedText, { text: current.body })),
   );
 }

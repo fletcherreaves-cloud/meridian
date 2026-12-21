@@ -12,6 +12,7 @@
 // supabase/functions/sage-chat/index.ts's own src/engine/ imports already established (see that
 // file's header comment). This is deliberately NOT a second copy of the precedence rule.
 import { resolveTargetUserIds, filterSubscriptionsByUserIds } from '../../../scripts/lib/notification-targets.mjs';
+import { formatToHtml } from '../../../src/engine/simple-format.js';
 
 export { resolveTargetUserIds, filterSubscriptionsByUserIds };
 
@@ -140,10 +141,17 @@ export function buildEmailContent(row, appUrl) {
   const url = buildPushUrl(row, appUrl);
   const timeOff = row?.type === 'time_off';
   const title = escapeHtml(row?.title || (timeOff ? 'Time Off' : 'Meridian'));
+  // A formatted announcement (payload.formattedBody, set by createTimeOffAnnouncement when the
+  // message uses **bold**/bullets/links) renders through the shared formatter; everything else
+  // keeps the plain, escaped detail. row.detail always holds the plain-text version, so the bell
+  // and device notifications never show markup.
+  const formatted = typeof row?.payload?.formattedBody === 'string' && row.payload.formattedBody.trim()
+    ? formatToHtml(row.payload.formattedBody, { pStyle: 'margin:0 0 14px;color:#555;line-height:1.5' }) : '';
   const detail = escapeHtml(row?.detail || '').replace(/\r?\n/g, '<br>');
+  const body = formatted || (detail ? `<p style="margin:0 0 14px;color:#555;line-height:1.5">${detail}</p>` : '');
   const html = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:14px;color:#222;max-width:480px">
 <p style="margin:0 0 10px;font-weight:700;font-size:16px">${title}</p>
-${detail ? `<p style="margin:0 0 14px;color:#555;line-height:1.5">${detail}</p>` : ''}
+${body}
 <p style="margin:0"><a href="${url}" style="color:#0a66c2">${timeOff ? 'Open Time Off' : 'Open in Meridian'}</a></p>
 </div>`;
   // subject stays the raw (unescaped) title -- a mail header/JSON string field, not HTML, so

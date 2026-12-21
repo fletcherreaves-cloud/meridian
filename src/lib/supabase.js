@@ -11420,16 +11420,23 @@ export async function submitTimeOffRequest({ personId, loc, bucket, startDate, e
 // to deep-link to, so they never pass it.
 // Never throws -- a failed notification insert (or a failed/undeployed push send) must never
 // block the real state change (the approve/deny/submit itself) it's attached to.
-export async function notifyTimeOffEvent({ userId, title, detail, loc, requestId } = {}) {
+// `inApp` / `email` / `extraPayload` (announcement channels, owner ask 2026-12-21): an
+// announcement sent as Email only must not show in the bell, so its notification row is written
+// already dismissed (the bell's loaders all filter dismissed_at server-side) while send-push still
+// emails it. Every other caller keeps the defaults (bell + email, as before).
+export async function notifyTimeOffEvent({ userId, title, detail, loc, requestId, inApp = true, email = true, extraPayload = null } = {}) {
   if (!supabase || !userId || !title) return { saved: 0 };
+  if (!inApp && !email) return { saved: 0 };
   try {
+    const payload = requestId || extraPayload ? { ...(extraPayload || {}), ...(requestId ? { requestId } : {}) } : null;
     const row = {
       ...buildAppNotification({
         type: 'time_off', title, detail, loc, severity: 'info', link: 'time-off',
-        payload: requestId ? { requestId } : null,
-        notifyPush: true, notifyEmail: true,
+        payload,
+        notifyPush: !!inApp, notifyEmail: !!email,
       }),
       target_user_ids: [userId],
+      ...(inApp ? {} : { dismissed_at: new Date().toISOString() }),
     };
     const res = await insertAppNotifications([row]);
     const id = res?.ids?.[0];
@@ -12314,6 +12321,7 @@ function _mapTimeOffAnnouncementRow(r) {
     audienceType: r.audience_type, audienceValue: r.audience_value || null,
     createdBy: r.created_by, createdAt: r.created_at,
     active: !!r.active, expiresAt: r.expires_at || null,
+    channels: Array.isArray(r.channels) ? r.channels : null,
   };
 }
 
@@ -12410,12 +12418,22 @@ export async function acknowledgeTimeOffAnnouncement(readId) {
 // lifecycle event already uses -- never a parallel push mechanism. The push is additive and
 // non-blocking: the forced splash's guarantee comes entirely from the reads rows just written,
 // not from whether any push succeeds.
-export async function createTimeOffAnnouncement({ title, body, audienceType, audienceValue, roster = [] }) {
+// `channels` (owner ask, 2026-12-21: "select send as Alert, Email ... or a combination"):
+//   'alert' -- the forced login splash (time_off_announcement_reads rows) plus the bell.
+//   'email' -- an email through send-push (still owner-only until "start emails").
+// At least one is required. The message may use the simple formatting in
+// src/engine/simple-format.js; the splash and email render it, the bell gets plain text.
+export const ANNOUNCEMENT_CHANNELS = ['alert', 'email'];
+export async function createTimeOffAnnouncement({ title, body, audienceType, audienceValue, roster = [], channels = ANNOUNCEMENT_CHANNELS }) {
   if (!supabase) return { error: 'Supabase not configured' };
   const t = String(title || '').trim();
   const b = String(body || '').trim();
   if (!t) return { error: 'title is required' };
   if (!b) return { error: 'body is required' };
+  const ch = ANNOUNCEMENT_CHANNELS.filter(c => (channels || []).includes(c));
+  if (!ch.length) return { error: 'Pick at least one way to send it (Alert or Email).' };
+  const sendAlert = ch.includes('alert');
+  const sendEmail = ch.includes('email');
   const { eligible } = resolveAnnouncementAudience({ audienceType, audienceValue }, { roster });
   if (!eligible.length) return { error: 'No eligible recipients with an account resolved from this audience -- nothing was sent.' };
 
@@ -12424,8 +12442,15 @@ export async function createTimeOffAnnouncement({ title, body, audienceType, aud
     title: t, body: b, audience_type: audienceType,
     audience_value: audienceType === 'bulk' ? null : (audienceValue || null),
     created_by: user?.id || null,
+    channels: ch,
   };
-  const { data, error } = await supabase.from('time_off_announcements').insert(row).select('id').maybeSingle();
+  let { data, error } = await supabase.from('time_off_announcements').insert(row).select('id').maybeSingle();
+  // Until schema-timeoff-announcement-channels-2026-12-21.sql runs, the channels column is missing:
+  // send without it (the audit log below still records which channels were used).
+  if (error && /channels/.test(error.message || '') && /column|schema cache/i.test(error.message || '')) {
+    const { channels: _omit, ...legacyRow } = row;
+    ({ data, error } = await supabase.from('time_off_announcements').insert(legacyRow).select('id').maybeSingle());
+  }
   if (error) {
     if (_isMissingTable(error)) {
       console.error('[time_off_announcements] Table does not exist in Supabase. Run supabase/schema-time-off-announcements-2026-12-12.sql.');
@@ -12436,20 +12461,27 @@ export async function createTimeOffAnnouncement({ title, body, audienceType, aud
   }
   const announcementId = data?.id;
 
-  const readRows = eligible.map(r => ({ announcement_id: announcementId, person_id: r.personId }));
-  const { error: readsError } = await supabase.from('time_off_announcement_reads').insert(readRows);
-  if (readsError) {
-    console.error('[time_off_announcement_reads] insert error (announcement was created but delivery rows were not):', readsError.message);
-    return { error: readsError.message, id: announcementId };
+  if (sendAlert) {
+    const readRows = eligible.map(r => ({ announcement_id: announcementId, person_id: r.personId }));
+    const { error: readsError } = await supabase.from('time_off_announcement_reads').insert(readRows);
+    if (readsError) {
+      console.error('[time_off_announcement_reads] insert error (announcement was created but delivery rows were not):', readsError.message);
+      return { error: readsError.message, id: announcementId };
+    }
   }
 
   await writeTimeOffAuditLog({ action: 'announcement.send', targetType: 'time_off_announcements', targetId: announcementId, after: { ...row, targetCount: eligible.length } });
 
-  // Best-effort push/email, one per target -- fire-and-forget (notifyTimeOffEvent already never
-  // throws), same "never block the real state change on the notification channel" discipline
-  // every other Time Off notify call site in this file follows.
+  // Bell + email, one per target -- fire-and-forget (notifyTimeOffEvent already never throws), same
+  // "never block the real state change on the notification channel" discipline every other Time
+  // Off notify call site in this file follows. detail is always plain text (bell, device
+  // notification); a formatted message also rides along as payload.formattedBody for the email.
+  const { formatToPlain, hasFormatting } = await import('../engine/simple-format.js');
+  const plain = formatToPlain(b);
+  const extraPayload = { announcementId, ...(hasFormatting(b) ? { formattedBody: b } : {}) };
   for (const r of eligible) {
-    notifyTimeOffEvent({ userId: r.personId, title: `New announcement: ${t}`, detail: b, loc: r.loc }).catch(() => {});
+    notifyTimeOffEvent({ userId: r.personId, title: `New announcement: ${t}`, detail: plain, loc: r.loc,
+      inApp: sendAlert, email: sendEmail, extraPayload }).catch(() => {});
   }
 
   return { error: null, id: announcementId, targetCount: eligible.length };

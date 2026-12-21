@@ -601,6 +601,63 @@ export function buildStagedInviteRows(pendingInvites = [], { profiles = [] } = {
 // "Office / Above Store" filter on the Users panel (owner, 2026-12-19): anyone whose home store is Office (99999)
 // or whose role sits above a single store -- owners, DO/OM, supervisors, office, maintenance, IT, people/training.
 export const ABOVE_STORE_ROLES = new Set(['admin', 'owner', 'vp', 'do', 'om', 'area_supervisor', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support']);
+// OM rows (owner ask 2026-12-19: "add filter button for om too"): nobody's account role is 'om'
+// today -- the OMs hold area_supervisor/do roles -- so a row also counts as OM when its name is an
+// OM in the org map (omGroups). Moved here from views/time-off.js (2026-12-21) so the Users tab and
+// the announcement Group picker share one definition.
+const _omNameKey = n => String(n || '').toLowerCase().replace(/[^a-z]/g, '');
+export function isOmRow(row) {
+  if (!row) return false;
+  if (row.role === 'om') return true;
+  const k = _omNameKey(row.name);
+  return !!k && Object.keys(omGroups() || {}).some(n => _omNameKey(n) === k);
+}
+
+// Role filter pills, in the order and with the labels the Users tab shows (owner, 2026-12-21:
+// "add the same sort options as elsewhere for the group options too"). Shared by the Users tab and
+// the announcement Group picker so the two can't drift.
+//   'office'      -- Office / Above Store (isAboveStoreRow)
+//   '__om__'      -- OM, by role or by name in the org map (isOmRow)
+//   '__tier_dm__' -- Dept. Mgr / Asst. Mgr, by LifeLenz job title tier (rosterTierOf)
+//   '__tier_sm__' -- Shift Mgr (Cert. Swing Mgr), same
+//   anything else -- a plain profiles.role id
+export const ROLE_TIER_PILLS = [
+  { id: '__tier_dm__', tier: JOB_TIER.DM, label: 'Dept. Mgr / Asst. Mgr' },
+  { id: '__tier_sm__', tier: JOB_TIER.SM, label: 'Shift Mgr (Cert. Swing Mgr)' },
+];
+const _ROLE_PILL_HEAD = ['gm', 'area_supervisor'];
+const _ROLE_PILL_TAIL = ['sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'do', 'vp', 'owner'];
+// Role ids (plus '__om__') present in `rows`, in Users-tab order. Does not include 'office' or tiers.
+export function presentRolePillIds(rows) {
+  const s = new Set();
+  for (const r of rows || []) if (r?.role) s.add(r.role);
+  const om = (rows || []).some(isOmRow) ? ['__om__'] : [];
+  return [..._ROLE_PILL_HEAD.filter(id => s.has(id)), ...om, ..._ROLE_PILL_TAIL.filter(id => s.has(id))];
+}
+export function presentTierPillIds(rows) {
+  const present = new Set((rows || []).map(rosterTierOf));
+  return ROLE_TIER_PILLS.filter(tp => present.has(tp.tier)).map(tp => tp.id);
+}
+// Every pill that would match someone in `rows`, Users-tab order (without the 'all' pill).
+export function rolePillIds(rows) {
+  return [...((rows || []).some(isAboveStoreRow) ? ['office'] : []), ...presentRolePillIds(rows), ...presentTierPillIds(rows)];
+}
+export function rolePillLabel(id) {
+  if (id === 'office') return 'Office / Above Store';
+  if (id === '__om__') return 'OM (Ops Manager)';
+  const tp = ROLE_TIER_PILLS.find(t => t.id === id);
+  if (tp) return tp.label;
+  return DEFAULT_ROLES.find(r => r.id === id)?.label || id;
+}
+export function rowMatchesRolePill(row, id) {
+  if (!row) return false;
+  if (id === 'office') return isAboveStoreRow(row);
+  if (id === '__om__') return isOmRow(row);
+  const tp = ROLE_TIER_PILLS.find(t => t.id === id);
+  if (tp) return rosterTierOf(row) === tp.tier;
+  return row.role === id;
+}
+
 export function isAboveStoreRow(row) {
   if (!row) return false;
   if (row.loc != null && String(row.loc).replace(/^0+/, '') === '99999') return true;
