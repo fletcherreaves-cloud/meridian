@@ -1,0 +1,65 @@
+---
+name: plan-timeoff-go-no-go-2026-12-26
+description: One-page Time Off go/no-go checklist for Dec 26 (Oklahoma go-live Jan 1). Each line is verified with evidence, open with who owns it, or a decision only the owner can make. Draft written overnight Dec 20-21 from live counts.
+metadata:
+  node_type: plan
+  type: plan
+---
+
+# Time Off go/no-go — Dec 26 (live Jan 1, Oklahoma only)
+
+Draft, Dec 21 ~03:00 UTC. Live counts below were read through the Supabase Management API
+(service access, aggregates only, no names). Re-read every count on Dec 26 before deciding; this
+page is a starting point, not the verdict. Names stay out of this repo (it is public): roles only.
+
+**Rule for the call:** GO only if every line in sections A and B is verified, and every line in C
+has an owner answer. A "not yet" in D does not block Jan 1.
+
+## A. People and access (blocks go-live)
+
+| # | Check | Status Dec 21 | Evidence / owner |
+|---|---|---|---|
+| A1 | Everyone to invite is staged with store, role, balances | **258 staged**, 0 invited, 0 signed in; 0 duplicate emails, 0 malformed; 4 staged with no balances (all 4 are owners at the office code, expected) | `pending_invites` counts |
+| A2 | Every Oklahoma store has an approver | **20 stores routed**, 169 routing rows, 0 rows with no approver | `time_off_approval_routing` |
+| A3 | Office/support staff (office code, 23 people) have an approver | **No routing for the office code.** Since v6.286 every Time Off admin gets the bell for these. | Owner decision C3 |
+| A4 | 14 staged support staff (maintenance 5, office 3, IT 2, training 2, owners 2) have no store scope | Time Off itself works for them (measured Dec 20 through real RLS with a throwaway account: own balance visible, request insert 201, own request visible, others' requests and balances 0) | Owner decision C2 for what else they see |
+| A5 | Time Off admins in place | 2 admins, 1 super admin, as profiles today; the backup admin's grant applies when their staged invite is sent (v6.287) | `time_off_admins` |
+| A6 | Balances match the owner's staging sheet | Open: sheet being checked by the owner and the super admin | Owner + super admin |
+
+## B. Product works on a real phone (blocks go-live)
+
+| # | Check | Status | Owner |
+|---|---|---|---|
+| B1 | Password sign-in at first login, and "Sign in with an email code" | Shipped v6.282-6.284; not yet tried on a phone by a real user | Phone check with the super admin |
+| B2 | Sign-out wipes the device | Shipped v6.258; phone check open | Same |
+| B3 | Request → approve / deny (reason required) / cancel | Shipped; approve/deny/cancel now report a refused change instead of silent success; phone check open | Same |
+| B4 | Approver sees only requests routed to them; GM and above always have Approvals | Shipped v6.286, tests green | Phone check |
+| B5 | Record Vacation + balance previews before saving | Shipped v6.285 | Phone check |
+| B6 | Time Off-only screen weight | Met at v6.261 | Phone check only |
+| B7 | Guides: employee, approver (on Approvals tab), admin (admin area), print/PDF | Shipped v6.281 | Owner read-through |
+| B8 | Backups + restore drill | Done Dec 20 (scheduled run + restore drill passed) | — |
+
+## C. Decisions only the owner can make
+
+| # | Decision | Needed by |
+|---|---|---|
+| C1 | Dec 23 test group: names, and their emails confirmed | Dec 22 |
+| C2 | What the 14 no-store support staff can see beyond Time Off | Dec 23 |
+| C3 | Who approves office/support staff requests (route the office code to someone, or leave it on the admin bell) | Dec 23 |
+| C4 | "Start emails": until then send-push stays on HOLD and the email path goes to the owner only | Before wave 1 invites |
+| C5 | Taken / Scheduled split (preview PR #2641): merge or not | Dec 22 (from Dec 23, merges need his go and run 10pm-5am CT) |
+| C6 | Payback rule: how earned days are counted when someone leaves before their 1-year anniversary | Not blocking Jan 1 |
+
+## D. Nice to have, does not block Jan 1
+
+- Sync Exceptions suggested-match column (preview in progress).
+- Payback report (waits on C6).
+- Staging-sheet bulk import (#2616) out of draft, dry run on a copy.
+
+## How to re-measure on Dec 26
+
+Same aggregate queries as Dec 21: `pending_invites` (staged / invited / consumed, by role and
+access type, missing balances, duplicate and malformed emails, staged stores with no routing),
+`time_off_approval_routing` (stores routed, rows with no approver), `time_off_admins`,
+`time_off_balances` for 2027 by bucket. The test group's sign-ins after Dec 23 show up as
+`consumed_at` on their invites and as new `profiles` rows.
