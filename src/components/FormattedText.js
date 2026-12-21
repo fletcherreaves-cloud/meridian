@@ -4,15 +4,17 @@
 // piece of text is a React text node, so nothing in a message can become markup.
 // Used by the Time Off announcement splash, the composer preview and the admin list.
 import * as React from 'react';
-import { parseBlocks } from '../engine/simple-format.js';
+import { parseBlocks, FORMAT_COLORS, FORMAT_HIGHLIGHT } from '../engine/simple-format.js';
 
 const h = React.createElement;
 
 function inline(tokens, keyBase) {
   return tokens.map((tok, i) => {
     const key = `${keyBase}-${i}`;
-    if (tok.t === 'b') return h('strong', { key }, tok.v);
-    if (tok.t === 'i') return h('em', { key }, tok.v);
+    if (tok.t === 'b') return h('strong', { key }, inline(tok.children, key));
+    if (tok.t === 'i') return h('em', { key }, inline(tok.children, key));
+    if (tok.t === 'color') return h('span', { key, style: { color: FORMAT_COLORS[tok.color].app } }, inline(tok.children, key));
+    if (tok.t === 'hl') return h('span', { key, style: { background: FORMAT_HIGHLIGHT.background, color: FORMAT_HIGHLIGHT.color, padding: '0 2px', borderRadius: 2 } }, inline(tok.children, key));
     if (tok.t === 'a') return h('a', { key, href: tok.href, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--accent,#f5bc00)', textDecoration: 'underline' } }, tok.v);
     return h(React.Fragment, { key }, tok.v);
   });

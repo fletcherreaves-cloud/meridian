@@ -5,28 +5,54 @@
 // One small, safe markup subset, parsed in ONE place so the in-app splash, the composer preview,
 // the email and the plain-text fallbacks can never disagree about what a message says:
 //   **bold**   *italic*   [link text](https://example.com)   "- " or "* " at line start = bullet
+//   {red:text} {orange:text} {green:text} {blue:text} = colored text (owner ask 2026-12-21)
+//   ==text== = highlighted text
 //   blank line = new paragraph, single newline = line break
+// Styles nest: **{red:Closed}** is bold red. Colors are a fixed palette, never a free value.
 // Never raw HTML: every renderer here escapes text, and links are https:// only.
 //
 // Dependency-free on purpose: supabase/functions/send-push/push-targets.js imports this same file
 // from Deno (the same reach-into-src/engine precedent sage-chat already uses), so the email and the
 // app can never drift.
 
-const INLINE_RE = /\*\*([^*\n]+?)\*\*|\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)|\*([^*\n]+?)\*/g;
+// Colors: email gets the hex (white background); the app uses theme tokens so the text stays
+// readable in light and dark mode.
+export const FORMAT_COLORS = {
+  red:    { email: '#c62828', app: 'var(--crit)' },
+  orange: { email: '#c2410c', app: 'var(--warn)' },
+  green:  { email: '#15803d', app: 'var(--good)' },
+  blue:   { email: '#1d4ed8', app: 'var(--blue)' },
+};
+// Highlight is the same pale yellow with dark text everywhere, so it reads on any background.
+export const FORMAT_HIGHLIGHT = { background: '#fde68a', color: '#1f2937' };
 
-// -> [{ t: 'text'|'b'|'i'|'a', v: string, href?: string }]
-export function parseInline(text) {
+const COLOR_NAMES = Object.keys(FORMAT_COLORS).join('|');
+// Order matters: bold before italic; color and highlight are matched as whole spans.
+const INLINE_RE = new RegExp(
+  '\\*\\*([^*\\n]+?)\\*\\*'                                     // 1 bold
+  + '|\\{(' + COLOR_NAMES + '):([^{}\\n]+)\\}'                      // 2,3 color
+  + '|==([^=\\n]+?)=='                                              // 4 highlight
+  + '|\\[([^\\]\\n]+)\\]\\((https:\\/\\/[^\\s)]+)\\)'    // 5,6 link
+  + '|\\*([^*\\n]+?)\\*',                                         // 7 italic
+  'g');
+
+// -> [{ t: 'text', v } | { t: 'b'|'i'|'hl', children } | { t: 'color', color, children }
+//     | { t: 'a', v, href }]
+export function parseInline(text, depth = 0) {
   const s = String(text ?? '');
+  if (depth > 4) return s ? [{ t: 'text', v: s }] : [];
+  const re = new RegExp(INLINE_RE.source, 'g');
   const out = [];
   let last = 0;
-  INLINE_RE.lastIndex = 0;
   let m;
-  while ((m = INLINE_RE.exec(s))) {
+  while ((m = re.exec(s))) {
     if (m.index > last) out.push({ t: 'text', v: s.slice(last, m.index) });
-    if (m[1] != null) out.push({ t: 'b', v: m[1] });
-    else if (m[2] != null) out.push({ t: 'a', v: m[2], href: m[3] });
-    else if (m[4] != null) out.push({ t: 'i', v: m[4] });
-    last = INLINE_RE.lastIndex;
+    if (m[1] != null) out.push({ t: 'b', children: parseInline(m[1], depth + 1) });
+    else if (m[2] != null) out.push({ t: 'color', color: m[2], children: parseInline(m[3], depth + 1) });
+    else if (m[4] != null) out.push({ t: 'hl', children: parseInline(m[4], depth + 1) });
+    else if (m[5] != null) out.push({ t: 'a', v: m[5], href: m[6] });
+    else if (m[7] != null) out.push({ t: 'i', children: parseInline(m[7], depth + 1) });
+    last = re.lastIndex;
   }
   if (last < s.length) out.push({ t: 'text', v: s.slice(last) });
   return out;
@@ -65,11 +91,12 @@ export function escapeHtmlText(s) {
 
 function inlineHtml(tokens) {
   return tokens.map(tok => {
-    const v = escapeHtmlText(tok.v);
-    if (tok.t === 'b') return `<strong>${v}</strong>`;
-    if (tok.t === 'i') return `<em>${v}</em>`;
-    if (tok.t === 'a') return `<a href="${escapeHtmlText(tok.href)}" style="color:#0a66c2">${v}</a>`;
-    return v;
+    if (tok.t === 'b') return `<strong>${inlineHtml(tok.children)}</strong>`;
+    if (tok.t === 'i') return `<em>${inlineHtml(tok.children)}</em>`;
+    if (tok.t === 'color') return `<span style="color:${FORMAT_COLORS[tok.color].email}">${inlineHtml(tok.children)}</span>`;
+    if (tok.t === 'hl') return `<span style="background:${FORMAT_HIGHLIGHT.background};color:${FORMAT_HIGHLIGHT.color};padding:0 2px;border-radius:2px">${inlineHtml(tok.children)}</span>`;
+    if (tok.t === 'a') return `<a href="${escapeHtmlText(tok.href)}" style="color:#0a66c2">${escapeHtmlText(tok.v)}</a>`;
+    return escapeHtmlText(tok.v);
   }).join('');
 }
 
@@ -81,7 +108,7 @@ export function formatToHtml(text, { pStyle = 'margin:0 0 10px' } = {}) {
 }
 
 function inlinePlain(tokens) {
-  return tokens.map(tok => tok.t === 'a' ? `${tok.v} (${tok.href})` : tok.v).join('');
+  return tokens.map(tok => tok.t === 'a' ? `${tok.v} (${tok.href})` : tok.children ? inlinePlain(tok.children) : tok.v).join('');
 }
 
 // Plain text for every channel that can't render formatting (bell, device notification, email

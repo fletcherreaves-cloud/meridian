@@ -23,4 +23,5 @@ Open
 - `supabase/schema-timeoff-announcement-channels-2026-12-21.sql` (adds `channels text[]`) needs
   to be applied; until then the insert retries without the column and the list shows "Alert + Email".
 - Email formatting needs a send-push redeploy to take effect.
+- v6.300 added colors ({red:..} {orange:..} {green:..} {blue:..}, theme tokens in app, fixed hex in email) and ==highlight== (fixed pale yellow + dark text in both modes).
 - Device push is not offered: send-push has no VAPID keys.
