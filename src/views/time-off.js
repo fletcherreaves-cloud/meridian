@@ -48,7 +48,7 @@ import { findDuplicateProfiles, describeDuplicateReason, validateMergePair } fro
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { ChangeEmailBtn } from '../components/AuthGate.js';
 import {
-  buildEligibleRoster, detectSyncExceptions, exceptionDismissLoc, resolveApprovalChain, availableDays, balanceForRequest, blackoutConflicts,
+  buildEligibleRoster, detectSyncExceptions, suggestSyncMatch, exceptionDismissLoc, resolveApprovalChain, availableDays, balanceForRequest, blackoutConflicts,
   daysRequested, vacationDaysForRange, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
@@ -4131,18 +4131,38 @@ function _syncReasonText(row) {
   return row.lifelenzMatchedBy === 'job_code' ? `${base} · unconfirmed match (job title + store, not name) — please confirm` : base;
 }
 
-const SYNC_COLS = '2.2fr .9fr 2.6fr auto';
+// "Suggested match" column (owner ask, queued 2026-12-19): suggestSyncMatch() in engine/time-off.js names
+// the most likely counterpart (existing login, staged invite, or for a flagged-inactive person an active
+// LifeLenz record elsewhere) and why, or "No likely match". Read-only -- no action is attached to it.
+const SYNC_COLS = '2fr .9fr 2.2fr 2fr auto';
+const SYNC_MIN_W = 760;
 
 function _syncTableHeader() {
   return div({ style: { display: 'grid', gridTemplateColumns: SYNC_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
-    fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', minWidth: 560 } },
-    span(null, 'Name'), span(null, 'Store'), span(null, 'Why they’re listed'), span(null, ''));
+    fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', minWidth: SYNC_MIN_W } },
+    span(null, 'Name'), span(null, 'Store'), span(null, 'Why they’re listed'), span(null, 'Suggested match'), span(null, ''));
 }
 
-export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], statusChanges, onChanged, onOpenPerson }) {
+function _syncSuggestedMatchCell(s) {
+  if (!s || !s.match) return div({ 'data-suggested-match': 'none', style: { fontSize: 11.5, color: 'var(--text3)' } }, s?.reason || 'No likely match');
+  const weak = s.signal === 'name_other_store' || s.alsoMatches > 0;
+  return div({ 'data-suggested-match': s.signal, style: { minWidth: 0 } },
+    div({ style: { fontSize: 12, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+      s.match.name, s.match.loc ? span({ style: { fontWeight: 400, color: 'var(--text3)' } }, ` · ${sName(s.match.loc)}`) : null),
+    div({ style: { fontSize: 11, color: weak ? 'var(--warn)' : 'var(--text3)' } }, s.reason));
+}
+
+export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], statusChanges, onChanged, onOpenPerson, profiles = [], pendingInvites = [], lifelenzRoster = [] }) {
   const { mode, newOrEligible, flaggedInactive, baselineCount } = useMemo(
     () => detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals }),
     [roster, statusChanges, accountStatus, dismissals]);
+  const suggestionByKey = useMemo(() => {
+    const m = new Map();
+    for (const row of [...newOrEligible, ...flaggedInactive]) {
+      m.set(row.key, suggestSyncMatch(row, { roster, profiles, pendingInvites, lifelenzRoster, storeLabelOf: l => sName(l) }));
+    }
+    return m;
+  }, [newOrEligible, flaggedInactive, roster, profiles, pendingInvites, lifelenzRoster]);
   // Task 2 (2026-12-07): the "match to existing user" picker. `linkTarget` is the LifeLenz-only
   // candidate row the admin clicked -- opening LinkIdentityModal in its 'candidate' direction.
   const [linkTarget, setLinkTarget] = useState(null);
@@ -4257,7 +4277,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
 
   function syncRow(row, idx, total, actions) {
     return div({ key: row.key, style: {
-      display: 'grid', gridTemplateColumns: SYNC_COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 560,
+      display: 'grid', gridTemplateColumns: SYNC_COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: SYNC_MIN_W,
       borderBottom: idx < total - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
     } },
       btn({
@@ -4268,6 +4288,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         span({ style: { fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name)),
       span({ style: { fontSize: 12, color: 'var(--text2)' } }, row.loc ? sName(row.loc) : 'District/patch'),
       span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, _syncReasonText(row)),
+      _syncSuggestedMatchCell(suggestionByKey.get(row.key)),
       div({ style: { display: 'flex', gap: 8, justifySelf: 'end' } }, actions(row)),
     );
   }
@@ -5844,7 +5865,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
 // unrestricted admin Reports tab. When set, this component starts ON that scope, hides the tier
 // picker/"change →" affordance entirely (nothing here ever widens past it), and shows only
 // SCOPED_REPORT_SECTION_IDS' three sections -- "nothing more," not just "defaults to less."
-export function AdminReportsTab({ balances, nextYearBalances = [], policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [], scopeLock = null }) {
+export function AdminReportsTab({ balances, nextYearBalances = [], policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [], scopeLock = null, lifelenzRoster = [] }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -6498,7 +6519,7 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
       scopeLabel, onOpenPerson,
     }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
-    section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
+    section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson, profiles, pendingInvites, lifelenzRoster }),
     section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson, canRemove: ['admin', 'owner'].includes(me?.role), onChanged }),
     section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies, profileRosterDates, benefitTiers, roster }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
@@ -8964,6 +8985,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
     if (on) {
       const demo = buildDemoTimeOffData();
       setEligibleRoster(demo.roster);
+      setLifelenzRoster([]);
       setBalances(demo.balances);
       setRequests(demo.requests);
       setStaffAssignments(demo.staffAssignments);
@@ -9013,6 +9035,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   const [blackouts, setBlackouts] = useState([]);
   const [admins, setAdmins] = useState([]);
   const [eligibleRoster, setEligibleRoster] = useState([]);
+  // Raw LifeLenz roster rows (already fetched for buildEligibleRoster below) -- kept only so Sync
+  // Exceptions' "Suggested match" can look for a flagged-inactive person still active at another store.
+  const [lifelenzRoster, setLifelenzRoster] = useState([]);
   const [accountStatus, setAccountStatus] = useState([]);
   const [dismissals, setDismissals] = useState([]);
   const [identityLinks, setIdentityLinks] = useState([]);
@@ -9108,6 +9133,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       setIdentityLinks(links);
       setStaffAssignments(assignRows);
       setBalanceChangeRequests(balChanges);
+      setLifelenzRoster(lzRoster || []);
       setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact, orgEmails, identityLinks: links }));
       const amIAdmin = !!myProfile && (myProfile.role === 'admin' || myProfile.role === 'owner' || adminRows.some(a => a.personId === myProfile.id));
       setIsAdmin(amIAdmin);
@@ -9370,7 +9396,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
       tab === 'record-vacation' && effectiveAdmin && h(AdminRecordVacationTab, { roster: eligibleRoster, pendingInvites, profiles, accountStatus, balances: balancesBothYears, requests, policies, me, onChanged: loadAll, demoMode }),
-      tab === 'reports' && (effectiveAdmin || scopedReportsAccess) && h(AdminReportsTab, { balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock }),
+      tab === 'reports' && (effectiveAdmin || scopedReportsAccess) && h(AdminReportsTab, { balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock, lifelenzRoster }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster }),
       // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but
       // read-only and restricted to Grant & Carryover / Blackout Dates -- see visibleTimeOffTabs'

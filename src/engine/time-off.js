@@ -742,6 +742,149 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
 }
 
 // ============================================================================
+// Suggested match for one Sync Exceptions entry (owner ask, queued 2026-12-19: "Each Sync
+// Exceptions entry should show a suggested match and why (same email, same name at the same
+// store, matching LifeLenz id), or say 'No likely match'."). Read-only: this only names the most
+// likely counterpart and the reason. It never merges, dismisses or links anything.
+//
+// Where it looks (all already loaded by the Time Off panel, no new query):
+//   * profiles        -- existing logins (merged/disabled ones skipped; the entry's own login skipped).
+//                        Each is enriched with its eligible-roster row, so a login matched to LifeLenz
+//                        by name still carries that LifeLenz id and LifeLenz email.
+//   * pendingInvites  -- staged invites not yet consumed (a consumed one already has a login above).
+//   * lifelenzRoster  -- raw LifeLenz rows, ONLY for an entry that already has a login (the Flagged
+//                        inactive list): there the useful question is "is this person still active in
+//                        LifeLenz somewhere else?" (a transfer). For an entry with no login, the entry
+//                        itself IS the LifeLenz row, and another LifeLenz row is not a counterpart that
+//                        resolves anything. Inactive LifeLenz rows are never offered as a match.
+//
+// Signals, strongest first (the first that hits decides; nothing beyond these is ever guessed):
+//   lifelenz_id      -- the same real LifeLenz/employee id (synthetic 'name:<x>' keys don't count).
+//   email            -- the same email, case-insensitive. Placeholder LifeLenz emails, store inboxes
+//                       and invalid addresses don't count (inviteEmailProblem), since several people
+//                       can share them.
+//   name_same_store  -- the same name, accent/case/spacing-blind (foldName), at the same store
+//                       (unpadded, so 0003708 and 3708 are one store).
+//   name_other_store -- the same name at a different store, or where either side has no store.
+//                       Reported as weaker.
+// Ties at the same signal: an existing login beats a staged invite beats a LifeLenz record, then
+// by name. If more than one candidate shares the top signal, the reason says how many more, so an
+// admin is never handed a single pick as if it were certain.
+//
+// Returns { match, reason, signal, alsoMatches } -- match is { source, personId, email, name, loc,
+// signal } or null with reason 'No likely match'. `storeLabelOf(loc)` formats a store in the
+// reason (default "store 3708").
+// ============================================================================
+export const SYNC_MATCH_SIGNAL_STRENGTH = { lifelenz_id: 4, email: 3, name_same_store: 2, name_other_store: 1 };
+const _SYNC_MATCH_SOURCE_RANK = { profile: 0, invite: 1, lifelenz: 2 };
+const _SYNC_MATCH_SOURCE_LABEL = { profile: 'an existing login', invite: 'a staged invite', lifelenz: 'an active LifeLenz record' };
+const _matchName = s => foldName(s).trim().replace(/\s+/g, ' ');
+function _matchStore(l) {
+  if (l == null) return null;
+  const raw = String(l).trim();
+  if (!raw || raw === '__none__') return null;
+  const u = unpadLoc(raw); // parseInt-based: '' and non-numbers come back 'NaN'
+  return u === 'NaN' ? null : u;
+}
+function _matchLifelenzKey(k) {
+  const s = _key(k);
+  return s && !s.startsWith('name:') ? s : null;
+}
+function _matchEmail(e) {
+  const s = String(e || '').trim().toLowerCase();
+  return s && !inviteEmailProblem(s) ? s : null;
+}
+
+export function suggestSyncMatch(entry, { roster = [], profiles = [], pendingInvites = [], lifelenzRoster = [], storeLabelOf = l => `store ${l}` } = {}) {
+  const none = { match: null, reason: 'No likely match', signal: null, alsoMatches: 0 };
+  if (!entry) return none;
+  const eKeys = new Set([entry.lifelenzPersonKey, entry.personKey].map(_matchLifelenzKey).filter(Boolean));
+  const eEmails = new Set([entry.email, entry.preferredEmail, entry.domainEmail].map(_matchEmail).filter(Boolean));
+  const eName = _matchName(entry.name);
+  const eLoc = _matchStore(entry.loc);
+
+  const cands = [];
+  const rosterByPid = new Map();
+  for (const r of roster || []) if (r && r.personId) rosterByPid.set(r.personId, r);
+  for (const p of profiles || []) {
+    if (!p || !p.id || p.merged_into || p.disabled_at) continue;
+    if (entry.personId && p.id === entry.personId) continue;
+    const r = rosterByPid.get(p.id);
+    cands.push({
+      source: 'profile', personId: p.id, email: p.email || null,
+      name: p.name || r?.name || p.email || '', matchName: _matchName(p.name || r?.name || ''),
+      loc: _matchStore(singleRealLoc(p.accessible_locs)) ?? _matchStore(r?.loc),
+      keys: [p.person, r?.lifelenzPersonKey, r?.personKey], emails: [p.email, r?.email, r?.preferredEmail, r?.domainEmail],
+    });
+  }
+  for (const inv of pendingInvites || []) {
+    if (!inv || inv.consumedAt) continue;
+    const em = String(inv.email || '').trim().toLowerCase();
+    if (!em) continue;
+    cands.push({
+      source: 'invite', personId: null, email: em, name: inv.stagedName || em, matchName: _matchName(inv.stagedName || ''),
+      loc: _matchStore(inv.stagedLoc) ?? _matchStore(singleRealLoc(inv.accessibleLocs)), keys: [], emails: [em],
+    });
+  }
+  if (entry.personId) {
+    for (const r of lifelenzRoster || []) {
+      if (!r || normalizeLifelenzStatus(r.status) === 'inactive') continue;
+      const rLoc = _matchStore(r.loc);
+      const rKey = _matchLifelenzKey(r.personKey);
+      if (rKey && eKeys.has(rKey) && rLoc === eLoc) continue; // the entry's own LifeLenz row
+      cands.push({
+        source: 'lifelenz', personId: null, email: null, name: r.fullName || r.personKey || '', matchName: _matchName(r.fullName || ''),
+        loc: rLoc, keys: [r.personKey], emails: [],
+      });
+    }
+  }
+
+  const signalOf = c => {
+    if (eKeys.size && c.keys.some(k => { const m = _matchLifelenzKey(k); return m && eKeys.has(m); })) return 'lifelenz_id';
+    if (eEmails.size && c.emails.some(e => { const m = _matchEmail(e); return m && eEmails.has(m); })) return 'email';
+    if (eName && c.matchName && c.matchName === eName) return (eLoc && c.loc && eLoc === c.loc) ? 'name_same_store' : 'name_other_store';
+    return null;
+  };
+  let best = null, bestStrength = 0;
+  const hits = [];
+  for (const c of cands) {
+    const signal = signalOf(c);
+    if (!signal) continue;
+    const s = SYNC_MATCH_SIGNAL_STRENGTH[signal];
+    hits.push({ c, signal, s });
+    if (s > bestStrength) bestStrength = s;
+  }
+  const top = hits.filter(h => h.s === bestStrength).sort((a, b) =>
+    (_SYNC_MATCH_SOURCE_RANK[a.c.source] - _SYNC_MATCH_SOURCE_RANK[b.c.source])
+    || String(a.c.name).localeCompare(String(b.c.name)) || String(a.c.loc || '').localeCompare(String(b.c.loc || '')));
+  best = top[0];
+  if (!best) return none;
+
+  const { c, signal } = best;
+  const src = _SYNC_MATCH_SOURCE_LABEL[c.source];
+  const where = c.loc ? ` for ${storeLabelOf(c.loc)}` : '';
+  let reason;
+  if (signal === 'lifelenz_id') {
+    reason = `Same LifeLenz id as ${src}${where}`;
+    if (c.source === 'lifelenz' && c.loc && c.loc !== eLoc) reason += ' -- may be a transfer';
+  } else if (signal === 'email') {
+    reason = `Same email as ${src}${where}`;
+  } else if (signal === 'name_same_store') {
+    reason = `Same name at the same store (${storeLabelOf(c.loc)}) as ${src}`;
+  } else {
+    reason = (c.loc && eLoc)
+      ? `Same name as ${src} at ${storeLabelOf(c.loc)}, a different store -- weaker match, check before acting`
+      : `Same name as ${src}, no store to compare -- weaker match, check before acting`;
+  }
+  const alsoMatches = top.length - 1;
+  if (alsoMatches > 0) reason += ` (${alsoMatches} more ${alsoMatches === 1 ? 'match' : 'matches'} the same way -- check before acting)`;
+  return {
+    match: { source: c.source, personId: c.personId, email: c.email, name: c.name, loc: c.loc, signal },
+    reason, signal, alsoMatches,
+  };
+}
+
+// ============================================================================
 // Approval chain resolution (owner decision, 2026-12-05, extended 2026-12-07 for Teams):
 // active temp coverage (person > store > patch) > person_id override > loc override > patch
 // override > the reports-to graph (for district/patch-tier requesters, per schema-time-off.sql's
