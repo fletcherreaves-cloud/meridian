@@ -25,9 +25,10 @@ has an owner answer. A "not yet" in D does not block Jan 1.
 | A4 | 14 staged support staff (maintenance 5, office 3, IT 2, training 2, owners 2) have no store scope | Time Off itself works for them (measured Dec 20 through real RLS with a throwaway account: own balance visible, request insert 201, own request visible, others' requests and balances 0) | Owner decision C2 for what else they see |
 | A5 | Time Off admins in place | 2 admins, 1 super admin, as profiles today; the backup admin's grant applies when their staged invite is sent (v6.287) | `time_off_admins` |
 | A6 | Balances match the owner's staging sheet, signed off by the super admin | Open: sheet being checked by the owner and the super admin | Owner + super admin |
-| A7 | Staging-sheet bulk import (#2616) dry run on a copy passes, row counts match the sheet | Open (draft PR, has a merge conflict to clear first) | Mise |
+| A7 | ~~Staging-sheet bulk import (#2616) dry run~~ | Dropped Dec 21 (owner): #2616 closed unmerged. The sheet was already imported through the regular Bulk Import on Dec 19, and its "All stores" fix is on main separately. | n/a |
 | A8 | Email allow-list proven: one send to an address outside the list is refused | Open | Mise, before Dec 23 |
-| A9 | Owner's own Time Off-only test invite address | Open since Dec 17 | Owner |
+| A9 | Owner's own Time Off-only test account | Done Dec 21: owner's existing test login re-enabled as Time Off-only, SM/AM/DM at 3708, its requests routed to the owner, 2027 test balance 10 vacation / 3 PTO / 2 holiday, still flagged is_test. Checked as that user through RLS: Time Off-only true, sees only its own 3 balance rows. Owner OK'd switching its role to test other levels. | Owner signs in on his phone |
+| A10 | Approvers are invited before their crews | Open. Measured Dec 21: only 9 of 170 routing rules have an approver who has signed in; 37 approvers (26 store, 11 personal) have no login yet. A rule waits until its approver signs in, and until then that person's requests go to the org-wide catch-all (an office staff approver). Send the approver batch first, or accept that early requests land on the catch-all. | Owner, invite order |
 
 ## B. Product works on a real phone (blocks go-live)
 
@@ -51,7 +52,7 @@ has an owner answer. A "not yet" in D does not block Jan 1.
 |---|---|---|
 | C1 | Dec 23 test group: names, and their emails confirmed | Dec 22 |
 | C2 | What the 14 no-store support staff can see beyond Time Off | Dec 23 |
-| C3 | Who approves the 3 office staff (owner is asking the office lead), and whether the 4 owners need an approver at all; until then they stay on the admin bell | Dec 23 |
+| C3 | Who approves the 3 office staff (owner is asking the office lead; until then they stay on the admin bell). Owners: decided Dec 21, owners do not need approvers. | Dec 23 |
 | C4 | "Start emails": until then send-push stays on HOLD and the email path goes to the owner only | Before wave 1 invites |
 | C5 | Taken / Scheduled split | Done: merged Dec 21 as v6.290 under the owner's rule that verified changes merge to main until the first invite batch goes out |
 | C6 | Payback rule: how earned days are counted when someone leaves before their 1-year anniversary | Not blocking Jan 1 |
