@@ -3,6 +3,8 @@
 Owner ask: once employees are invited, new builds go to a preview link he evaluates before
 anything reaches main; ship in off-hours.
 
+**Start of this rule, owner-stated 2026-12-21:** "Until we push the first batch of invites you are fine to push updates to main." So the preview-first, off-hours flow starts when the first invite batch is sent (planned Dec 23 test group), not on a fixed date. Before that, verified changes merge to main as usual.
+
 ## What changed
 - `vercel.json` `ignoreCommand` no longer skips preview builds. It now only skips docs-only
   commits (memory/ and *.md), on main and branches alike. Verified by running the literal
