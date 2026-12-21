@@ -60,7 +60,7 @@ import {
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows, isWaitingRoutingRow, inviteEmailProblem, roleForStagedJobCode, rowInLocationScope, reportingChainForStore,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
-  buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
+  buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, approverNamesFromRouting, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
   buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, takenScheduledSplit, isApproverViewer, foldName, nameMatches,} from '../engine/time-off.js';
 import {
@@ -369,6 +369,14 @@ const VACATION_LOCKED_DEFAULT_MESSAGE = 'Vacation days are committed ahead of th
 // ============================================================================
 // My Time Off
 // ============================================================================
+// Request Time Off date inputs. appearance:none lets iOS Safari honour width:100% (with its native look on, it sizes the
+// input to its own content and overflowed the card on a phone); minHeight keeps an empty iOS date input from collapsing.
+const _REQ_DATE_STYLE = {
+  display: 'block', width: '100%', maxWidth: '100%', minWidth: 0, minHeight: 36, boxSizing: 'border-box',
+  WebkitAppearance: 'none', appearance: 'none', textAlign: 'left',
+  padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', font: 'inherit', fontSize: 16, // 16px: iOS zooms the page on focus below that
+};
+
 export function RequestTab({ me, balances, nextYearBalances = [], policies, requests, blackouts, routing, tempCoverage = [], profilesById, staffAssignments, roster, onSubmitted, onOpenPerson }) {
   const [bucket, setBucket] = useState('vacation');
   const [startDate, setStartDate] = useState('');
@@ -494,7 +502,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
   // the dates themselves (loc/person only), so this is stable while the user is still picking dates.
   const previewChain = useMemo(() => {
     const rawChain = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments, patchByLoc: _patchByLoc, tempCoverageRows: tempCoverage });
-    return previewApprovalChain(rawChain, roster);
+    return previewApprovalChain(rawChain, roster, approverNamesFromRouting(routing));
   }, [me?.id, me?.person, loc, routing, staffAssignments, roster, tempCoverage]);
 
   // Draft resume -- owner decision 2026-12-05: a session timing out mid-form must neither
@@ -661,16 +669,18 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
         bucket === 'holiday'
           ? div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Day'),
               h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
-                style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+                style: _REQ_DATE_STYLE }),
               div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'Holidays are always a single day -- any day within the holiday\'s own month (Memorial Day → May, Thanksgiving → November, Christmas → December).'))
-          : div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
-              // minWidth 0 + boxSizing: iOS date inputs carry an intrinsic width that pushed End past the card edge.
+          // Phone fix (owner screenshots, Dec 21): iOS Safari gives a date input an intrinsic width wider than half a phone-width
+          // card and ignores width:100% while its native appearance is on, so End ran past the card edge even with minWidth 0.
+          // The row now wraps to one column below ~2 x 150px, and the inputs drop the native appearance so the width applies.
+          : div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 } },
               div({ style: { minWidth: 0 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
                 h('input', { type: 'date', value: startDate, 'data-req-start': true, onChange: e => onStartChange(e.target.value),
-                  style: { width: '100%', minWidth: 0, boxSizing: 'border-box', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+                  style: _REQ_DATE_STYLE })),
               div({ style: { minWidth: 0 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
                 h('input', { type: 'date', value: endDate, min: startDate || undefined, 'data-req-end': true, onChange: e => setEndDate(e.target.value),
-                  style: { width: '100%', minWidth: 0, boxSizing: 'border-box', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+                  style: _REQ_DATE_STYLE })),
             ),
         nDays > 0 && div({ style: {
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
@@ -2776,7 +2786,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
   const chain = useMemo(() => {
     if (loadError) return null;
     const raw = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments, patchByLoc: _patchByLoc, tempCoverageRows: tempCoverage });
-    return previewApprovalChain(raw, roster).map((p, i) => ({ ...p, escalateAfterHours: raw[i].escalateAfterHours }));
+    return previewApprovalChain(raw, roster, approverNamesFromRouting(routing)).map((p, i) => ({ ...p, escalateAfterHours: raw[i].escalateAfterHours }));
   }, [loadError, me?.id, me?.person, loc, routing, staffAssignments, roster, tempCoverage]);
 
   async function doSignOut() { await supabase.auth.signOut(); }

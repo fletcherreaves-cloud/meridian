@@ -1176,13 +1176,25 @@ export function rankLabelForStep(stepOrder) {
 // as 'Unassigned' -- wrong and alarming for a request that does have an approver. A step that names a person we cannot read now says
 // so; 'Unassigned' is kept only for a step with genuinely nobody wired up.
 export const APPROVER_NOT_VISIBLE_NAME = 'Assigned approver';
-export function previewApprovalChain(rawChain, roster = []) {
+// `approverNames` ({ personId: name }) is the fallback for an approver outside the viewer's roster:
+// names the database hands back for approvers on rules this viewer can already read
+// (approverNamesFromRouting, below). Roster wins when it has the person.
+export function previewApprovalChain(rawChain, roster = [], approverNames = {}) {
   return (rawChain || []).map(step => {
     const row = step.approverPersonId ? roster.find(r => r.personId === step.approverPersonId)
       : step.approverPersonKey ? roster.find(r => r.personKey === step.approverPersonKey) : null;
-    const name = row?.name || step.approverPersonKey || (step.approverPersonId ? APPROVER_NOT_VISIBLE_NAME : 'Unassigned');
+    const known = step.approverPersonId ? (approverNames || {})[step.approverPersonId] : null;
+    const name = row?.name || known || step.approverPersonKey || (step.approverPersonId ? APPROVER_NOT_VISIBLE_NAME : 'Unassigned');
     return { name, role: row?.role || null };
   });
+}
+
+// { approverPersonId: approverName } from loaded routing rows (loadTimeOffApprovalRouting attaches
+// approverName when the database returns one).
+export function approverNamesFromRouting(routingRows = []) {
+  const out = {};
+  for (const r of routingRows || []) if (r && r.approverPersonId && r.approverName) out[r.approverPersonId] = r.approverName;
+  return out;
 }
 
 export function approverAccessGap({ approverPersonId, storesInScope = [], accessibleLocsById = {} }) {

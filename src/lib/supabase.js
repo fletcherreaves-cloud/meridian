@@ -11582,12 +11582,22 @@ export async function loadTimeOffApprovalRouting() {
     .select('id, loc, person_id, patch, patch_locs, step_order, approver_person_id, escalate_after_hours, approver_email, person_email')
     .order('step_order', { ascending: true });
   if (error) { console.warn('[time_off_approval_routing] load error:', error.message); return []; }
+  // Approver display names (schema-timeoff-approver-names-2026-12-21.sql): a requester often cannot
+  // read the approver's profile (RLS hardening D), so "Who will review this" fell back to
+  // "Assigned approver". This function returns only id + name for approvers on rules the caller can
+  // already read. Optional: if it is missing or errors, rows simply carry no name, as before.
+  const names = {};
+  try {
+    const { data: nm, error: nErr } = await supabase.rpc('time_off_my_approver_names');
+    if (!nErr) for (const n of nm || []) if (n?.person_id && n?.name) names[n.person_id] = n.name;
+  } catch { /* older database without the function: no names */ }
   // approver_email / person_email: prewired rules waiting for that person's first sign-in
   // (schema-timeoff-routing-prewire-2026-12-19.sql).
   return (data || []).map(r => ({
     id: r.id, loc: r.loc, personId: r.person_id, patch: r.patch, patchLocs: r.patch_locs || null, stepOrder: r.step_order,
     approverPersonId: r.approver_person_id, escalateAfterHours: r.escalate_after_hours,
     approverEmail: r.approver_email || null, personEmail: r.person_email || null,
+    approverName: (r.approver_person_id && names[r.approver_person_id]) || null,
   }));
 }
 
