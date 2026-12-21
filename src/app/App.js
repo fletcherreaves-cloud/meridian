@@ -510,7 +510,7 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { officialTargetsForLoc } from '../engine/official-targets.js';
 import { targetsDateNow, monthKeyForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
-import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
+import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, HOURLY_WATERMARK_SNAPSHOT_MAX_LAG_MS, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 const h = React.createElement;
@@ -2429,10 +2429,20 @@ function App() {
   // straight back off rather than hiding empty streams forever. Also flips off with no Supabase
   // (nothing is ever going to arrive).
   const _streamsLoadingNow = !!(ds && ds.streamsLoading);
+  // `startupStreamsSettled` (2026-12-21, additive): T3 now runs CONCURRENTLY with T2 (2026-12-15), so the
+  // "T3 settling implies T2 did" above no longer holds -- streamsLoading can clear while T2 stages (LifeLenz DAR among
+  // them) are still in flight and ds still holds their cached OPFS rows. Measured in the real <App/> mount: T3 settled at
+  // ~0.8 s, T2 at ~1.6 s. Rather than move streamsLoading (At-A-Glance's lazy fetches and stream-freshness's empty-array
+  // rule key off its CURRENT timing), the same ds update also records whether every T2 stage had landed, and the effect
+  // below flips it true once they have. Only the data health badge reads it (engine/data-health-badge.js appCheckPending).
+  const _startupPendingNow = !!(ds && ds.startupStreamsSettled === false);
   React.useEffect(() => {
     if (!_streamsLoadingNow) return;
-    if (t3Settled || !supabase) setDs(prev => (prev && prev.streamsLoading ? { ...prev, streamsLoading: false } : prev));
+    if (t3Settled || !supabase) setDs(prev => (prev && prev.streamsLoading ? { ...prev, streamsLoading: false, startupStreamsSettled: !!(cloudStreamsReady || !supabase) } : prev));
   }, [t3Settled, _streamsLoadingNow]);
+  React.useEffect(() => {
+    if (_startupPendingNow && cloudStreamsReady) setDs(prev => (prev && prev.startupStreamsSettled === false ? { ...prev, startupStreamsSettled: true } : prev));
+  }, [cloudStreamsReady, _startupPendingNow]);
 
   // Auto-migrate flat targets → v2 on startup
 
@@ -3295,12 +3305,12 @@ function App() {
       // watermark `since` (OPFS snapshot older than the watermark, or the stream was never in the snapshot) -- a delta
       // `updated_at > since` can then never refill the gap, so the caller refetches that stream in FULL. Awaits the ds
       // seed (the flush waits for it anyway) and reads the last COMMITTED ds; an uncommitted ds is UNKNOWN -> false.
-      const _snapshotBehind = async (since, field, stampKey) => {
+      const _snapshotBehind = async (since, field, stampKey, maxLagMs) => {
         if (!since) return false;
         await dsSeedRef.current.promise;
         const d = dsLatestRef.current;
         if (!d) return false;
-        const behind = snapshotBehindWatermark(d[field], since, stampKey);
+        const behind = snapshotBehindWatermark(d[field], since, stampKey, maxLagMs);
         if (behind) console.warn(`[Meridian] ${field}: cached rows are behind the stored watermark (${since}) -- redoing as a full load`);
         return behind;
       };
@@ -3577,7 +3587,9 @@ function App() {
         let since = localStorage.getItem(LIFELENZ_DAR_WATERMARK_KEY) || null;
         let ldRows = await loadLifeLenzDar({ since });
         // Snapshot-vs-watermark self-heal (2026-12-17): see _snapshotBehind.
-        if (await _snapshotBehind(since, 'lifelenzDarRows', 'updatedAt')) { since = null; ldRows = await loadLifeLenzDar({ since: null }); }
+        // Hourly stream: the one-day default slack hid up to 23 missing hourly runs (2026-12-21) -- see
+        // HOURLY_WATERMARK_SNAPSHOT_MAX_LAG_MS.
+        if (await _snapshotBehind(since, 'lifelenzDarRows', 'updatedAt', HOURLY_WATERMARK_SNAPSHOT_MAX_LAG_MS)) { since = null; ldRows = await loadLifeLenzDar({ since: null }); }
         // `since && !rows.length` means a real prior sync found nothing new — cache is already
         // current. A first-ever sync (`!since`) always proceeds, even with 0 rows, so the
         // window-prune in the merge still runs against a stale cache.

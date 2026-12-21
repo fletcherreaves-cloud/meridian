@@ -1,0 +1,5 @@
+// @ts-nocheck
+export default {version:'6.289', date:'2026-12-21', headline:'The data health badge no longer calls LifeLenz DAR behind when only this device\'s saved copy is old.', changes:[
+  'Data health badge: on a fresh load the badge waited for nothing, so it graded the copy of each data stream saved on this device before the live data arrived. A copy from earlier in the day read as "LifeLenz DAR behind" and showed Data issue until the load finished. The badge now appears once the startup data has loaded, the same point At a Glance already waits for before it warns about a stale stream.',
+  'LifeLenz DAR: when this device\'s saved copy was a few hours older than the point it had last synced to (for example after an upload from a second, older tab), the app asked only for newer rows, got none, and kept the old copy for the whole session. It now reloads the stream in full whenever the saved copy is missing even one hourly pull. Other streams keep their existing one-day allowance.',
+]};
