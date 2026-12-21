@@ -65,7 +65,7 @@ function Harness() {
   React.useEffect(() => { load(); }, [load]);
   if (!data) return null;
   return h(view.AdminRecordVacationTab, { roster, pendingInvites, profiles: [], accountStatus, balances: data.balances, requests: data.requests,
-    policies: null, me: { id: 'admin-1', name: 'Test Admin' }, onChanged: load });
+    policies: null, me: { id: 'admin-1', name: 'Test Admin' }, isTimeOffAdmin: true, onChanged: load });
 }
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 0)); });
 async function mount() {

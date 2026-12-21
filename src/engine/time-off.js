@@ -1484,6 +1484,34 @@ export function vacationDaysForRange(startDate, endDate) {
   if (n <= 0) return 0;
   return 5 * Math.floor(n / 7) + Math.min(n % 7, 5);
 }
+// Record Time Off's default amount for a date range, per type (office-staff ask via the owner, 2026-12-21:
+// the Record Vacation screen became Record Time Off with a Vacation / PTO / Holiday choice).
+//   vacation -> vacationDaysForRange (5 per full week, unchanged);
+//   pto      -> daysRequested (every calendar day), the same count an employee's own PTO request in the
+//               app deducts, so a PTO entry recorded for someone who missed the app matches what the app
+//               would have taken had they entered it themselves;
+//   holiday  -> always 1 (time_off_requests_holiday_one_day_check: one day, days_requested = 1).
+// Returns days (storage unit); 0 for a missing/backwards range. The admin can still type over it.
+export function recordDefaultDays(bucket, startDate, endDate) {
+  if (bucket === 'holiday') return startDate ? 1 : 0;
+  if (bucket === 'pto') return daysRequested(startDate, endDate);
+  return vacationDaysForRange(startDate, endDate);
+}
+
+// Who may record time off with a First day before today on Record Time Off (office-staff ask via the owner,
+// 2026-12-21, to cover big misses and mess-ups). Owner decision the same day: "Let all admins backdate" -- any
+// Time Off admin: a time_off_admins grant (super or not) or app role admin/owner, the same people who can open
+// Record Time Off at all. `isTimeOffAdmin` lets a caller that has already resolved that (TimeOffPanel's
+// effectiveAdmin) say so directly. Change the rule here and nowhere else.
+// CLIENT-SIDE ONLY: the database's time_off_requests_authority() date window (start >= today - 366) applies to
+// non-admins only, so it neither adds nor removes anything for this screen.
+export const BACKDATE_TIME_OFF_RULE = 'any_time_off_admin';
+export function canBackdateTimeOff({ me, admins = [], isTimeOffAdmin = false } = {}) {
+  if (isTimeOffAdmin) return true;
+  if (!me) return false;
+  if (me.role === 'admin' || me.role === 'owner') return true;
+  return (admins || []).some(a => a && a.personId === me.id);
+}
 
 // ── Admin-entered partial (fractional) day amounts (owner ask, 2026-12-08) ───────────────────────
 // Self-service RequestTab stays whole-day-only (daysRequested() above, unchanged) -- this is the
@@ -1645,6 +1673,14 @@ export function toDisplayAmount(days, policies, bucket) {
 }
 export function fmtDaysAmount(days, policies, bucket) {
   return `${toDisplayAmount(days, policies, bucket).toFixed(1)} ${displayUnitLabel(policies, bucket)}`;
+}
+// The reverse of toDisplayAmount: an amount typed in the bucket's display unit (hours when that bucket shows
+// hours) back to stored days. Used where an admin types an amount in the unit the screen shows it in.
+export function fromDisplayAmount(amount, policies, bucket) {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return NaN;
+  const u = _unitsFor(policies, bucket);
+  return u.displayUnit === 'hours' ? n / u.hoursPerDay : n;
 }
 export function fmtDaysCount(days, policies, bucket) {
   const n = Number(days) || 0;
