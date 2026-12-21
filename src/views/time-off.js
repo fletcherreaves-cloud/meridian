@@ -67,6 +67,7 @@ import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
 } from '../engine/time-off-grants.js';
+import { benefitEligibilityChangeRows, indexEligibilityEvents, benefitEligibilityEvents, eligibilityEventsForRow, eligibilityNotesForRow, describeEligibilityEvent } from '../engine/time-off.js';
 import { avgHoursPerDayByGeid, classifyAndAverage } from '../engine/payroll-hours.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/time-off-announcements.js';
@@ -4136,6 +4137,8 @@ function _syncReasonText(row) {
 // LifeLenz record elsewhere) and why, or "No likely match". Read-only -- no action is attached to it.
 const SYNC_COLS = '2fr .9fr 2.2fr 2fr auto';
 const SYNC_MIN_W = 760;
+const ELIG_COLS = '1.6fr .9fr 3fr .8fr';
+const ELIG_MIN_W = 680;
 
 function _syncTableHeader() {
   return div({ style: { display: 'grid', gridTemplateColumns: SYNC_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
@@ -4152,10 +4155,31 @@ function _syncSuggestedMatchCell(s) {
     div({ style: { fontSize: 11, color: weak ? 'var(--warn)' : 'var(--text3)' } }, s.reason));
 }
 
-export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], statusChanges, onChanged, onOpenPerson, profiles = [], pendingInvites = [], lifelenzRoster = [] }) {
+export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], statusChanges, onChanged, onOpenPerson, profiles = [], pendingInvites = [], lifelenzRoster = [], benefitTiers = [] }) {
   const { mode, newOrEligible, flaggedInactive, baselineCount } = useMemo(
     () => detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals }),
     [roster, statusChanges, accountStatus, dismissals]);
+  // Benefit-eligibility pills (owner ask, 2026-12-21). "Eligible" = the Eligibility Worksheet's own
+  // job-code table, picked by the same rule AdminEligibilityTab uses (live tiers win, else the
+  // hardcoded benefit guide). Read-only: no button here grants or writes anything.
+  const eligJobCodeTable = useMemo(() => benefitTiers.length ? jobCodeTableFromTiers(benefitTiers) : GRANT_TABLE_BY_JOB_CODE, [benefitTiers]);
+  const eligIndex = useMemo(() => indexEligibilityEvents(benefitEligibilityEvents(statusChanges, { jobCodeTable: eligJobCodeTable })), [statusChanges, eligJobCodeTable]);
+  const eligChangeRows = useMemo(() => benefitEligibilityChangeRows({ roster, statusChanges, jobCodeTable: eligJobCodeTable }), [roster, statusChanges, eligJobCodeTable]);
+  const [eligFilter, setEligFilter] = useState('all');
+  const eligCounts = useMemo(() => ({
+    became: eligChangeRows.filter(r => r.events.some(e => e.kind === 'became_eligible')).length,
+    moved: eligChangeRows.filter(r => r.events.some(e => e.kind === 'eligible_to_eligible')).length,
+  }), [eligChangeRows]);
+  const eligVisible = eligFilter === 'became' ? eligChangeRows.filter(r => r.events.some(e => e.kind === 'became_eligible'))
+    : eligFilter === 'moved' ? eligChangeRows.filter(r => r.events.some(e => e.kind === 'eligible_to_eligible'))
+    : eligChangeRows;
+  const eligPills = (events) => events.length > 0 && div({ 'data-elig-pills': '1', style: { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 } },
+    events.map((ev, i) => {
+      const d = describeEligibilityEvent(ev, { jobCodeTable: eligJobCodeTable });
+      return div({ key: i, 'data-elig-kind': ev.kind, style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+        h(StatusPill, { label: d.pill, tone: d.tone, title: ev.date ? 'The day the daily LifeLenz pull first saw this change' : 'No date on file for this change' }),
+        d.fromTo && span({ style: { fontSize: 11, color: 'var(--text2)' } }, d.fromTo));
+    }));
   const suggestionByKey = useMemo(() => {
     const m = new Map();
     for (const row of [...newOrEligible, ...flaggedInactive]) {
@@ -4287,7 +4311,11 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
         span({ style: { fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name)),
       span({ style: { fontSize: 12, color: 'var(--text2)' } }, row.loc ? sName(row.loc) : 'District/patch'),
-      span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, _syncReasonText(row)),
+      div({ style: { minWidth: 0 } },
+        span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, _syncReasonText(row)),
+        // A flagged-inactive row (has a login) shows real events only; a new row also says when it
+        // is in an eligible role with no date on file.
+        eligPills(row.personId ? eligibilityEventsForRow(row, eligIndex) : eligibilityNotesForRow(row, eligIndex, { jobCodeTable: eligJobCodeTable }))),
       _syncSuggestedMatchCell(suggestionByKey.get(row.key)),
       div({ style: { display: 'flex', gap: 8, justifySelf: 'end' } }, actions(row)),
     );
@@ -4366,6 +4394,38 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
             btn({ key: 't', onClick: () => markTransfer(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Mark as transfer'),
             btn({ key: 'x', onClick: () => deactivate(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--crit)', color: '#fff', cursor: 'pointer' } }, 'Deactivate'),
           ]))),
+    )),
+    card(div({ 'data-elig-changes': '1' },
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px' } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'Moved into or between benefit-eligible roles'),
+        h(StatusPill, { label: String(eligChangeRows.length), tone: eligChangeRows.length ? 'good' : 'muted' })),
+      div({ style: { padding: '0 14px 10px', fontSize: 11.5, color: 'var(--text3)' } },
+        'From the LifeLenz change history, newest first. Includes people who already have a login. Dates are the day the daily LifeLenz pull first saw the change; job-title tracking began Dec 7, 2026. Eligible means the job title is in the benefit guide, the same list the Eligibility worksheet uses. Nothing here grants time off.'),
+      mode === 'snapshot'
+        ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'LifeLenz change history isn’t available, so role changes can’t be dated.')
+        : !eligChangeRows.length ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'Nobody has moved into or between benefit-eligible roles since tracking began.')
+        : div(null,
+          div({ style: { padding: '0 14px 10px' } },
+            h(SegmentedPills, { value: eligFilter, onChange: setEligFilter, options: [
+              { id: 'all', label: `All (${eligChangeRows.length})` },
+              { id: 'became', label: `Became eligible (${eligCounts.became})` },
+              { id: 'moved', label: `Eligible to eligible (${eligCounts.moved})` },
+            ] })),
+          div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
+            div({ style: { display: 'grid', gridTemplateColumns: ELIG_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
+              fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', minWidth: ELIG_MIN_W } },
+              span(null, 'Name'), span(null, 'Store'), span(null, 'Change: old title, new title'), span(null, 'Login')),
+            eligVisible.map(({ row, events }, idx) => div({ key: row.key || idx, 'data-elig-row': row.key, style: {
+              display: 'grid', gridTemplateColumns: ELIG_COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: ELIG_MIN_W,
+              borderBottom: idx < eligVisible.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+            } },
+              btn({ onClick: () => onOpenPerson && onOpenPerson(row),
+                style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left' } },
+                h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
+                span({ style: { fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name)),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, row.loc ? sName(row.loc) : 'District/patch'),
+              eligPills(eligFilter === 'became' ? events.filter(e => e.kind === 'became_eligible') : eligFilter === 'moved' ? events.filter(e => e.kind === 'eligible_to_eligible') : events),
+              span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, row.personId ? 'Has a login' : 'No login yet'))))),
     )),
     card(div({ style: { padding: 14 } },
       div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 4 } },
@@ -6519,7 +6579,7 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
       scopeLabel, onOpenPerson,
     }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
-    section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson, profiles, pendingInvites, lifelenzRoster }),
+    section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson, profiles, pendingInvites, lifelenzRoster, benefitTiers }),
     section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson, canRemove: ['admin', 'owner'].includes(me?.role), onChanged }),
     section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies, profileRosterDates, benefitTiers, roster }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
