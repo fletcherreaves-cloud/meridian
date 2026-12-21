@@ -109,8 +109,21 @@ export function checkedTimeLabel(iso) {
   } catch { return ''; }
 }
 
-/** One decision object for the badge + popover. `rows` = claude_data_health rows (any dates). */
+/** True while App.js's startup load is still filling ds (2026-12-21 false "LifeLenz DAR behind" on a fresh load).
+ *  Until then ds still holds the device's cached OPFS rows for every stream whose live fetch has not landed, so
+ *  streamFreshness() would grade the CACHE, not the stream: measured in the real <App/> mount, a cache 11.5 h old read as
+ *  "1 data stream behind (worst: LifeLenz DAR)" for the whole T2 window while the table was 34 minutes old. Same wait
+ *  At-A-Glance's stale-stream alerts already have (allStreamsReady). Only App.js sets these flags, so a ds without them
+ *  (tests, scoped copies) is never treated as pending. */
+export function appCheckPending(ds) {
+  return !!ds && (ds.streamsLoading === true || ds.startupStreamsSettled === false);
+}
+
+/** One decision object for the badge + popover. `rows` = claude_data_health rows (any dates).
+ *  null while the app's own check cannot be graded yet (appCheckPending) -- the component renders nothing, same as it
+ *  already does while the claude_data_health read is in flight. */
 export function computeBadge({ ds, rows, now = new Date(), uploads = [] }) {
+  if (appCheckPending(ds)) return null;
   const today = businessDate(now);
   const row = (rows || []).find(r => r.business_date === today) || null;
   const app = appHealth(ds, now);
