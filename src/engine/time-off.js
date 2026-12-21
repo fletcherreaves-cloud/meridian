@@ -16,9 +16,9 @@ import { DEFAULT_ROLES, UNASSIGNED_SIGNUP_ROLE } from './permissions.js';
 import { singleRealLoc } from './accessible-locs.js';
 import { currentHolderOfTarget, directTargetsOf, whoOversees, personOversees, personOverseesPerson, AssignmentCycleError } from './assignment-graph.js';
 import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
-import { tierForJobCode, JOB_TIER } from './lifelenz-shift-jobs.js';
+import { tierForJobCode, JOB_TIER, resolveJobTitleByCode } from './lifelenz-shift-jobs.js';
 import { altitudeForRole, viewAsAllowedLocs } from './curated-home.js';
-import { HOLIDAY_MONTH_SET, holidayLabelForMonth, resolveJobTitleDisplay, GRANT_TABLE_BY_JOB_CODE } from './time-off-grants.js';
+import { HOLIDAY_MONTH_SET, holidayLabelForMonth, resolveJobTitleDisplay, GRANT_TABLE_BY_JOB_CODE, isBenefitEligibleJobCode, tierLabelForJobCode } from './time-off-grants.js';
 import { classifyAndAverage } from './payroll-hours.js';
 import { addD, dKey } from '../utils/date.js';
 
@@ -752,11 +752,15 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
 //                        Each is enriched with its eligible-roster row, so a login matched to LifeLenz
 //                        by name still carries that LifeLenz id and LifeLenz email.
 //   * pendingInvites  -- staged invites not yet consumed (a consumed one already has a login above).
-//   * lifelenzRoster  -- raw LifeLenz rows, ONLY for an entry that already has a login (the Flagged
-//                        inactive list): there the useful question is "is this person still active in
-//                        LifeLenz somewhere else?" (a transfer). For an entry with no login, the entry
-//                        itself IS the LifeLenz row, and another LifeLenz row is not a counterpart that
-//                        resolves anything. Inactive LifeLenz rows are never offered as a match.
+//   * lifelenzRoster  -- raw LifeLenz rows, ACTIVE ones only, for every entry, never the entry's own
+//                        row (same LifeLenz key, raw or synthetic, at the same store). For a flagged-
+//                        inactive entry (has a login) the question is "is this person still active in
+//                        LifeLenz somewhere else?" (a transfer). For a new entry (no login) it is "is
+//                        this newly listed person already in LifeLenz under another row?" (a second
+//                        store, or a re-entry under a new key). v6.291 only searched it for flagged-
+//                        inactive entries, on the reasoning that a new entry IS a LifeLenz row; the
+//                        owner asked (2026-12-21) for new entries to be checked too, and another row
+//                        than the entry's own can still resolve one. Inactive rows are never offered.
 //
 // Signals, strongest first (the first that hits decides; nothing beyond these is ever guessed):
 //   lifelenz_id      -- the same real LifeLenz/employee id (synthetic 'name:<x>' keys don't count).
@@ -802,6 +806,9 @@ export function suggestSyncMatch(entry, { roster = [], profiles = [], pendingInv
   const eEmails = new Set([entry.email, entry.preferredEmail, entry.domainEmail].map(_matchEmail).filter(Boolean));
   const eName = _matchName(entry.name);
   const eLoc = _matchStore(entry.loc);
+  // Raw keys, synthetic 'name:<x>' ones included: only used to recognise the entry's OWN LifeLenz row,
+  // never as identity evidence against anyone else.
+  const eRawKeys = new Set([entry.lifelenzPersonKey, entry.personKey].map(_key).filter(Boolean));
 
   const cands = [];
   const rosterByPid = new Map();
@@ -826,17 +833,15 @@ export function suggestSyncMatch(entry, { roster = [], profiles = [], pendingInv
       loc: _matchStore(inv.stagedLoc) ?? _matchStore(singleRealLoc(inv.accessibleLocs)), keys: [], emails: [em],
     });
   }
-  if (entry.personId) {
-    for (const r of lifelenzRoster || []) {
-      if (!r || normalizeLifelenzStatus(r.status) === 'inactive') continue;
-      const rLoc = _matchStore(r.loc);
-      const rKey = _matchLifelenzKey(r.personKey);
-      if (rKey && eKeys.has(rKey) && rLoc === eLoc) continue; // the entry's own LifeLenz row
-      cands.push({
-        source: 'lifelenz', personId: null, email: null, name: r.fullName || r.personKey || '', matchName: _matchName(r.fullName || ''),
-        loc: rLoc, keys: [r.personKey], emails: [],
-      });
-    }
+  for (const r of lifelenzRoster || []) {
+    if (!r || normalizeLifelenzStatus(r.status) === 'inactive') continue;
+    const rLoc = _matchStore(r.loc);
+    const rRawKey = _key(r.personKey);
+    if (rRawKey && eRawKeys.has(rRawKey) && rLoc === eLoc) continue; // the entry's own LifeLenz row
+    cands.push({
+      source: 'lifelenz', personId: null, email: null, name: r.fullName || r.personKey || '', matchName: _matchName(r.fullName || ''),
+      loc: rLoc, keys: [r.personKey], emails: [],
+    });
   }
 
   const signalOf = c => {
@@ -882,6 +887,123 @@ export function suggestSyncMatch(entry, { roster = [], profiles = [], pendingInv
     match: { source: c.source, personId: c.personId, email: c.email, name: c.name, loc: c.loc, signal },
     reason, signal, alsoMatches,
   };
+}
+
+// ============================================================================
+// Benefit-eligibility events for Sync Exceptions (owner ask, 2026-12-21: "List them and make it
+// clear when they were added to a benefit eligible role. Could do the same for when someone is
+// already in a benefit eligible role being promoted to another benefit eligible role."). Read-only:
+// nothing here grants, invites or writes anything.
+//
+// "Benefit-eligible role" is the Eligibility Worksheet's own definition, not a new one:
+// isBenefitEligibleJobCode() in time-off-grants.js (the job code is in the benefit guide table the
+// caller is on -- jobCodeTableFromTiers(benefitTiers) when live, else GRANT_TABLE_BY_JOB_CODE).
+//
+// Source: the LifeLenz roster change log the Time Off panel already loads
+// (loadLifelenzRosterStatusChanges), which the daily pull writes at its read-before-overwrite
+// moment (computeRosterStatusChanges / computeJobTitleChanges in lifelenz-roster-status.js):
+//   job_title_change  -- job_title = new code, priorJobTitle = old code.
+//       not eligible -> eligible        kind 'became_eligible'
+//       eligible -> different eligible  kind 'eligible_to_eligible' (not called a promotion: the log
+//                                       has no rank, and GM -> Salaried AM moves exist in real data)
+//       old code not loaded, new code eligible -> 'eligible_unknown_from' (never guessed either way)
+//       anything else (crew -> crew, eligible -> not eligible) is ignored.
+//   first_seen        -- a person new to LifeLenz at that store whose first title is eligible:
+//                        'became_eligible', from = new to LifeLenz.
+// `date` is the event's effectiveDate: the day the daily pull first saw the change, not a date
+// LifeLenz itself reports. Missing -> null, shown as "date unknown". Job-title tracking began
+// 2026-12-07, so nobody's earlier moves are in the log.
+// ============================================================================
+export function benefitEligibilityEvents(statusChanges, { jobCodeTable = GRANT_TABLE_BY_JOB_CODE } = {}) {
+  const out = [];
+  for (const e of statusChanges || []) {
+    if (!e || !e.personKey) continue;
+    const toCode = _key(e.jobTitle) || null;
+    if (!toCode || !isBenefitEligibleJobCode(toCode, jobCodeTable)) continue;
+    const date = /^\d{4}-\d{2}-\d{2}/.test(String(e.effectiveDate || '')) ? String(e.effectiveDate).slice(0, 10) : null;
+    const base = { id: e.id ?? null, loc: _matchStore(e.loc), personKey: _key(e.personKey), name: e.employeeName || null, date, toCode, detectedAt: e.detectedAt || null };
+    if (e.changeType === 'first_seen') {
+      out.push({ ...base, kind: 'became_eligible', source: 'first_seen', fromCode: null });
+    } else if (e.changeType === 'job_title_change') {
+      const fromCode = _key(e.priorJobTitle) || null;
+      if (!fromCode) { out.push({ ...base, kind: 'eligible_unknown_from', source: 'job_title_change', fromCode: null }); continue; }
+      if (fromCode === toCode) continue;
+      out.push({ ...base, kind: isBenefitEligibleJobCode(fromCode, jobCodeTable) ? 'eligible_to_eligible' : 'became_eligible', source: 'job_title_change', fromCode });
+    }
+  }
+  return out;
+}
+
+// Events for one roster row, newest first (unknown dates last). Matched the same way
+// detectSyncExceptions() matches the change log to a row: by LifeLenz key, else same store + name.
+const _eligEvSort = (a, b) => (b.date || '').localeCompare(a.date || '') || String(b.detectedAt || '').localeCompare(String(a.detectedAt || ''));
+export function indexEligibilityEvents(events = []) {
+  const byKey = new Map(), byLocName = new Map();
+  for (const ev of events || []) {
+    if (ev.personKey) { if (!byKey.has(ev.personKey)) byKey.set(ev.personKey, []); byKey.get(ev.personKey).push(ev); }
+    if (ev.loc && ev.name) {
+      const nk = `${ev.loc}|${_normName(ev.name)}`;
+      if (!byLocName.has(nk)) byLocName.set(nk, []); byLocName.get(nk).push(ev);
+    }
+  }
+  return { byKey, byLocName };
+}
+export function eligibilityEventsForRow(row, index) {
+  if (!row || !index) return [];
+  const seen = new Set(), hits = [];
+  const add = evs => { for (const ev of evs || []) { if (seen.has(ev)) continue; seen.add(ev); hits.push(ev); } };
+  for (const k of [row.lifelenzPersonKey, row.personKey].map(_key).filter(Boolean)) add(index.byKey.get(k));
+  if (!hits.length && row.loc && row.name) add(index.byLocName.get(`${_matchStore(row.loc)}|${_normName(row.name)}`));
+  return hits.sort(_eligEvSort);
+}
+
+// Everyone on the (already scoped) Time Off roster with at least one event, newest event first.
+// LifeLenz-terminated rows are left out. Accounts are included: an eligible -> eligible move is most
+// often someone who already has a login, and the owner asked for those too.
+export function benefitEligibilityChangeRows({ roster = [], statusChanges = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE } = {}) {
+  const index = indexEligibilityEvents(benefitEligibilityEvents(statusChanges, { jobCodeTable }));
+  const out = [];
+  for (const row of roster || []) {
+    if (!row || normalizeLifelenzStatus(row.lifelenzStatus) === 'inactive') continue;
+    const events = eligibilityEventsForRow(row, index);
+    if (events.length) out.push({ row, events });
+  }
+  return out.sort((a, b) => _eligEvSort(a.events[0], b.events[0]) || String(a.row.name || '').localeCompare(String(b.row.name || '')));
+}
+
+// Pill wording. 'eligible_unknown_date' is the row-level note for a listed person who is in an
+// eligible role with no event in the log (no change history, or they predate tracking).
+const _MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function fmtEligibilityDate(date, currentYear = new Date().getFullYear()) {
+  const m = String(date || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const s = `${_MONTHS[Number(m[2]) - 1]} ${Number(m[3])}`;
+  return Number(m[1]) === Number(currentYear) ? s : `${s}, ${m[1]}`;
+}
+export function describeEligibilityEvent(ev, { jobCodeTable = GRANT_TABLE_BY_JOB_CODE, currentYear = new Date().getFullYear() } = {}) {
+  const titleOf = code => (code ? (resolveJobTitleByCode(code) || tierLabelForJobCode(code, jobCodeTable) || `Job ${code}`) : null);
+  const d = fmtEligibilityDate(ev && ev.date, currentYear);
+  const when = d ? ` ${d}` : ', date unknown';
+  const kind = ev && ev.kind;
+  const pill = kind === 'became_eligible' ? `Became eligible${when}`
+    : kind === 'eligible_to_eligible' ? `Moved between eligible roles${when}`
+    : kind === 'eligible_unknown_from' ? `Eligible title change${when}`
+    : 'Eligible role, date unknown';
+  const from = ev?.source === 'first_seen' ? 'New to LifeLenz'
+    : ev?.fromCode ? titleOf(ev.fromCode)
+    : kind === 'eligible_unknown_date' ? null : 'Previous title unknown';
+  const to = titleOf(ev?.toCode);
+  return { pill, from, to, fromTo: from ? `${from} → ${to || 'unknown title'}` : (to || null), tone: kind === 'became_eligible' ? 'good' : kind === 'eligible_to_eligible' ? 'warn' : 'muted' };
+}
+
+// What a listed Sync Exceptions row shows: its events, or -- when it has none and its current job
+// title is eligible -- one 'eligible_unknown_date' note, so a missing date is said, not hidden.
+export function eligibilityNotesForRow(row, index, { jobCodeTable = GRANT_TABLE_BY_JOB_CODE } = {}) {
+  const events = eligibilityEventsForRow(row, index);
+  if (events.length) return events;
+  const code = _key(row && row.jobTitleCode);
+  return code && isBenefitEligibleJobCode(code, jobCodeTable)
+    ? [{ kind: 'eligible_unknown_date', source: null, date: null, fromCode: null, toCode: code }] : [];
 }
 
 // ============================================================================
@@ -1054,13 +1176,25 @@ export function rankLabelForStep(stepOrder) {
 // as 'Unassigned' -- wrong and alarming for a request that does have an approver. A step that names a person we cannot read now says
 // so; 'Unassigned' is kept only for a step with genuinely nobody wired up.
 export const APPROVER_NOT_VISIBLE_NAME = 'Assigned approver';
-export function previewApprovalChain(rawChain, roster = []) {
+// `approverNames` ({ personId: name }) is the fallback for an approver outside the viewer's roster:
+// names the database hands back for approvers on rules this viewer can already read
+// (approverNamesFromRouting, below). Roster wins when it has the person.
+export function previewApprovalChain(rawChain, roster = [], approverNames = {}) {
   return (rawChain || []).map(step => {
     const row = step.approverPersonId ? roster.find(r => r.personId === step.approverPersonId)
       : step.approverPersonKey ? roster.find(r => r.personKey === step.approverPersonKey) : null;
-    const name = row?.name || step.approverPersonKey || (step.approverPersonId ? APPROVER_NOT_VISIBLE_NAME : 'Unassigned');
+    const known = step.approverPersonId ? (approverNames || {})[step.approverPersonId] : null;
+    const name = row?.name || known || step.approverPersonKey || (step.approverPersonId ? APPROVER_NOT_VISIBLE_NAME : 'Unassigned');
     return { name, role: row?.role || null };
   });
+}
+
+// { approverPersonId: approverName } from loaded routing rows (loadTimeOffApprovalRouting attaches
+// approverName when the database returns one).
+export function approverNamesFromRouting(routingRows = []) {
+  const out = {};
+  for (const r of routingRows || []) if (r && r.approverPersonId && r.approverName) out[r.approverPersonId] = r.approverName;
+  return out;
 }
 
 export function approverAccessGap({ approverPersonId, storesInScope = [], accessibleLocsById = {} }) {
@@ -1282,10 +1416,62 @@ export function daysRequested(startDate, endDate) {
 export function foldName(s) {
   return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
+// Every word of the query must appear somewhere in the name, in any order (owner, 2026-12-21: "make it where they
+// have to know the exact spelling?"). "smith jo" finds "Joann Smith"; one word behaves exactly as before (a plain
+// accent/case-blind substring, so "Zuk" still finds "Zükarr"). Sync Exceptions does NOT use this -- suggestSyncMatch
+// keeps its exact folded-name rule.
+function _queryWords(query) { return foldName(query).trim().split(/\s+/).filter(Boolean); }
 export function nameMatches(name, query) {
-  const q = foldName(query).trim().replace(/\s+/g, ' ');
-  if (!q) return true;
-  return foldName(name).replace(/\s+/g, ' ').includes(q);
+  const words = _queryWords(query);
+  if (!words.length) return true;
+  const n = foldName(name).replace(/\s+/g, ' ');
+  return words.every(w => n.includes(w));
+}
+
+// True when a and b differ by at most one inserted, deleted or changed letter.
+function _withinOneEdit(a, b) {
+  if (a === b) return true;
+  const la = a.length, lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < la && j < lb) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (la > lb) i++; else if (lb > la) j++; else { i++; j++; }
+  }
+  return edits + (la - i) + (lb - j) <= 1;
+}
+// The typo-tolerant fallback: every query word either appears in the name (as nameMatches), or is 4+ letters and
+// is one letter away from a whole word of the name ("Zukar" -> "Zükarr", "obrien" -> "O'Brien"). Two swapped
+// letters ("Jhon") count as two edits, so they are not caught. Only used when the plain match finds nobody -- see searchPeopleByName.
+export function nameMatchesApprox(name, query) {
+  const words = _queryWords(query);
+  if (!words.length) return true;
+  const folded = foldName(name).replace(/\s+/g, ' ');
+  const nameWords = folded.split(/[\s-]+/).filter(Boolean);
+  return words.every(w => folded.includes(w) || (w.length >= 4 && nameWords.some(nw => _withinOneEdit(w, nw))));
+}
+// One search over a list of people. Plain matches (nameMatches) when there are any; otherwise the close spellings
+// (nameMatchesApprox), flagged `approximate` so the screen can say so. Input order is kept.
+export function searchPeopleByName(rows = [], query, getName = r => r && r.name) {
+  const list = rows || [];
+  if (!_queryWords(query).length) return { rows: list.slice(), approximate: false };
+  const exact = list.filter(r => nameMatches(getName(r), query));
+  if (exact.length) return { rows: exact, approximate: false };
+  return { rows: list.filter(r => nameMatchesApprox(getName(r), query)), approximate: true };
+}
+// The Browse list beside a person search (owner, 2026-12-21): everyone in `rows` (the caller passes only the people
+// that screen already shows) inside the chosen store scope and role/tier, narrowed by an optional name, A to Z.
+// scopeLocs null = every store; scope membership is the Users list's own rowInLocationScope rule.
+export function browsePeople(rows = [], { scopeLocs = null, okLocs = [], tier = 'all', query = '' } = {}) {
+  const inScope = (rows || []).filter(r => r && (tier === 'all' || rosterTierOf(r) === tier) && rowInLocationScope(r, scopeLocs, okLocs));
+  const { rows: hits, approximate } = searchPeopleByName(inScope, query);
+  return { rows: hits.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))), approximate };
+}
+// The role/tier choices the Browse list offers: only tiers somebody in `rows` actually has, in roster order.
+export function browseTierOptions(rows = []) {
+  const present = new Set((rows || []).map(rosterTierOf));
+  return ROSTER_TIER_ORDER.filter(t => present.has(t));
 }
 
 // Default vacation days for an admin-recorded date range on the Record Vacation screen (owner,
@@ -1297,6 +1483,34 @@ export function vacationDaysForRange(startDate, endDate) {
   const n = daysRequested(startDate, endDate);
   if (n <= 0) return 0;
   return 5 * Math.floor(n / 7) + Math.min(n % 7, 5);
+}
+// Record Time Off's default amount for a date range, per type (office-staff ask via the owner, 2026-12-21:
+// the Record Vacation screen became Record Time Off with a Vacation / PTO / Holiday choice).
+//   vacation -> vacationDaysForRange (5 per full week, unchanged);
+//   pto      -> daysRequested (every calendar day), the same count an employee's own PTO request in the
+//               app deducts, so a PTO entry recorded for someone who missed the app matches what the app
+//               would have taken had they entered it themselves;
+//   holiday  -> always 1 (time_off_requests_holiday_one_day_check: one day, days_requested = 1).
+// Returns days (storage unit); 0 for a missing/backwards range. The admin can still type over it.
+export function recordDefaultDays(bucket, startDate, endDate) {
+  if (bucket === 'holiday') return startDate ? 1 : 0;
+  if (bucket === 'pto') return daysRequested(startDate, endDate);
+  return vacationDaysForRange(startDate, endDate);
+}
+
+// Who may record time off with a First day before today on Record Time Off (office-staff ask via the owner,
+// 2026-12-21, to cover big misses and mess-ups). Owner decision the same day: "Let all admins backdate" -- any
+// Time Off admin: a time_off_admins grant (super or not) or app role admin/owner, the same people who can open
+// Record Time Off at all. `isTimeOffAdmin` lets a caller that has already resolved that (TimeOffPanel's
+// effectiveAdmin) say so directly. Change the rule here and nowhere else.
+// CLIENT-SIDE ONLY: the database's time_off_requests_authority() date window (start >= today - 366) applies to
+// non-admins only, so it neither adds nor removes anything for this screen.
+export const BACKDATE_TIME_OFF_RULE = 'any_time_off_admin';
+export function canBackdateTimeOff({ me, admins = [], isTimeOffAdmin = false } = {}) {
+  if (isTimeOffAdmin) return true;
+  if (!me) return false;
+  if (me.role === 'admin' || me.role === 'owner') return true;
+  return (admins || []).some(a => a && a.personId === me.id);
 }
 
 // ── Admin-entered partial (fractional) day amounts (owner ask, 2026-12-08) ───────────────────────
@@ -1459,6 +1673,14 @@ export function toDisplayAmount(days, policies, bucket) {
 }
 export function fmtDaysAmount(days, policies, bucket) {
   return `${toDisplayAmount(days, policies, bucket).toFixed(1)} ${displayUnitLabel(policies, bucket)}`;
+}
+// The reverse of toDisplayAmount: an amount typed in the bucket's display unit (hours when that bucket shows
+// hours) back to stored days. Used where an admin types an amount in the unit the screen shows it in.
+export function fromDisplayAmount(amount, policies, bucket) {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return NaN;
+  const u = _unitsFor(policies, bucket);
+  return u.displayUnit === 'hours' ? n / u.hoursPerDay : n;
 }
 export function fmtDaysCount(days, policies, bucket) {
   const n = Number(days) || 0;

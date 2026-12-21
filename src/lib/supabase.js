@@ -11582,12 +11582,22 @@ export async function loadTimeOffApprovalRouting() {
     .select('id, loc, person_id, patch, patch_locs, step_order, approver_person_id, escalate_after_hours, approver_email, person_email')
     .order('step_order', { ascending: true });
   if (error) { console.warn('[time_off_approval_routing] load error:', error.message); return []; }
+  // Approver display names (schema-timeoff-approver-names-2026-12-21.sql): a requester often cannot
+  // read the approver's profile (RLS hardening D), so "Who will review this" fell back to
+  // "Assigned approver". This function returns only id + name for approvers on rules the caller can
+  // already read. Optional: if it is missing or errors, rows simply carry no name, as before.
+  const names = {};
+  try {
+    const { data: nm, error: nErr } = await supabase.rpc('time_off_my_approver_names');
+    if (!nErr) for (const n of nm || []) if (n?.person_id && n?.name) names[n.person_id] = n.name;
+  } catch { /* older database without the function: no names */ }
   // approver_email / person_email: prewired rules waiting for that person's first sign-in
   // (schema-timeoff-routing-prewire-2026-12-19.sql).
   return (data || []).map(r => ({
     id: r.id, loc: r.loc, personId: r.person_id, patch: r.patch, patchLocs: r.patch_locs || null, stepOrder: r.step_order,
     approverPersonId: r.approver_person_id, escalateAfterHours: r.escalate_after_hours,
     approverEmail: r.approver_email || null, personEmail: r.person_email || null,
+    approverName: (r.approver_person_id && names[r.approver_person_id]) || null,
   }));
 }
 
@@ -12141,7 +12151,12 @@ export async function saveLifelenzEmployeeRosterManual(rows) {
 // matched_by (Task 1, 2026-12-07): same probe-first pattern as loadLifelenzEmployeeRoster()
 // above and for the same reason -- schema-lifelenz-roster-status-changes-matched-by.sql is a
 // DRAFT as of this writing, so this column may not exist yet even though the table itself does.
+// prior_job_title (2026-12-21, Sync Exceptions' benefit-eligibility pills): the old job code on a
+// job_title_change row (schema-lifelenz-job-title-change-2026-12-07.sql, measured present live
+// 2026-12-21 with a service-role read). Same table, same RLS, same probe-first pattern -- if the column
+// were missing, the pills fall back to "previous title unknown" rather than the whole read failing.
 let _statusChangesMatchedByCol = null;
+let _statusChangesPriorJobTitleCol = null;
 export async function loadLifelenzRosterStatusChanges() {
   if (!supabase) return null;
   const probe = await supabase.from('lifelenz_roster_status_changes').select('id', { head: true, count: 'exact' });
@@ -12150,8 +12165,12 @@ export async function loadLifelenzRosterStatusChanges() {
     const colProbe = await supabase.from('lifelenz_roster_status_changes').select('matched_by', { head: true }).limit(1);
     _statusChangesMatchedByCol = !colProbe.error;
   }
+  if (_statusChangesPriorJobTitleCol === null) {
+    const colProbe = await supabase.from('lifelenz_roster_status_changes').select('prior_job_title', { head: true }).limit(1);
+    _statusChangesPriorJobTitleCol = !colProbe.error;
+  }
   const cols = 'id, loc, person_key, employee_name, job_title, change_type, prior_status, new_status, effective_date, detected_at'
-    + (_statusChangesMatchedByCol ? ', matched_by' : '');
+    + (_statusChangesMatchedByCol ? ', matched_by' : '') + (_statusChangesPriorJobTitleCol ? ', prior_job_title' : '');
   const data = await fetchAll((from, to) => supabase.from('lifelenz_roster_status_changes')
     .select(cols)
     .order('detected_at').order('id').range(from, to), 1000, 'lifelenz_roster_status_changes');
@@ -12160,6 +12179,7 @@ export async function loadLifelenzRosterStatusChanges() {
     id: r.id, loc: r.loc, personKey: r.person_key, employeeName: r.employee_name, jobTitle: r.job_title,
     changeType: r.change_type, priorStatus: r.prior_status, newStatus: r.new_status,
     effectiveDate: r.effective_date, detectedAt: r.detected_at, matchedBy: r.matched_by || null,
+    priorJobTitle: r.prior_job_title || null,
   }));
 }
 

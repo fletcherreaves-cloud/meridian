@@ -196,11 +196,15 @@ describe('suggestSyncMatch -- flagged-inactive entries (has a login)', () => {
     expect(r.match).toBeNull();
   });
 
-  it('LifeLenz rows are not searched for an entry with no login (the entry itself is the LifeLenz row)', () => {
-    const r = suggestSyncMatch(entry({ email: null, preferredEmail: null }), {
+  it('an entry with no login is checked against OTHER LifeLenz rows, never its own (owner ask, 2026-12-21)', () => {
+    const own = suggestSyncMatch(entry({ email: null, preferredEmail: null }), {
+      lifelenzRoster: [{ loc: '0003708', personKey: 'E100', fullName: 'Testa Quillon', status: 'Active' }],
+    });
+    expect(own.match).toBeNull();
+    const other = suggestSyncMatch(entry({ email: null, preferredEmail: null }), {
       lifelenzRoster: [{ loc: '5183', personKey: 'E100', fullName: 'Testa Quillon', status: 'Active' }],
     });
-    expect(r.match).toBeNull();
+    expect(other.match).toMatchObject({ source: 'lifelenz', loc: '5183' });
   });
 
   it('never suggests the person their own login', () => {

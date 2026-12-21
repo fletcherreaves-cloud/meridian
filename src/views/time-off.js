@@ -59,14 +59,16 @@ import {
   overlappingAbsencesReport, overlappingAbsencesReportCsvRows,
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows, isWaitingRoutingRow, inviteEmailProblem, roleForStagedJobCode, rowInLocationScope, reportingChainForStore,
-  fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
-  buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
+  fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, fromDisplayAmount, viewAsSimState, inSimScope,
+  recordDefaultDays, canBackdateTimeOff,
+  buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, approverNamesFromRouting, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
   buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, takenScheduledSplit, isApproverViewer, foldName, nameMatches,} from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
 } from '../engine/time-off-grants.js';
+import { benefitEligibilityChangeRows, indexEligibilityEvents, benefitEligibilityEvents, eligibilityEventsForRow, eligibilityNotesForRow, describeEligibilityEvent } from '../engine/time-off.js';
 import { avgHoursPerDayByGeid, classifyAndAverage } from '../engine/payroll-hours.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/time-off-announcements.js';
@@ -81,6 +83,9 @@ import { ModalShell } from '../components/ModalShell.js';
 import { Ph, phLabel, registerPhIcons } from '../components/Ph.js';
 import { PH_TIMEOFF } from './time-off-icons.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
+// Person Browse + forgiving name search (2026-12-21), kept on their own lines so they don't collide with other edits to the imports above.
+import { simpleSelectStyle } from '../components/PanelControls.js';
+import { searchPeopleByName, browsePeople, browseTierOptions } from '../engine/time-off.js';
 import { exportReportCSV, exportReportPDF, printReportHTML } from '../utils/report-export.js';
 import { printHtml } from '../utils/print-html.js';
 import { withAlpha } from '../utils/fmt.js';
@@ -365,6 +370,14 @@ const VACATION_LOCKED_DEFAULT_MESSAGE = 'Vacation days are committed ahead of th
 // ============================================================================
 // My Time Off
 // ============================================================================
+// Request Time Off date inputs. appearance:none lets iOS Safari honour width:100% (with its native look on, it sizes the
+// input to its own content and overflowed the card on a phone); minHeight keeps an empty iOS date input from collapsing.
+const _REQ_DATE_STYLE = {
+  display: 'block', width: '100%', maxWidth: '100%', minWidth: 0, minHeight: 36, boxSizing: 'border-box',
+  WebkitAppearance: 'none', appearance: 'none', textAlign: 'left',
+  padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', font: 'inherit', fontSize: 16, // 16px: iOS zooms the page on focus below that
+};
+
 export function RequestTab({ me, balances, nextYearBalances = [], policies, requests, blackouts, routing, tempCoverage = [], profilesById, staffAssignments, roster, onSubmitted, onOpenPerson }) {
   const [bucket, setBucket] = useState('vacation');
   const [startDate, setStartDate] = useState('');
@@ -490,7 +503,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
   // the dates themselves (loc/person only), so this is stable while the user is still picking dates.
   const previewChain = useMemo(() => {
     const rawChain = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments, patchByLoc: _patchByLoc, tempCoverageRows: tempCoverage });
-    return previewApprovalChain(rawChain, roster);
+    return previewApprovalChain(rawChain, roster, approverNamesFromRouting(routing));
   }, [me?.id, me?.person, loc, routing, staffAssignments, roster, tempCoverage]);
 
   // Draft resume -- owner decision 2026-12-05: a session timing out mid-form must neither
@@ -531,6 +544,12 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
   useEffect(() => {
     if (bucket === 'holiday' && startDate && endDate !== startDate) setEndDate(startDate);
   }, [bucket, startDate, endDate]);
+  // End follows Start when it is empty or earlier (owner phone test, 2026-12-21: Start Jan 21 2027 next to an End of
+  // Dec 22 2026). Picking Start first now gives a one-day range the person can stretch, never a backwards one.
+  function onStartChange(v) {
+    setStartDate(v);
+    if (v && (!endDate || endDate < v)) setEndDate(v);
+  }
 
   async function submit() {
     // Defense in depth -- the UI below never renders a submit button while vacationLocked, but
@@ -651,15 +670,18 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
         bucket === 'holiday'
           ? div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Day'),
               h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
-                style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+                style: _REQ_DATE_STYLE }),
               div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'Holidays are always a single day -- any day within the holiday\'s own month (Memorial Day → May, Thanksgiving → November, Christmas → December).'))
-          : div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
-              div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
-                h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
-                  style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
-              div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
-                h('input', { type: 'date', value: endDate, onChange: e => setEndDate(e.target.value),
-                  style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+          // Phone fix (owner screenshots, Dec 21): iOS Safari gives a date input an intrinsic width wider than half a phone-width
+          // card and ignores width:100% while its native appearance is on, so End ran past the card edge even with minWidth 0.
+          // The row now wraps to one column below ~2 x 150px, and the inputs drop the native appearance so the width applies.
+          : div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 } },
+              div({ style: { minWidth: 0 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
+                h('input', { type: 'date', value: startDate, 'data-req-start': true, onChange: e => onStartChange(e.target.value),
+                  style: _REQ_DATE_STYLE })),
+              div({ style: { minWidth: 0 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
+                h('input', { type: 'date', value: endDate, min: startDate || undefined, 'data-req-end': true, onChange: e => setEndDate(e.target.value),
+                  style: _REQ_DATE_STYLE })),
             ),
         nDays > 0 && div({ style: {
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
@@ -2207,6 +2229,57 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
   );
 }
 
+// ── Browse people (owner ask, 2026-12-21) ──────────────────────────────────────────────────────────
+// "should we offer a way to search a list of active people through a dropdown or something? Like an advanced
+// search option out to the side ... selecting scope and narrowing down lists and allowing to select when the
+// individual is found." Opened from a "Browse" button beside a single-person search box. `rows` is exactly the
+// list that search box already searches (the caller's own filtering decides who is listable, so Browse can never
+// show someone the screen itself would not). Scope uses the same LocationSelector + allScopeLocs/locTree every
+// other Time Off scope filter uses; membership is browsePeople's rowInLocationScope rule. Picking a row calls
+// onPick(row), the same handler a search result's click calls.
+export function PersonBrowsePanel({ rows = [], onPick, onClose, title = 'Browse people', describe = null, rowKey = r => r.personId || r.id }) {
+  const [locValue, setLocValue] = useState({ level: 'all', id: null });
+  const [tier, setTier] = useState('all');
+  const [q, setQ] = useState('');
+  const scopeLocs = useMemo(() => locValue.level === 'all' ? allScopeLocs() : locationSelectorLocs(locValue, locTree()), [locValue, _enabledStates.join(',')]);
+  const tiers = useMemo(() => browseTierOptions(rows), [rows]);
+  const { rows: list, approximate } = useMemo(() => browsePeople(rows, { scopeLocs, okLocs: _OK_LOCS, tier, query: q }), [rows, scopeLocs, tier, q]);
+  const sub = r => describe ? describe(r) : `${r.loc ? sName(r.loc) : 'District/patch'} · ${rosterTierOf(r)}`;
+  const tierLabel = t => t === JOB_TIER.UNCLASSIFIED ? 'Other' : t;
+  return div({ 'data-person-browse': true, style: { border: '.5px solid var(--bdr)', borderRadius: 10, background: 'var(--surf)', padding: 12, display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 } },
+      div(null, h(Eyebrow, null, 'Browse'), div({ style: { fontWeight: 800, fontSize: 14 } }, title)),
+      btn({ type: 'button', onClick: onClose, 'data-browse-close': true, 'aria-label': 'Close browse', style: { background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', display: 'inline-flex', padding: 4 } }, h(Ph, { name: 'x', size: 'md' }))),
+    div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
+      lbl({ style: { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10.5, fontWeight: 700, color: 'var(--text3)' } }, 'Where',
+        h(LocationSelector, { stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', value: locValue, onChange: setLocValue })),
+      lbl({ style: { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10.5, fontWeight: 700, color: 'var(--text3)' } }, 'Role',
+        h('select', { 'data-browse-tier': true, value: tier, onChange: e => setTier(e.target.value), style: simpleSelectStyle },
+          h('option', { value: 'all' }, 'All roles'),
+          tiers.map(t => h('option', { key: t, value: t }, tierLabel(t))))),
+      lbl({ style: { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', flex: '1 1 160px', minWidth: 0 } }, 'Name',
+        h('input', { 'data-browse-search': true, type: 'text', value: q, onChange: e => setQ(e.target.value), placeholder: 'Any part of the name…', autoComplete: 'off',
+          style: { padding: '5px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12, width: '100%', boxSizing: 'border-box' } }))),
+    div({ 'data-browse-count': list.length, style: { fontSize: 11, color: 'var(--text3)' } },
+      `${list.length} ${list.length === 1 ? 'person' : 'people'}` + (approximate && list.length ? ' with a close spelling' : '') + ', A to Z'),
+    !list.length
+      ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '6px 0' } }, 'No one here. Try All Locations, All roles, or fewer letters.')
+      : div({ style: { display: 'flex', flexDirection: 'column', border: '.5px solid var(--bdr)', borderRadius: 8, overflowY: 'auto', maxHeight: 300 } },
+          list.map((r, i) => btn({ key: rowKey(r), type: 'button', 'data-browse-row': rowKey(r), onClick: () => onPick(r),
+            style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', border: 'none', borderTop: i ? '.5px solid var(--bdr)' : 'none', background: i % 2 ? 'var(--surf2)' : 'var(--surf)', color: 'var(--text)', textAlign: 'left', cursor: 'pointer', width: '100%', flexShrink: 0 } },
+            h(Avatar, { name: r.name, color: roleColor(r.role), size: 26 }),
+            div({ style: { minWidth: 0 } },
+              div({ style: { fontWeight: 700, fontSize: 12.5 } }, r.name),
+              div({ style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, sub(r)))))),
+  );
+}
+// The small "Browse" button that sits beside a person search box.
+function _browseBtn(onClick, open, extra = {}) {
+  return btn({ type: 'button', onClick, 'aria-expanded': open, ...extra,
+    style: { padding: '7px 12px', borderRadius: 8, border: `.5px solid ${open ? 'var(--accent)' : 'var(--bdr)'}`, background: open ? 'var(--surf2)' : 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 } },
+    'Browse');
+}
+
 // ── Merge Duplicate Profiles (owner ask, 2026-12-12) ────────────────────────────────────────────
 // Two REAL accounts (two profiles rows, each with its own Supabase auth login) for the same
 // human -- a manually-invited account and one picked up through LifeLenz roster/bulk-onboarding
@@ -2222,19 +2295,28 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
 // suggestions; "Or merge two people you pick" below is the admin-only manual override for a case
 // the detector misses entirely or mismatches -- it needs no detected pair at all, just two
 // distinct profiles.
-function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose }) {
+export function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose, roster = [] }) {
   const [busyKey, setBusyKey]   = useState(null); // pairKey + '::a' or '::b' (which side is being KEPT)
   const [msg, setMsg]           = useState('');
   const [result, setResult]     = useState(null); // last successful merge's reassigned_counts, for a plain confirmation
   // Manual picker state -- two independent search boxes, each resolving to a chosen profile.
   const [searchA, setSearchA] = useState(''); const [pickA, setPickA] = useState(null);
   const [searchB, setSearchB] = useState(''); const [pickB, setPickB] = useState(null);
-  const candidatesA = useMemo(() => !searchA.trim() ? [] : profiles
-    .filter(p => p.id !== pickB?.id && !p.merged_into && !p.disabled_at && nameMatches(p.name, searchA))
-    .slice(0, 8), [profiles, searchA, pickB]);
-  const candidatesB = useMemo(() => !searchB.trim() ? [] : profiles
-    .filter(p => p.id !== pickA?.id && !p.merged_into && !p.disabled_at && nameMatches(p.name, searchB))
-    .slice(0, 8), [profiles, searchB, pickA]);
+  // Who either picker can list: active, un-merged profiles, each carrying its roster row's home store and job code
+  // (when it has one) so Browse can narrow by store and role. Search and Browse both read this one list.
+  const pickable = useMemo(() => {
+    const byPerson = new Map((roster || []).filter(r => r && r.personId).map(r => [r.personId, r]));
+    return (profiles || []).filter(p => !p.merged_into && !p.disabled_at).map(p => {
+      const rr = byPerson.get(p.id);
+      return { ...p, loc: rr?.loc ?? null, jobTitleCode: rr?.jobTitleCode ?? null, accessibleLocs: p.accessible_locs || rr?.accessibleLocs || null };
+    });
+  }, [profiles, roster]);
+  const sideSearch = (search, otherPick) => !search.trim() ? { rows: [], approximate: false }
+    : searchPeopleByName(pickable.filter(p => p.id !== otherPick?.id), search);
+  const resA = useMemo(() => sideSearch(searchA, pickB), [pickable, searchA, pickB]);
+  const resB = useMemo(() => sideSearch(searchB, pickA), [pickable, searchB, pickA]);
+  const candidatesA = resA.rows.slice(0, 8), candidatesB = resB.rows.slice(0, 8);
+  const [browseSide, setBrowseSide] = useState(null); // 'A' | 'B' | null -- which picker's Browse list is open
   const manualCheck = validateMergePair({ duplicate: pickB, canonical: pickA });
 
   async function doMerge(duplicate, canonical, busyTag) {
@@ -2290,9 +2372,9 @@ function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose }) {
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 8 } },
           'Or merge two people you pick'),
         div({ style: { fontSize: 11, color: 'var(--text3)', marginBottom: 8 } }, 'For a case the detector missed, or mismatched -- pick any two profiles directly.'),
-        div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
-          [{ label: 'Duplicate (will be disabled)', search: searchA, setSearch: setSearchA, pick: pickA, setPick: setPickA, cands: candidatesA },
-           { label: 'Keep (canonical)', search: searchB, setSearch: setSearchB, pick: pickB, setPick: setPickB, cands: candidatesB }].map(col =>
+        div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 } },
+          [{ side: 'A', label: 'Duplicate (will be disabled)', search: searchA, setSearch: setSearchA, pick: pickA, setPick: setPickA, cands: candidatesA, res: resA },
+           { side: 'B', label: 'Keep (canonical)', search: searchB, setSearch: setSearchB, pick: pickB, setPick: setPickB, cands: candidatesB, res: resB }].map(col =>
             div({ key: col.label, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
               div({ style: { fontSize: 10.5, color: 'var(--text3)', fontWeight: 700 } }, col.label),
               col.pick
@@ -2300,12 +2382,25 @@ function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose }) {
                     div({ style: { fontSize: 12, fontWeight: 700 } }, col.pick.name),
                     btn({ onClick: () => col.setPick(null), style: { background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 14, display: 'inline-flex' }, 'aria-label': 'Clear selection' }, h(Ph, { name: 'x', size: 'md' })))
                 : h(React.Fragment, null,
-                    h('input', { type: 'text', value: col.search, onChange: e => col.setSearch(e.target.value), placeholder: 'Search by name…',
-                      style: { padding: '7px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 } }),
+                    div({ style: { display: 'flex', gap: 6 } },
+                      h('input', { type: 'text', value: col.search, onChange: e => col.setSearch(e.target.value), placeholder: 'Search by name…', 'data-merge-search': col.side,
+                        style: { flex: 1, minWidth: 0, padding: '7px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 } }),
+                      _browseBtn(() => setBrowseSide(browseSide === col.side ? null : col.side), browseSide === col.side, { 'data-merge-browse': col.side })),
+                    col.res.approximate && !!col.cands.length && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, 'No exact match. Close spellings:'),
                     !!col.cands.length && div({ style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 140, overflowY: 'auto' } },
                       col.cands.map(p => btn({ key: p.id, onClick: () => { col.setPick(p); col.setSearch(''); },
                         style: { textAlign: 'left', padding: '5px 8px', borderRadius: 4, border: 'none', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5 } },
-                        p.name + (p.email ? ` (${p.email})` : '')))))))),
+                        p.name + (p.email ? ` (${p.email})` : '')))),
+                    col.res.rows.length > col.cands.length && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `${col.res.rows.length - col.cands.length} more. Use Browse to see everyone.`))))),
+        browseSide && !(browseSide === 'A' ? pickA : pickB) && div({ style: { marginTop: 10 } },
+          h(PersonBrowsePanel, {
+            title: browseSide === 'A' ? 'Pick the duplicate (will be disabled)' : 'Pick the one to keep',
+            rows: pickable.filter(p => p.id !== (browseSide === 'A' ? pickB : pickA)?.id),
+            rowKey: p => p.id,
+            describe: p => [p.loc ? sName(p.loc) : null, p.email || roleLabelOf(p.role)].filter(Boolean).join(' · '),
+            onPick: p => { if (browseSide === 'A') { setPickA(p); setSearchA(''); } else { setPickB(p); setSearchB(''); } setBrowseSide(null); },
+            onClose: () => setBrowseSide(null),
+          })),
         div({ style: { marginTop: 10, display: 'flex', alignItems: 'center', gap: 10 } },
           btn({ onClick: () => doMerge(pickA, pickB, 'manual'), disabled: !manualCheck.ok || !!busyKey,
             style: { fontSize: 12, padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: (!manualCheck.ok || busyKey) ? .6 : 1 } },
@@ -2692,7 +2787,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
   const chain = useMemo(() => {
     if (loadError) return null;
     const raw = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments, patchByLoc: _patchByLoc, tempCoverageRows: tempCoverage });
-    return previewApprovalChain(raw, roster).map((p, i) => ({ ...p, escalateAfterHours: raw[i].escalateAfterHours }));
+    return previewApprovalChain(raw, roster, approverNamesFromRouting(routing)).map((p, i) => ({ ...p, escalateAfterHours: raw[i].escalateAfterHours }));
   }, [loadError, me?.id, me?.person, loc, routing, staffAssignments, roster, tempCoverage]);
 
   async function doSignOut() { await supabase.auth.signOut(); }
@@ -2853,21 +2948,30 @@ function LogPartialDayModal({ row, onClose, onSaved, me, balances = [], policies
     ));
 }
 
-// ── Record Vacation (owner ask, 2026-12-20) ─────────────────────────────────────────────────────
-// Vacation is locked to admins (employees can't request it -- see the vacation self-service
-// lockdown), so an admin needs one plain screen to record the dates someone takes: look the person
-// up, see what they have left for the year, enter First day / Last day, save. Wording on this screen
-// says "Remaining" rather than "Available" (owner, same day).
+// ── Record Time Off (owner ask, 2026-12-20; widened 2026-12-21) ─────────────────────────────────
+// Was "Record Vacation". Office staff asked (via the owner, 2026-12-21) for the same screen to cover
+// Vacation, PTO and Holiday, to catch time off someone never entered in the app or entered wrong.
+// Pick the type, look the person up, see what they have left of that type for the year, enter First
+// day / Last day, save. Wording says "Remaining" rather than "Available" (owner, 2026-12-20).
 // Save path is exactly LogPartialDayModal's: submitTimeOffRequest then decideTimeOffRequest
 // 'approved'. The approval is what deducts the balance (enforce_time_off_balance), and the same
 // two calls write the audit log, put it on the Team Calendar/Reports/history and notify the
 // employee. Remove = cancelTimeOffRequest; the same trigger hands an approved entry's days back
 // (its "Transition OUT of approved" branch).
 // The balance trigger (enforce_time_off_balance) refuses an approval larger than what is left, so
-// an entry over the remaining days can never save: the button is disabled and the screen says to
+// an entry over the remaining amount can never save: the button is disabled and the screen says to
 // add days with Adjust on the Users tab first.
+// Amounts are typed in the type's display unit (hours when Settings shows that type in hours, which
+// PTO usually is) and stored as days (fromDisplayAmount). Holiday is always one day inside its own
+// month, the same rules RequestTab applies (holidayMonthInfo / holidayMonthAlreadyUsed /
+// holidayAdjacencyConflict), which the database also enforces for admins.
+// Backdating (a First day before today): any Time Off admin may (owner, 2026-12-21), decided by
+// canBackdateTimeOff() in engine/time-off.js, client-side only (see its own comment).
 const _rvInput = { width: '100%', padding: '10px 10px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 14, boxSizing: 'border-box' };
 const _rvLabel = { fontSize: 11, color: 'var(--text2)', fontWeight: 700, display: 'block', marginBottom: 4 };
+const _RV_TYPES = ['vacation', 'pto', 'holiday'];
+// The type as a word inside a sentence ("2 days of PTO", "no vacation left").
+const _rvWord = bucket => bucket === 'pto' ? 'PTO' : bucket === 'holiday' ? 'holiday' : 'vacation';
 function _rvRange(start, end) {
   if (!start || !end) return '';
   const md = iso => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -2876,22 +2980,32 @@ function _rvRange(start, end) {
   if (start.slice(0, 4) === y2) return `${md(start)} – ${md(end)}, ${y2}`;
   return `${fmtDate(start)} – ${fmtDate(end)}`;
 }
-// The database's own wording, in office-staff words.
-function _rvPlainError(err) {
+// "3 vacation days" / "1 holiday day" in days mode; "16.0 hrs of PTO" in hours mode.
+function _rvAmountOf(days, policies, bucket) {
+  if (displayUnitLabel(policies, bucket) === 'hrs') return `${fmtDaysCount(days, policies, bucket)} of ${_rvWord(bucket)}`;
+  const n = Number(days) || 0;
+  return `${n} ${_rvWord(bucket)} day${n === 1 ? '' : 's'}`;
+}
+// The database's own wording, in office-staff words, for the type being recorded.
+function _rvPlainError(err, bucket = 'vacation', policies = null) {
   const s = String(err || '');
+  const word = _rvWord(bucket);
   let m = /Insufficient \w+ balance: ([\d.]+) available/i.exec(s);
-  if (m) return `They don't have enough vacation left (${Number(m[1])} days remaining).`;
-  if (/No \w+ balance on file/i.test(s)) return 'No vacation allotment is on file for that year.';
+  if (m) return `They don't have enough ${word} left (${fmtDaysCount(Number(m[1]), policies, bucket)} remaining).`;
+  if (/No \w+ balance on file/i.test(s)) return `No ${word} allotment is on file for that year.`;
+  if (/holiday_one_per_month/i.test(s)) return 'They already have a holiday day on record in that month. Only one per named holiday per year.';
+  if (/Holiday requests cannot be adjacent/i.test(s)) return 'A holiday can\u2019t be next to a vacation or PTO day.';
   return s;
 }
-export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profiles = [], accountStatus = [], balances = [], requests = [], policies, me, onChanged, demoMode = false }) {
+export function AdminRecordTimeOffTab({ roster = [], pendingInvites = [], profiles = [], accountStatus = [], balances = [], requests = [], policies, me, admins = [], isTimeOffAdmin = false, onChanged, demoMode = false }) {
   const yearOptions = [YEAR(), YEAR() + 1];
   const [year, setYear] = useState(YEAR());
+  const [bucket, setBucket] = useState('vacation');
   const [query, setQuery] = useState('');
   const [personId, setPersonId] = useState(null);
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
-  const [daysStr, setDaysStr] = useState('');
+  const [daysStr, setDaysStr] = useState(''); // the amount as typed, in the type's display unit (days or hours)
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState(null); // { tone: 'good'|'crit', text }
@@ -2911,38 +3025,70 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
   }, [roster, pendingInvites, profiles, accountStatus]);
   const person = personId ? people.find(p => p.personId === personId) || null : null;
   const q = query.trim().toLowerCase();
-  const matches = !person && q ? people.filter(p => nameMatches(p.name, q)).slice(0, 8) : [];
+  // Every word in any order, then close spellings if nobody matches (searchPeopleByName, 2026-12-21). Still shows 8;
+  // Browse lists everyone.
+  const search = useMemo(() => !person && q ? searchPeopleByName(people, q) : { rows: [], approximate: false }, [people, person, q]);
+  const matches = search.rows.slice(0, 8);
+  const [browseOpen, setBrowseOpen] = useState(false);
   const storeOf = p => (p.loc ? sName(p.loc) : 'District/patch');
 
-  const vacBal = person ? balances.find(b => b.personId === person.personId && b.bucket === 'vacation' && Number(b.year) === Number(year)) || null : null;
-  const remaining = vacBal ? availableDays(vacBal) : null;
-  const granted = vacBal ? (Number(vacBal.grantedDays) || 0) + (Number(vacBal.carriedInDays) || 0) + (Number(vacBal.adjustedDays) || 0) : null;
-  const entries = person ? requests.filter(r => r.personId === person.personId && r.bucket === 'vacation' && String(r.startDate || '').slice(0, 4) === String(year))
-    .slice().sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))) : [];
+  const word = _rvWord(bucket);
+  const label = BUCKET_LABEL[bucket] || bucket;
+  const isHoliday = bucket === 'holiday';
+  const inHours = displayUnitLabel(policies, bucket) === 'hrs';
+  const unitTitle = inHours ? 'Hours' : 'Days';
+  const quarter = toDisplayAmount(0.25, policies, bucket); // the smallest step, in the display unit
+  const balOf = b => person ? balances.find(x => x.personId === person.personId && x.bucket === b && Number(x.year) === Number(year)) || null : null;
+  const bal = balOf(bucket);
+  const remaining = bal ? availableDays(bal) : null;
+  const granted = bal ? (Number(bal.grantedDays) || 0) + (Number(bal.carriedInDays) || 0) + (Number(bal.adjustedDays) || 0) : null;
+  const personReqs = person ? requests.filter(r => r.personId === person.personId) : [];
+  const entries = personReqs.filter(r => r.bucket === bucket && String(r.startDate || '').slice(0, 4) === String(year))
+    .slice().sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 
-  const days = Number(daysStr);
-  const spanDays = daysRequested(start, end);
+  // Backdating (office-staff ask, 2026-12-21; owner: "Let all admins backdate"): canBackdateTimeOff() is the one
+  // place the rule lives. Anyone it refuses gets a First day picker that starts at today.
+  const today = dKey(new Date());
+  const backdateOK = canBackdateTimeOff({ me, admins, isTimeOffAdmin });
   const yMin = `${year}-01-01`, yMax = `${year}-12-31`;
+  const minStart = backdateOK || today < yMin ? yMin : today;
+
+  // Holiday is always one day (time_off_requests_holiday_one_day_check), so its amount is fixed at 1.
+  const days = isHoliday ? 1 : fromDisplayAmount(daysStr, policies, bucket);
+  const spanDays = daysRequested(start, end);
+  const holidayMonth = isHoliday && start ? holidayMonthInfo(start) : null;
+  const holidayUsed = isHoliday && start && person ? holidayMonthAlreadyUsed({ personId: person.personId, startDate: start, otherRequests: requests }) : null;
+  const holidayNextTo = isHoliday && start && person ? holidayAdjacencyConflict({ personId: person.personId, startDate: start, otherRequests: requests }) : null;
   let problem = null;
-  if (!start || !end) problem = 'Pick a First day and a Last day.';
+  if (!start || !end) problem = isHoliday ? 'Pick the day.' : 'Pick a First day and a Last day.';
   else if (start > end) problem = 'First day must be on or before Last day.';
-  else if (start < yMin || end > yMax) problem = `Both days must be in ${year}.`;
-  else if (!isValidPartialDays(days)) problem = 'Days must be more than 0, in steps of 0.25 (for example 1, 2.5 or 4.75).';
-  else if (days > spanDays) problem = `Days can't be more than the ${spanDays} calendar days from First day to Last day.`;
-  else if (!vacBal) problem = `No vacation allotment is on file for ${person?.name || 'this person'} in ${year}. Set it on the Users tab (Adjust) first.`;
-  const over = !problem && remaining != null && days > remaining;
-  const overlaps = !problem ? entries.filter(r => (r.status === 'approved' || r.status === 'pending') && r.startDate <= end && r.endDate >= start) : [];
+  else if (start < yMin || end > yMax) problem = isHoliday ? `The day must be in ${year}.` : `Both days must be in ${year}.`;
+  else if (!backdateOK && start < today) problem = 'Only a Time Off admin can record days before today. Pick today or a later day, or ask a Time Off admin to record it.';
+  else if (isHoliday && !holidayMonth.valid) problem = 'That day is not in a holiday month. Holidays can only be used in May (Memorial Day), November (Thanksgiving) or December (Christmas).';
+  else if (holidayUsed) problem = `${person.name} already has their ${holidayMonth?.label || 'holiday'} day on record (${fmtDate(holidayUsed.startDate)}, ${holidayUsed.status}). Only one per named holiday per year.`;
+  else if (holidayNextTo) problem = `A holiday can't be next to a vacation or PTO day, and ${person.name} has one on ${fmtDate(holidayNextTo.startDate)}.`;
+  else if (!isValidPartialDays(days)) problem = inHours
+    ? `Hours must be more than 0, in quarter days of ${quarter} hrs (for example ${quarter}, ${quarter * 4} or ${quarter * 10}).`
+    : 'Days must be more than 0, in steps of 0.25 (for example 1, 2.5 or 4.75).';
+  else if (days > spanDays) problem = inHours
+    ? `Hours can't be more than ${toDisplayAmount(spanDays, policies, bucket)}, the ${spanDays} calendar day${spanDays === 1 ? '' : 's'} from First day to Last day.`
+    : `Days can't be more than the ${spanDays} calendar days from First day to Last day.`;
+  else if (!bal) problem = `No ${word} allotment is on file for ${person?.name || 'this person'} in ${year}. Set it on the Users tab (Adjust) first.`;
+  const over = !problem && remaining != null && days > remaining + 1e-9;
+  // Any type: recording PTO on days that already carry vacation is the same double entry.
+  const overlaps = !problem ? personReqs.filter(r => (r.status === 'approved' || r.status === 'pending') && r.startDate <= end && r.endDate >= start) : [];
   const canSave = !!person && !problem && !over && !saving && !demoMode;
 
-  function pickPerson(p) { setPersonId(p.personId); setQuery(p.name || ''); clearForm(); setMsg(null); setConfirmRemoveId(null); }
+  function pickPerson(p) { setPersonId(p.personId); setQuery(p.name || ''); setBrowseOpen(false); clearForm(); setMsg(null); setConfirmRemoveId(null); }
   function changePerson() { setPersonId(null); setQuery(''); clearForm(); setMsg(null); setConfirmRemoveId(null); }
+  function pickType(b) { if (b === bucket) return; setBucket(b); clearForm(); setMsg(null); setConfirmRemoveId(null); }
   function clearForm() { setStart(''); setEnd(''); setDaysStr(''); setNote(''); }
-  // Days follows the dates: 5 per full week + up to 5 leftover days (vacationDaysForRange, owner
-  // 2026-12-20); an admin can still type over it afterwards.
+  // The amount follows the dates (recordDefaultDays: vacation 5 per full week, PTO every calendar day, holiday 1),
+  // shown in the type's display unit; an admin can still type over it afterwards.
   function setDates(s, e) {
     setStart(s); setEnd(e);
-    const n = vacationDaysForRange(s, e);
-    setDaysStr(n > 0 ? String(n) : '');
+    const n = recordDefaultDays(bucket, s, e);
+    setDaysStr(n > 0 ? String(+toDisplayAmount(n, policies, bucket).toFixed(4)) : '');
   }
 
   async function record() {
@@ -2952,21 +3098,21 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
     const after = remaining - days;
     setSaving(true); setMsg(null);
     const { error, id } = await submitTimeOffRequest({
-      personId: person.personId, loc: person.loc, bucket: 'vacation', startDate: start, endDate: end, daysRequested: days,
+      personId: person.personId, loc: person.loc, bucket, startDate: start, endDate: end, daysRequested: days,
       note: note.trim() || `Recorded by ${me?.name || me?.email || 'admin'}`,
     });
-    if (error) { setSaving(false); setMsg({ tone: 'crit', text: `Not saved. Nothing was recorded. ${_rvPlainError(error)}` }); return; }
+    if (error) { setSaving(false); setMsg({ tone: 'crit', text: `Not saved. Nothing was recorded. ${_rvPlainError(error, bucket, policies)}` }); return; }
     const dec = await decideTimeOffRequest({ id, status: 'approved' });
     if (dec?.error) {
       if (onChanged) await onChanged();
       setSaving(false);
-      setMsg({ tone: 'crit', text: `The entry was created but NOT approved, so nothing was taken off ${who}'s balance. ${_rvPlainError(dec.error)} It is listed below as Pending: remove it, or fix their balance on the Users tab and approve it in Approvals.` });
+      setMsg({ tone: 'crit', text: `The entry was created but NOT approved, so nothing was taken off ${who}'s balance. ${_rvPlainError(dec.error, bucket, policies)} It is listed below as Pending: remove it, or fix their balance on the Users tab and approve it in Approvals.` });
       return;
     }
     if (onChanged) await onChanged();
     setSaving(false);
     clearForm();
-    setMsg({ tone: 'good', text: `Saved. ${fmtDaysCount(days, policies, 'vacation')} of vacation recorded for ${who}, ${range}. Remaining now: ${fmtDaysCount(after, policies, 'vacation')}.` });
+    setMsg({ tone: 'good', text: `Saved. ${fmtDaysCount(days, policies, bucket)} of ${word} recorded for ${who}, ${range}. Remaining now: ${fmtDaysCount(after, policies, bucket)}.` });
   }
 
   async function remove(r) {
@@ -2975,34 +3121,48 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
     if (res?.error) { setRemovingId(null); setMsg({ tone: 'crit', text: `Not removed. ${res.error}` }); return; }
     if (onChanged) await onChanged();
     setRemovingId(null); setConfirmRemoveId(null);
-    setMsg({ tone: 'good', text: `Removed ${_rvRange(r.startDate, r.endDate)}.` + (r.status === 'approved' ? ` ${fmtDaysCount(r.daysRequested, policies, 'vacation')} went back to their balance.` : '') });
+    setMsg({ tone: 'good', text: `Removed ${_rvRange(r.startDate, r.endDate)}.` + (r.status === 'approved' ? ` ${fmtDaysCount(r.daysRequested, policies, r.bucket)} of ${_rvWord(r.bucket)} went back to their balance.` : '') });
   }
 
-  // Preview (owner, 2026-12-20): once the dates and days are valid, Remaining and Already used show what they will be
-  // after Record vacation, before anything is saved. Cleared with the form, so the cards always fall back to the real
+  // Preview (owner, 2026-12-20): once the dates and amount are valid, Remaining and Taken/Scheduled show what they
+  // will be after Record, before anything is saved. Cleared with the form, so the cards always fall back to the real
   // numbers. `after` is the post-save value; `delta` the signed change shown beside it.
-  const preview = !!person && !!vacBal && !problem && days > 0;
-  const split = takenScheduledSplit({ balance: vacBal, requests, personId: person?.personId, bucket: 'vacation', year });
-  const previewFuture = preview && start > dKey(new Date());
-  const statBox = (label, value, big, after = null, delta = null) => div({ 'data-rv-stat': label, style: { flex: '1 1 110px', minWidth: 0, padding: '12px 14px', borderRadius: 10, background: big ? 'var(--surf2)' : 'transparent', border: '.5px solid ' + (after != null ? 'var(--accent)' : 'var(--bdr)') } },
-    div({ style: { fontSize: 10.5, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text3)' } }, label),
+  const preview = !!person && !!bal && !problem && days > 0;
+  const split = takenScheduledSplit({ balance: bal, requests, personId: person?.personId, bucket, year });
+  const previewFuture = preview && start > today;
+  const amt = n => fmtDaysAmount(n, policies, bucket);
+  const statBox = (statLabel, value, big, after = null, delta = null) => div({ 'data-rv-stat': statLabel, style: { flex: '1 1 110px', minWidth: 0, padding: '12px 14px', borderRadius: 10, background: big ? 'var(--surf2)' : 'transparent', border: '.5px solid ' + (after != null ? 'var(--accent)' : 'var(--bdr)') } },
+    div({ style: { fontSize: 10.5, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text3)' } }, statLabel),
     div({ 'data-rv-value': true, style: { fontSize: big ? 30 : 18, fontWeight: 900, marginTop: 2, color: big && remaining != null && remaining < 0 ? 'var(--crit)' : 'var(--text)' } }, value),
-    after != null && div({ 'data-rv-after': label, style: { marginTop: 4, fontSize: big ? 14 : 12.5, fontWeight: 800, color: big && over ? 'var(--crit)' : 'var(--text)' } },
+    after != null && div({ 'data-rv-after': statLabel, style: { marginTop: 4, fontSize: big ? 14 : 12.5, fontWeight: 800, color: big && over ? 'var(--crit)' : 'var(--text)' } },
       `\u2192 ${after}`, span({ style: { fontWeight: 600, color: 'var(--text3)' } }, ` (${delta}) after you record`)));
+  const hint = bucket === 'pto'
+    ? `Counts every calendar day${inHours ? `, ${toDisplayAmount(1, policies, bucket)} hrs each` : ''}, the same as a PTO request in the app. Change it if needed.`
+    : isHoliday ? 'A holiday is always one day, in its own month: Memorial Day in May, Thanksgiving in November, Christmas in December.'
+    : `Counts 5 days per full week${inHours ? `, ${toDisplayAmount(1, policies, bucket)} hrs each` : ''}. Change it if needed.`;
 
-  return div({ 'data-record-vacation': true, style: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 760 } },
+  return div({ 'data-record-vacation': true, 'data-record-time-off': bucket, style: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 760 } },
     div({ style: { display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
-      div(null, h(Eyebrow, null, 'Vacation records'), h(PageTitle, null, 'Record Vacation'),
-        div({ style: { fontSize: 12, color: 'var(--text3)', marginTop: 2 } }, 'Find the person, check what they have left, enter the days they are taking.')),
+      div(null, h(Eyebrow, null, 'Time off records'), h(PageTitle, null, 'Record Time Off'),
+        div({ style: { fontSize: 12, color: 'var(--text3)', marginTop: 2 } }, 'For time off someone did not enter in the app, or entered wrong. Pick the type, find the person, check what they have left, enter the days.')),
       lbl({ style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: 'var(--text2)' } }, 'Year',
         h('select', { 'data-rv-year': true, value: year, onChange: e => { setYear(Number(e.target.value)); clearForm(); setMsg(null); },
           style: { padding: '7px 10px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontWeight: 700 } },
           yearOptions.map(y => h('option', { key: y, value: y }, String(y)))))),
     demoMode && Banner({ tone: 'warn' }, 'Demo data is showing. Recording and removing are turned off until demo data is off.'),
 
+    // Type of time off (same pills as the employee's own request form)
+    div({ 'data-rv-type': true },
+      div({ style: _rvLabel }, 'Type of time off'),
+      h(SegmentedPills, { fill: true, value: bucket, onChange: pickType,
+        options: _RV_TYPES.map(b => {
+          const tb = balOf(b);
+          return { id: b, label: BUCKET_LABEL[b], sub: person ? (tb ? `${fmtDaysAmount(availableDays(tb), policies, b)} left` : 'None on file') : null };
+        }) })),
+
     // 1. Find the person
     card([
-      lbl({ style: _rvLabel, htmlFor: 'rv-search' }, '1. Who is taking vacation?'),
+      lbl({ style: _rvLabel, htmlFor: 'rv-search' }, '1. Who is taking time off?'),
       person
         ? div({ 'data-rv-person': person.personId, style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
             h(Avatar, { name: person.name, color: roleColor(person.role) }),
@@ -3011,39 +3171,47 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
               div({ style: { fontSize: 12, color: 'var(--text3)' } }, `${storeOf(person)} · ${rosterTierOf(person)}`)),
             btn({ type: 'button', onClick: changePerson, style: { padding: '8px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Change person'))
         : div(null,
-            h('input', { id: 'rv-search', 'data-rv-search': true, type: 'text', value: query, autoComplete: 'off', placeholder: 'Start typing a name…',
-              onChange: e => setQuery(e.target.value), style: _rvInput }),
-            q && div({ style: { marginTop: 6, display: 'flex', flexDirection: 'column', border: '.5px solid var(--bdr)', borderRadius: 8, overflow: 'hidden' } },
+            div({ style: { display: 'flex', gap: 8, alignItems: 'stretch' } },
+              h('input', { id: 'rv-search', 'data-rv-search': true, type: 'text', value: query, autoComplete: 'off', placeholder: 'Start typing a name…',
+                onChange: e => setQuery(e.target.value), style: { ..._rvInput, flex: 1, minWidth: 0, width: 'auto' } }),
+              _browseBtn(() => setBrowseOpen(o => !o), browseOpen, { 'data-rv-browse': true, title: 'See everyone, narrowed by store and role' })),
+            browseOpen && div({ style: { marginTop: 8 } },
+              h(PersonBrowsePanel, { title: 'Who is taking time off?', rows: people, onPick: pickPerson, onClose: () => setBrowseOpen(false),
+                describe: p => `${storeOf(p)} · ${rosterTierOf(p)}` })),
+            !browseOpen && q && search.approximate && matches.length > 0 && div({ 'data-rv-approx': true, style: { marginTop: 6, fontSize: 11.5, color: 'var(--text3)' } }, 'No exact match. Close spellings:'),
+            !browseOpen && q && div({ style: { marginTop: 6, display: 'flex', flexDirection: 'column', border: '.5px solid var(--bdr)', borderRadius: 8, overflow: 'hidden' } },
               matches.length ? matches.map((p, i) => btn({ key: p.personId, type: 'button', 'data-rv-result': p.personId, onClick: () => pickPerson(p),
                 style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', border: 'none', borderTop: i ? '.5px solid var(--bdr)' : 'none', background: i % 2 ? 'var(--surf2)' : 'var(--surf)', color: 'var(--text)', textAlign: 'left', cursor: 'pointer', width: '100%' } },
                 h(Avatar, { name: p.name, color: roleColor(p.role), size: 28 }),
                 div({ style: { minWidth: 0 } },
                   div({ style: { fontWeight: 700, fontSize: 13 } }, p.name),
                   div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, `${storeOf(p)} · ${rosterTierOf(p)}`))))
-                : div({ style: { padding: '10px 12px', fontSize: 12, color: 'var(--text3)' } }, 'No one by that name. Deactivated people and invites not yet accepted are not listed.'))),
+                : div({ style: { padding: '10px 12px', fontSize: 12, color: 'var(--text3)' } }, 'No one by that name. Try Browse to pick from a list. Deactivated people and invites not yet accepted are not listed.')),
+            !browseOpen && q && search.rows.length > matches.length && div({ 'data-rv-more': true, style: { marginTop: 4, fontSize: 11.5, color: 'var(--text3)' } },
+              `${search.rows.length - matches.length} more match. Keep typing, or use Browse to see everyone.`)),
     ], { padding: 14 }),
 
-    // 2. Balance + entries
+    // 2. Balance + entries, for the chosen type
     person && card([
-      div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 8 } }, `2. ${person.name}'s vacation for ${year}`),
-      vacBal
+      div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 8 } }, `2. ${person.name}'s ${isHoliday ? 'holidays' : word} for ${year}`),
+      bal
         ? div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-            statBox('Remaining', fmtDaysAmount(remaining, policies, 'vacation'), true,
-              preview ? fmtDaysAmount(remaining - days, policies, 'vacation') : null, preview ? '\u2212' + fmtDaysAmount(days, policies, 'vacation') : null),
-            statBox('Granted', fmtDaysAmount(granted, policies, 'vacation')),
+            statBox('Remaining', amt(remaining), true,
+              preview ? amt(remaining - days) : null, preview ? '\u2212' + amt(days) : null),
+            statBox('Granted', amt(granted)),
             // Taken / Scheduled (owner, 2026-12-21): recorded dates still ahead read as Scheduled until they arrive.
-            statBox('Taken', fmtDaysAmount(split.taken, policies, 'vacation'), false,
-              preview && !previewFuture ? fmtDaysAmount(split.taken + days, policies, 'vacation') : null, preview && !previewFuture ? '+' + fmtDaysAmount(days, policies, 'vacation') : null),
-            statBox('Scheduled', fmtDaysAmount(split.scheduled, policies, 'vacation'), false,
-              preview && previewFuture ? fmtDaysAmount(split.scheduled + days, policies, 'vacation') : null, preview && previewFuture ? '+' + fmtDaysAmount(days, policies, 'vacation') : null))
-        : Banner({ tone: 'warn' }, `No vacation allotment is on file for ${year} yet. Set it on the Users tab (Adjust), then come back here.`),
-      vacBal && div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 6 } }, 'Granted includes days carried in from last year and any adjustments. Scheduled days are already set aside, so they are not in Remaining; they move to Taken when the dates arrive.'),
-      vacBal && split.entries.length > 0 && div({ 'data-rv-scheduled-dates': true, style: { fontSize: 11.5, color: 'var(--text2)', marginTop: 4 } },
-        'Scheduled: ' + split.entries.map(e => `${_rvRange(e.startDate, e.endDate)} (${fmtDaysCount(e.days, policies, 'vacation')})`).join(' · ')),
+            statBox('Taken', amt(split.taken), false,
+              preview && !previewFuture ? amt(split.taken + days) : null, preview && !previewFuture ? '+' + amt(days) : null),
+            statBox('Scheduled', amt(split.scheduled), false,
+              preview && previewFuture ? amt(split.scheduled + days) : null, preview && previewFuture ? '+' + amt(days) : null))
+        : Banner({ tone: 'warn' }, `No ${word} allotment is on file for ${year} yet. Set it on the Users tab (Adjust), then come back here.`),
+      bal && div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 6 } }, 'Granted includes days carried in from last year and any adjustments. Scheduled days are already set aside, so they are not in Remaining; they move to Taken when the dates arrive.'),
+      bal && split.entries.length > 0 && div({ 'data-rv-scheduled-dates': true, style: { fontSize: 11.5, color: 'var(--text2)', marginTop: 4 } },
+        'Scheduled: ' + split.entries.map(e => `${_rvRange(e.startDate, e.endDate)} (${fmtDaysCount(e.days, policies, bucket)})`).join(' · ')),
       div({ style: { marginTop: 12 } },
-        div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 6 } }, 'Vacation on record'),
+        div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 6 } }, `${label} on record`),
         !entries.length
-          ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, `Nothing recorded for ${year} yet.`)
+          ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, `No ${word} recorded for ${year} yet.`)
           : div({ style: { display: 'flex', flexDirection: 'column', border: '.5px solid var(--bdr)', borderRadius: 8, overflow: 'hidden' } },
               entries.map((r, i) => {
                 const removable = r.status === 'approved' || r.status === 'pending';
@@ -3052,13 +3220,13 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
                   div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
                     div({ style: { flex: 1, minWidth: 150 } },
                       div({ style: { fontWeight: 700, fontSize: 13 } }, _rvRange(r.startDate, r.endDate)),
-                      div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, fmtDaysCount(r.daysRequested, policies, 'vacation') + (r.note ? ' · ' + r.note : ''))),
+                      div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, fmtDaysCount(r.daysRequested, policies, bucket) + (r.note ? ' · ' + r.note : ''))),
                     h(StatusPill, { tone: STATUS_TONE[r.status] || 'muted', label: r.status ? r.status[0].toUpperCase() + r.status.slice(1) : '' }),
                     removable && !confirming && btn({ type: 'button', 'data-rv-remove': r.id, disabled: demoMode || !!removingId, onClick: () => setConfirmRemoveId(r.id),
                       style: { padding: '6px 10px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Remove')),
                   confirming && div({ 'data-rv-remove-confirm': r.id, style: { marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--text2)' } },
                     span(null, r.status === 'approved'
-                      ? `Remove this entry? The ${fmtDaysCount(r.daysRequested, policies, 'vacation')} go back to their balance.`
+                      ? `Remove this entry? The ${fmtDaysCount(r.daysRequested, policies, bucket)} go back to their balance.`
                       : 'Remove this entry? It was never approved, so their balance does not change.'),
                     btn({ type: 'button', 'data-rv-remove-yes': r.id, disabled: removingId === r.id, onClick: () => remove(r),
                       style: { padding: '6px 12px', borderRadius: 8, border: 'none', background: 'var(--crit)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer' } },
@@ -3070,32 +3238,42 @@ export function AdminRecordVacationTab({ roster = [], pendingInvites = [], profi
 
     // 3. Enter the dates
     person && card([
-      div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 8 } }, '3. Enter the vacation dates'),
+      div({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, marginBottom: 8 } }, isHoliday ? '3. Enter the holiday' : `3. Enter the ${word} dates`),
       div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 } },
-        div(null, lbl({ style: _rvLabel, htmlFor: 'rv-start' }, 'First day'),
-          h('input', { id: 'rv-start', 'data-rv-start': true, type: 'date', min: yMin, max: yMax, value: start, onChange: e => setDates(e.target.value, end && end >= e.target.value ? end : e.target.value), style: _rvInput })),
-        div(null, lbl({ style: _rvLabel, htmlFor: 'rv-end' }, 'Last day'),
-          h('input', { id: 'rv-end', 'data-rv-end': true, type: 'date', min: start || yMin, max: yMax, value: end, onChange: e => setDates(start, e.target.value), style: _rvInput })),
-        div(null, lbl({ style: _rvLabel, htmlFor: 'rv-days' }, 'Days'),
-          h('input', { id: 'rv-days', 'data-rv-days': true, type: 'number', step: '0.25', min: '0.25', value: daysStr, onChange: e => setDaysStr(e.target.value), style: _rvInput }))),
-      div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 4 } }, 'Counts 5 days per full week. Change it if needed.'),
+        isHoliday
+          ? div(null, lbl({ style: _rvLabel, htmlFor: 'rv-start' }, 'Day'),
+              h('input', { id: 'rv-start', 'data-rv-start': true, type: 'date', min: minStart, max: yMax, value: start, onChange: e => setDates(e.target.value, e.target.value), style: _rvInput }))
+          : [
+              div({ key: 's' }, lbl({ style: _rvLabel, htmlFor: 'rv-start' }, 'First day'),
+                h('input', { id: 'rv-start', 'data-rv-start': true, type: 'date', min: minStart, max: yMax, value: start, onChange: e => setDates(e.target.value, end && end >= e.target.value ? end : e.target.value), style: _rvInput })),
+              div({ key: 'e' }, lbl({ style: _rvLabel, htmlFor: 'rv-end' }, 'Last day'),
+                h('input', { id: 'rv-end', 'data-rv-end': true, type: 'date', min: start || minStart, max: yMax, value: end, onChange: e => setDates(start, e.target.value), style: _rvInput })),
+            ],
+        div(null, lbl({ style: _rvLabel, htmlFor: 'rv-days' }, unitTitle),
+          h('input', { id: 'rv-days', 'data-rv-days': true, 'data-rv-unit': inHours ? 'hours' : 'days', type: 'number', step: String(quarter), min: String(quarter),
+            value: isHoliday ? String(toDisplayAmount(1, policies, bucket)) : daysStr, readOnly: isHoliday, disabled: isHoliday,
+            onChange: e => setDaysStr(e.target.value), style: _rvInput }))),
+      div({ 'data-rv-hint': true, style: { fontSize: 11, color: 'var(--text3)', marginTop: 4 } }, hint),
+      !backdateOK && div({ 'data-rv-no-backdate': true, style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, 'You can record today or later. Days before today are recorded by a Time Off admin.'),
       div({ style: { marginTop: 10 } }, lbl({ style: _rvLabel, htmlFor: 'rv-note' }, 'Note (optional)'),
         h('input', { id: 'rv-note', 'data-rv-note': true, type: 'text', value: note, maxLength: 500, placeholder: `Recorded by ${me?.name || me?.email || 'admin'}`, onChange: e => setNote(e.target.value), style: _rvInput })),
       (start || end) && problem && div({ 'data-rv-problem': true, style: { marginTop: 10, fontSize: 12.5, color: 'var(--crit)', fontWeight: 600 } }, problem),
       overlaps.length > 0 && div({ 'data-rv-overlap': true, style: { marginTop: 10 } }, Banner({ tone: 'warn' },
-        `Heads up: ${person.name} already has vacation on record for ${overlaps.map(r => `${_rvRange(r.startDate, r.endDate)} (${r.status})`).join(', ')}, which overlaps these dates. Check you are not recording the same days twice.`)),
+        `Heads up: ${person.name} already has time off on record for ${overlaps.map(r => `${_rvRange(r.startDate, r.endDate)} (${BUCKET_LABEL[r.bucket] || r.bucket}, ${r.status})`).join(', ')}, which overlaps these dates. Check you are not recording the same days twice.`)),
       over && div({ 'data-rv-over': true, style: { marginTop: 10, padding: '10px 14px', borderRadius: 10, border: '1px solid var(--crit)', background: 'var(--surf2)', color: 'var(--crit)', fontSize: 12.5, fontWeight: 700, lineHeight: 1.5 } },
-        `${person.name} has only ${Number(remaining)} vacation day${Number(remaining) === 1 ? '' : 's'} remaining. To record more, add days with Adjust on the Users tab first.`),
+        `${person.name} has only ${_rvAmountOf(remaining, policies, bucket)} remaining. To record more, add days with Adjust on the Users tab first.`),
       !problem && !over && div({ 'data-rv-confirm': true, style: { marginTop: 12, fontSize: 14, lineHeight: 1.5, color: 'var(--text)' } },
-        `This will record ${fmtDaysCount(days, policies, 'vacation')} of vacation for ${person.name}, ${_rvRange(start, end)}. Remaining after: ${fmtDaysCount(remaining - days, policies, 'vacation')}.`),
+        `This will record ${fmtDaysCount(days, policies, bucket)} of ${word} for ${person.name}, ${_rvRange(start, end)}. Remaining after: ${fmtDaysCount(remaining - days, policies, bucket)}.`),
       btn({ type: 'button', 'data-rv-record': true, onClick: record, disabled: !canSave,
         style: { marginTop: 12, width: '100%', padding: '14px 20px', borderRadius: 10, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 800, fontSize: 15, cursor: canSave ? 'pointer' : 'not-allowed', opacity: canSave ? 1 : .5 } },
-        saving ? 'Saving…' : 'Record vacation'),
+        saving ? 'Saving…' : `Record ${word}`),
     ], { padding: 14 }),
 
     msg && div({ 'data-rv-msg': msg.tone, role: 'status', style: { padding: '12px 14px', borderRadius: 10, fontSize: 13, fontWeight: 600, lineHeight: 1.5, background: 'var(--surf2)', border: `1px solid ${msg.tone === 'good' ? 'var(--good)' : 'var(--crit)'}`, color: msg.tone === 'good' ? 'var(--good)' : 'var(--crit)' } }, msg.text),
   );
 }
+// The screen's old name; kept so existing imports and tests still resolve.
+export const AdminRecordVacationTab = AdminRecordTimeOffTab;
 
 const _TIER_COLOR = {
   'General Manager': 'var(--accent,#f5bc00)', 'Shift Manager': 'var(--good)', 'Department Manager': 'var(--text2)',
@@ -3972,7 +4150,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       stagedEmails: stagedRows.map(r => r.email) }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
     bulkImportOpen && h(BulkImportTool, { profiles, onChanged, onClose: () => setBulkImportOpen(false), createdBy: me?.id }),
-    dupMergeOpen && canMergeProfiles && h(MergeDuplicateProfilesModal, { profiles, pairs: duplicatePairs, onChanged, onClose: () => setDupMergeOpen(false) }),
+    dupMergeOpen && canMergeProfiles && h(MergeDuplicateProfilesModal, { profiles, roster, pairs: duplicatePairs, onChanged, onClose: () => setDupMergeOpen(false) }),
     linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
     roleStoresTarget && h(RoleStoresEditModal, {
       row: roleStoresTarget, profiles, onChanged, onClose: () => setRoleStoresTarget(null),
@@ -4136,6 +4314,8 @@ function _syncReasonText(row) {
 // LifeLenz record elsewhere) and why, or "No likely match". Read-only -- no action is attached to it.
 const SYNC_COLS = '2fr .9fr 2.2fr 2fr auto';
 const SYNC_MIN_W = 760;
+const ELIG_COLS = '1.6fr .9fr 3fr .8fr';
+const ELIG_MIN_W = 680;
 
 function _syncTableHeader() {
   return div({ style: { display: 'grid', gridTemplateColumns: SYNC_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
@@ -4152,10 +4332,31 @@ function _syncSuggestedMatchCell(s) {
     div({ style: { fontSize: 11, color: weak ? 'var(--warn)' : 'var(--text3)' } }, s.reason));
 }
 
-export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], statusChanges, onChanged, onOpenPerson, profiles = [], pendingInvites = [], lifelenzRoster = [] }) {
+export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], statusChanges, onChanged, onOpenPerson, profiles = [], pendingInvites = [], lifelenzRoster = [], benefitTiers = [] }) {
   const { mode, newOrEligible, flaggedInactive, baselineCount } = useMemo(
     () => detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals }),
     [roster, statusChanges, accountStatus, dismissals]);
+  // Benefit-eligibility pills (owner ask, 2026-12-21). "Eligible" = the Eligibility Worksheet's own
+  // job-code table, picked by the same rule AdminEligibilityTab uses (live tiers win, else the
+  // hardcoded benefit guide). Read-only: no button here grants or writes anything.
+  const eligJobCodeTable = useMemo(() => benefitTiers.length ? jobCodeTableFromTiers(benefitTiers) : GRANT_TABLE_BY_JOB_CODE, [benefitTiers]);
+  const eligIndex = useMemo(() => indexEligibilityEvents(benefitEligibilityEvents(statusChanges, { jobCodeTable: eligJobCodeTable })), [statusChanges, eligJobCodeTable]);
+  const eligChangeRows = useMemo(() => benefitEligibilityChangeRows({ roster, statusChanges, jobCodeTable: eligJobCodeTable }), [roster, statusChanges, eligJobCodeTable]);
+  const [eligFilter, setEligFilter] = useState('all');
+  const eligCounts = useMemo(() => ({
+    became: eligChangeRows.filter(r => r.events.some(e => e.kind === 'became_eligible')).length,
+    moved: eligChangeRows.filter(r => r.events.some(e => e.kind === 'eligible_to_eligible')).length,
+  }), [eligChangeRows]);
+  const eligVisible = eligFilter === 'became' ? eligChangeRows.filter(r => r.events.some(e => e.kind === 'became_eligible'))
+    : eligFilter === 'moved' ? eligChangeRows.filter(r => r.events.some(e => e.kind === 'eligible_to_eligible'))
+    : eligChangeRows;
+  const eligPills = (events) => events.length > 0 && div({ 'data-elig-pills': '1', style: { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 } },
+    events.map((ev, i) => {
+      const d = describeEligibilityEvent(ev, { jobCodeTable: eligJobCodeTable });
+      return div({ key: i, 'data-elig-kind': ev.kind, style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+        h(StatusPill, { label: d.pill, tone: d.tone, title: ev.date ? 'The day the daily LifeLenz pull first saw this change' : 'No date on file for this change' }),
+        d.fromTo && span({ style: { fontSize: 11, color: 'var(--text2)' } }, d.fromTo));
+    }));
   const suggestionByKey = useMemo(() => {
     const m = new Map();
     for (const row of [...newOrEligible, ...flaggedInactive]) {
@@ -4287,7 +4488,11 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
         span({ style: { fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name)),
       span({ style: { fontSize: 12, color: 'var(--text2)' } }, row.loc ? sName(row.loc) : 'District/patch'),
-      span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, _syncReasonText(row)),
+      div({ style: { minWidth: 0 } },
+        span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, _syncReasonText(row)),
+        // A flagged-inactive row (has a login) shows real events only; a new row also says when it
+        // is in an eligible role with no date on file.
+        eligPills(row.personId ? eligibilityEventsForRow(row, eligIndex) : eligibilityNotesForRow(row, eligIndex, { jobCodeTable: eligJobCodeTable }))),
       _syncSuggestedMatchCell(suggestionByKey.get(row.key)),
       div({ style: { display: 'flex', gap: 8, justifySelf: 'end' } }, actions(row)),
     );
@@ -4366,6 +4571,38 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
             btn({ key: 't', onClick: () => markTransfer(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Mark as transfer'),
             btn({ key: 'x', onClick: () => deactivate(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--crit)', color: '#fff', cursor: 'pointer' } }, 'Deactivate'),
           ]))),
+    )),
+    card(div({ 'data-elig-changes': '1' },
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px' } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'Moved into or between benefit-eligible roles'),
+        h(StatusPill, { label: String(eligChangeRows.length), tone: eligChangeRows.length ? 'good' : 'muted' })),
+      div({ style: { padding: '0 14px 10px', fontSize: 11.5, color: 'var(--text3)' } },
+        'From the LifeLenz change history, newest first. Includes people who already have a login. Dates are the day the daily LifeLenz pull first saw the change; job-title tracking began Dec 7, 2026. Eligible means the job title is in the benefit guide, the same list the Eligibility worksheet uses. Nothing here grants time off.'),
+      mode === 'snapshot'
+        ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'LifeLenz change history isn’t available, so role changes can’t be dated.')
+        : !eligChangeRows.length ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'Nobody has moved into or between benefit-eligible roles since tracking began.')
+        : div(null,
+          div({ style: { padding: '0 14px 10px' } },
+            h(SegmentedPills, { value: eligFilter, onChange: setEligFilter, options: [
+              { id: 'all', label: `All (${eligChangeRows.length})` },
+              { id: 'became', label: `Became eligible (${eligCounts.became})` },
+              { id: 'moved', label: `Eligible to eligible (${eligCounts.moved})` },
+            ] })),
+          div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
+            div({ style: { display: 'grid', gridTemplateColumns: ELIG_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
+              fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', minWidth: ELIG_MIN_W } },
+              span(null, 'Name'), span(null, 'Store'), span(null, 'Change: old title, new title'), span(null, 'Login')),
+            eligVisible.map(({ row, events }, idx) => div({ key: row.key || idx, 'data-elig-row': row.key, style: {
+              display: 'grid', gridTemplateColumns: ELIG_COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: ELIG_MIN_W,
+              borderBottom: idx < eligVisible.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+            } },
+              btn({ onClick: () => onOpenPerson && onOpenPerson(row),
+                style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left' } },
+                h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
+                span({ style: { fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name)),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, row.loc ? sName(row.loc) : 'District/patch'),
+              eligPills(eligFilter === 'became' ? events.filter(e => e.kind === 'became_eligible') : eligFilter === 'moved' ? events.filter(e => e.kind === 'eligible_to_eligible') : events),
+              span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, row.personId ? 'Has a login' : 'No login yet'))))),
     )),
     card(div({ style: { padding: 14 } },
       div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 4 } },
@@ -6519,7 +6756,7 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
       scopeLabel, onOpenPerson,
     }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
-    section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson, profiles, pendingInvites, lifelenzRoster }),
+    section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson, profiles, pendingInvites, lifelenzRoster, benefitTiers }),
     section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson, canRemove: ['admin', 'owner'].includes(me?.role), onChanged }),
     section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies, profileRosterDates, benefitTiers, roster }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
@@ -8403,8 +8640,9 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
     iManageDirectReports && { id: 'team-balances', label: 'My Team' },
     iManageHierarchy && { id: 'my-people', label: 'My People' },
     isAdmin && { id: 'users', label: 'Users' },
-    // Record Vacation (owner ask, 2026-12-20) -- same admin gate as Users.
-    isAdmin && { id: 'record-vacation', label: 'Record Vacation' },
+    // Record Time Off (owner ask, 2026-12-20; renamed from Record Vacation 2026-12-21) -- same admin gate as
+    // Users. The id stays 'record-vacation' so saved links and tests keep working.
+    isAdmin && { id: 'record-vacation', label: 'Record Time Off' },
     (isAdmin || scopedReports) && { id: 'reports', label: 'Reports' },
     // Announcements (owner ask, live, 2026-12-12) -- admin-only, same tier as Users/Reports, not
     // the approver's lighter (isAdmin || iOversee) tier Settings gets: composing a forced-splash
@@ -9395,7 +9633,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // `scopeLock` is null for a real admin (full, unrestricted Reports, unchanged) and the
       // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
-      tab === 'record-vacation' && effectiveAdmin && h(AdminRecordVacationTab, { roster: eligibleRoster, pendingInvites, profiles, accountStatus, balances: balancesBothYears, requests, policies, me, onChanged: loadAll, demoMode }),
+      tab === 'record-vacation' && effectiveAdmin && h(AdminRecordTimeOffTab, { roster: eligibleRoster, pendingInvites, profiles, accountStatus, balances: balancesBothYears, requests, policies, me, admins, isTimeOffAdmin: effectiveAdmin, onChanged: loadAll, demoMode }),
       tab === 'reports' && (effectiveAdmin || scopedReportsAccess) && h(AdminReportsTab, { balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock, lifelenzRoster }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster }),
       // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but
