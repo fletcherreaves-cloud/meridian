@@ -71,7 +71,8 @@ import {
 import { benefitEligibilityChangeRows, indexEligibilityEvents, benefitEligibilityEvents, eligibilityEventsForRow, eligibilityNotesForRow, describeEligibilityEvent } from '../engine/time-off.js';
 import { avgHoursPerDayByGeid, classifyAndAverage } from '../engine/payroll-hours.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
-import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/time-off-announcements.js';
+import { resolveAnnouncementAudience, canReceiveAnnouncement, stagedInviteMatcher } from '../engine/time-off-announcements.js';
+import { FormattedText } from '../components/FormattedText.js';
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
 import { sName, sNameC, unpadLoc, STORE_NAMES, OFFICE_LOC, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
@@ -85,7 +86,7 @@ import { PH_TIMEOFF } from './time-off-icons.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 // Person Browse + forgiving name search (2026-12-21), kept on their own lines so they don't collide with other edits to the imports above.
 import { simpleSelectStyle } from '../components/PanelControls.js';
-import { searchPeopleByName, browsePeople, browseTierOptions } from '../engine/time-off.js';
+import { searchPeopleByName, browsePeople, browseTierOptions, isOmRow, rolePillIds, rolePillLabel, rowMatchesRolePill, presentRolePillIds, presentTierPillIds, ROLE_TIER_PILLS } from '../engine/time-off.js';
 import { exportReportCSV, exportReportPDF, printReportHTML } from '../utils/report-export.js';
 import { printHtml } from '../utils/print-html.js';
 import { withAlpha } from '../utils/fmt.js';
@@ -3292,13 +3293,8 @@ const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', repor
 const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
 
 // An Ops Manager row: role 'om', or a name the org map lists as an OM (omGroups). Case and spacing don't matter.
-const _omNameKey = n => String(n || '').toLowerCase().replace(/[^a-z]/g, '');
-export function isOmRow(row) {
-  if (!row) return false;
-  if (row.role === 'om') return true;
-  const k = _omNameKey(row.name);
-  return !!k && Object.keys(omGroups() || {}).some(n => _omNameKey(n) === k);
-}
+// isOmRow moved to src/engine/time-off.js (shared with the announcement Group picker); re-exported here.
+export { isOmRow };
 
 export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, identityLinks = [], onOpenPerson,
   staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], profileRosterDates = [], policies, lastLogins = {}, benefitTiers = [], me, profiles = [], pendingInvites = [], requests = [] }) {
@@ -3465,15 +3461,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
 
   // Role filter pills only show roles actually present in the roster -- never a dead filter for
   // a role this district has nobody in.
-  const presentRoles = useMemo(() => {
-    const s = new Set();
-    for (const r of listRows) if (r.role) s.add(r.role);
-    // OM (owner ask 2026-12-19: "add filter button for om too"): nobody's account role is 'om' today -- the OMs hold
-    // area_supervisor/do roles -- so the OM pill matches people named as an OM in the org map (omGroups) as well.
-    const omPill = listRows.some(isOmRow) ? ['__om__'] : [];
-    return [...['gm', 'area_supervisor'].filter(id => s.has(id)), ...omPill,
-      ...['sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'do', 'vp', 'owner'].filter(id => s.has(id))];
-  }, [listRows]);
+  // OM (owner ask 2026-12-19: "add filter button for om too") is included -- see isOmRow. Order and
+  // labels come from the engine's shared role-pill helpers, also used by the announcement Group picker.
+  const presentRoles = useMemo(() => presentRolePillIds(listRows), [listRows]);
   // Tier pills (owner ask, 2026-12-08: "need to add sort pill for department manager/assistant
   // manager and one for shift manager (cert. swing manager)") -- these are NOT the Meridian
   // `role` pills above. The real DM/SM population is almost entirely LifeLenz-only roster rows
@@ -3486,20 +3476,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // not role. GM already has a role pill (gm) covering the profile/staff-assignment population;
   // a GM tier pill here would be redundant, so only DM and SM are added. Same "never a dead
   // filter" rule as the role pills: only shown when the roster actually has someone in that tier.
-  const TIER_PILLS = [
-    { id: '__tier_dm__', tier: JOB_TIER.DM, label: 'Dept. Mgr / Asst. Mgr' },
-    { id: '__tier_sm__', tier: JOB_TIER.SM, label: 'Shift Mgr (Cert. Swing Mgr)' },
-  ];
-  const presentTierPills = useMemo(() => {
-    const present = new Set(listRows.map(rosterTierOf));
-    return TIER_PILLS.filter(tp => present.has(tp.tier));
-  }, [listRows]);
-  const roleLabel = id => {
-    if (id === '__om__') return 'OM (Ops Manager)';
-    const tp = TIER_PILLS.find(t => t.id === id);
-    if (tp) return tp.label;
-    return DEFAULT_ROLES.find(r => r.id === id)?.label || id;
-  };
+  const presentTierPills = useMemo(() => presentTierPillIds(listRows).map(id => ROLE_TIER_PILLS.find(t => t.id === id)), [listRows]);
+  const roleLabel = rolePillLabel;
 
   // "All Stores" location-scope filter -- the SAME shared LocationSelector every other admin
   // panel in this app already uses for exactly this job (composite-indices.js,
@@ -3510,13 +3488,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const scopeLocs = useMemo(() => locValue.level === 'all' ? allScopeLocs() : locationSelectorLocs(locValue, locTree()), [locValue, _enabledStates.join(',')]);
 
   const filtered = useMemo(() => listRows.filter(r => {
-    if (roleFilter === 'office') { if (!isAboveStoreRow(r)) return false; }
-    else if (roleFilter === '__om__') { if (!isOmRow(r)) return false; }
-    else if (roleFilter !== 'all') {
-      const tp = TIER_PILLS.find(t => t.id === roleFilter);
-      if (tp) { if (rosterTierOf(r) !== tp.tier) return false; }
-      else if (r.role !== roleFilter) return false;
-    }
+    if (roleFilter !== 'all' && !rowMatchesRolePill(r, roleFilter)) return false;
     if (search && !nameMatches(r.name, search) && !(r.staged && (r.email || '').includes(search.toLowerCase()))) return false;
     if (scopeLocs && !rowInLocationScope(r, scopeLocs, _OK_LOCS)) return false;
     return true;
@@ -9012,9 +8984,14 @@ export function TimeOffPinGate({ children }) {
 // `roster`: the live eligibleRoster this whole panel already loaded (TimeOffPanel's own
 // buildEligibleRoster() call) -- never re-fetched here, so the live "N will receive this" preview
 // and the real send can never resolve a different population than what the admin was looking at.
-function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
+function ComposeAnnouncementModal({ roster = [], stagedInvites = [], onClose, onSent }) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  // Send as (owner ask, 2026-12-21): Alert (login splash + bell) and/or Email. Both on by default;
+  // at least one must stay on. Device notifications are not offered yet (no push keys configured).
+  const [channels, setChannels] = useState(() => new Set(['alert', 'email']));
+  const [showPreview, setShowPreview] = useState(false);
+  const bodyRef = useRef(null);
   const [audienceType, setAudienceType] = useState('bulk');
   const [groupRoles, setGroupRoles] = useState(new Set());
   const [groupLocValue, setGroupLocValue] = useState({ level: 'all', id: null });
@@ -9028,10 +9005,19 @@ function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
   // this picker can never offer a role (e.g. admin/owner) that buildEligibleRoster() already
   // excludes from the audience pool entirely; offering it would be a dead checkbox that silently
   // resolves to nobody.
-  const availableRoles = useMemo(() => [...new Set(roster.map(r => r.role).filter(Boolean))].sort(), [roster]);
-  const roleLabel = (id) => DEFAULT_ROLES.find(r => r.id === id)?.label || id;
+  // Group pills (owner, 2026-12-21: "the same sort options as elsewhere for the group options"):
+  // the Users tab's pills, same order and labels (rolePillIds/rolePillLabel), built from people who
+  // have an account or a staged invite.
+  const reachableRoster = useMemo(() => {
+    const staged = stagedInviteMatcher(stagedInvites);
+    return roster.filter(r => r.personId || staged(r));
+  }, [roster, stagedInvites]);
+  const availableRoles = useMemo(() => rolePillIds(reachableRoster), [reachableRoster]);
+  const roleLabel = rolePillLabel;
 
-  const individualCandidates = useMemo(() => roster
+  // Only people who have an account or a staged invite (owner, 2026-12-21: "scale back to staged
+  // and actual users only") -- LifeLenz-only names nobody has staged are left out of the picker.
+  const individualCandidates = useMemo(() => reachableRoster
     .filter(r => nameMatches(r.name, individualSearch))
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, individualSearch]);
 
@@ -9044,27 +9030,55 @@ function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
 
   // Live preview -- the SAME resolveAnnouncementAudience() the real send uses, so this count is
   // never a separate, potentially-drifting estimate.
-  const preview = useMemo(() => resolveAnnouncementAudience({ audienceType, audienceValue }, { roster }),
-    [audienceType, audienceValue, roster]);
+  const preview = useMemo(() => resolveAnnouncementAudience({ audienceType, audienceValue }, { roster, stagedInvites }),
+    [audienceType, audienceValue, roster, stagedInvites]);
+
+  // Formatting buttons: wrap the selected text (or insert a placeholder) in the markup
+  // src/engine/simple-format.js understands, then put the cursor back where it belongs.
+  function applyFormat(kind) {
+    const el = bodyRef.current;
+    const start = el ? el.selectionStart : body.length;
+    const end = el ? el.selectionEnd : body.length;
+    const sel = body.slice(start, end);
+    let insert;
+    if (kind === 'bold') insert = `**${sel || 'bold text'}**`;
+    else if (kind === 'italic') insert = `*${sel || 'italic text'}*`;
+    else if (kind === 'link') insert = `[${sel || 'link text'}](https://)`;
+    else {
+      const lines = (sel || 'List item').split('\n').map(l => (/^\s*[-*]\s+/.test(l) ? l : `- ${l}`));
+      const lead = start > 0 && body[start - 1] !== '\n' ? '\n' : '';
+      insert = lead + lines.join('\n');
+    }
+    const next = body.slice(0, start) + insert + body.slice(end);
+    setBody(next);
+    requestAnimationFrame(() => { try { el?.focus(); el?.setSelectionRange(start + insert.length, start + insert.length); } catch (_) {} });
+  }
+  function toggleChannel(c) {
+    setChannels(prev => {
+      const n = new Set(prev);
+      if (n.has(c)) { if (n.size > 1) n.delete(c); } else n.add(c);
+      return n;
+    });
+  }
 
   async function send() {
     setErr('');
     if (!title.trim() || !body.trim()) { setErr('Title and message are both required.'); return; }
     if (!preview.eligible.length) { setErr('No eligible recipients with an account resolved from this audience -- adjust it before sending.'); return; }
     setSending(true);
-    const res = await createTimeOffAnnouncement({ title: title.trim(), body: body.trim(), audienceType, audienceValue, roster });
+    const res = await createTimeOffAnnouncement({ title: title.trim(), body: body.trim(), audienceType, audienceValue, roster, channels: [...channels] });
     setSending(false);
     if (res.error) { setErr(res.error); return; }
     onSent?.();
   }
 
   return h(ToModal, {
-    title: 'New Announcement', subtitle: 'Admin only -- forces a splash on next login for everyone it resolves to', onClose,
+    title: 'New Announcement', subtitle: 'Admin only -- send as an alert on their next login, an email, or both', onClose,
     maxWidth: 640,
     footer: div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
       div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
         preview.matchedCount
-          ? `${preview.eligible.length} will receive this` + (preview.noAccount.length ? ` -- ${preview.noAccount.length} matched but cannot receive it (no account yet)` : '')
+          ? `${preview.eligible.length} will receive this` + (preview.noAccount.length ? ` -- ${preview.noAccount.length} staged invite${preview.noAccount.length === 1 ? '' : 's'} can't receive it until they sign in` : '')
           : 'Nothing matches this audience yet'),
       btn({
         onClick: send, disabled: sending || !preview.eligible.length,
@@ -9079,8 +9093,33 @@ function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', fontSize: 13 } })),
       div(null,
         div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Message'),
-        h('textarea', { value: body, onChange: e => setBody(e.target.value), rows: 5, placeholder: 'What every recipient needs to see, forced on their next login…',
-          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', fontSize: 13, resize: 'vertical', fontFamily: 'inherit' } })),
+        div({ 'data-announce-format': true, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } },
+          [['bold', 'B', { fontWeight: 800 }], ['italic', 'I', { fontStyle: 'italic' }], ['bullet', 'List', {}], ['link', 'Link', {}]].map(([k, label, st]) =>
+            btn({ key: k, type: 'button', onClick: () => applyFormat(k), title: k === 'bullet' ? 'Bulleted list' : k[0].toUpperCase() + k.slice(1),
+              style: { padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12, cursor: 'pointer', ...st } }, label)),
+          btn({ type: 'button', onClick: () => setShowPreview(p => !p),
+            style: { marginLeft: 'auto', padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: showPreview ? 'var(--accent,#f5bc00)' : 'var(--surf)', color: showPreview ? '#000' : 'var(--text2)', fontSize: 12, cursor: 'pointer', fontWeight: showPreview ? 700 : 500 } },
+            showPreview ? 'Edit' : 'Preview')),
+        showPreview
+          ? div({ 'data-announce-preview': true, style: { minHeight: 110, padding: 10, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 13, lineHeight: 1.5 } },
+              body.trim() ? h(FormattedText, { text: body }) : div({ style: { color: 'var(--text3)' } }, 'Nothing to preview yet.'))
+          : h('textarea', { ref: bodyRef, value: body, onChange: e => setBody(e.target.value), rows: 5, placeholder: 'What every recipient needs to see…',
+              style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', fontSize: 13, resize: 'vertical', fontFamily: 'inherit' } }),
+        div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
+          'Formatting shows in the login alert and the email. The bell shows plain text.')),
+      div({ 'data-announce-channels': true },
+        div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Send as'),
+        div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
+          [['alert', 'Alert (in app)'], ['email', 'Email']].map(([c, label]) => {
+            const on = channels.has(c);
+            return btn({ key: c, type: 'button', 'aria-pressed': on, onClick: () => toggleChannel(c),
+              style: { padding: '6px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', fontSize: 12, cursor: 'pointer',
+                background: on ? 'var(--accent,#f5bc00)' : 'var(--surf)', color: on ? '#000' : 'var(--text2)', fontWeight: on ? 700 : 500 } },
+              label);
+          })),
+        div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
+          [channels.has('alert') && 'Alert: shows full screen on their next login and in the bell.',
+           channels.has('email') && 'Email: sent now to the address on their account.'].filter(Boolean).join(' '))),
       div({ style: { background: 'var(--surf2)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 } },
         div(null,
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Audience'),
@@ -9139,12 +9178,18 @@ function _audienceSummary(a) {
   const roles = a.audienceValue?.roles;
   const locs = a.audienceValue?.locs;
   const parts = [];
-  if (roles?.length) parts.push(roles.map(r => DEFAULT_ROLES.find(d => d.id === r)?.label || r).join(', '));
+  if (roles?.length) parts.push(roles.map(rolePillLabel).join(', '));
   if (locs?.length) parts.push(`${locs.length} store${locs.length === 1 ? '' : 's'}`);
   return parts.length ? parts.join(' · ') : 'Group (unresolved)';
 }
 
-export function AdminAnnouncementsTab({ roster = [] }) {
+function _channelSummary(a) {
+  const ch = Array.isArray(a.channels) && a.channels.length ? a.channels : ['alert', 'email'];
+  if (ch.includes('alert') && ch.includes('email')) return 'Alert + Email';
+  return ch.includes('alert') ? 'Alert only' : 'Email only';
+}
+
+export function AdminAnnouncementsTab({ roster = [], stagedInvites = [] }) {
   const [announcements, setAnnouncements] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showCompose, setShowCompose] = useState(false);
@@ -9188,9 +9233,9 @@ export function AdminAnnouncementsTab({ roster = [] }) {
                   div({ style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 } },
                     div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, a.title),
                     h(StatusPill, { tone: a.active ? 'good' : 'muted', label: a.active ? 'Live' : 'Inactive' })),
-                  div({ style: { fontSize: 11.5, color: 'var(--text2)', whiteSpace: 'pre-wrap', marginBottom: 4 } }, a.body),
+                  h(FormattedText, { text: a.body, style: { fontSize: 11.5, color: 'var(--text2)', marginBottom: 4, gap: 4 } }),
                   div({ style: { fontSize: 10.5, color: 'var(--text3)' } },
-                    `${_audienceSummary(a)} · ${new Date(a.createdAt).toLocaleDateString()}`)),
+                    `${_audienceSummary(a)} · ${_channelSummary(a)} · ${new Date(a.createdAt).toLocaleDateString()}`)),
                 div({ style: { display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' } },
                   btn({ onClick: () => toggleStats(a.id), style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontSize: 11, cursor: 'pointer', textDecoration: 'underline', padding: 0 } },
                     stats ? 'Hide delivery' : 'Show delivery'),
@@ -9201,7 +9246,7 @@ export function AdminAnnouncementsTab({ roster = [] }) {
                 `Delivered to ${stats.delivered} · Acknowledged by ${stats.acknowledged} · Pending ${stats.delivered - stats.acknowledged}`),
             );
           })),
-    showCompose && h(ComposeAnnouncementModal, { roster, onClose: () => setShowCompose(false), onSent: async () => { setShowCompose(false); await load(); } }),
+    showCompose && h(ComposeAnnouncementModal, { roster, stagedInvites, onClose: () => setShowCompose(false), onSent: async () => { setShowCompose(false); await load(); } }),
   );
 }
 
@@ -9650,7 +9695,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
       tab === 'record-vacation' && effectiveAdmin && h(AdminRecordTimeOffTab, { roster: eligibleRoster, pendingInvites, profiles, accountStatus, balances: balancesBothYears, requests, policies, me, admins, isTimeOffAdmin: effectiveAdmin, onChanged: loadAll, demoMode }),
       tab === 'reports' && (effectiveAdmin || scopedReportsAccess) && h(AdminReportsTab, { balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock, lifelenzRoster }),
-      tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster }),
+      tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster, stagedInvites: pendingInvites }),
       // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but
       // read-only and restricted to Grant & Carryover / Blackout Dates -- see visibleTimeOffTabs'
       // own comment and AdminSettingsTab's `readOnly` prop above. `onChanged` is intentionally

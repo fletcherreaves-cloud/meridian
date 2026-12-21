@@ -16,6 +16,7 @@
 //                 other loc-scoped check in this codebase.
 //   bulk       -- audience_value ignored entirely; every eligible roster row.
 import { unpadLoc } from '../constants.js';
+import { rowMatchesRolePill } from './time-off.js';
 
 export const AUDIENCE_TYPES = ['individual', 'group', 'bulk'];
 
@@ -29,7 +30,26 @@ export const AUDIENCE_TYPES = ['individual', 'group', 'bulk'];
 //                 from delivery, surfaced separately so the authoring UI can show "N cannot
 //                 receive -- no account yet" rather than silently dropping them with no count.
 //   matchedCount -- eligible.length + noAccount.length, for a UI summary line.
-export function resolveAnnouncementAudience({ audienceType, audienceValue } = {}, { roster = [] } = {}) {
+// `stagedInvites` (owner ask, 2026-12-21: "it says 337 matched, that needs to scale back to staged
+// and actual users only"): loadPendingInvites()'s rows. When passed, a no-account roster row only
+// counts toward `noAccount`/`matchedCount` if it has an unconsumed staged invite (matched by email,
+// then by staged name) -- LifeLenz-only people nobody has staged yet are dropped from the count
+// entirely instead of inflating it. Omitted (undefined) keeps the old every-roster-row behavior.
+const _normInviteName = s => String(s == null ? '' : s).trim().toLowerCase().replace(/\s+/g, ' ');
+export function stagedInviteMatcher(stagedInvites) {
+  const emails = new Set();
+  const names = new Set();
+  for (const inv of stagedInvites || []) {
+    if (!inv || inv.consumedAt) continue;
+    if (inv.email) emails.add(String(inv.email).trim().toLowerCase());
+    if (inv.stagedName) names.add(_normInviteName(inv.stagedName));
+  }
+  return (row) => !!row && (
+    (row.email && emails.has(String(row.email).trim().toLowerCase()))
+    || (row.name && names.has(_normInviteName(row.name))));
+}
+
+export function resolveAnnouncementAudience({ audienceType, audienceValue } = {}, { roster = [], stagedInvites } = {}) {
   const pool = Array.isArray(roster) ? roster : [];
   let matched;
 
@@ -48,16 +68,22 @@ export function resolveAnnouncementAudience({ audienceType, audienceValue } = {}
                      // "everyone" is what the 'bulk' type is for; this prevents an empty/cleared
                      // group picker from silently acting as a bulk send.
     } else {
+      // Roles may be plain role ids or the Users tab's special pills (office, OM, Dept/Shift Mgr
+      // tiers); rowMatchesRolePill handles both, and a row matches if it fits ANY picked pill.
       matched = pool.filter(r =>
-        (!roles || roles.has(r.role)) && (!locs || (r.loc != null && locs.has(unpadLoc(r.loc)))));
+        (!roles || [...roles].some(id => rowMatchesRolePill(r, id))) && (!locs || (r.loc != null && locs.has(unpadLoc(r.loc)))));
     }
   } else {
     matched = [];
   }
 
   const eligible = matched.filter(r => r.personId);
-  const noAccount = matched.filter(r => !r.personId);
-  return { eligible, noAccount, matchedCount: matched.length };
+  let noAccount = matched.filter(r => !r.personId);
+  if (Array.isArray(stagedInvites)) {
+    const isStaged = stagedInviteMatcher(stagedInvites);
+    noAccount = noAccount.filter(isStaged);
+  }
+  return { eligible, noAccount, matchedCount: eligible.length + noAccount.length };
 }
 
 // Whether a given roster row is even a legal audience candidate at all -- used by the "individual"
