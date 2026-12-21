@@ -21,7 +21,7 @@ has an owner answer. A "not yet" in D does not block Jan 1.
 |---|---|---|---|
 | A1 | Everyone to invite is staged with store, role, balances | **258 staged**, 0 invited, 0 signed in; 0 duplicate emails, 0 malformed; 4 staged with no balances (all 4 are owners at the office code, expected) | `pending_invites` counts |
 | A2 | Every Oklahoma store has an approver | **20 stores routed**, 169 routing rows, 0 rows with no approver | `time_off_approval_routing` |
-| A3 | Office/support staff (office code, 23 people) have an approver | **No routing for the office code.** Since v6.286 every Time Off admin gets the bell for these. | Owner decision C3 |
+| A3 | Office/support staff have an approver | The staging sheet's approvers were loaded Dec 19 (168 routing rows; 36 people have their own per-person approvers, which covers maintenance, IT and training). **Left with no approver: 3 office staff and 4 owners at the office code.** Since v6.286 every Time Off admin gets the bell for these. | Owner decision C3 |
 | A4 | 14 staged support staff (maintenance 5, office 3, IT 2, training 2, owners 2) have no store scope | Time Off itself works for them (measured Dec 20 through real RLS with a throwaway account: own balance visible, request insert 201, own request visible, others' requests and balances 0) | Owner decision C2 for what else they see |
 | A5 | Time Off admins in place | 2 admins, 1 super admin, as profiles today; the backup admin's grant applies when their staged invite is sent (v6.287) | `time_off_admins` |
 | A6 | Balances match the owner's staging sheet | Open: sheet being checked by the owner and the super admin | Owner + super admin |
@@ -45,7 +45,7 @@ has an owner answer. A "not yet" in D does not block Jan 1.
 |---|---|---|
 | C1 | Dec 23 test group: names, and their emails confirmed | Dec 22 |
 | C2 | What the 14 no-store support staff can see beyond Time Off | Dec 23 |
-| C3 | Who approves office/support staff requests (route the office code to someone, or leave it on the admin bell) | Dec 23 |
+| C3 | Who approves the 3 office staff (and whether the 4 owners need an approver at all), or leave them on the admin bell | Dec 23 |
 | C4 | "Start emails": until then send-push stays on HOLD and the email path goes to the owner only | Before wave 1 invites |
 | C5 | Taken / Scheduled split (preview PR #2641): merge or not | Dec 22 (from Dec 23, merges need his go and run 10pm-5am CT) |
 | C6 | Payback rule: how earned days are counted when someone leaves before their 1-year anniversary | Not blocking Jan 1 |
