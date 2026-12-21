@@ -6129,7 +6129,7 @@ function App() {
     // Avatar opens the Time Off profile screen (owner, 2026-12-21): who approves you, notification settings, change
     // email, sign out. Tapping the avatar again, or Back on that screen, returns to Time Off.
     const _minimalShell = h(MinimalTimeOffShell, { perm, seesPanel, onOpenModal: () => {}, onOpenProfile: () => setTimeOffProfileOpen(o => !o) },
-      h(TimeOffPanel, { onClose: () => {}, initialApprovalRequestId: timeOffReqId, viewAsRole, viewAsScope, profileOpen: timeOffProfileOpen, onCloseProfile: () => setTimeOffProfileOpen(false) }),
+      h(TimeOffPanel, { onClose: () => {}, initialApprovalRequestId: timeOffReqId, viewAsRole, viewAsScope, profileOpen: timeOffProfileOpen, onCloseProfile: () => setTimeOffProfileOpen(false), compactHeader: true }),
     );
     // A previewer on the Time-Off-only shell still needs the Viewing as bar and its Exit (the real shell is not mounted here).
     return viewAsActive

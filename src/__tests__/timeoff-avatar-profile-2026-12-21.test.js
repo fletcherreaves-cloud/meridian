@@ -30,3 +30,24 @@ describe('Time Off only avatar', () => {
     expect(panel).toMatch(/if \(profileOpen && me\) return h\(TimeOffProfileScreen, \{ me, onBack:/);
   });
 });
+
+// Owner phone test, 2026-12-21 (opened from an email link): the top bar with the bell and the profile initial sat above
+// the screen and could not be scrolled back, because the shell was height:100vh (taller than the visible area while the
+// browser bar shows). The shell is now pinned to the visible screen, and the panel drops its own TIME OFF title there.
+describe('Time Off only shell layout', () => {
+  it('is pinned to the visible screen with the bell and initial in a bar that never scrolls away', async () => {
+    const c = document.createElement('div'); document.body.appendChild(c);
+    await act(async () => { createRoot(c).render(h(MinimalTimeOffShell, { perm: () => true, seesPanel: () => true, onOpenModal: () => {}, onOpenProfile: () => {} }, h('div', null, 'panel'))); });
+    const shell = c.querySelector('[data-minimal-shell]');
+    expect(shell.style.position).toBe('fixed');
+    expect(shell.style.height).not.toBe('100vh');
+    const scroller = shell.querySelector('.mf-main-content');
+    expect(scroller.style.overflowY).toBe('auto');
+    expect(scroller.contains(c.querySelector('button[aria-label="Profile"]'))).toBe(false);
+  });
+  it('App asks the panel for the compact header, which drops only the title', () => {
+    expect(readFileSync('src/app/App.js', 'utf8')).toMatch(/compactHeader: true/);
+    const panel = readFileSync('src/views/time-off.js', 'utf8');
+    expect(panel).toMatch(/!compactHeader && h\(TimeOffBrandMark\)/);
+  });
+});

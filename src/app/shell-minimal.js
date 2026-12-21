@@ -159,8 +159,15 @@ function TimeOffIconTile() {
 export function MinimalTimeOffShell({ perm, seesPanel, onOpenModal, onOpenProfile, children }) {
   return div({
     className: 'mf-app-root-minimal',
+    // Pinned to the visible screen (owner phone test, 2026-12-21: opened from an email link, the top bar with the bell
+    // and the profile initial sat above the screen and could not be scrolled back). height:100vh is the iPhone's
+    // full-screen height, taller than what shows while the browser bar is up, so the page itself scrolled and the top
+    // bar slid off. position:fixed + inset 0 sizes the shell to what is actually visible; only the content below
+    // the bar scrolls. Safe-area padding keeps the bar clear of the notch.
+    'data-minimal-shell': true,
     style: {
-      height: '100vh', display: 'flex', flexDirection: 'column',
+      position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, display: 'flex', flexDirection: 'column',
+      paddingTop: 'env(safe-area-inset-top, 0px)', boxSizing: 'border-box',
       background: 'var(--bg)', color: 'var(--text)', fontFamily: 'var(--sans)', overflow: 'hidden',
     },
   },
@@ -189,6 +196,6 @@ export function MinimalTimeOffShell({ perm, seesPanel, onOpenModal, onOpenProfil
     // renders inside it there too) — kept consistent so panel-screenshot.js's ancestor-scroll-
     // container lookup and any panel that assumes it's the one scrolling still behave the same
     // way under this shell as under the real one.
-    div({ className: 'mf-main-content', style: { flex: 1, overflowY: 'auto', padding: '16px' } }, children),
+    div({ className: 'mf-main-content', style: { flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain', padding: '16px' } }, children),
   );
 }
