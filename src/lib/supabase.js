@@ -12141,7 +12141,12 @@ export async function saveLifelenzEmployeeRosterManual(rows) {
 // matched_by (Task 1, 2026-12-07): same probe-first pattern as loadLifelenzEmployeeRoster()
 // above and for the same reason -- schema-lifelenz-roster-status-changes-matched-by.sql is a
 // DRAFT as of this writing, so this column may not exist yet even though the table itself does.
+// prior_job_title (2026-12-21, Sync Exceptions' benefit-eligibility pills): the old job code on a
+// job_title_change row (schema-lifelenz-job-title-change-2026-12-07.sql, measured present live
+// 2026-12-21 with a service-role read). Same table, same RLS, same probe-first pattern -- if the column
+// were missing, the pills fall back to "previous title unknown" rather than the whole read failing.
 let _statusChangesMatchedByCol = null;
+let _statusChangesPriorJobTitleCol = null;
 export async function loadLifelenzRosterStatusChanges() {
   if (!supabase) return null;
   const probe = await supabase.from('lifelenz_roster_status_changes').select('id', { head: true, count: 'exact' });
@@ -12150,8 +12155,12 @@ export async function loadLifelenzRosterStatusChanges() {
     const colProbe = await supabase.from('lifelenz_roster_status_changes').select('matched_by', { head: true }).limit(1);
     _statusChangesMatchedByCol = !colProbe.error;
   }
+  if (_statusChangesPriorJobTitleCol === null) {
+    const colProbe = await supabase.from('lifelenz_roster_status_changes').select('prior_job_title', { head: true }).limit(1);
+    _statusChangesPriorJobTitleCol = !colProbe.error;
+  }
   const cols = 'id, loc, person_key, employee_name, job_title, change_type, prior_status, new_status, effective_date, detected_at'
-    + (_statusChangesMatchedByCol ? ', matched_by' : '');
+    + (_statusChangesMatchedByCol ? ', matched_by' : '') + (_statusChangesPriorJobTitleCol ? ', prior_job_title' : '');
   const data = await fetchAll((from, to) => supabase.from('lifelenz_roster_status_changes')
     .select(cols)
     .order('detected_at').order('id').range(from, to), 1000, 'lifelenz_roster_status_changes');
@@ -12160,6 +12169,7 @@ export async function loadLifelenzRosterStatusChanges() {
     id: r.id, loc: r.loc, personKey: r.person_key, employeeName: r.employee_name, jobTitle: r.job_title,
     changeType: r.change_type, priorStatus: r.prior_status, newStatus: r.new_status,
     effectiveDate: r.effective_date, detectedAt: r.detected_at, matchedBy: r.matched_by || null,
+    priorJobTitle: r.prior_job_title || null,
   }));
 }
 

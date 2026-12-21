@@ -440,6 +440,17 @@ export function tierLabelForJobCode(jobTitleCode, jobCodeTable = GRANT_TABLE_BY_
   return jobCodeTable[code]?.label || null;
 }
 
+// Is this job title a benefit-eligible role? Same test the Eligibility Worksheet already applies
+// (AdminEligibilityTab, via autoGrantForRosterRow -> computeAutoGrantEntitlement's `matched`): the
+// code is in the benefit guide's job-code table the caller is on (the admin-managed
+// jobCodeTableFromTiers(benefitTiers) when live, else GRANT_TABLE_BY_JOB_CODE). Years of service
+// are deliberately NOT part of this -- that decides WHEN the grant starts, not whether the role
+// carries one. An unmapped code (crew, maintenance, a title the guide doesn't name) is not eligible.
+export function isBenefitEligibleJobCode(jobTitleCode, jobCodeTable = GRANT_TABLE_BY_JOB_CODE) {
+  if (jobTitleCode == null || String(jobTitleCode).trim() === '') return false;
+  return computeAutoGrantEntitlement({ jobTitleCode, jobCodeTable }).matched === true;
+}
+
 // Pure label->boolean classifier, standalone so a caller that already has a label (e.g. from a
 // Settings-screen row) doesn't need to re-resolve a job code to get the same answer.
 export function isTierLabelSalaried(label) {
