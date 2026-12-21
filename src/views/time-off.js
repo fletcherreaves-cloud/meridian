@@ -73,6 +73,7 @@ import { avgHoursPerDayByGeid, classifyAndAverage } from '../engine/payroll-hour
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveAnnouncementAudience, canReceiveAnnouncement, stagedInviteMatcher } from '../engine/time-off-announcements.js';
 import { FormattedText } from '../components/FormattedText.js';
+import { FORMAT_COLORS, FORMAT_HIGHLIGHT } from '../engine/simple-format.js';
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
 import { sName, sNameC, unpadLoc, STORE_NAMES, OFFICE_LOC, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
@@ -9044,6 +9045,8 @@ function ComposeAnnouncementModal({ roster = [], stagedInvites = [], onClose, on
     if (kind === 'bold') insert = `**${sel || 'bold text'}**`;
     else if (kind === 'italic') insert = `*${sel || 'italic text'}*`;
     else if (kind === 'link') insert = `[${sel || 'link text'}](https://)`;
+    else if (kind === 'highlight') insert = `==${sel || 'highlighted text'}==`;
+    else if (kind.startsWith('color:')) insert = `{${kind.slice(6)}:${sel || 'colored text'}}`;
     else {
       const lines = (sel || 'List item').split('\n').map(l => (/^\s*[-*]\s+/.test(l) ? l : `- ${l}`));
       const lead = start > 0 && body[start - 1] !== '\n' ? '\n' : '';
@@ -9100,6 +9103,14 @@ function ComposeAnnouncementModal({ roster = [], stagedInvites = [], onClose, on
           btn({ type: 'button', onClick: () => setShowPreview(p => !p),
             style: { marginLeft: 'auto', padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: showPreview ? 'var(--accent,#f5bc00)' : 'var(--surf)', color: showPreview ? '#000' : 'var(--text2)', fontSize: 12, cursor: 'pointer', fontWeight: showPreview ? 700 : 500 } },
             showPreview ? 'Edit' : 'Preview')),
+        // Colors and highlight (owner ask 2026-12-21). A fixed palette from simple-format.js.
+        div({ 'data-announce-colors': true, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } },
+          span({ style: { fontSize: 10.5, color: 'var(--text3)' } }, 'Text color'),
+          Object.entries(FORMAT_COLORS).map(([name, c]) => btn({ key: name, type: 'button', onClick: () => applyFormat(`color:${name}`),
+            title: `${name[0].toUpperCase()}${name.slice(1)} text`, 'aria-label': `${name} text`,
+            style: { width: 22, height: 22, borderRadius: 999, border: '.5px solid var(--bdr)', background: c.app, cursor: 'pointer', padding: 0 } })),
+          btn({ type: 'button', onClick: () => applyFormat('highlight'), title: 'Highlight',
+            style: { marginLeft: 6, padding: '3px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: FORMAT_HIGHLIGHT.background, color: FORMAT_HIGHLIGHT.color, fontSize: 12, cursor: 'pointer', fontWeight: 600 } }, 'Highlight')),
         showPreview
           ? div({ 'data-announce-preview': true, style: { minHeight: 110, padding: 10, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 13, lineHeight: 1.5 } },
               body.trim() ? h(FormattedText, { text: body }) : div({ style: { color: 'var(--text3)' } }, 'Nothing to preview yet.'))

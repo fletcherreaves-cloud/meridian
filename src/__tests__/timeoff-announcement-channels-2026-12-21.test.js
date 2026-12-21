@@ -12,7 +12,8 @@ const read = p => readFileSync(resolve(__dirname, '..', '..', p), 'utf8');
 describe('simple-format', () => {
   it('parses bold, italic and https links', () => {
     expect(parseInline('Hi **all** see *this* [form](https://example.com/a)')).toEqual([
-      { t: 'text', v: 'Hi ' }, { t: 'b', v: 'all' }, { t: 'text', v: ' see ' }, { t: 'i', v: 'this' },
+      { t: 'text', v: 'Hi ' }, { t: 'b', children: [{ t: 'text', v: 'all' }] }, { t: 'text', v: ' see ' },
+      { t: 'i', children: [{ t: 'text', v: 'this' }] },
       { t: 'text', v: ' ' }, { t: 'a', v: 'form', href: 'https://example.com/a' },
     ]);
   });
@@ -40,6 +41,30 @@ describe('simple-format', () => {
     expect(hasFormatting('Just a note.\nSecond line.')).toBe(false);
     expect(hasFormatting('- item')).toBe(true);
     expect(hasFormatting('a **b**')).toBe(true);
+  });
+});
+
+describe('colors and highlight', () => {
+  it('renders the fixed palette in email and strips it in plain text', () => {
+    const html = formatToHtml('**{red:Closed}** Dec 25, ==bring your badge== {green:ok}');
+    expect(html).toContain('<strong><span style="color:#c62828">Closed</span></strong>');
+    expect(html).toContain('background:#fde68a');
+    expect(html).toContain('<span style="color:#15803d">ok</span>');
+    expect(formatToPlain('**{red:Closed}** ==note==')).toBe('Closed note');
+    expect(hasFormatting('{blue:x}')).toBe(true);
+    expect(hasFormatting('==x==')).toBe(true);
+  });
+  it('an unknown color or a style value is left as plain text', () => {
+    expect(formatToHtml('{pink:x} {red;background:url(x):y}')).not.toContain('style="color');
+    expect(parseInline('{pink:x}').every(t => t.t === 'text')).toBe(true);
+  });
+  it('escapes text inside colored spans', () => {
+    expect(formatToHtml('{red:<img src=x>}')).toContain('&lt;img src=x&gt;');
+  });
+  it('composer has color swatches and a highlight button', () => {
+    const view = read('src/views/time-off.js');
+    expect(view).toContain("applyFormat(`color:${name}`)");
+    expect(view).toContain("applyFormat('highlight')");
   });
 });
 
