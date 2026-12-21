@@ -136,6 +136,14 @@ export function qsrActCacheBehind(cachedRows, deltaRows, now = Date.now(), maxLa
 // newest stamp EQUALS the watermark (the watermark is the max of what was merged), so 1 day of slack only absorbs
 // window-pruned rows.  Cost of a false positive: one full-window fetch of that stream.
 export const WATERMARK_SNAPSHOT_MAX_LAG_MS = 86400000;
+// The HOURLY stream's own slack (LifeLenz DAR, 2026-12-21 false "LifeLenz DAR behind" on Home's data health badge).  The pull
+// stamps every row of a run with ONE updated_at and runs every hour, so a cache whose newest stamp trails the watermark by even one
+// run is missing that run's rows -- and a day of slack hid up to 23 of them.  Measured in the real <App/> mount
+// (dispatch-lifelenz-dar-snapshot-behind-2026-12-21.test.js): snapshot newest 15:06 UTC, watermark 02:06 UTC (the live table's
+// max), delta `updated_at > watermark` empty -> ds kept the 15:06 rows for the whole session and the freshness check called the
+// stream 11.5 h stale while the table was 34 minutes old.  One minute only absorbs timestamp-format noise; a run is never closer
+// than that to the previous one.  Cost of a false positive is unchanged: one full-window fetch of this one stream.
+export const HOURLY_WATERMARK_SNAPSHOT_MAX_LAG_MS = 60000;
 export function snapshotBehindWatermark(rows, since, stampKey = 'updatedAt', maxLagMs = WATERMARK_SNAPSHOT_MAX_LAG_MS) {
   if (!since || !Array.isArray(rows)) return false;
   const sinceMs = new Date(since).getTime();
