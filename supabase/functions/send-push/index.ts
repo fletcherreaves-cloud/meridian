@@ -52,8 +52,9 @@
 // 'recipient' (each eligible person's own profiles.email), with TIMEOFF_EMAIL_ALLOWLIST to confine
 // a test to throwaway addresses and TIMEOFF_EMAIL_APPROVER=off to keep approver events in-app only.
 // The per-user opt-out check (usesPersonalEmailPrefs/filterByPersonalEmailPrefs) runs in both modes.
-// NOT DEPLOYED as of this change -- v8 on the project is the repo's pre-change index.ts; deploying
-// this file needs the owner's explicit go. See memory/plan-timeoff-email-recipients-2026-12-19.md.
+// DEPLOYED as v9 on 2026-12-21 with the owner's go (for the Time Off sender name and line breaks). No
+// TIMEOFF_EMAIL_MODE secret is set, so it runs owner_only: every Time Off email still goes to the owner only.
+// Switching to 'recipient' is the separate "start emails" decision. See memory/plan-timeoff-email-recipients-2026-12-19.md.
 //
 // ⚠️ NOT independently deploy-verified this session (no `supabase` CLI access in this sandbox,
 // same limitation every other edge-function dispatch in this repo's memory/ notes records) —
