@@ -27,7 +27,7 @@ has an owner answer. A "not yet" in D does not block Jan 1.
 | A6 | Balances match the owner's staging sheet, signed off by the super admin | Open: sheet being checked by the owner and the super admin | Owner + super admin |
 | A7 | Staging-sheet bulk import (#2616) dry run on a copy passes, row counts match the sheet | Open (draft PR, has a merge conflict to clear first) | Mise |
 | A8 | Email allow-list proven: one send to an address outside the list is refused | Open | Mise, before Dec 23 |
-| A9 | Owner's own Time Off-only test invite address | Open since Dec 17 | Owner |
+| A9 | Owner's own Time Off-only test account | Done Dec 21: owner's existing test login re-enabled as Time Off-only, SM/AM/DM at 3708, its requests routed to the owner, 2027 test balance 10 vacation / 3 PTO / 2 holiday, still flagged is_test. Checked as that user through RLS: Time Off-only true, sees only its own 3 balance rows. Owner OK'd switching its role to test other levels. | Owner signs in on his phone |
 
 ## B. Product works on a real phone (blocks go-live)
 
