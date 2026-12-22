@@ -7,7 +7,7 @@ import { normalizeReminderDays, normEmail, HOUR_MS } from '../../src/engine/time
 const PAGE = 1000;
 export const TENANT_ID = '00000000-0000-0000-0000-000000000001';
 
-async function pageAll(build) {
+export async function pageAll(build) {
   const out = [];
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await build().range(from, from + PAGE - 1);

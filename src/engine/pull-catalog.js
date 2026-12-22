@@ -163,6 +163,11 @@ export const PULL_CATALOG = Object.freeze([
   S({ workflowFile: 'time-off-comm-summary.yml', label: 'Time Off email summary', category: 'notifications',
     description: 'The 8am Central email to the admins picked in Time Off > Communications > Settings: what went out, what was delivered, what failed and why.',
     cronTickMinutes: 1440, defaultCadenceMinutes: 1440, selfGated: true }),
+  // Weekly coverage digest (2026-12-22): the script keeps only the Monday 8am-Chicago run and never mails anyone twice in
+  // 6 days, so only pause applies here.
+  S({ workflowFile: 'time-off-coverage-digest.yml', label: 'Time Off weekly coverage digest', category: 'notifications',
+    description: "Monday 8am Central: each GM's requests waiting on them, who is off this week and next, overlaps and low balances; one roll-up over all their stores for Area Supervisors, OMs, DOs and VPs. Each person can turn it off in their Time Off notification settings.",
+    cronTickMinutes: 10080, defaultCadenceMinutes: 10080, selfGated: true }),
 
   // ── External content ───────────────────────────────────────────────────────
   S({ workflowFile: 'news-rss-pull.yml', label: 'Local news RSS sync', category: 'content',
