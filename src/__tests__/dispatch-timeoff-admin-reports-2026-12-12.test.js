@@ -47,7 +47,17 @@ describe('inviteAcceptanceReport', () => {
     expect(alice.profileId).toBe('p1');
     expect(alice.name).toBe('Alice');
     expect(alice.lastLogin).toBe('2026-12-05T12:00:00Z');
-    expect(alice.acceptedAt).toBe('2026-12-02T00:00:00Z');
+    // 2026-12-22: "accepted" now means signed in. acceptedAt is the sign-in; consumed_at (stamped when
+    // the invite is sent and the account is created) is kept as accountCreatedAt.
+    expect(alice.acceptedAt).toBe('2026-12-05T12:00:00Z');
+    expect(alice.accountCreatedAt).toBe('2026-12-02T00:00:00Z');
+  });
+
+  it('an invite whose account exists but who never signed in is NOT accepted', () => {
+    const report = inviteAcceptanceReport({ pendingInvites, profiles, lastLogins: {}, now });
+    const alice = report.rows.find(r => r.email === 'alice@example.com');
+    expect(alice.status).not.toBe('accepted');
+    expect(alice.acceptedAt).toBe(null);
   });
 
   it('flags an unaccepted invite older than staleDays as stale, with the right day count', () => {
@@ -221,7 +231,7 @@ describe('AdminReportsTab > Invite Status + Payroll Entry List tabs (rendered)',
     expect(container.textContent).toContain('Alice');
     expect(container.textContent).toContain('bob@example.com');
     expect(container.textContent).toContain('old-timer@example.com');
-    expect(container.textContent).toContain('Overdue');
+    expect(container.textContent).toContain('Link expired');
     expect(container.textContent).toContain('No invite record');
   });
 
