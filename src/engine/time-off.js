@@ -2298,7 +2298,13 @@ export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], las
     if (mergedAwayEmails.has(email)) continue;
     claimedEmails.add(email);
     const profile = profileByEmail.get(email) || null;
-    const accepted = !!inv.consumedAt;
+    // "Accepted" means the person has actually SIGNED IN (owner, 2026-12-22: "who still hasn't
+    // signed in"). consumed_at is NOT that: sending an invite creates the account right away
+    // (invite-ensure-user -> handle_new_user stamps consumed_at at send time), so consumed_at would
+    // mark every sent invite "Accepted" before anyone clicked. A real sign-in shows up as a last
+    // login (time-off-last-logins).
+    const lastLogin = profile?.id ? (lastLogins[profile.id] ?? null) : null;
+    const accepted = !!lastLogin;
     const daysSinceInvite = (!accepted && inv.invitedAt) ? daysSince(inv.invitedAt) : null;
     const stale = daysSinceInvite != null && daysSinceInvite > staleDays;
     const status = accepted ? 'accepted' : stale ? 'stale' : inv.invitedAt ? 'pending' : 'not_sent';
@@ -2308,8 +2314,8 @@ export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], las
       // Location (owner, 2026-12-19: "and location"): the staged home store, else an account's single store.
       loc: inv.stagedLoc || (Array.isArray(profile?.accessible_locs) && profile.accessible_locs.length === 1 ? profile.accessible_locs[0] : null),
       role: inv.role || null, hasInviteRecord: true,
-      invitedAt: inv.invitedAt || null, acceptedAt: inv.consumedAt || null,
-      lastLogin: profile?.id ? (lastLogins[profile.id] ?? null) : null,
+      invitedAt: inv.invitedAt || null, acceptedAt: accepted ? lastLogin : null, accountCreatedAt: inv.consumedAt || null,
+      lastLogin,
       daysSinceInvite, status,
     });
   }
@@ -2337,6 +2343,35 @@ export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], las
     else if (r.status === 'no_record') counts.noRecord++;
   }
   return { staleDays, counts, rows };
+}
+
+// "Who still hasn't signed in" by store or patch (owner ask 2026-12-21/22). Groups an
+// inviteAcceptanceReport() result. Only rows with an invite record count (staged people); a row's
+// group is its location (store) or that store's supervisor (patch). Rows with no store fall under
+// "No store". `reinviteEmails` per group = everyone invited (link sent) who has not signed in yet,
+// which is exactly who a group "Re-invite" button sends to.
+export function inviteStatusByGroup(report, { groupBy = 'store', storeLabel = (l) => String(l), patchOf = (l) => supervisorOf(l) } = {}) {
+  const groups = new Map();
+  for (const r of report?.rows || []) {
+    if (!r.hasInviteRecord) continue;
+    const loc = r.loc != null && r.loc !== '' ? unpadLoc(r.loc) : null;
+    let key, label;
+    if (!loc) { key = '__none__'; label = 'No store'; }
+    else if (groupBy === 'patch') { const sup = patchOf(loc); key = sup ? `patch:${sup}` : '__nopatch__'; label = sup ? `${sup} patch` : 'No patch'; }
+    else { key = `store:${loc}`; label = storeLabel(loc); }
+    if (!groups.has(key)) groups.set(key, { key, label, total: 0, signedIn: 0, notSignedIn: 0, linkExpired: 0, notSent: 0, reinviteEmails: [] });
+    const g = groups.get(key);
+    g.total++;
+    if (r.status === 'accepted') g.signedIn++;
+    else {
+      g.notSignedIn++;
+      if (r.status === 'stale') g.linkExpired++;
+      if (r.status === 'not_sent') g.notSent++;
+      if (r.status === 'pending' || r.status === 'stale') g.reinviteEmails.push(r.email);
+    }
+  }
+  return [...groups.values()].sort((a, b) =>
+    (b.notSignedIn - b.notSent) - (a.notSignedIn - a.notSent) || b.notSignedIn - a.notSignedIn || a.label.localeCompare(b.label));
 }
 
 // ============================================================================

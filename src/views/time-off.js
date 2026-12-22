@@ -52,7 +52,7 @@ import {
   daysRequested, vacationDaysForRange, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
-  inviteAcceptanceReport, payrollManualEntryList, currentOpenPayPeriod, recentPayPeriodsFromAnchor,
+  inviteAcceptanceReport, inviteStatusByGroup, payrollManualEntryList, currentOpenPayPeriod, recentPayPeriodsFromAnchor,
   inviteAcceptanceReportCsvRows, payrollManualEntryListCsvRows,
   timeOffAtRiskReportCsvRows, timeOffAdminActionReport, timeOffAdminActionReportCsvRows,
   managerResponseTimeReport, managerResponseTimeReportCsvRows,
@@ -6739,7 +6739,7 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
     }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson, profiles, pendingInvites, lifelenzRoster, benefitTiers }),
-    section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson, canRemove: ['admin', 'owner'].includes(me?.role), onChanged }),
+    section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson, canRemove: ['admin', 'owner'].includes(me?.role), onChanged, canReinvite: !scopeLock, pendingInvites }),
     section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies, profileRosterDates, benefitTiers, roster }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
     section === 'adminactions' && h(AdminActionAuditTab, {
@@ -7864,8 +7864,10 @@ function AdminDenialsTab({ requests, roster, nameOf, policies, onChanged, onOpen
 // `report` is inviteAcceptanceReport()'s own result, computed once in AdminReportsTab (so the
 // sub-nav's live count and this tab's rows can never disagree) -- this component is purely
 // presentational: search + status-filter chips over rows the engine already joined/sorted.
+// 'accepted' = has actually signed in (see inviteAcceptanceReport); 'stale' = invited more than 7 days ago
+// with no sign-in, which is exactly when the sign-in link expires.
 const _INVITE_STATUS_LABEL = {
-  accepted: 'Accepted', stale: 'Overdue', pending: 'Invited', not_sent: 'Not sent yet', no_record: 'No invite record',
+  accepted: 'Signed in', stale: 'Link expired', pending: 'Invited', not_sent: 'Not sent yet', no_record: 'No invite record',
 };
 const _INVITE_STATUS_TONE = { accepted: 'good', stale: 'crit', pending: 'warn', not_sent: 'muted', no_record: 'muted' };
 const _INVITE_COLS = '2fr 1.1fr 1.1fr 1.1fr .9fr 1fr';
@@ -7874,8 +7876,8 @@ const _INVITE_COLS = '2fr 1.1fr 1.1fr 1.1fr .9fr 1fr';
 // own per-row rendering keeps a named local var for `expanded`/`fieldDiff` rather than inlining.
 // A staged invite = an un-accepted pending_invites record (never emailed, emailed-not-yet-accepted, or overdue). Accepted rows and
 // "no invite record" rows have nothing staged to remove.
-const _isStaged = (r) => !!r.hasInviteRecord && !r.acceptedAt;
-function _inviteRow(r, idx, isLast, onOpenPerson, removal = null) {
+const _isStaged = (r) => !!r.hasInviteRecord && !r.accountCreatedAt && !r.acceptedAt; // not sent yet: no account created (consumed_at) and no sign-in
+function _inviteRow(r, idx, isLast, onOpenPerson, removal = null, reinvite = null) {
   const who = r.profileId
     ? btn({
         onClick: () => onOpenPerson && onOpenPerson(r.profileId), type: 'button',
@@ -7907,6 +7909,13 @@ function _inviteRow(r, idx, isLast, onOpenPerson, removal = null) {
     span({ style: { fontSize: 11.5, color: 'var(--text2)' } }, r.acceptedAt ? fmtDate(String(r.acceptedAt).slice(0, 10)) : '—'),
     span({ style: { fontSize: 11.5, color: 'var(--text2)' }, title: r.lastLogin ? new Date(r.lastLogin).toLocaleString() : undefined }, fmtLastLogin(r.lastLogin)),
     statusCell,
+    div({ style: { display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' } },
+    reinvite && (r.status === 'pending' || r.status === 'stale')
+      ? btn({ type: 'button', disabled: reinvite.busy, onClick: () => reinvite.onOne(r.email), 'aria-label': `Re-invite ${r.email}`,
+          title: 'Send a fresh sign-in link (good for 7 days)',
+          style: { padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 11, cursor: reinvite.busy ? 'default' : 'pointer' } },
+          reinvite.sentEmails.has(r.email) ? 'Sent' : 'Re-invite')
+      : null,
     removal && _isStaged(r)
       ? (removal.confirmEmail === r.email
           ? div({ style: { display: 'flex', gap: 4, flexWrap: 'wrap' } },
@@ -7916,11 +7925,37 @@ function _inviteRow(r, idx, isLast, onOpenPerson, removal = null) {
                 style: { padding: '4px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Keep'))
           : btn({ type: 'button', onClick: () => removal.setConfirmEmail(r.email), 'aria-label': `Remove staged invite for ${r.email}`,
               style: { padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Remove'))
-      : span(null, ''),
+      : null),
   );
 }
-function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChanged }) {
+function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChanged, canReinvite = false, pendingInvites = [] }) {
   const [statusFilter, setStatusFilter] = useState(null); // null = all
+  // "Who still hasn't signed in" (owner ask 2026-12-21/22): People list, or counts By store / By patch
+  // with one-click re-invite. A re-invite sends a fresh 7-day sign-in link through the same
+  // sendStagedInvite path the Users panel uses (and resets invited_at, so the 7-day clock restarts).
+  const [view, setView] = useState('people');
+  const [reBusy, setReBusy] = useState(false);
+  const [reMsg, setReMsg] = useState(null); // { ok, text }
+  const [reConfirmKey, setReConfirmKey] = useState(null);
+  const [sentEmails, setSentEmails] = useState(() => new Set());
+  const inviteByEmail = useMemo(() => new Map((pendingInvites || []).map(i => [String(i.email || '').toLowerCase(), i])), [pendingInvites]);
+  async function runReinvite(emails, label) {
+    const list = emails.map(e => inviteByEmail.get(String(e).toLowerCase())).filter(Boolean);
+    if (!list.length) { setReMsg({ ok: false, text: 'Nothing to re-invite there.' }); return; }
+    setReBusy(true); setReMsg(null);
+    try {
+      const { sendStagedInvites } = await import('../lib/staged-invite-send.js');
+      const { results, sent, failed } = await sendStagedInvites(supabase, list.map(i => ({ email: i.email, accessType: i.accessType, stagedName: i.stagedName, grantAdmin: i.grantAdmin, superAdmin: i.superAdmin })),
+        { note: 'Re-invited from Invite Status', onProgress: ({ done, total }) => setReMsg({ ok: true, text: `Sending ${done} of ${total}…` }) });
+      setSentEmails(prev => { const n = new Set(prev); for (const [e, r] of Object.entries(results)) if (r.ok) n.add(e); return n; });
+      const firstErr = Object.values(results).find(r => !r.ok)?.msg;
+      setReMsg({ ok: !failed, text: failed ? `Re-invited ${sent} of ${sent + failed} (${label}). ${firstErr || ''}` : `Re-invited ${sent} (${label}). Each got a fresh link good for 7 days.` });
+      setReConfirmKey(null);
+      if (onChanged) await onChanged();
+    } finally { setReBusy(false); }
+  }
+  const reinvite = canReinvite ? { busy: reBusy, sentEmails, onOne: (email) => runReinvite([email], email) } : null;
+  const groups = useMemo(() => view === 'people' ? [] : inviteStatusByGroup(report, { groupBy: view, storeLabel: sName }), [report, view]);
   // Removing staged invites (owner ask, 2026-12-16): one at a time (inline Remove / Keep on the row) or every staged-not-sent invite at
   // once (a confirm bar). Both confirm in the page, never a native dialog. Only un-accepted pending_invites rows are ever touched.
   const [confirmEmail, setConfirmEmail] = useState(null);
@@ -7972,10 +8007,10 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
   }, [report.rows, statusFilter, search]);
   const chips = [
     { id: null, label: `All · ${report.counts.total}` },
-    { id: 'stale', label: `Overdue · ${report.counts.stale}` },
-    { id: 'pending', label: `Invited, not yet accepted · ${report.counts.pending}` },
+    { id: 'stale', label: `Link expired · ${report.counts.stale}` },
+    { id: 'pending', label: `Invited, not signed in yet · ${report.counts.pending}` },
     { id: 'not_sent', label: `Staged, not sent · ${report.counts.notSent}` },
-    { id: 'accepted', label: `Accepted · ${report.counts.accepted}` },
+    { id: 'accepted', label: `Signed in · ${report.counts.accepted}` },
     { id: 'no_record', label: `No invite record · ${report.counts.noRecord}` },
   ];
   const filterBar = card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
@@ -8005,13 +8040,13 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
         report.rows.length ? 'No invites match these filters.' : 'No invites staged yet.')
     : card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
         headerRow,
-        rows.map((r, idx) => _inviteRow(r, idx, idx === rows.length - 1, onOpenPerson, removal)),
+        rows.map((r, idx) => _inviteRow(r, idx, idx === rows.length - 1, onOpenPerson, removal, reinvite)),
       ));
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
       div(null, h(Eyebrow, null, 'Onboarding'), h(PageTitle, null, 'Invite Status'),
         div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2 } },
-          `Who's been invited, who's accepted, and who's overdue (more than ${report.staleDays} days with no sign-in yet).`)),
+          `Who's been invited and who has actually signed in. A sign-in link lasts ${report.staleDays} days; after that it shows as Link expired and needs a re-invite.`)),
       div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
@@ -8031,9 +8066,44 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
       btn({ type: 'button', disabled: removeBusy, onClick: () => setConfirmAll(false),
         style: { padding: '8px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' } }, 'Keep them'))) : null,
     removeMsg ? div({ role: 'status', style: { fontSize: 12.5, fontWeight: 600, color: removeMsg.ok ? 'var(--good, #2e7d32)' : 'var(--crit)' } }, removeMsg.text) : null,
-    filterBar,
-    listBody,
+    reMsg ? div({ role: 'status', 'data-reinvite-msg': true, style: { fontSize: 12.5, fontWeight: 600, color: reMsg.ok ? 'var(--good, #2e7d32)' : 'var(--crit)' } }, reMsg.text) : null,
+    h(SegmentedPills, { value: view, onChange: (v) => { setView(v); setReConfirmKey(null); }, options: [
+      { id: 'people', label: 'People' }, { id: 'store', label: 'By store' }, { id: 'patch', label: 'By patch' },
+    ] }),
+    view === 'people' ? filterBar : null,
+    view === 'people' ? listBody : h(_InviteGroupTable, { groups, canReinvite, reBusy, reConfirmKey, setReConfirmKey, onReinvite: runReinvite, byLabel: view === 'patch' ? 'Patch' : 'Store' }),
   );
+}
+
+// By store / By patch table for Invite Status. Groups with the most people still waiting on a
+// sign-in come first. The Re-invite button confirms in the row before sending.
+const _GROUP_COLS = '1.8fr .8fr .8fr .9fr .9fr .9fr 1.4fr';
+function _InviteGroupTable({ groups, canReinvite, reBusy, reConfirmKey, setReConfirmKey, onReinvite, byLabel }) {
+  if (!groups.length) return div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No invites staged yet.');
+  const num = (n, tone) => span({ style: { fontSize: 12.5, fontWeight: 700, color: n ? (tone || 'var(--text)') : 'var(--text3)', fontVariantNumeric: 'tabular-nums' } }, String(n));
+  return card(div({ 'data-invite-groups': true, style: { overflowX: 'auto', overflowY: 'hidden' } },
+    div({ style: { display: 'grid', gridTemplateColumns: _GROUP_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 760,
+      fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
+      span(null, byLabel), span(null, 'Staged'), span(null, 'Signed in'), span(null, 'Not yet'), span(null, 'Link expired'), span(null, 'Not sent'), span(null, '')),
+    groups.map((g, idx) => {
+      const n = g.reinviteEmails.length;
+      const confirming = reConfirmKey === g.key;
+      return div({ key: g.key, style: { display: 'grid', gridTemplateColumns: _GROUP_COLS, gap: 12, alignItems: 'center', padding: '9px 14px', minWidth: 760,
+        borderBottom: idx === groups.length - 1 ? 'none' : '.5px solid var(--bdr)', background: idx % 2 ? 'var(--surf2)' : 'transparent' } },
+        span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--text)' } }, g.label),
+        num(g.total), num(g.signedIn, 'var(--good)'), num(g.notSignedIn, 'var(--warn)'), num(g.linkExpired, 'var(--crit)'), num(g.notSent),
+        !canReinvite || !n ? span(null, '')
+          : confirming
+            ? div({ style: { display: 'flex', gap: 4, flexWrap: 'wrap' } },
+                btn({ type: 'button', disabled: reBusy, onClick: () => onReinvite(g.reinviteEmails, g.label),
+                  style: { padding: '4px 8px', borderRadius: 6, border: '1px solid var(--accent,#f5bc00)', background: 'var(--accent,#f5bc00)', color: '#1a1300', fontWeight: 700, fontSize: 11, cursor: reBusy ? 'default' : 'pointer' } },
+                  reBusy ? 'Sending…' : `Send ${n}`),
+                btn({ type: 'button', onClick: () => setReConfirmKey(null),
+                  style: { padding: '4px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Cancel'))
+            : btn({ type: 'button', onClick: () => setReConfirmKey(g.key), title: 'Send everyone here who has not signed in a fresh link good for 7 days',
+                style: { padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 11, cursor: 'pointer' } },
+                `Re-invite ${n}`));
+    })));
 }
 
 // Payroll Entry List (owner ask, 2026-12-07, fell through a context boundary -- built 2026-12-12).

@@ -17,16 +17,21 @@
 // the store's own first real sale) rather than a raw row count.
 import { describe, it, expect } from 'vitest';
 import { forecastDay } from '../engine/forecast.js';
+import { isHoliday } from '../utils/holidays.js';
 
 const NEW_LOC = '44689';
 
 function dKey(d) {
   return (d instanceof Date ? d : new Date(d)).toISOString().slice(0, 10);
 }
+// A forward target skips holidays (2026-12-22: two days out was Dec 24, a partial-closure
+// holiday, so forecastDay applied the holiday adjustment and the exact-arithmetic assertions
+// below failed on every run that week). Past dates (negative offsets) are left as they are.
 function futureDate(daysAhead) {
   const d = new Date();
   d.setDate(d.getDate() + daysAhead);
   d.setHours(12, 0, 0, 0);
+  while (daysAhead > 0 && isHoliday(d)) d.setDate(d.getDate() + 1);
   return d;
 }
 
