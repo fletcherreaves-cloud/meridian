@@ -7,7 +7,7 @@
 // errors, logs a warning, and returns; each is also time-boxed (LOG_TIMEOUT_MS) so a slow database can't hold up an
 // Auth hook (GoTrue waits on auth-send-email before it answers the person asking for a link).
 
-export const LOG_TIMEOUT_MS = 2500;
+export const LOG_TIMEOUT_MS = 1000; // the Auth hook (auth-send-email) must answer GoTrue within ~5s total; two log steps + the Resend call stay well inside it
 export const REMINDER_CLAIM_WINDOW_MS = 15 * 60 * 1000;
 
 export const normEmail = (e) => String(e || '').trim().toLowerCase();

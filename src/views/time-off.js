@@ -7947,7 +7947,9 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
     setReBusy(true); setReMsg(null);
     try {
       const { sendStagedInvites } = await import('../lib/staged-invite-send.js');
-      const { results, sent, failed } = await sendStagedInvites(supabase, list.map(i => ({ email: i.email, accessType: i.accessType, stagedName: i.stagedName, grantAdmin: i.grantAdmin, superAdmin: i.superAdmin })),
+      // grantAdmin/superAdmin deliberately off: a re-invite only sends a fresh link. The staged admin grant was applied on
+      // the first send; re-applying it could undo a later promotion (e.g. drop a super admin back to admin).
+      const { results, sent, failed } = await sendStagedInvites(supabase, list.map(i => ({ email: i.email, accessType: i.accessType, stagedName: i.stagedName, grantAdmin: false, superAdmin: false })),
         { note: 'Re-invited from Invite Status', onProgress: ({ done, total }) => setReMsg({ ok: true, text: `Sending ${done} of ${total}…` }) });
       setSentEmails(prev => { const n = new Set(prev); for (const [e, r] of Object.entries(results)) if (r.ok) n.add(e); return n; });
       const firstErr = Object.values(results).find(r => !r.ok)?.msg;
