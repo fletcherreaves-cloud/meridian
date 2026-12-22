@@ -27,7 +27,7 @@
 // Env: VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY.
 // Optional: TIMEOFF_EMAIL_MODE / TIMEOFF_EMAIL_OWNER / TIMEOFF_EMAIL_ALLOWLIST (the gate, see above),
 //   TIMEOFF_DIGEST_FORCE=1 (ignore the Monday-8am window and the once-a-week guard), TIMEOFF_DIGEST_DRY_RUN=1 (build
-//   and print, send nothing), TIMEOFF_DIGEST_INCLUDE_ADMINS=1 (admin/owner get a roll-up of every store; off by default),
+//   and print, send nothing),
 //   TIMEOFF_DIGEST_SEND_ALL_CLEAR=1 (send a one-line "all clear" instead of skipping someone with nothing to report),
 //   DIGEST_SPACING_MS, MERIDIAN_APP_URL.
 
@@ -39,7 +39,7 @@ import { readTimeOffEmailConfig, planTimeOffEmails } from '../supabase/functions
 import { loadSuppressions, activeSuppressedSet } from './lib/timeoff-comms-io.mjs';
 import {
   loadDigestProfiles, loadDigestRequests, loadApprovalSteps, loadDigestBalances, loadDigestPolicies, loadNotifPrefs,
-  loadRecentDigestProfileIds,
+  loadRecentDigestProfileIds, loadDigestSettings, loadTimeOffSuperAdminIds,
 } from './lib/timeoff-digest-io.mjs';
 import {
   planCoverageDigests, digestDelivery, buildCoverageDigestEmail, isDigestWindow, digestWeeks, receivesCoverageDigest,
@@ -52,7 +52,7 @@ const sleepMs = (ms) => new Promise(r => setTimeout(r, ms));
 
 export async function runCoverageDigest({
   db, now = new Date(), force = false, dryRun = false, send = postResendWithId, env = process.env,
-  appUrl = 'https://meridianbi.vercel.app', includeAdmins = false, sendAllClear = false, spacingMs = 700,
+  appUrl = 'https://meridianbi.vercel.app', sendAllClear = false, spacingMs = 700,
   log = console.log, sleep = sleepMs,
 } = {}) {
   if (!force && !isDigestWindow(now)) { log('Not Monday in the 8am Chicago window; nothing to do.'); return { skipped: 'window', sent: 0, failed: 0 }; }
@@ -60,10 +60,11 @@ export async function runCoverageDigest({
   const weeks = digestWeeks(now);
   const year = timeOffCurrentYear(new Date(`${weeks.today}T12:00:00Z`));
 
-  const [profiles, requests, balances, policies, sups] = await Promise.all([
+  const [profiles, requests, balances, policies, sups, settings, superAdminIds] = await Promise.all([
     loadDigestProfiles(db), loadDigestRequests(db, weeks.thisWeek.from), loadDigestBalances(db, year), loadDigestPolicies(db), loadSuppressions(db),
+    loadDigestSettings(db), loadTimeOffSuperAdminIds(db),
   ]);
-  const candidates = profiles.filter(p => receivesCoverageDigest(p.role, { includeAdmins })).map(p => p.id);
+  const candidates = profiles.filter(p => receivesCoverageDigest(p.role) || settings.extraIds.has(p.id)).map(p => p.id);
   const [steps, prefsByUserId, recent] = await Promise.all([
     loadApprovalSteps(db, requests.filter(r => r.status === 'pending').map(r => r.id)),
     loadNotifPrefs(db, candidates),
@@ -71,7 +72,8 @@ export async function runCoverageDigest({
   ]);
   const suppressed = activeSuppressedSet(sups);
   const plan = planCoverageDigests({
-    profiles, requests, steps, balances, prefsByUserId, enabledStates: policies.enabledStates, now, includeAdmins, sendAllClear,
+    profiles, requests, steps, balances, prefsByUserId, enabledStates: policies.enabledStates, now, sendAllClear,
+    lowBalanceDays: settings.lowBalanceDays, extraIds: settings.extraIds, allStoreIds: superAdminIds,
   });
   const why = plan.skipped.reduce((m, s) => ({ ...m, [s.reason]: (m[s.reason] || 0) + 1 }), {});
   log(`Week of ${weeks.thisWeek.from}. Mode: ${config.mode}. ${plan.digests.length} digest(s) to build; skipped: ${Object.entries(why).map(([k, v]) => `${k}=${v}`).join(' ') || 'none'}.`);
@@ -114,7 +116,7 @@ async function main() {
   if (!db) { console.error('x could not construct a Supabase client.'); process.exit(1); }
   const res = await runCoverageDigest({
     db, force: process.env.TIMEOFF_DIGEST_FORCE === '1', dryRun: process.env.TIMEOFF_DIGEST_DRY_RUN === '1',
-    includeAdmins: process.env.TIMEOFF_DIGEST_INCLUDE_ADMINS === '1', sendAllClear: process.env.TIMEOFF_DIGEST_SEND_ALL_CLEAR === '1',
+    sendAllClear: process.env.TIMEOFF_DIGEST_SEND_ALL_CLEAR === '1',
     spacingMs: Number(process.env.DIGEST_SPACING_MS) || 700, appUrl: process.env.MERIDIAN_APP_URL || 'https://meridianbi.vercel.app',
   });
   if (res.failed && !res.sent) process.exit(1); // every send failed: let Sync Failure Watch raise it

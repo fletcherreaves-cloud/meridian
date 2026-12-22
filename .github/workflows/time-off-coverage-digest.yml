@@ -53,7 +53,6 @@ jobs:
           TIMEOFF_EMAIL_MODE:             ${{ vars.TIMEOFF_EMAIL_MODE }}
           TIMEOFF_EMAIL_OWNER:            ${{ vars.TIMEOFF_EMAIL_OWNER }}
           TIMEOFF_EMAIL_ALLOWLIST:        ${{ vars.TIMEOFF_EMAIL_ALLOWLIST }}
-          TIMEOFF_DIGEST_INCLUDE_ADMINS:  ${{ vars.TIMEOFF_DIGEST_INCLUDE_ADMINS }}
           TIMEOFF_DIGEST_SEND_ALL_CLEAR:  ${{ vars.TIMEOFF_DIGEST_SEND_ALL_CLEAR }}
           TIMEOFF_DIGEST_FORCE:           ${{ github.event.inputs.force || '0' }}
           TIMEOFF_DIGEST_DRY_RUN:         ${{ github.event.inputs.dry_run || '0' }}

@@ -5,6 +5,7 @@
 // for this isn't applied yet" instead of crashing before supabase/schema-timeoff-comm-console-2026-12-22.sql runs.
 import { supabase, writeTimeOffAuditLog } from './supabase.js';
 import { normalizeReminderDays } from '../engine/time-off-comms.js';
+import { normalizeLowBalanceDays, LOW_BALANCE_DAYS } from '../engine/time-off-digest.js';
 
 const TENANT_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -49,19 +50,20 @@ export async function clearEmailSuppression(email) {
   return { error: null };
 }
 
-export const DEFAULT_COMM_SETTINGS = { remindersEnabled: true, reminderDays: [4, 2, 0], summaryEnabled: true, summaryRecipientIds: [] };
+export const DEFAULT_COMM_SETTINGS = { remindersEnabled: true, reminderDays: [4, 2, 0], summaryEnabled: true, summaryRecipientIds: [], lowBalanceDays: LOW_BALANCE_DAYS, coverageExtraRecipientIds: [] };
 
 export async function loadCommSettings() {
   if (!supabase) return { settings: { ...DEFAULT_COMM_SETTINGS }, error: 'Not connected' };
   const { data, error } = await supabase.from('time_off_comm_settings')
-    .select('reminders_enabled, reminder_days, summary_enabled, summary_recipient_ids, updated_at').eq('tenant_id', TENANT_ID).limit(1);
+    .select('*').eq('tenant_id', TENANT_ID).limit(1);
   if (error) return { settings: { ...DEFAULT_COMM_SETTINGS }, error: error.message };
   const r = (data && data[0]) || null;
   if (!r) return { settings: { ...DEFAULT_COMM_SETTINGS }, error: null };
   return {
     settings: {
       remindersEnabled: r.reminders_enabled !== false, reminderDays: normalizeReminderDays(r.reminder_days),
-      summaryEnabled: r.summary_enabled !== false, summaryRecipientIds: r.summary_recipient_ids || [], updatedAt: r.updated_at,
+      summaryEnabled: r.summary_enabled !== false, summaryRecipientIds: r.summary_recipient_ids || [],
+      lowBalanceDays: normalizeLowBalanceDays(r.low_balance_days), coverageExtraRecipientIds: r.coverage_extra_recipient_ids || [], updatedAt: r.updated_at,
     },
     error: null,
   };
@@ -77,6 +79,8 @@ export async function saveCommSettings(s) {
     reminder_days: normalizeReminderDays(s.reminderDays || []),
     summary_enabled: !!s.summaryEnabled,
     summary_recipient_ids: [...new Set((s.summaryRecipientIds || []).filter(Boolean))],
+    low_balance_days: normalizeLowBalanceDays(s.lowBalanceDays),
+    coverage_extra_recipient_ids: [...new Set((s.coverageExtraRecipientIds || []).filter(Boolean))],
     updated_by: auth?.user?.id || null,
     updated_at: new Date().toISOString(),
   };

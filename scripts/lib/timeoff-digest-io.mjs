@@ -3,6 +3,7 @@
 // src/engine/time-off-digest.js (pure) can decide everything. Same shape as src/lib/supabase.js's Time Off loaders.
 
 import { pageAll } from './timeoff-comms-io.mjs';
+import { normalizeLowBalanceDays } from '../../src/engine/time-off-digest.js';
 
 const ID_CHUNK = 150; // keeps an .in() filter's URL well under PostgREST's limits
 
@@ -11,6 +12,24 @@ async function inChunks(ids, fn) {
   const list = [...new Set(ids)].filter(Boolean);
   for (let i = 0; i < list.length; i += ID_CHUNK) out.push(...(await fn(list.slice(i, i + ID_CHUNK))));
   return out;
+}
+
+// The two weekly-email settings from Time Off > Communications > Settings (schema-timeoff-digest-settings-2026-12-22.sql).
+// select('*') so a database without those columns yet simply gives the defaults.
+export async function loadDigestSettings(db) {
+  const { data, error } = await db.from('time_off_comm_settings').select('*').eq('tenant_id', '00000000-0000-0000-0000-000000000001').limit(1);
+  if (error) throw new Error('load time_off_comm_settings: ' + error.message);
+  const r = (data && data[0]) || {};
+  return {
+    lowBalanceDays: normalizeLowBalanceDays(r.low_balance_days),
+    extraIds: new Set(Array.isArray(r.coverage_extra_recipient_ids) ? r.coverage_extra_recipient_ids : []),
+  };
+}
+
+// Time Off super admins: they already see every store's requests, so a picked one's roll-up covers every store.
+export async function loadTimeOffSuperAdminIds(db) {
+  const rows = await pageAll(() => db.from('time_off_admins').select('person_id, super_admin').order('person_id', { ascending: true }));
+  return new Set(rows.filter(r => r.super_admin).map(r => r.person_id));
 }
 
 export async function loadDigestProfiles(db) {

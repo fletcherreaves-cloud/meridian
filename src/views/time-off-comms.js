@@ -9,7 +9,8 @@
 //   Email log       -- every email the app sent (invites, reminders, sign-in links, Time Off notices, announcements,
 //                      the admin summary): search by name or email, filter by kind / status / store / window.
 //   Settings        -- automated reminder days (default 4 days before the 7-day link expires, 2 days before, last day),
-//                      reminders on/off, the 8am summary on/off and who gets it. Super admins edit; other admins read.
+//                      reminders on/off, the 8am summary on/off and who gets it, and the weekly coverage email's low-balance
+//                      line and extra recipients. Super admins edit; other admins read.
 // What decides who is due / what needs attention is src/engine/time-off-comms.js -- the same code the overnight reminder
 // job and the 8am summary run, so this tab and those emails can never disagree.
 import * as React from 'react';
@@ -23,6 +24,7 @@ import {
   normalizeReminderDays, describeReminderSchedule, reminderDayLabel, KIND_LABELS, STATUS_LABELS, EMAIL_KINDS, EMAIL_STATUSES,
   statusTone, normEmail, DAY_MS, MAX_REMINDER_DAY,
 } from '../engine/time-off-comms.js';
+import { receivesCoverageDigest, normalizeLowBalanceDays, MAX_LOW_BALANCE_DAYS } from '../engine/time-off-digest.js';
 import { Avatar, StatusPill, PageTitle, SegmentedPills, AlertBanner } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { sName, unpadLoc } from '../constants.js';
@@ -255,9 +257,13 @@ function CommSettingsView({ settings, superAdmin, admins, profiles, onSaved }) {
   // Summary candidates: admin / owner accounts and Time Off admins.
   const adminIds = new Set(admins.map(a => a.personId));
   const candidates = profiles.filter(p => p.role === 'admin' || p.role === 'owner' || adminIds.has(p.id))
-    .map(p => ({ id: p.id, name: p.name && !String(p.name).includes('@') ? p.name : p.email, email: p.email }))
+    .map(p => ({ id: p.id, name: p.name && !String(p.name).includes('@') ? p.name : p.email, email: p.email, role: p.role }))
     .sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const recip = new Set(draft.summaryRecipientIds || []);
+  // Weekly coverage email: GMs and above get it by role, so only the other candidates need picking.
+  const weekly = new Set(draft.coverageExtraRecipientIds || []);
+  const weeklyCandidates = candidates.filter(c => !receivesCoverageDigest(c.role));
+  const personLabel = c => span(null, span({ style: { fontWeight: 700 } }, c.name), c.email && c.name !== c.email ? span({ style: muted }, `  ${c.email}`) : null);
   async function save() {
     setSaving(true); setErr(null);
     const r = await saveCommSettings({ ...draft, reminderDays: days });
@@ -287,8 +293,24 @@ function CommSettingsView({ settings, superAdmin, admins, profiles, onSaved }) {
             const next = new Set(s.summaryRecipientIds || []);
             next.has(c.id) ? next.delete(c.id) : next.add(c.id);
             return { ...s, summaryRecipientIds: [...next] };
-          }), span(null, span({ style: { fontWeight: 700 } }, c.name), c.email && c.name !== c.email ? span({ style: muted }, `  ${c.email}`) : null), c.id))),
+          }), personLabel(c), c.id))),
       !recip.size && draft.summaryEnabled && div({ style: { fontSize: 11.5, color: 'var(--warn,#b26b00)' } }, 'Nobody is picked, so no summary will be sent.')),
+    section('Weekly coverage email',
+      'Mondays at 8am Central: requests waiting, who is off this week and next, overlaps and low balances. GMs get their store; Area Supervisors, OMs, DOs and VPs get one roll-up of their stores. Each person can turn it off in their own Time Off notification settings.',
+      h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, flexWrap: 'wrap' } }, 'List someone as low when they have under',
+        h('input', { id: 'comms-low-balance-days', type: 'number', min: 0, max: MAX_LOW_BALANCE_DAYS, step: 0.5, disabled: ro, value: draft.lowBalanceDays ?? '',
+          onChange: e => setDraft(s => ({ ...s, lowBalanceDays: e.target.value })),
+          style: { width: 70, padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+        'days of PTO or vacation left'),
+      div({ style: muted }, normalizeLowBalanceDays(draft.lowBalanceDays) === 0 ? 'Set to 0: low balances are left out of the email.' : 'Set to 0 to leave low balances out.'),
+      div({ style: { fontSize: 12, fontWeight: 700 } }, 'Also send it to'),
+      !weeklyCandidates.length ? div({ style: muted }, 'No other admins found.')
+        : div({ 'data-comms-weekly-extra': true, style: { display: 'flex', flexDirection: 'column', gap: 6 } }, weeklyCandidates.map(c => check(weekly.has(c.id), () => setDraft(s => {
+            const next = new Set(s.coverageExtraRecipientIds || []);
+            next.has(c.id) ? next.delete(c.id) : next.add(c.id);
+            return { ...s, coverageExtraRecipientIds: [...next] };
+          }), personLabel(c), c.id))),
+      div({ style: muted }, 'Owners, admins and Time Off super admins you pick get one roll-up of every store.')),
     err && div({ style: { color: 'var(--crit)', fontSize: 12 } }, `Could not save: ${err}`),
     !ro && div(null, btn({ onClick: save, disabled: saving, style: { ...smallBtn(true), padding: '9px 18px', fontSize: 12.5 } }, saving ? 'Saving…' : 'Save settings')),
   );

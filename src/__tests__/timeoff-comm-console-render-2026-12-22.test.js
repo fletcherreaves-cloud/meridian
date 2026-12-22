@@ -103,6 +103,14 @@ describe('Communications tab', () => {
     await click(button(c, 'Save settings'));
     expect(data.saveCommSettings).toHaveBeenCalledWith(expect.objectContaining({ summaryRecipientIds: ['p-staff'], reminderDays: [4, 2, 0], remindersEnabled: true }));
 
+    // Weekly coverage email: the low-balance line and who else gets it are saved with the rest.
+    await type(c.querySelector('#comms-low-balance-days'), '2.5');
+    const extra = [...c.querySelectorAll('[data-comms-weekly-extra] label')];
+    expect(extra.map(l => l.textContent)).toEqual([expect.stringContaining('Owner Person'), expect.stringContaining('Staff Person')]);
+    await click(extra[1].querySelector('input'));
+    await click(button(c, 'Save settings'));
+    expect(data.saveCommSettings).toHaveBeenLastCalledWith(expect.objectContaining({ lowBalanceDays: '2.5', coverageExtraRecipientIds: ['p-staff'] }));
+
     document.body.innerHTML = '';
     const ro = await mount({ me: { id: 'p-x', role: 'gm' }, admins: [{ personId: 'p-x', superAdmin: false }] });
     await click([...ro.querySelectorAll('button')].find(b => b.textContent.startsWith('Settings')));

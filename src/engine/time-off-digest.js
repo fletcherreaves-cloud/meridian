@@ -12,8 +12,9 @@
 //   its profiles.accessible_locs -- the SAME field public.my_locs() scopes every Time Off table by, so a digest never
 //   shows a store the person can't open in the app. Office (99999) and stores in states Time Off is switched off for
 //   (time_off_policies.enabled_states) are left out. One store in scope -> the store digest; more than one -> one
-//   roll-up email over all of them, worst spots first, never one email per store. admin/owner are left out unless
-//   the caller passes includeAdmins (their scope is every enabled store).
+//   roll-up email over all of them, worst spots first, never one email per store. Anyone else (admin/owner, office
+//   staff) gets one only when picked in Time Off > Communications > Settings (extraIds): every enabled store for
+//   admin/owner and Time Off super admins (allStoreIds), their own accessible_locs otherwise.
 //   Opt-out: user_settings 'timeoff_notif_prefs'.coverageEmail === false. Anything else (no row, never saved, key
 //   missing) counts as ON -- same "only an explicit false opts out" rule send-push applies to push/email.
 //
@@ -24,7 +25,7 @@
 //   - Approved time off this week and next (Monday-Sunday, Chicago calendar).
 //   - Overlap warnings: overlappingAbsencesReport (src/engine/time-off.js), the same 2+-people-off-on-one-day rule
 //     Reports > Overlapping Absences uses, over the same two weeks.
-//   - Low balances: LOW_BALANCE_DAYS.
+//   - Low balances: under lowBalanceDays left (Communications > Settings; default LOW_BALANCE_DAYS, 0 = never listed).
 //
 // "NOTHING TO REPORT" (default: skip). A digest is sent only when at least one store has a pending request, someone
 // off this week or next, or an overlap. Low balances ride along but never trigger a send on their own: once someone
@@ -38,11 +39,18 @@ import { chicagoHour, normEmail, DAY_MS, HOUR_MS } from './time-off-comms.js';
 import { unpadLoc, OFFICE_LOC, INV_ORG_COORDS } from '../constants.js';
 import { realLocs } from './accessible-locs.js';
 
-// "Low" = under 1 whole day of PTO or of vacation left for the current Time Off year (owner proposal 2026-12-21, named
-// here so it can be changed in one place). Only a bucket the person actually HAS (granted + carried + adjusted > 0)
+// "Low" = under this many days of PTO or of vacation left for the current Time Off year. The default; the live value is
+// time_off_comm_settings.low_balance_days (owner, 2026-12-22: "make it configurable in settings"). Only a bucket the person actually HAS (granted + carried + adjusted > 0)
 // can be low: someone who was never granted vacation is not "out of vacation".
 export const LOW_BALANCE_DAYS = 1;
+export const MAX_LOW_BALANCE_DAYS = 30;
 export const LOW_BALANCE_BUCKETS = ['vacation', 'pto'];
+// A saved or typed value -> a usable threshold (0-30, one decimal); blank or junk -> the default.
+export function normalizeLowBalanceDays(v) {
+  if (v === null || v === undefined || String(v).trim() === '') return LOW_BALANCE_DAYS;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(Math.min(MAX_LOW_BALANCE_DAYS, Math.max(0, n)) * 10) / 10 : LOW_BALANCE_DAYS;
+}
 // A request waiting this long is called out ("waiting over 3 days") and ranks its store first in a roll-up. Same 72h
 // line Reports > Manager Response Time uses for a slow decision (managerResponseTimeReport's slowHoursThreshold).
 export const STALE_PENDING_HOURS = 72;
@@ -59,11 +67,8 @@ export const DIGEST_MAX_ROWS = 25;
 const BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid', holiday: 'Holiday' };
 export const bucketLabel = (b) => BUCKET_LABEL[b] || b || 'Time off';
 
-// Does this role get a weekly coverage email at all? (The profile screen shows the toggle only when it does.)
-export function receivesCoverageDigest(role, { includeAdmins = false } = {}) {
-  if (DIGEST_ROLES.includes(role)) return true;
-  return !!includeAdmins && DIGEST_ADMIN_ROLES.includes(role);
-}
+// Does this role get a weekly coverage email on its own? (The profile screen shows the toggle only when it does.)
+export function receivesCoverageDigest(role) { return DIGEST_ROLES.includes(role); }
 export function coverageEmailOn(prefs) { return !(prefs && prefs[COVERAGE_EMAIL_PREF] === false); }
 
 // ── Chicago calendar ────────────────────────────────────────────────────────────────────────────
@@ -128,9 +133,10 @@ export function storeInEnabledStates(loc, enabledStates = ['OK']) {
   return !!st && enabledStates.includes(st);
 }
 // The stores a person's digest covers. allLocs = every store the app knows (Object.keys(INV_ORG_COORDS) by default).
-export function digestStoresFor(profile, { enabledStates = ['OK'], includeAdmins = false, allLocs = Object.keys(INV_ORG_COORDS) } = {}) {
-  if (!profile || !receivesCoverageDigest(profile.role, { includeAdmins })) return [];
-  const locs = DIGEST_ADMIN_ROLES.includes(profile.role) && profile.accessible_locs == null
+// extra = picked in Settings; allStores = a Time Off super admin, who already sees every store's requests in the app.
+export function digestStoresFor(profile, { enabledStates = ['OK'], extra = false, allStores = false, allLocs = Object.keys(INV_ORG_COORDS) } = {}) {
+  if (!profile || !(extra || receivesCoverageDigest(profile.role))) return [];
+  const locs = extra && (allStores || (DIGEST_ADMIN_ROLES.includes(profile.role) && profile.accessible_locs == null))
     ? allLocs
     : (realLocs(profile.accessible_locs) || []); // null below admin/owner = no stores (public.my_locs())
   return [...new Set(locs.map(unpadLoc))].filter(l => storeInEnabledStates(l, enabledStates)).sort((a, b) => Number(a) - Number(b));
@@ -141,7 +147,7 @@ export function digestStoresFor(profile, { enabledStates = ['OK'], includeAdmins
 // steps:    [{requestId, stepOrder, approverPersonId}]  (time_off_approval_steps)
 // balances: [{personId, loc, bucket, year, grantedDays, carriedInDays, adjustedDays, usedDays}]
 // nameOf(profileId) -> display name. Returns everything about the store that does not depend on who is reading.
-export function buildStoreCoverage(loc, { requests = [], steps = [], balances = [], now, nameOf = (id) => id, year = null } = {}) {
+export function buildStoreCoverage(loc, { requests = [], steps = [], balances = [], now, nameOf = (id) => id, year = null, lowBalanceDays = LOW_BALANCE_DAYS } = {}) {
   const l = unpadLoc(loc);
   const t = nowMs(now);
   const weeks = digestWeeks(now);
@@ -177,7 +183,7 @@ export function buildStoreCoverage(loc, { requests = [], steps = [], balances = 
     .filter(b => b && b.loc != null && unpadLoc(b.loc) === l && Number(b.year) === Number(yr) && LOW_BALANCE_BUCKETS.includes(b.bucket))
     .filter(b => (Number(b.grantedDays) || 0) + (Number(b.carriedInDays) || 0) + (Number(b.adjustedDays) || 0) > 0)
     .map(b => ({ personId: b.personId, name: nameOf(b.personId), bucket: b.bucket, available: availableDays(b) }))
-    .filter(b => b.available < LOW_BALANCE_DAYS)
+    .filter(b => lowBalanceDays > 0 && b.available < lowBalanceDays)
     .sort((a, b) => a.available - b.available || String(a.name).localeCompare(String(b.name)));
 
   const hasNews = pending.length > 0 || offThisWeek.length > 0 || offNextWeek.length > 0 || overlaps.length > 0;
@@ -215,7 +221,7 @@ export function compareStoreConcern(a, b) {
 // person (opted_out / no_stores / nothing_to_report) so the run log can say why someone got nothing.
 export function planCoverageDigests({
   profiles = [], requests = [], steps = [], balances = [], prefsByUserId = new Map(), enabledStates = ['OK'],
-  now, includeAdmins = false, sendAllClear = false, allLocs,
+  now, extraIds = new Set(), allStoreIds = new Set(), lowBalanceDays = LOW_BALANCE_DAYS, sendAllClear = false, allLocs,
 } = {}) {
   const byId = new Map(profiles.map(p => [p.id, p]));
   const nameOf = (id) => {
@@ -225,14 +231,15 @@ export function planCoverageDigests({
   };
   const storeCache = new Map();
   const storeOf = (loc) => {
-    if (!storeCache.has(loc)) storeCache.set(loc, buildStoreCoverage(loc, { requests, steps, balances, now, nameOf }));
+    if (!storeCache.has(loc)) storeCache.set(loc, buildStoreCoverage(loc, { requests, steps, balances, now, nameOf, lowBalanceDays }));
     return storeCache.get(loc);
   };
   const digests = [], skipped = [];
   for (const p of profiles) {
-    if (!isLive(p) || !receivesCoverageDigest(p.role, { includeAdmins })) continue;
+    const byRole = receivesCoverageDigest(p.role), extra = !byRole && extraIds.has(p.id);
+    if (!isLive(p) || !(byRole || extra)) continue;
     if (!coverageEmailOn(prefsByUserId.get(p.id))) { skipped.push({ profileId: p.id, reason: 'opted_out' }); continue; }
-    const locs = digestStoresFor(p, { enabledStates, includeAdmins, ...(allLocs ? { allLocs } : {}) });
+    const locs = digestStoresFor(p, { enabledStates, extra, allStores: allStoreIds.has(p.id), ...(allLocs ? { allLocs } : {}) });
     if (!locs.length) { skipped.push({ profileId: p.id, reason: 'no_stores' }); continue; }
     const stores = locs.map(l => storeCoverageFor(storeOf(l), p.id)).sort(compareStoreConcern);
     const hasNews = stores.some(s => s.hasNews);
@@ -240,7 +247,8 @@ export function planCoverageDigests({
     const waitingOnYou = stores.flatMap(s => s.pending.filter(x => x.onYou).map(x => ({ ...x, loc: s.loc })))
       .sort((a, b) => (b.waitingHours ?? -1) - (a.waitingHours ?? -1));
     digests.push({
-      recipient: { id: p.id, name: nameOf(p.id), email: normEmail(p.email), role: p.role },
+      recipient: { id: p.id, name: nameOf(p.id), email: normEmail(p.email), role: p.role, extra },
+      lowBalanceDays,
       kind: locs.length === 1 ? 'store' : 'rollup', stores, waitingOnYou, hasNews,
       totals: {
         pending: stores.reduce((s, x) => s + x.pending.length, 0),
@@ -273,7 +281,7 @@ export function digestDelivery(digest, { config, planEmails }) {
 // ── The email ───────────────────────────────────────────────────────────────────────────────────
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-const ROLE_LABEL = { gm: 'GM', area_supervisor: 'Area Supervisor', om: 'OM', do: 'DO', vp: 'VP', admin: 'Admin', owner: 'Owner / Operator' };
+const ROLE_LABEL = { gm: 'GM', area_supervisor: 'Area Supervisor', om: 'OM', do: 'DO', vp: 'VP', admin: 'Admin', owner: 'Owner / Operator', office_staff: 'Office Staff' };
 
 export function digestLinks(appUrl) {
   const base = String(appUrl || 'https://meridianbi.vercel.app').replace(/\/+$/, '');
@@ -358,7 +366,7 @@ export function buildCoverageDigestEmail(digest, { now, appUrl, storeName = (l) 
   text.push(title, span, '', headline);
 
   const fmtLow = (b) => lowLine(b, policies);
-  const lowTitle = (n) => `Low balances (under ${plural(LOW_BALANCE_DAYS, 'day')} of PTO or vacation left for ${digest.stores[0]?.year ?? ''}) (${n})`;
+  const lowTitle = (n) => `Low balances (under ${plural(digest.lowBalanceDays ?? LOW_BALANCE_DAYS, 'day')} of PTO or vacation left for ${digest.stores[0]?.year ?? ''}) (${n})`;
   if (digest.kind === 'store') {
     const s = digest.stores[0];
     const mine = s.pending.filter(p => p.onYou), others = s.pending.filter(p => !p.onYou);
@@ -405,7 +413,9 @@ export function buildCoverageDigestEmail(digest, { now, appUrl, storeName = (l) 
   }
   body += `<p style="margin:16px 0 0">${a(links.calendar, 'Open Team Calendar')} · ${a(links.timeOff, 'Open Time Off')}</p>`;
   const why = digest.kind === 'store' ? `you manage time off at ${storeName(digest.stores[0].loc)}` : 'you oversee these stores';
-  const foot = `You get this every Monday at 8am because ${why}. To stop it: Time Off, tap your name, Notifications, turn off Weekly coverage email.`;
+  const foot = digest.recipient.extra
+    ? 'You get this every Monday at 8am because you were added in Time Off > Communications > Settings. To stop it, take your name off the Weekly coverage email list there.'
+    : `You get this every Monday at 8am because ${why}. To stop it: Time Off, tap your name, Notifications, turn off Weekly coverage email.`;
   body += `<p style="margin:12px 0 0;color:#888;font-size:12px">${esc(foot)}</p>`;
   text.push('', `Approvals: ${links.approvals}`, `Team Calendar: ${links.calendar}`, '', foot);
 
