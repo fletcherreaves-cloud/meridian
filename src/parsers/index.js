@@ -275,7 +275,7 @@ function detectType(filename, wb){
   // Shift Manager Summary
   if(fn.includes('shift manager')||fn.includes('shift mgr'))return{type:'shiftmgr',label:'Shift Manager Summary',dr,confidence:'high'};
   // ── DAR — Daily Activity Report ──
-  if(fn.includes('daily activity report')||fn.includes('daily_activity'))return{type:'dar',label:'Daily Activity Report (Hourly)',dr,confidence:'high'};
+  if(fn.includes('daily activity report')||fn.includes('daily_activity'))return{type:'dar',label:'Daily Activity Report (Qtr Hourly)',dr,confidence:'high'};
   // ── Product Mix ──
   if(fn.includes('product mix')||fn.includes('product_mix')||fn.includes('pmix'))return{type:'pmix',label:'Product Mix',dr,confidence:'high'};
   // MBI Labor Analysis (weekly FLH worksheet) — must precede the generic
