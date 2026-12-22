@@ -220,3 +220,31 @@ export async function runStartupTiers({ t1, t2, t3, backgroundStages = T2_BACKGR
   await Promise.allSettled([t2p, t3p]);
   flush(); // final sweep: anything queued after the last flush
 }
+
+// Re-run the streams whose load came back incomplete (Duet third-check card 9; fix 2026-12-22).
+// `errors()` returns the data-load error registry (dataLoadErrors), `stages` maps a registry label to the
+// stage that reloads it, `flush` is the SAME queued-setDs commit runStartupTiers uses. The stages only queue
+// their ds update (App.js shadows setDs inside the mount effect), and runStartupTiers' own final flush has
+// already run by the time a retry fires, so without the flush here a successful retry's rows were queued
+// and never committed: the banner cleared but the screen kept the partial data until a reload.
+// Attempts 1..maxAttempts, `baseMs * (attempt + 1)` apart; stops as soon as nothing is incomplete.
+export const INCOMPLETE_RETRY_MAX_ATTEMPTS = 3;
+export const INCOMPLETE_RETRY_BASE_MS = 20000;
+export async function retryIncompleteStreams({ attempt = 1, errors, stages, flush, schedule = (fn, ms) => setTimeout(fn, ms), warn = () => {}, maxAttempts = INCOMPLETE_RETRY_MAX_ATTEMPTS, baseMs = INCOMPLETE_RETRY_BASE_MS }) {
+  if (typeof flush !== 'function') throw new Error('retryIncompleteStreams needs flush');
+  let bad = [];
+  try {
+    bad = (errors() || []).map(e => e && e.label);
+    if (!bad.length || attempt > maxAttempts) return false;
+    for (const [label, run] of Object.entries(stages || {})) {
+      if (bad.includes(label)) await run();
+    }
+  } catch (e) {
+    warn(e);
+  } finally {
+    flush(); // commit whatever the re-run stages queued, including a partial result from a stage that threw
+  }
+  if (!bad.length || attempt > maxAttempts) return false;
+  schedule(() => retryIncompleteStreams({ attempt: attempt + 1, errors, stages, flush, schedule, warn, maxAttempts, baseMs }), baseMs * (attempt + 1));
+  return true;
+}

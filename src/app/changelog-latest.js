@@ -11,4 +11,4 @@
 // `node scripts/gen-changelog-latest.mjs --write` after adding a new src/app/changelog/<version>.js
 // file; src/__tests__/changelog-latest-sync.test.js fails the suite if this drifts from the real
 // max version, so a forgotten regen is caught before it ships, not after (R6, dispatch16).
-export const LATEST_CHANGELOG_ENTRY = {version:'6.304', date:'2026-12-22', headline:'Invite Status counts the sign-in link from the latest reminder, so a fresh reminder no longer shows as Link expired.'};
+export const LATEST_CHANGELOG_ENTRY = {version:'6.305', date:'2026-12-22', headline:'When the checklist or drive-thru timer data loads incomplete, the automatic retry now actually updates the screen.'};
