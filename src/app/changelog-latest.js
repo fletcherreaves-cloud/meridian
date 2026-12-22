@@ -11,4 +11,4 @@
 // `node scripts/gen-changelog-latest.mjs --write` after adding a new src/app/changelog/<version>.js
 // file; src/__tests__/changelog-latest-sync.test.js fails the suite if this drifts from the real
 // max version, so a forgotten regen is caught before it ships, not after (R6, dispatch16).
-export const LATEST_CHANGELOG_ENTRY = {version:'6.311', date:'2026-12-22', headline:'Time Off: leaders over a store can approve or deny for the people below them, even when they are not on the approval chain.'};
+export const LATEST_CHANGELOG_ENTRY = {version:'6.312', date:'2026-12-22', headline:'Time Off: letting leaders outside the approval chain approve requests is now an admin setting, off to start.'};

@@ -10749,6 +10749,8 @@ export async function loadTimeOffPolicies() {
     // RequestTab's own fallback in time-off.js, never a DB-side default so the fallback copy can
     // be improved later without a migration.
     vacationLockedMessage: data.vacation_locked_message || null,
+    // Settings > Teams switch (owner, 2026-12-22). Written only by setTimeOffLeadersCanDecide, never by the policies form.
+    leadersCanDecide: data.leaders_can_decide === true,
   };
 }
 
@@ -10778,6 +10780,18 @@ export async function saveTimeOffPolicies(patch) {
   const { error } = await supabase.from('time_off_policies').upsert(row, { onConflict: 'id' });
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({ action: 'policy.edit', targetType: 'time_off_policies', targetId: '1', after: patch });
+  return { error: null };
+}
+
+// Turn "Leaders outside the chain can approve" on or off (owner, 2026-12-22). Its own write, not part of saveTimeOffPolicies:
+// that form sends every field it loaded, so an old open page could switch an access rule back without anyone noticing.
+export async function setTimeOffLeadersCanDecide(on) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { data, error } = await supabase.from('time_off_policies')
+    .update({ leaders_can_decide: !!on, updated_at: new Date().toISOString() }).eq('id', 1).select('leaders_can_decide');
+  if (error) return { error: error.message };
+  if (!Array.isArray(data) || !data.length) return { error: 'Nothing was changed. Only a Time Off admin can change this setting.' };
+  await writeTimeOffAuditLog({ action: 'policy.edit', targetType: 'time_off_policies', targetId: '1', before: { leadersCanDecide: !on }, after: { leadersCanDecide: !!on } });
   return { error: null };
 }
 

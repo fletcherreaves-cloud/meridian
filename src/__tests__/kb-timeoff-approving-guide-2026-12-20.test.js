@@ -50,7 +50,7 @@ describe('timeoff_approving_guide -- content', () => {
     expect(article.detail).toContain('**Primary**');
     expect(article.detail).toContain('**Secondary**');
     expect(article.detail).toContain('Every approver on the list can approve or deny at any time');
-    expect(article.detail).toContain('Leaders over the store can step in too');
+    expect(article.detail).toContain('**Leaders outside the chain can approve**');
     expect(article.detail).toContain('Nobody approves their own time off');
     expect(article.detail).toContain('Time Off admins');
   });

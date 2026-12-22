@@ -13,6 +13,7 @@ import { act } from 'react';
 
 const saveTimeOffApprovalRoutingRow = vi.fn().mockResolvedValue({ error: null });
 const updateTimeOffApprovalRoutingStep = vi.fn().mockResolvedValue({ error: null });
+const setTimeOffLeadersCanDecide = vi.fn().mockResolvedValue({ error: null });
 const deleteTimeOffApprovalRoutingRow = vi.fn().mockResolvedValue({ error: null });
 const saveTimeOffTempCoverageRow = vi.fn().mockResolvedValue({ error: null });
 const deleteTimeOffTempCoverageRow = vi.fn().mockResolvedValue({ error: null });
@@ -22,6 +23,7 @@ vi.mock('../lib/supabase.js', () => ({
   writeTimeOffAuditLog: vi.fn().mockResolvedValue(undefined),
   saveTimeOffApprovalRoutingRow: (...a) => saveTimeOffApprovalRoutingRow(...a),
   updateTimeOffApprovalRoutingStep: (...a) => updateTimeOffApprovalRoutingStep(...a),
+  setTimeOffLeadersCanDecide: (...a) => setTimeOffLeadersCanDecide(...a),
   deleteTimeOffApprovalRoutingRow: (...a) => deleteTimeOffApprovalRoutingRow(...a),
   saveTimeOffTempCoverageRow: (...a) => saveTimeOffTempCoverageRow(...a),
   deleteTimeOffTempCoverageRow: (...a) => deleteTimeOffTempCoverageRow(...a),
@@ -313,5 +315,28 @@ describe('Change a step in place (owner, 2026-12-22)', () => {
     expect(container.querySelector('[data-routing-edit="r1"]').textContent).toContain('Could not save: Nothing was changed.');
     expect(container.textContent).toContain('escalates after 48h');
     expect(container.textContent).toContain('last step');
+  });
+});
+
+describe('Leaders outside the chain can approve (owner, 2026-12-22: "an option in admin settings to enable")', () => {
+  const sw = c => c.querySelector('[data-leaders-switch] button');
+  const open = async (props) => (await mount(h(AdminRoutingTab, { routing: [], roster: [], profiles: [], onChanged: () => {}, ...props }))).container;
+  it('starts off, turns on with one tap and saves right away', async () => {
+    setTimeOffLeadersCanDecide.mockClear();
+    const onChanged = vi.fn();
+    const c = await open({ policies: {}, onChanged });
+    expect(sw(c).getAttribute('aria-checked')).toBe('false');
+    await act(async () => { sw(c).click(); });
+    expect(setTimeOffLeadersCanDecide).toHaveBeenCalledWith(true);
+    expect(sw(c).getAttribute('aria-checked')).toBe('true');
+    expect(onChanged).toHaveBeenCalled();
+  });
+  it('goes back and says why when the save is refused; shows on when it is on', async () => {
+    setTimeOffLeadersCanDecide.mockResolvedValueOnce({ error: 'Only a Time Off admin can change this setting.' });
+    const c = await open({ policies: { leadersCanDecide: true } });
+    expect(sw(c).getAttribute('aria-checked')).toBe('true');
+    await act(async () => { sw(c).click(); });
+    expect(sw(c).getAttribute('aria-checked')).toBe('true');
+    expect(c.querySelector('[data-leaders-switch] [role="alert"]').textContent).toContain('Only a Time Off admin');
   });
 });

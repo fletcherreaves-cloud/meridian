@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { outranksForTimeOff, mayOfferDecision } from '../engine/time-off.js';
 
 const SQL = readFileSync('supabase/schema-timeoff-overseers-decide-2026-12-22.sql', 'utf8');
+const SETTING = readFileSync('supabase/schema-timeoff-leaders-setting-2026-12-22.sql', 'utf8');
 
 describe('who is offered Approve / Deny', () => {
   it('a leader who outranks the requester; never a peer, someone below, or an office role', () => {
@@ -21,6 +22,12 @@ describe('who is offered Approve / Deny', () => {
     const viewer = { id: 'me', role: 'sm_am_dm' };
     expect(mayOfferDecision({ viewer, requesterRole: 'sm_am_dm' })).toBe(false);
     expect(mayOfferDecision({ viewer, requesterRole: 'sm_am_dm', routingRows: [{ approverPersonId: 'me' }] })).toBe(true);
+  });
+  it('a leader off the chain is offered it only when the setting is on', () => {
+    const o = { viewer: { id: 'me', role: 'gm' }, requesterRole: 'sm_am_dm' };
+    expect(mayOfferDecision(o)).toBe(false);
+    expect(mayOfferDecision({ ...o, leadersCanDecide: true })).toBe(true);
+    expect(mayOfferDecision({ ...o, requesterRole: 'gm', leadersCanDecide: true })).toBe(false);
   });
   it('the app and the database rank roles the same way', () => {
     const js = readFileSync('src/engine/time-off.js', 'utf8').match(/TIME_OFF_ROLE_RANK = \{([^}]*)\}/)[1];
@@ -39,7 +46,7 @@ describe('through the real access rules (PGlite)', () => {
   beforeAll(async () => {
     try {
       const { PGlite } = await import(/* @vite-ignore */ PKG);
-      make = async ({ requester = P.crew, migrated = true } = {}) => {
+      make = async ({ requester = P.crew, migrated = true, setting = null } = {}) => {
         const db = new PGlite();
         for (const f of ['src/__tests__/fixtures/timeoff-live-schema-2026-12-19.sql', 'supabase/schema-timeoff-write-authority-2026-12-19.sql', 'supabase/schema-timeoff-approval-chain-2026-12-22.sql']) await db.exec(readFileSync(f, 'utf8'));
         await db.exec(`insert into profiles (id, role, accessible_locs) values ('${P.gm}','gm','{3708}'),('${P.as}','area_supervisor','{3708,5183}'),('${P.dO}','do','{3708,5183}'),
@@ -49,6 +56,14 @@ describe('through the real access rules (PGlite)', () => {
           insert into time_off_balances (person_id, loc, bucket, year, granted_days) values ('${requester}','3708','vacation',2027,10);
           insert into time_off_requests (id, person_id, loc, bucket, start_date, end_date, days_requested) values ('${REQ}','${requester}','3708','vacation','2027-06-10','2027-06-12',3);`);
         if (migrated) { await db.exec(SQL); await db.exec(SQL); }
+        if (setting !== null) {
+          await db.exec(`create table time_off_policies (id int primary key default 1, updated_at timestamptz default now()); insert into time_off_policies (id) values (1);
+            alter table time_off_policies enable row level security; grant select, update on time_off_policies to authenticated;
+            create policy r on time_off_policies for select using (true); create policy w on time_off_policies for all using (is_time_off_admin()) with check (is_time_off_admin());`);
+          await db.exec(SETTING);
+          if (setting) await db.exec('update time_off_policies set leaders_can_decide = true');
+          await db.exec(SETTING); // running it again keeps the setting
+        }
         return db;
       };
       await make();
@@ -83,6 +98,18 @@ describe('through the real access rules (PGlite)', () => {
   run('nobody decides upward or sideways: a GM request goes past the crew and the GM', async () => {
     for (const who of [P.crew, P.gm]) no(await decide(await make({ requester: P.gm }), who));
     expect(await decide(await make({ requester: P.gm }), P.as)).toBe(1);
+  });
+  run('the setting starts off: leaders cannot, while the chain and admins still can', async () => {
+    for (const who of [P.gm, P.as, P.dO]) no(await decide(await make({ setting: false }), who));
+    for (const who of [P.approver, P.admin, P.toAdmin]) expect(await decide(await make({ setting: false }), who)).toBe(1);
+  });
+  run('turned on: leaders can, everyone else is still refused; only an admin can turn it on', async () => {
+    expect(await decide(await make({ setting: true }), P.gm)).toBe(1);
+    for (const who of [P.peer, P.office, P.otherGm, P.crew]) no(await decide(await make({ setting: true }), who));
+    const db = await make({ setting: false });
+    const flip = uid => as(db, uid, 'update time_off_policies set leaders_can_decide = true where id = 1 returning id');
+    no(await flip(P.gm)); no(await decide(db, P.gm));
+    expect(await flip(P.toAdmin)).toBe(1); expect(await decide(db, P.gm)).toBe(1);
   });
   run('it adds decisions only: a GM off the chain still cannot edit the balance', async () => {
     no(await as(await make(), P.gm, `update time_off_balances set granted_days=99 where person_id='${P.crew}' returning person_id`));

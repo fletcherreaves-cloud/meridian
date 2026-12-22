@@ -44,3 +44,10 @@ Unless you think that is a bad idea."
 - **Approvals tab:** the main list stays "routed to me" (owner, 2026-12-20); the others are in their own section.
 - **Known limit:** a regular (not super) Time Off admin sees only their own stores' requests, so they can decide only those.
 - **Known gap, left alone:** an admin can approve their own request at the database level. The app never shows the button.
+
+## It is a setting, off by default (same day, v6.312)
+
+**Owner:** "for additional leaders to be able to approve ... make that an option in admin settings to enable."
+`time_off_policies.leaders_can_decide`, switch in Settings > Teams, SQL `schema-timeoff-leaders-setting-2026-12-22.sql`.
+It has its own save (`setTimeOffLeadersCanDecide`), kept out of `saveTimeOffPolicies` on purpose: that form sends every
+field it loaded, so an old open page could switch an access rule back.
