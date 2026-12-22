@@ -11651,6 +11651,22 @@ export async function saveTimeOffApprovalRoutingRow({ id, loc, personId, patch, 
   return { error: null };
 }
 
+// Change one step in place (owner, 2026-12-22): swap the approver and/or the wait time without losing the step's position.
+// approverEmail = someone invited who has not signed in yet; the database fills in their account at first sign-in, the
+// same prewired rule the staging import created. Pass neither approver field to change only the wait time.
+export async function updateTimeOffApprovalRoutingStep({ id, approverPersonId, approverEmail, escalateAfterHours, before = null }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  if (!id) return { error: 'No step to change' };
+  const patch = { escalate_after_hours: escalateAfterHours ?? null, updated_at: new Date().toISOString() };
+  if (approverPersonId) Object.assign(patch, { approver_person_id: approverPersonId, approver_email: null });
+  else if (approverEmail) Object.assign(patch, { approver_person_id: null, approver_email: String(approverEmail).trim().toLowerCase() });
+  const { data, error } = await supabase.from('time_off_approval_routing').update(patch).eq('id', id).select('id');
+  if (error) return { error: error.message };
+  if (!Array.isArray(data) || !data.length) return { error: 'Nothing was changed. The step may have been removed, or you may not have access to it. Refresh and try again.' };
+  await writeTimeOffAuditLog({ action: 'routing.edit', targetType: 'time_off_approval_routing', targetId: id, before, after: patch });
+  return { error: null };
+}
+
 export async function deleteTimeOffApprovalRoutingRow(id) {
   if (!supabase) return { error: 'Supabase not configured' };
   const { error } = await supabase.from('time_off_approval_routing').delete().eq('id', id);

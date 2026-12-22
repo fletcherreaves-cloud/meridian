@@ -137,9 +137,9 @@ const KB_ARTICLES = {
   // Approver guide (owner ask 2026-12-20, Time Off go-live). Checked against: resolveApprovalChain /
   // isWaitingRoutingRow / planEscalations (src/engine/time-off.js); RequestTab.submit (bell to the
   // first approver only) and ApprovalsTab / DenyReasonModal / TeamCalendarTab / PersonDrilldownModal
-  // (src/views/time-off.js); scripts/time-off-escalate.mjs (bell to the backup on escalation);
-  // is_active_time_off_approver (supabase/schema-time-off-teams-enforcement-2026-12-07.sql, Primary and
-  // Secondary both decide); time_off_requests_authority (supabase/schema-timeoff-write-authority-
+  // (src/views/time-off.js); scripts/time-off-escalate.mjs (bell + email to the next approver on escalation);
+  // is_active_time_off_approver (supabase/schema-timeoff-approval-chain-2026-12-22.sql, every
+  // step on the chain decides); time_off_requests_authority (supabase/schema-timeoff-write-authority-
   // 2026-12-19.sql: no self-approval, first decision wins); enforce_time_off_balance
   // (supabase/schema-time-off.sql: approve takes the days, cancelling an approved request returns
   // them); decideTimeOffRequest (src/lib/supabase.js: the requester's bell carries the reason).
@@ -153,9 +153,9 @@ const KB_ARTICLES = {
       '**Who this is for:** GMs, supervisors and anyone else a Time Off admin has set up to approve time off.',
       '',
       '### How a request reaches you',
-      '- Each person or store has its approvers set in Time Off → Settings → Teams. The **Primary** approver is first and the **Secondary** is the backup.',
+      '- Each person or store has its approvers set in Time Off → Settings → Teams. The **Primary** approver is first, the **Secondary** is the backup, and some stores have a third.',
       '- When someone sends a request, the Primary gets a notice in the app\'s **bell**.',
-      '- If a wait time is set and the Primary has not acted in time, the request moves to the Secondary, who then gets a bell notice. The Secondary can act any time, even before that.',
+      '- If the Primary has not acted in time (48 hours unless an admin changed it), the next approver is notified, and then the one after that. Every approver on the list can approve or deny at any time, even before that.',
       '- Someone covering for an approver who is out takes over for the dates they cover.',
       '- Nobody approves their own time off. When a GM asks for time off, it skips them and goes to the next approver.',
       '- If nobody is set up for a store, or the approver has not signed in yet, the request goes to the next approver set up, and finally to the Time Off admins.',
@@ -180,7 +180,7 @@ const KB_ARTICLES = {
       '- There is no button yet to cancel a request after it is approved. If plans change, tell the Time Off admin. When an approved request is cancelled, the time goes back on the balance.',
       '',
       '### What you can and cannot see',
-      '- Only requests that are routed to you, as Primary or Secondary approver. Requests routed to someone else do not show, even at your own store.',
+      '- Only requests that are routed to you, at any step. Requests routed to someone else do not show, even at your own store.',
       '- Your own requests never show in your Approvals list.',
       '- Think a request is missing? It may be routed to someone else. Ask the Time Off admin to check its routing.',
       '- Settings shows Grant & Carryover and Blackout Dates as read-only, so you can check the rules before you decide.',

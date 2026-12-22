@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 const saveTimeOffApprovalRoutingRow = vi.fn().mockResolvedValue({ error: null });
+const updateTimeOffApprovalRoutingStep = vi.fn().mockResolvedValue({ error: null });
 const deleteTimeOffApprovalRoutingRow = vi.fn().mockResolvedValue({ error: null });
 const saveTimeOffTempCoverageRow = vi.fn().mockResolvedValue({ error: null });
 const deleteTimeOffTempCoverageRow = vi.fn().mockResolvedValue({ error: null });
@@ -20,6 +21,7 @@ vi.mock('../lib/supabase.js', () => ({
   supabase: null,
   writeTimeOffAuditLog: vi.fn().mockResolvedValue(undefined),
   saveTimeOffApprovalRoutingRow: (...a) => saveTimeOffApprovalRoutingRow(...a),
+  updateTimeOffApprovalRoutingStep: (...a) => updateTimeOffApprovalRoutingStep(...a),
   deleteTimeOffApprovalRoutingRow: (...a) => deleteTimeOffApprovalRoutingRow(...a),
   saveTimeOffTempCoverageRow: (...a) => saveTimeOffTempCoverageRow(...a),
   deleteTimeOffTempCoverageRow: (...a) => deleteTimeOffTempCoverageRow(...a),
@@ -262,5 +264,54 @@ describe('AdminRoutingTab -- Temporary Coverage section (time-boxed override)', 
 
     expect(saveTimeOffTempCoverageRow).toHaveBeenCalledTimes(1);
     expect(saveTimeOffTempCoverageRow.mock.calls[0][0].patchLocs).toBeNull();
+  });
+});
+
+describe('Change a step in place (owner, 2026-12-22)', () => {
+  const roster = [{ personId: 'gm1', name: 'Old Manager', role: 'gm', loc: '3708' }, { personId: 'as1', name: 'Area Person', role: 'area_supervisor' }, { personId: 'gm2', name: 'New Manager', role: 'gm', loc: '3708' }];
+  const routing = [{ id: 'r1', loc: '3708', stepOrder: 1, approverPersonId: 'gm1', escalateAfterHours: 48 }, { id: 'r2', loc: '3708', stepOrder: 2, approverPersonId: 'as1', escalateAfterHours: 48 }];
+  const pendingInvites = [{ email: 'Invited@Example.com', stagedName: 'Invited Person', role: 'gm', consumedAt: null }, { email: 'gone@example.com', stagedName: 'Has Account', consumedAt: '2026-12-20' }];
+  const set = async (el, value) => { const proto = el.tagName === 'SELECT' ? window.HTMLSelectElement.prototype : window.HTMLInputElement.prototype;
+    await act(async () => { Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value); el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); }); };
+  const click = async (el) => { await act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); };
+  const open = async (onChanged = () => {}) => {
+    const { container } = await mount(h(AdminRoutingTab, { routing, roster, profiles: [], pendingInvites, onChanged }));
+    await click(container.querySelector('[data-routing-change="r1"]'));
+    return { container, box: container.querySelector('[data-routing-edit="r1"]') };
+  };
+  const button = (box, text) => [...box.querySelectorAll('button')].find(b => b.textContent === text);
+
+  it('swaps the person and keeps the step; people already on the chain are not offered', async () => {
+    updateTimeOffApprovalRoutingStep.mockClear(); deleteTimeOffApprovalRoutingRow.mockClear();
+    const onChanged = vi.fn();
+    const { container, box } = await open(onChanged);
+    expect([...box.querySelectorAll('option')].map(o => o.textContent)).toEqual(['Invited Person (starts at first sign-in)', 'New Manager', 'Old Manager']);
+    await set(box.querySelector('select'), 'p:gm2');
+    await click(button(box, 'Save change'));
+    expect(updateTimeOffApprovalRoutingStep).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1', approverPersonId: 'gm2', escalateAfterHours: 48 }));
+    expect(deleteTimeOffApprovalRoutingRow).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalled();
+    expect(container.querySelector('[data-routing-edit]')).toBeFalsy();
+  });
+  it('an invited person is saved by email; changing only the hours leaves the approver alone', async () => {
+    updateTimeOffApprovalRoutingStep.mockClear();
+    let { box } = await open();
+    await set(box.querySelector('select'), 'e:invited@example.com');
+    await click(button(box, 'Save change'));
+    expect(updateTimeOffApprovalRoutingStep.mock.calls[0][0]).toMatchObject({ approverEmail: 'invited@example.com' });
+    ({ box } = await open());
+    await set(box.querySelector('input'), '24');
+    await click(button(box, 'Save change'));
+    const arg = updateTimeOffApprovalRoutingStep.mock.calls[1][0];
+    expect(arg.escalateAfterHours).toBe(24);
+    expect('approverPersonId' in arg || 'approverEmail' in arg).toBe(false);
+  });
+  it('a refused save keeps the editor open and says so; the last step does not claim to escalate', async () => {
+    updateTimeOffApprovalRoutingStep.mockResolvedValueOnce({ error: 'Nothing was changed.' });
+    const { container, box } = await open();
+    await click(button(box, 'Save change'));
+    expect(container.querySelector('[data-routing-edit="r1"]').textContent).toContain('Could not save: Nothing was changed.');
+    expect(container.textContent).toContain('escalates after 48h');
+    expect(container.textContent).toContain('last step');
   });
 });

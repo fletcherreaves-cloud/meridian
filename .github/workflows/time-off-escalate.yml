@@ -42,5 +42,10 @@ jobs:
         env:
           VITE_SUPABASE_URL:          ${{ secrets.VITE_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY:  ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RESEND_API_KEY:             ${{ secrets.RESEND_API_KEY }}
+          TIMEOFF_EMAIL_MODE:         ${{ vars.TIMEOFF_EMAIL_MODE }}
+          TIMEOFF_EMAIL_OWNER:        ${{ vars.TIMEOFF_EMAIL_OWNER }}
+          TIMEOFF_EMAIL_ALLOWLIST:    ${{ vars.TIMEOFF_EMAIL_ALLOWLIST }}
+          TIMEOFF_EMAIL_APPROVER:     ${{ vars.TIMEOFF_EMAIL_APPROVER }}
           TIME_OFF_ESCALATE_DRY_RUN:  ${{ github.event.inputs.dry_run || '0' }}
           TIME_OFF_ESCALATE_DEBUG:    ${{ github.event.inputs.debug || '0' }}

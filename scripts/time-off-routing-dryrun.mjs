@@ -56,7 +56,7 @@ function judge(chain, { loc, requesterId }) {
 // active temp coverage -- never the org-wide default row. Roles only, no people.
 const real = l => (l || []).filter(x => x && x !== '__none__').map(unpadLoc);
 const seesAll = r => r.role === 'admin' || r.role === 'owner';
-const routedFor = loc => new Set(routingRows.filter(r => r.stepOrder <= 2 && !r.personId && ((r.loc && unpadLoc(r.loc) === loc) || (r.patch && (r.patchLocs || []).map(unpadLoc).includes(loc)))).map(r => r.approverPersonId));
+const routedFor = loc => new Set(routingRows.filter(r => !r.personId && ((r.loc && unpadLoc(r.loc) === loc) || (r.patch && (r.patchLocs || []).map(unpadLoc).includes(loc)))).map(r => r.approverPersonId));
 function decidersAt(loc, withInvites) {
   const by = {};
   const add = role => { by[role] = (by[role] || 0) + 1; };

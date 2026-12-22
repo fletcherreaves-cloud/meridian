@@ -1214,6 +1214,8 @@ export function activeTempCoverage({ personId, loc, patch, tempCoverageRows = []
 // time_off_approval_routing already had (see schema-time-off-teams-2026-12-07.sql's header), so
 // a pre-existing 3+ step escalation chain (built via the old "Add a routing step" form) keeps
 // resolving exactly as it always did -- it just also gets a readable label for steps beyond 2.
+// Hours a step waits before the request also goes to the next approver (owner, 2026-12-22: "turn on 48-hour escalation").
+export const DEFAULT_ESCALATE_HOURS = 48;
 export function rankLabelForStep(stepOrder) {
   if (stepOrder === 1) return 'Primary';
   if (stepOrder === 2) return 'Secondary';
@@ -1337,11 +1339,15 @@ export function computeCoverageGaps(locs = [], { routingRows = [], tempCoverageR
   };
 }
 
+// Steps are numbered 1..n by position, not by the rule's own step_order (2026-12-22). A request always starts at
+// current_step 1, but a chain can lose its first rule (the requester IS the Primary, or the Primary has not signed in
+// yet) and one-person chains can hold two rules on the same step: the first case never escalated because no step
+// matched current_step, the second lost every step row to the unique (request_id, step_order) constraint.
 function sortChainRows(rows) {
   return rows
     .slice()
     .sort((a, b) => a.stepOrder - b.stepOrder)
-    .map(r => ({ stepOrder: r.stepOrder, approverPersonId: r.approverPersonId, approverPersonKey: null, escalateAfterHours: r.escalateAfterHours }));
+    .map((r, i) => ({ stepOrder: i + 1, approverPersonId: r.approverPersonId, approverPersonKey: null, escalateAfterHours: r.escalateAfterHours }));
 }
 
 // For a district/patch-tier requester (AS/OM/DO) with no explicit routing row at all: their
