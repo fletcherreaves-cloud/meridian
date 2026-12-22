@@ -29,7 +29,7 @@ import {
   setTimeOffAccountStatus, loadTimeOffExceptionDismissals, dismissTimeOffException, undoTimeOffExceptionDismissal, setTimeOffDismissalsHiddenFromRecent,
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
   loadLifelenzRosterStatusChanges,
-  saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
+  saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, updateTimeOffApprovalRoutingStep, deleteTimeOffApprovalRoutingRow,
   loadTimeOffTempCoverage, saveTimeOffTempCoverageRow, deleteTimeOffTempCoverageRow,
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
   loadLifelenzHireDates, loadProfileRosterDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
@@ -61,7 +61,7 @@ import {
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting, activeRoutingRows, isWaitingRoutingRow, inviteEmailProblem, roleForStagedJobCode, rowInLocationScope, reportingChainForStore,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, fromDisplayAmount, viewAsSimState, inSimScope,
   recordDefaultDays, canBackdateTimeOff,
-  buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, approverNamesFromRouting, timeOffNoticeDetail, upcomingTimeOffFor, isTempCoverageActive, computeCoverageGaps,
+  buildPatchByLoc, rankLabelForStep, DEFAULT_ESCALATE_HOURS, approverAccessGap, previewApprovalChain, approverNamesFromRouting, timeOffNoticeDetail, upcomingTimeOffFor, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
   buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, takenScheduledSplit, isApproverViewer, foldName, nameMatches,} from '../engine/time-off.js';
 import {
@@ -4666,7 +4666,8 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
   const [personId, setPersonId] = useState('');
   const [stepOrder, setStepOrder] = useState('1');
   const [approverPersonId, setApproverPersonId] = useState('');
-  const [escalateAfterHours, setEscalateAfterHours] = useState('');
+  const [escalateAfterHours, setEscalateAfterHours] = useState(String(DEFAULT_ESCALATE_HOURS));
+  const [editing, setEditing] = useState(null); // the step open for Change: { id, approver, hours, saving, error }
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -4678,7 +4679,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
 
   function applySuggestion(s) {
     setScope('person'); setPersonId(s.personId); setApproverPersonId(s.approverPersonId);
-    setStepOrder('1'); setEscalateAfterHours('');
+    setStepOrder('1'); setEscalateAfterHours(String(DEFAULT_ESCALATE_HOURS));
     setMsg('Pre-filled from org structure -- nothing is saved until you click "Add step".');
   }
   useEffect(() => { if (prefill) applySuggestion(prefill); }, [prefill]);
@@ -4744,12 +4745,12 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
   // the "Suggested from org structure" card above, which has a reports-to-graph candidate).
   function prefillStoreGap(loc) {
     setScope('store'); setLoc(loc); setPersonId(''); setApproverPersonId('');
-    setStepOrder('1'); setEscalateAfterHours('');
+    setStepOrder('1'); setEscalateAfterHours(String(DEFAULT_ESCALATE_HOURS));
     setMsg(`Pre-filled for ${sName(unpadLoc(loc))} -- pick an approver below, then click "Add step".`);
   }
   function prefillPatchGap(patchId) {
     setScope('patch'); setPatch(patchId); setPersonId(''); setApproverPersonId('');
-    setStepOrder('1'); setEscalateAfterHours('');
+    setStepOrder('1'); setEscalateAfterHours(String(DEFAULT_ESCALATE_HOURS));
     const label = (locTree().patches.find(p => p.id === patchId) || {}).label || patchId;
     setMsg(`Pre-filled for the ${label} patch -- pick an approver below, then click "Add step".`);
   }
@@ -4775,12 +4776,42 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
     });
     setSaving(false);
     if (error) { setMsg('Could not save: ' + error); return; }
-    setApproverPersonId(''); setEscalateAfterHours(''); setStepOrder('1'); setMsg('Added.');
+    setApproverPersonId(''); setEscalateAfterHours(String(DEFAULT_ESCALATE_HOURS)); setStepOrder('1'); setMsg('Added.');
     onChanged();
   }
 
   async function removeRow(id) {
     await deleteTimeOffApprovalRoutingRow(id);
+    onChanged();
+  }
+
+  // Change a step in place. Choices: anyone with an account, plus invited people who have not signed in yet (most
+  // approvers before go-live), minus whoever is already on this chain.
+  const approverKey = r => r.approverPersonId ? 'p:' + r.approverPersonId : r.approverEmail ? 'e:' + String(r.approverEmail).toLowerCase() : '';
+  function changeOptions(chain, step) {
+    const taken = new Set(chain.steps.filter(s => s.id !== step.id).map(approverKey));
+    const accountEmails = new Set((profiles || []).map(p => String(p.email || '').toLowerCase()).filter(Boolean));
+    const opts = [
+      ...approverOptions.map(r => ({ key: 'p:' + r.personId, label: r.name })),
+      ...(pendingInvites || []).filter(i => i.email && !i.consumedAt && !accountEmails.has(String(i.email).toLowerCase()))
+        .map(i => ({ key: 'e:' + String(i.email).toLowerCase(), label: `${i.stagedName || i.email} (starts at first sign-in)` })),
+    ].filter(o => !taken.has(o.key)).sort((a, b) => String(a.label).localeCompare(String(b.label)));
+    const cur = approverKey(step);
+    if (cur && !opts.some(o => o.key === cur)) opts.unshift({ key: cur, label: stepName(step) });
+    return opts;
+  }
+  async function saveChange(step) {
+    const hours = String(editing.hours).trim() === '' ? null : Number(editing.hours);
+    if (hours != null && !(hours > 0)) { setEditing(e => ({ ...e, error: 'Enter the hours to wait, or leave it blank for never.' })); return; }
+    const changed = editing.approver !== approverKey(step), [kind, val] = [editing.approver.slice(0, 1), editing.approver.slice(2)];
+    setEditing(e => ({ ...e, saving: true, error: null }));
+    const { error } = await updateTimeOffApprovalRoutingStep({
+      id: step.id, escalateAfterHours: hours,
+      ...(changed ? (kind === 'p' ? { approverPersonId: val } : { approverEmail: val }) : {}),
+      before: { approver_person_id: step.approverPersonId || null, approver_email: step.approverEmail || null, escalate_after_hours: step.escalateAfterHours ?? null },
+    });
+    if (error) { setEditing(e => e && ({ ...e, saving: false, error })); return; }
+    setEditing(null);
     onChanged();
   }
 
@@ -4838,16 +4869,35 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
               div({ style: { fontSize: 9.5, color: 'var(--text3)', textAlign: 'center' } }, roleLabelOf(stepRole(r))),
               isWaitingRoutingRow(r) && div({ 'data-routing-waiting': '', style: { fontSize: 9.5, fontWeight: 700, color: 'var(--warn)', textAlign: 'center', lineHeight: 1.3 } },
                 'Starts at first sign-in'),
-              div({ style: { fontSize: 9.5, color: r.escalateAfterHours ? 'var(--warn)' : 'var(--text3)', textAlign: 'center' } },
-                r.escalateAfterHours ? `escalates after ${r.escalateAfterHours}h` : 'never escalates'),
+              div({ style: { fontSize: 9.5, color: i < chain.steps.length - 1 && !r.escalateAfterHours ? 'var(--warn)' : 'var(--text3)', textAlign: 'center' } },
+                i === chain.steps.length - 1 ? 'last step' : r.escalateAfterHours ? `escalates after ${r.escalateAfterHours}h` : 'never escalates'),
               gap && div({ title: `Accessible Stores doesn't cover: ${gap.missing.map(l => sName(l)).join(', ')}`,
                 style: { fontSize: 9, fontWeight: 700, color: 'var(--warn)', textAlign: 'center', lineHeight: 1.3 } },
                 phLabel('warning', 'may not have access yet -- check Accessible Stores in Admin > Users', { top: true })),
-              btn({ onClick: () => removeRow(r.id), style: { fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
+              div({ style: { display: 'flex', gap: 4 } },
+                btn({ onClick: () => setEditing({ id: r.id, approver: approverKey(r), hours: r.escalateAfterHours ?? '', saving: false, error: null }), 'data-routing-change': r.id, 'aria-label': `Change ${stepName(r)}`,
+                  style: { fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } }, 'Change'),
+                btn({ onClick: () => removeRow(r.id), style: { fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove')),
             ),
           ]);
         }),
       ),
+      editing && chain.steps.filter(s => s.id === editing.id).map(s => div({ key: 'edit' + s.id, 'data-routing-edit': s.id,
+        style: { marginTop: 12, padding: 12, borderRadius: 8, background: 'var(--surf2)', display: 'flex', flexDirection: 'column', gap: 10 } },
+        div({ style: { fontSize: 12, fontWeight: 700 } }, `Change ${rankLabelForStep(s.stepOrder)}: ${stepName(s)}`),
+        div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+          div({ style: { flex: '2 1 200px', minWidth: 0 } }, lbl({ htmlFor: 'routing-edit-approver', style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Approver'),
+            h('select', { id: 'routing-edit-approver', value: editing.approver, disabled: editing.saving, onChange: e => { const v = e.target.value; setEditing(x => ({ ...x, approver: v })); },
+              style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+              changeOptions(chain, s).map(o => h('option', { key: o.key, value: o.key }, o.label)))),
+          div({ style: { flex: '1 1 120px', minWidth: 0 } }, lbl({ htmlFor: 'routing-edit-hours', style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Escalate after (hrs)'),
+            h('input', { id: 'routing-edit-hours', type: 'number', min: 1, value: editing.hours, placeholder: 'never', disabled: editing.saving, onChange: e => { const v = e.target.value; setEditing(x => ({ ...x, hours: v })); },
+              style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }))),
+        div({ style: { fontSize: 11, color: 'var(--text3)' } }, 'The new approver can act right away, including on requests already waiting. The new wait time applies to requests sent from now on.'),
+        editing.error && div({ style: { fontSize: 12, color: 'var(--crit)' } }, `Could not save: ${editing.error}`),
+        div({ style: { display: 'flex', gap: 8 } },
+          btn({ onClick: () => saveChange(s), disabled: editing.saving, style: { padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer', opacity: editing.saving ? .6 : 1 } }, editing.saving ? 'Saving…' : 'Save change'),
+          btn({ onClick: () => setEditing(null), disabled: editing.saving, style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontSize: 12, cursor: 'pointer' } }, 'Cancel')))),
     ));
   }
 
@@ -4897,7 +4947,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
     card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Add a team assignment'),
       div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
-        'Step 1 is Primary, step 2 Secondary -- add a 3rd+ step only for a further escalation backup.'),
+        'Step 1 is Primary, step 2 Secondary, step 3 and up are further backups. Everyone on the chain can approve or deny at any time; the wait time only decides when the next person is notified.'),
       h(SegmentedPills, {
         value: scope, onChange: setScope,
         options: [

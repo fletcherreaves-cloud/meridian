@@ -25,10 +25,21 @@
 // Optional:
 //   TIME_OFF_ESCALATE_DRY_RUN=1 — plan and print, write nothing
 //   TIME_OFF_ESCALATE_DEBUG=1   — verbose logging
+//   RESEND_API_KEY + TIMEOFF_EMAIL_MODE / _OWNER / _ALLOWLIST / _APPROVER — the next approver's email, through the same
+//     gate as every Time Off email. Until TIMEOFF_EMAIL_MODE=recipient it goes to the owner only. No key = bell only.
 
 import { safeCreateClient } from './lib/safe-supabase-client.mjs';
-import { planEscalations } from '../src/engine/time-off.js';
+import { planEscalations, timeOffNoticeDetail } from '../src/engine/time-off.js';
 import { buildAppNotification } from '../src/engine/app-notifications.js';
+import { pathToFileURL } from 'node:url';
+import { postResendWithId } from './lib/resend-notify.mjs';
+import { loadNotifPrefs } from './lib/timeoff-digest-io.mjs';
+import { loadSuppressions, activeSuppressedSet } from './lib/timeoff-comms-io.mjs';
+import { logEmail } from '../supabase/functions/_shared/email-log.js';
+import {
+  readTimeOffEmailConfig, planTimeOffEmails, filterByPersonalEmailPrefs, buildEmailContent, TIME_OFF_FROM_NAME,
+} from '../supabase/functions/send-push/push-targets.js';
+import { sNameC } from '../src/constants.js';
 
 const URL     = process.env.VITE_SUPABASE_URL;
 const SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -45,13 +56,16 @@ async function loadPending(db) {
   const requests = [], steps = [];
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await db.from('time_off_requests')
-      .select('id, status, current_step, created_at, time_off_approval_steps(id, request_id, step_order, approver_person_id, escalate_after_hours, decision, decided_at, escalated_at)')
+      .select('id, status, current_step, created_at, person_id, loc, bucket, start_date, end_date, days_requested, time_off_approval_steps(id, request_id, step_order, approver_person_id, escalate_after_hours, decision, decided_at, escalated_at)')
       .eq('status', 'pending')
       .order('created_at', { ascending: true })
       .range(from, from + PAGE - 1);
     if (error) throw new Error('load time_off_requests: ' + error.message);
     for (const r of data || []) {
-      requests.push({ id: r.id, status: r.status, currentStep: r.current_step, createdAt: r.created_at });
+      requests.push({
+        id: r.id, status: r.status, currentStep: r.current_step, createdAt: r.created_at,
+        personId: r.person_id, loc: r.loc, bucket: r.bucket, startDate: r.start_date, endDate: r.end_date, daysRequested: Number(r.days_requested) || null,
+      });
       for (const s of r.time_off_approval_steps || []) {
         steps.push({
           id: s.id, requestId: s.request_id, stepOrder: s.step_order, approverPersonId: s.approver_person_id,
@@ -96,41 +110,51 @@ async function escalate(db, a, nowIso) {
   return (await advance(db, a)) ? 'escalated' : 'escalated-no-advance';
 }
 
-// In-app bell notification for the escalation's new approver (2026-12-06, Time Off notification
-// dispatch) -- the SAME app_notifications/target_user_ids mechanism src/lib/supabase.js's
-// notifyTimeOffEvent() uses for submit/approve/deny, just inserted directly here since this
-// script already has its own service-role client and no browser-side supabase.js to import.
-// Never throws (console.warn + continue) -- matching this repo's own resend-notify.mjs/webpush-
-// notify.mjs convention that a non-critical notification side effect must never fail the real
-// escalation write it's attached to. No push/email here, same deliberate scope limit
-// notifyTimeOffEvent() documents (TimeOffProfileScreen's own header comment, src/views/
-// time-off.js) -- in-app bell only, until a client-callable delivery path for a single named
-// person exists on either channel.
-async function notifyEscalation(db, a, steps) {
+// Tell the next approver: a bell notice (the same app_notifications / target_user_ids row notifyTimeOffEvent() writes) and
+// an email (owner, 2026-12-22). A bell alone reaches only someone who opens the app. The email is sent here, not through
+// send-push, because that function needs a signed-in user; the row says notifyEmail:false so nothing else sends a second
+// one. Same gate, opt-out, bounce list and email_log as every other Time Off email. Never throws: a failed notice must
+// not fail the escalation it reports.
+async function notifyEscalation(db, a, steps, requests, { env, send, appUrl }) {
+  const nextStep = steps.find(s => s.requestId === a.requestId && s.stepOrder === a.toStep);
+  const to = nextStep?.approverPersonId;
+  if (!to) return; // graph-only step (no Meridian login) -- nobody to notify
+  let row;
   try {
-    const nextStep = steps.find(s => s.requestId === a.requestId && s.stepOrder === a.toStep);
-    if (!nextStep?.approverPersonId) return; // graph-only step (no Meridian login) -- nobody to notify
-    const row = {
+    const r = requests.find(x => x.id === a.requestId) || {};
+    const prior = steps.find(s => s.requestId === a.requestId && s.stepOrder === a.fromStep)?.approverPersonId;
+    const { data: people } = await db.from('profiles').select('id, name, email').in('id', [r.personId, prior, to].filter(Boolean));
+    const nameOf = id => { const n = (people || []).find(p => p.id === id)?.name; return n && !String(n).includes('@') ? n : null; };
+    const what = timeOffNoticeDetail({ mode: 'request', who: nameOf(r.personId) || 'Someone', storeLabel: r.loc ? sNameC(r.loc) : null,
+      bucket: r.bucket, startDate: r.startDate, endDate: r.endDate, days: r.daysRequested });
+    row = {
       ...buildAppNotification({
-        type: 'time_off', title: 'Time off request escalated to you',
-        detail: `A pending request moved to you after no action at step ${a.fromStep}.`,
-        link: 'time-off', severity: 'warn', notifyPush: false, notifyEmail: false,
+        type: 'time_off', title: 'Time off request waiting on you', loc: r.loc || undefined,
+        detail: `${what}\n${nameOf(prior) || 'The earlier approver'} has not answered yet, so it is now with you. Either of you can approve or deny it.`,
+        link: 'time-off', severity: 'warn', payload: { requestId: a.requestId }, notifyPush: false, notifyEmail: false,
       }),
-      target_user_ids: [nextStep.approverPersonId],
+      target_user_ids: [to],
     };
     const { error } = await db.from('app_notifications').insert(row);
     if (error) console.warn(`  ⚠ escalation notification insert failed for request ${a.requestId}: ${error.message}`);
+    if (!send) return;
+    const eligible = filterByPersonalEmailPrefs([to], await loadNotifPrefs(db, [to]));
+    const plan = planTimeOffEmails({ row, recipientIds: eligible, emailByUserId: new Map((people || []).map(p => [p.id, p.email])), config: readTimeOffEmailConfig(env) });
+    const flagged = plan.to.length ? activeSuppressedSet(await loadSuppressions(db)) : new Set();
+    const { subject, html } = buildEmailContent(row, appUrl);
+    for (const addr of plan.to.filter(x => !flagged.has(x))) {
+      const res = await send({ to: addr, subject, html, text: row.detail, fromName: TIME_OFF_FROM_NAME });
+      if (!res.ok) console.warn(`  ⚠ escalation email failed for request ${a.requestId}: ${res.error}`);
+      await logEmail(db, { kind: 'time_off_notice', email: addr, profileId: to, loc: r.loc || null, subject, providerMessageId: res.id || null,
+        status: res.ok ? 'sent' : 'failed', error: res.ok ? null : res.error, source: 'time-off-escalate', meta: { mode: plan.mode, request_id: a.requestId } });
+    }
   } catch (e) {
     console.warn(`  ⚠ escalation notification threw for request ${a.requestId}: ${e.message}`);
   }
 }
 
-async function main() {
-  if (!URL || !SERVICE) die('VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required.');
-  const db = safeCreateClient(URL, SERVICE);
-  if (!db) die('could not construct a Supabase client.');
-
-  const now = new Date();
+export async function runEscalations({ db, now = new Date(), env = process.env, send = null, appUrl = 'https://meridianbi.vercel.app' }) {
+  const notify = { env, send, appUrl };
   const nowIso = now.toISOString();
   const { requests, steps } = await loadPending(db);
   const plan = planEscalations({ requests, steps, now });
@@ -155,9 +179,9 @@ async function main() {
         if (await advance(db, a)) { ok++; console.log(`  ✓ repaired: ${label}`); } else raced++;
       } else {
         const res = await escalate(db, a, nowIso);
-        if (res === 'escalated') { ok++; console.log(`  ✓ escalated: ${label}`); await notifyEscalation(db, a, steps); }
+        if (res === 'escalated') { ok++; console.log(`  ✓ escalated: ${label}`); await notifyEscalation(db, a, steps, requests, notify); }
         else if (res === 'raced') { raced++; if (DEBUG) console.log(`  · skipped (decided since load): ${label}`); }
-        else { ok++; console.log(`  ⚠ escalated but current_step changed under us: ${label} — next run will repair if needed`); await notifyEscalation(db, a, steps); }
+        else { ok++; console.log(`  ⚠ escalated but current_step changed under us: ${label} — next run will repair if needed`); await notifyEscalation(db, a, steps, requests, notify); }
       }
     } catch (e) {
       failed++;
@@ -165,7 +189,15 @@ async function main() {
     }
   }
   console.log(`Done — ${ok} applied, ${raced} skipped (state changed since load), ${failed} failed.`);
+  return { ok, raced, failed, counts };
+}
+
+async function main() {
+  if (!URL || !SERVICE) die('VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required.');
+  const db = safeCreateClient(URL, SERVICE);
+  if (!db) die('could not construct a Supabase client.');
+  const { failed } = await runEscalations({ db, send: process.env.RESEND_API_KEY ? postResendWithId : null, appUrl: process.env.MERIDIAN_APP_URL || undefined });
   if (failed) process.exit(1); // let sync-failure-watch.yml surface it
 }
 
-main().catch(e => die(e.stack || e.message));
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) main().catch(e => die(e.stack || e.message));
