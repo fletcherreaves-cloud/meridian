@@ -28,8 +28,11 @@ No SQL. `email_log.kind` already allows `'digest'` (v6.303 schema); everything e
   (`time_off_policies.enabled_states`, Oklahoma only today) are dropped. A non-admin with NULL `accessible_locs` has no
   stores (same as `my_locs()`), so gets nothing: the run log reports them as `no_stores`.
   Format follows store count, not role: 1 store -> store email, 2+ -> ONE roll-up, worst stores first.
-- **\* admin/owner: off by default.** Repo variable `TIMEOFF_DIGEST_INCLUDE_ADMINS=1` turns on a roll-up of every
-  enabled store for them. The profile switch is not shown to admin/owner (it would do nothing while this is off).
+- **admin/owner/office staff: off unless picked** (v6.307, owner 2026-12-22: "give it as an option in settings").
+  Time Off > Communications > Settings > Weekly coverage email > "Also send it to" saves
+  `time_off_comm_settings.coverage_extra_recipient_ids`. Owners, admins and Time Off super admins picked there get a
+  roll-up of every enabled store; any other picked person only their own `accessible_locs`. It replaced the
+  `TIMEOFF_DIGEST_INCLUDE_ADMINS` repo variable, which could not cover an office-staff super admin.
 - **Waiting on you** = the request's ACTIVE approval step (`step_order = current_step`) names the reader. Other pending
   requests at the store are listed with who they are waiting on. A reader's own request is never in their list.
   "How long" = since the request was submitted. **\* Over 72h is flagged "over 3 days"** (`STALE_PENDING_HOURS`, the
@@ -37,7 +40,7 @@ No SQL. `email_log.kind` already allows `'digest'` (v6.303 schema); everything e
 - **Who's off**: approved only, Monday-Sunday this week and next (Chicago calendar).
 - **Overlaps**: `overlappingAbsencesReport` (2+ approved people off the same day at one store) over those two weeks.
   Not reimplemented.
-- **\* Low balance** = `LOW_BALANCE_DAYS = 1`: under 1 day of PTO or of vacation left for the current Time Off year
+- **Low balance** = `time_off_comm_settings.low_balance_days` (v6.307, same Settings section; 0 = left out), default `LOW_BALANCE_DAYS = 1`: under 1 day of PTO or of vacation left for the current Time Off year
   (`timeOffCurrentYear`), and only for a bucket the person actually has (granted + carried + adjusted > 0), so someone
   never granted vacation is not listed as "out of vacation". Shown in the app's own units (days or hours).
 - **\* Nothing to report = skip.** An email goes only when a store has a pending request, someone off this week or next,
@@ -80,7 +83,7 @@ No SQL. `email_log.kind` already allows `'digest'` (v6.303 schema); everything e
    send-push reads; flipping one does not flip the other. Both default to owner_only, so a missed one fails safe.
    Optional: `TIMEOFF_EMAIL_ALLOWLIST` (variable) to send to a few real people first; `TIMEOFF_EMAIL_OWNER` only if
    the owner address changes.
-5. Optional variables: `TIMEOFF_DIGEST_INCLUDE_ADMINS=1`, `TIMEOFF_DIGEST_SEND_ALL_CLEAR=1`.
+5. Optional variable: `TIMEOFF_DIGEST_SEND_ALL_CLEAR=1`.
 
 Rollback: disable the workflow (or pause it in Settings > Data Pulls). Nothing else to undo.
 

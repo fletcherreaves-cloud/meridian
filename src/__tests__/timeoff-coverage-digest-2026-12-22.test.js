@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import {
   planCoverageDigests, buildCoverageDigestEmail, digestWeeks, isDigestWindow, shortRange, waitedLabel, digestStoresFor,
   receivesCoverageDigest, coverageEmailOn, compareStoreConcern, LOW_BALANCE_DAYS, STALE_PENDING_HOURS, chicagoDateKey,
+  normalizeLowBalanceDays,
 } from '../engine/time-off-digest.js';
 import { runCoverageDigest } from '../../scripts/timeoff-coverage-digest.mjs';
 import { createFakeCommsDb } from '../test-utils/fake-comms-db.js';
@@ -101,7 +102,6 @@ describe('calendar + small helpers', () => {
   it('roles, scope and the opt-out', () => {
     expect(['gm', 'area_supervisor', 'om', 'do', 'vp'].every(r => receivesCoverageDigest(r))).toBe(true);
     expect(receivesCoverageDigest('owner')).toBe(false);
-    expect(receivesCoverageDigest('owner', { includeAdmins: true })).toBe(true);
     expect(receivesCoverageDigest('manager')).toBe(false);
     expect(coverageEmailOn(undefined)).toBe(true);
     expect(coverageEmailOn({ push: true, digest: false })).toBe(true); // the old 'digest' key does not opt anyone out
@@ -109,7 +109,13 @@ describe('calendar + small helpers', () => {
     expect(digestStoresFor({ role: 'area_supervisor', accessible_locs: ['3708', '6178', '99999', '__none__'] })).toEqual(['3708']);
     expect(digestStoresFor({ role: 'area_supervisor', accessible_locs: ['3708', '6178'] }, { enabledStates: ['OK', 'FL'] })).toEqual(['3708', '6178']);
     expect(digestStoresFor({ role: 'do', accessible_locs: null })).toEqual([]); // null below admin/owner = no stores
-    expect(digestStoresFor({ role: 'owner', accessible_locs: null }, { includeAdmins: true }).length).toBeGreaterThan(10);
+    expect(digestStoresFor({ role: 'owner', accessible_locs: null }, { extra: true }).length).toBeGreaterThan(10);
+    expect(digestStoresFor({ role: 'owner', accessible_locs: null })).toEqual([]); // not picked in Settings -> nothing
+    // A picked office-staff super admin covers every store; one who is not a super admin only their own.
+    expect(digestStoresFor({ role: 'office_staff', accessible_locs: null }, { extra: true, allStores: true }).length).toBeGreaterThan(10);
+    expect(digestStoresFor({ role: 'office_staff', accessible_locs: ['3708'] }, { extra: true })).toEqual(['3708']);
+    expect(digestStoresFor({ role: 'office_staff', accessible_locs: null }, { extra: true })).toEqual([]);
+    expect([null, '', 'x', 0, 2.5, -3, 99].map(normalizeLowBalanceDays)).toEqual([1, 1, 1, 0, 2.5, 0, 30]);
   });
 });
 
@@ -151,7 +157,7 @@ describe('planCoverageDigests', () => {
     const why = Object.fromEntries(skipped.map(s => [s.profileId, s.reason]));
     expect(why['gm-b']).toBe('nothing_to_report');
     expect(why['do-none']).toBe('no_stores');
-    expect(plan({ includeAdmins: true }).digests.map(d => d.recipient.id)).toContain('own-1');
+    expect(plan({ extraIds: new Set(['own-1']) }).digests.map(d => d.recipient.id)).toContain('own-1');
     expect(plan({ sendAllClear: true }).digests.map(d => d.recipient.id)).toContain('gm-b');
     expect(plan({ prefsByUserId: new Map([['gm-a', { coverageEmail: false }]]) }).skipped.find(s => s.profileId === 'gm-a').reason).toBe('opted_out');
   });
@@ -222,14 +228,17 @@ describe('scripts/timeoff-coverage-digest.mjs (end to end against an in-memory d
   // once-a-week guard reads the rows this test wrote.
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(MONDAY_8); });
   afterEach(() => { vi.useRealTimers(); });
-  function setup({ prefs = [], logRows = [], sups = [] } = {}) {
+  function setup({ prefs = [], logRows = [], sups = [], settings = null, superAdmins = [] } = {}) {
     const w = world();
     const db = createFakeCommsDb({
       profiles: w.profiles, time_off_requests: w.requests, time_off_approval_steps: w.steps, time_off_balances: w.balances,
       time_off_policies: [{ id: 1, display_unit: 'days', hours_per_day: 8, units_by_bucket: {}, enabled_states: ['OK'] }],
       user_settings: prefs.map(([user_id, value]) => ({ user_id, key: 'timeoff_notif_prefs', value })),
       email_log: logRows, email_suppressions: sups,
+      time_off_comm_settings: settings ? [{ tenant_id: '00000000-0000-0000-0000-000000000001', ...settings }] : [],
+      time_off_admins: superAdmins.map(person_id => ({ person_id, super_admin: true })),
     });
+    if (superAdmins.includes('staff-1')) db.tables.profiles.push({ id: 'staff-1', name: 'Stacy Office', email: 'stacy@example.com', role: 'office_staff', accessible_locs: null });
     const sent = [];
     const send = vi.fn(async (m) => { sent.push(m); return { ok: true, id: 'res_' + sent.length, error: null }; });
     return { db, send, sent };
@@ -249,6 +258,25 @@ describe('scripts/timeoff-coverage-digest.mjs (end to end against an in-memory d
     const logged = s.db.tables.email_log.filter(x => x.kind === 'digest');
     expect(logged.map(x => [x.profile_id, x.loc, x.provider_message_id, x.status]).sort()).toEqual([['as-1', null, 'res_2', 'sent'], ['gm-a', '3708', 'res_1', 'sent']].sort());
     expect(logged.every(x => x.recipient_email === owner && x.meta.mode === 'owner_only')).toBe(true);
+  });
+
+  it('Settings drive the real run: the saved low-balance line and the picked extra people', async () => {
+    const on = { env: { TIMEOFF_EMAIL_MODE: 'recipient' } };
+    const s = setup({ settings: { low_balance_days: 0.5, coverage_extra_recipient_ids: ['own-1', 'staff-1'] }, superAdmins: ['staff-1'] });
+    await run(s, on);
+    expect(s.sent.map(m => m.to).sort()).toEqual(['avery@example.com', 'gina@example.com', 'olive@example.com', 'stacy@example.com']);
+    const gm = s.sent.find(m => m.to === 'gina@example.com'), staff = s.sent.find(m => m.to === 'stacy@example.com');
+    expect(gm.text).not.toContain('Low balances'); // 0.5 left is not under 0.5
+    expect(staff.text).toContain('Low balances (under 0.5 days'); // 0 left at 5985
+    expect(staff.text).toContain('take your name off the Weekly coverage email list');
+    expect(gm.text).toContain('turn off Weekly coverage email');
+    const high = setup({ settings: { low_balance_days: 8, coverage_extra_recipient_ids: [] } });
+    await run(high, on);
+    expect(high.sent.map(m => m.to).sort()).toEqual(['avery@example.com', 'gina@example.com']); // nobody extra picked
+    expect(high.sent.find(m => m.to === 'gina@example.com').text).toContain('Low balances (under 8 days of PTO or vacation left for 2027) (2)');
+    const off = setup({ settings: { low_balance_days: 0 } });
+    await run(off, on);
+    expect(off.sent.some(m => m.text.includes('Low balances'))).toBe(false);
   });
 
   it('recipient mode sends to each person, honours the allowlist and the opt-out', async () => {
