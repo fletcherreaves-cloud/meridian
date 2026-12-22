@@ -2305,7 +2305,10 @@ export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], las
     // login (time-off-last-logins).
     const lastLogin = profile?.id ? (lastLogins[profile.id] ?? null) : null;
     const accepted = !!lastLogin;
-    const daysSinceInvite = (!accepted && inv.invitedAt) ? daysSince(inv.invitedAt) : null;
+    // The newest sign-in link is the later of the invite and the last automated reminder (each reminder sends a fresh
+    // 7-day link, v6.303), so "Link expired" counts from that, not from the first invite.
+    const lastLinkAt = [inv.invitedAt, inv.lastReminderAt].filter(Boolean).sort().pop() || null;
+    const daysSinceInvite = (!accepted && lastLinkAt) ? daysSince(lastLinkAt) : null;
     const stale = daysSinceInvite != null && daysSinceInvite > staleDays;
     const status = accepted ? 'accepted' : stale ? 'stale' : inv.invitedAt ? 'pending' : 'not_sent';
     rows.push({

@@ -1,4 +1,4 @@
-# Time Off weekly coverage digests (v6.305, 2026-12-22)
+# Time Off weekly coverage digests (v6.306, 2026-12-22)
 
 Owner, 2026-12-21: approved "send a short weekly coverage digest to each GM (pending requests, who's off next week, low
 balances), so approvals don't stall", added "probably should roll ups to above gms as well so everyone who needs to know

@@ -510,7 +510,7 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { officialTargetsForLoc } from '../engine/official-targets.js';
 import { targetsDateNow, monthKeyForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
-import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, HOURLY_WATERMARK_SNAPSHOT_MAX_LAG_MS, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
+import { AAG_LOAD_WATCHDOG_MS, HOME_INGEST_MAX_WAIT_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, snapshotBehindWatermark, HOURLY_WATERMARK_SNAPSHOT_MAX_LAG_MS, useLoadWatchdog, runStartupTiers, retryIncompleteStreams, INCOMPLETE_RETRY_BASE_MS } from './startup-tiers.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 const h = React.createElement;
@@ -4514,16 +4514,15 @@ function App() {
       // transient timeout heals without the owner reloading. Mirrors data-source-names.js's
       // AUTO_RETRIED_LABELS (the banner only promises a retry for these). Each re-run's fetchAll clears
       // its own registry entry when it comes back whole, which also clears the banner.
-      const _retryIncomplete = async (attempt) => {
-        try {
-          const bad = dataLoadErrors().map(e => e.label);
-          if (!bad.length || attempt > 3) return;
-          if (bad.includes('squadle_checklist_records')) await _stSquadle();
-          if (bad.includes('hme_dt_daily')) await _stHmeDt();
-        } catch (e) { console.warn('[Meridian] incomplete-stream retry failed:', e); }
-        setTimeout(() => _retryIncomplete(attempt + 1), 20000 * (attempt + 1));
-      };
-      setTimeout(() => _retryIncomplete(1), 20000);
+      // The re-run stages call the shadowed (queueing) setDs, so the helper flushes after each attempt --
+      // without it the retried rows were queued and never committed (fix 2026-12-22).
+      setTimeout(() => retryIncompleteStreams({
+        attempt: 1,
+        errors: dataLoadErrors,
+        stages: { squadle_checklist_records: _stSquadle, hme_dt_daily: _stHmeDt },
+        flush: _flushDs,
+        warn: e => console.warn('[Meridian] incomplete-stream retry failed:', e),
+      }), INCOMPLETE_RETRY_BASE_MS);
 
     })();
   },[]);
