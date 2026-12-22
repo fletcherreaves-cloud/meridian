@@ -21,12 +21,12 @@ Test invite Dec 23, go/no-go Dec 26, live Jan 1 (Oklahoma only). The go/no-go ch
 | v6.303 | Communications tab: every email logged, bounces and spam complaints recorded and suppressed, automatic invite reminders at 4 days, 2 days and the last day before the 7-day link expires, 8am summary to the owner and the super admin |
 | v6.304 | Invite Status measures link age from the newest link (invite or last reminder) |
 | v6.305 | Startup retries of an incomplete checklist / drive-thru timer load now reach the screen (they used to clear the banner without updating the data) |
-| v6.306 | Weekly coverage email, Monday 8am CT: GM gets their store; AS/OM/DO/VP get one roll-up; on by default with an opt-out switch; skipped when there is nothing to report. Merges once CI is green (PR #2665). |
+| v6.306 | Weekly coverage email, Monday 8am CT: GM gets their store; AS/OM/DO/VP get one roll-up; on by default with an opt-out switch; skipped when there is nothing to report |
 
 Live checks run overnight:
 - Comm console SQL read back: 3 tables, 4 reminder columns, 6 policies. RLS canary passed, rolled back.
 - Reminder and summary workflows dry-run on main: both succeeded.
-- Weekly digest dry run against live data (service key, reads only): every read worked. 0 digests this week because there are no pending or approved requests yet ("nothing_to_report").
+- Weekly digest dry run against live data, twice: locally (service key, reads only) and from GitHub Actions on main (force + dry_run, owner_only). Every read worked. 0 digests this week because there are no pending or approved requests yet ("nothing_to_report").
 
 ## Owner's top 10 for the morning
 
