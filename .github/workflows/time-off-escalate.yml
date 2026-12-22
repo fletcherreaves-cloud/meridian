@@ -16,6 +16,11 @@ on:
         required: false
         default: '0'
 
+# Started by both GitHub's cron and the database timer (schema-external-heartbeat-time-off-2026-12-22.sql): queue, never overlap.
+concurrency:
+  group: time-off-escalate-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   run:
     runs-on: ubuntu-latest

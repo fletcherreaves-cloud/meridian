@@ -451,6 +451,7 @@ import { OnboardingTour } from '../components/OnboardingTour.js';
 // lazyPanel() (see record-day.js's own updated header comment for the before/after).
 import { DatePicker, AppSidebar, AppTopbar, ViewAsBanner } from '../app/shell.js';
 import { canSeeDevDetail as canSeeDevDetailFor } from '../lib/dev-detail.js';
+import { addCoverage, describeCoverage } from '../lib/upload-coverage.js'; // "Dec 22 · 27 stores" on the Upload summary
 import { shouldShowUploadSummary } from '../lib/upload-summary-gate.js'; // card 3 (2026-12-15): background syncs never raise the Upload summary modal
 import { MinimalTimeOffShell } from '../app/shell-minimal.js';
 import { getLeanTimeOffStartup } from '../lib/lean-startup.js';
@@ -881,7 +882,7 @@ function DataPolicyBanner() {
 // here: SMG bakes every export as "eu065119 (N).pdf"). Surfaces received-vs-
 // errored so same-name collisions (browser delivered fewer files than dropped)
 // are obvious.
-function UploadSummaryModal({ report, onClose }) {
+export function UploadSummaryModal({ report, onClose }) {
   const { received, loaded, errored, skipped, lines, saveErrs, retentionImport, darHeld } = report;
   const collision = received > loaded + (errored?.length || 0) + (skipped?.length || 0);
   const row = { display: 'flex', justifyContent: 'space-between', gap: 12, padding: '7px 0', borderBottom: '1px solid var(--bdr)', fontSize: 12 };
@@ -912,7 +913,7 @@ function UploadSummaryModal({ report, onClose }) {
         retentionImport.saveErrors > 0 ? h('div', { style: { color: 'var(--crit)' } }, `⚠ ${retentionImport.saveErrors} failed to save — see console`) : null),
       (lines || []).map((l, i) => h('div', { key: i, style: row },
         h('div', { style: { fontWeight: 600 } }, l.label, h('span', { style: { color: 'var(--text3)', fontWeight: 400 } }, `  ·  ${l.files} file${l.files === 1 ? '' : 's'}`)),
-        h('div', { style: { color: 'var(--text3)', textAlign: 'right', maxWidth: 220 } }, l.months && l.months.length ? l.months.join(', ') : '—'))),
+        h('div', { style: { color: 'var(--text3)', textAlign: 'right', maxWidth: 220 } }, l.months && l.months.length ? l.months.join(', ') : (l.coverage || '—')))),
       skipped && skipped.length ? h('div', { style: { fontSize: 11, color: 'var(--text3)', marginTop: 10 } }, `Skipped ${skipped.length} period-summary file(s).`) : null,
       errored && errored.length ? h('div', { style: { fontSize: 11, color: 'var(--crit)', marginTop: 6, lineHeight: 1.5 } },
         h('div', { style: { fontWeight: 700, marginBottom: 2 } }, `Could not read ${errored.length} file(s):`),
@@ -5516,6 +5517,9 @@ function App() {
               currentDS={...currentDS,darRows:currentDS.darRows.filter((r,i)=>i<_bD||!_held.has(_dk(r)))};
             }
             _freshDarFiles.push(_darChk.ok);
+            // Dates and stores this file actually loaded, for the Upload summary line.
+            const _coverage=new Map();
+            for(const _rows of [_darChk.ok,currentDS.laborRows.slice(_bL),currentDS.opsRows.slice(_bO),currentDS.ctrlRows.slice(_bC),(currentDS.opsSalesRows||[]).slice(_bOS)]) addCoverage(_coverage,_rows);
             _freshLaborRows.push(...currentDS.laborRows.slice(_bL).filter(r=>!r._salesLedgerSupplement));
             _freshFobRows.push(...(currentDS.fobRows||[]).slice(_bF));
             _freshOpsRows.push(...currentDS.opsRows.slice(_bO));
@@ -5552,7 +5556,7 @@ function App() {
               try{ const _r=await _mtSavePromise; if(_r&&_r.errors&&_r.errors.length) _mtSaveErr=_r.errors[0]; }
               catch(e){ _mtSaveErr=e?.message||String(e); }
             }
-            loaded.push({name:file.name,type,saveErr:_mtUndetected
+            loaded.push({name:file.name,type,coverage:_coverage,saveErr:_mtUndetected
               ?`Monthly targets: couldn't detect which month this is for (${_mtUndetected.storeCount} stores parsed, kept in this session only — not saved to the database). Rename the file to include the month, e.g. "October 2026 - Restaurant Projections.xlsx", and re-upload.`
               :_mtSaveErr
               ?`Monthly targets: parsed okay, but the Supabase save failed (${_mtSaveErr}). Kept in this session only — not saved to the database. Re-uploading won't help until the underlying error is fixed.`
@@ -5678,12 +5682,13 @@ function App() {
       const groups={};
       for(const f of loaded){
         const label=f.type?.label||f.type?.type||'Other';
-        (groups[label]=groups[label]||{files:0,periods:new Set()}).files++;
+        (groups[label]=groups[label]||{files:0,periods:new Set(),coverage:new Map()}).files++;
+        for(const [day,stores] of (f.coverage||[])) addCoverage(groups[label].coverage,[...stores].map(loc=>({loc,date:day})));
         for(const p of (f.periods||[])) groups[label].periods.add(p);
       }
       const lines=Object.entries(groups).map(([label,g])=>{
         const months=[...g.periods].sort().map(_fmtP);
-        return { label, files:g.files, months };
+        return { label, files:g.files, months, coverage:describeCoverage(g.coverage) };
       });
       // Cloud-save problems (e.g. a missing Supabase table) — parsing succeeds
       // but the data never persists, so the panel only shows the current session.
