@@ -59,3 +59,18 @@ describe('wiring', () => {
     expect(view).toContain("{ id: 'people', label: 'People' }, { id: 'store', label: 'By store' }, { id: 'patch', label: 'By patch' }");
   });
 });
+
+describe('a reminder restarts the link clock', () => {
+  it('counts from the last reminder, not the first invite', () => {
+    const r = inviteAcceptanceReport({
+      pendingInvites: [{ email: 'z@example.com', stagedLoc: '3708', invitedAt: '2026-12-10T00:00:00Z', lastReminderAt: '2026-12-20T00:00:00Z', consumedAt: '2026-12-10T00:00:00Z' }],
+      profiles: [{ id: 'z', email: 'z@example.com', name: 'Z' }], lastLogins: {}, now: '2026-12-22T12:00:00Z',
+    });
+    expect(r.rows[0].status).toBe('pending');
+    expect(r.rows[0].daysSinceInvite).toBe(2);
+  });
+  it('the loader selects last_reminder_at', () => {
+    const lib = readFileSync(resolve(__dirname, '..', 'lib', 'supabase.js'), 'utf8');
+    expect(lib).toContain('consumed_at, invited_at, last_reminder_at, staged_name');
+  });
+});
