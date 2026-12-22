@@ -65,8 +65,11 @@ import webpush from 'npm:web-push@3.6.7';
 import {
   resolveTargetUserIds, filterSubscriptionsByUserIds, usesPersonalPushPrefs,
   filterByPersonalPushPrefs, usesPersonalEmailPrefs, filterByPersonalEmailPrefs,
-  buildPushPayload, buildEmailContent, emailFromName, readTimeOffEmailConfig, planTimeOffEmails,
+  buildPushPayload, buildEmailContent, emailFromName, readTimeOffEmailConfig, planTimeOffEmails, emailLogKindFor,
 } from './push-targets.js';
+// Email log (Time Off communication console, 2026-12-22) -- one email_log row per email, with Resend's message id.
+// logEmail never throws and is time-boxed, so it can't block or fail a send.
+import { logEmail, resendMessageId } from '../_shared/email-log.js';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -214,6 +217,11 @@ Deno.serve(async (req: Request) => {
       if (emailPlan.to.length) console.warn('[send-push] RESEND_API_KEY not set on this function — skipping email');
     } else if (emailPlan.to.length) {
       const { subject, html } = buildEmailContent(row, APP_URL);
+      const kind = emailLogKindFor(row);
+      const userIdByEmail = new Map([...emailByUserId].map(([id, em]) => [String(em).trim().toLowerCase(), id]));
+      const logBase = (to: string) => ({ kind, email: to, subject, loc: row.loc || null, source: 'send-push',
+        profileId: userIdByEmail.get(String(to).trim().toLowerCase()) || null,
+        meta: { notification_id: row.id, mode: emailPlan.mode } });
       for (const to of emailPlan.to) {
         try {
           const resp = await fetch(RESEND_URL, {
@@ -221,15 +229,20 @@ Deno.serve(async (req: Request) => {
             headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ from: `${emailFromName(row)} <${RESEND_FROM_ADDRESS}>`, to: [to], subject, html }),
           });
-          if (resp.ok) emailsSent++; else {
+          if (resp.ok) {
+            emailsSent++;
+            await logEmail(svc, { ...logBase(to), status: 'sent', providerMessageId: await resendMessageId(resp) });
+          } else {
             emailsFailed++;
             let detail = '';
             try { detail = await resp.text(); } catch { /* ignore */ }
             console.warn(`[send-push] Resend API returned ${resp.status} for email: ${detail}`);
+            await logEmail(svc, { ...logBase(to), status: 'failed', error: `Resend ${resp.status}: ${detail}` });
           }
         } catch (e) {
           emailsFailed++;
           console.warn(`[send-push] email send threw: ${(e as any)?.message || e}`);
+          await logEmail(svc, { ...logBase(to), status: 'failed', error: String((e as any)?.message || e) });
         }
       }
     }

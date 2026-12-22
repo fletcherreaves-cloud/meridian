@@ -27,6 +27,11 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { Webhook } from 'https://esm.sh/standardwebhooks@1.0.0';
+// Email log (Time Off communication console, 2026-12-22): every email this hook sends gets an email_log row with Resend's
+// message id, so resend-webhook can move it to delivered / bounced. Logging never blocks or fails a send (see that file).
+import {
+  classifyAuthEmail, findQueuedReminder, logEmail, updateEmailLog, resendMessageId, normEmail,
+} from '../_shared/email-log.js';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -82,22 +87,29 @@ const CODE_BLOCK = (code: string) => code ? `<p style="font-size:14px;line-heigh
 
 const LINK_EXPIRY_NOTE = "The link and the code are good for 7 days and each works once. If the link says it has expired or been used, enter the code instead.";
 
-function fullMagicLinkEmail(firstName: string, url: string, code = '') {
+// Automated invite reminder (scripts/timeoff-invite-reminders.mjs): same branded email, "Reminder:" on the subject and
+// one extra line, so the person can tell it apart from the first invite. Owner, 2026-12-21: no new template needed.
+const REMINDER_LINE = `<p style="font-size:15px;line-height:1.6;margin:0 0 16px;">A quick reminder: you haven't signed in yet. Here's a fresh link.</p>`;
+function reminderSubject(subject: string, reminder: boolean) {
+  return reminder ? `Reminder: ${subject}` : subject;
+}
+
+function fullMagicLinkEmail(firstName: string, url: string, code = '', reminder = false) {
   return {
-    subject: 'Your Meridian sign-in link',
+    subject: reminderSubject('Your Meridian sign-in link', reminder),
     html: WRAP_OPEN('<span style="color:#f5bc00;">&#9679;</span> Meridian') +
-      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>
+      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>${reminder ? REMINDER_LINE : ''}
 <p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Here's your secure sign-in link for Meridian — your restaurant's operations dashboard. It pulls your store's sales, labor, food cost, and guest-satisfaction numbers into one place automatically, so you're not hunting across half a dozen logins.</p>
 <p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Includes Time Off — request and track vacation, PTO, and holiday time from the same place.</p>` +
       BUTTON(url, 'Sign in to Meridian') + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
   };
 }
 
-function timeOffOnlyMagicLinkEmail(firstName: string, url: string, code = '') {
+function timeOffOnlyMagicLinkEmail(firstName: string, url: string, code = '', reminder = false) {
   return {
-    subject: 'Your Time Off sign-in link',
+    subject: reminderSubject('Your Time Off sign-in link', reminder),
     html: WRAP_OPEN('🗓&nbsp; Time Off <span style="font-size:12px;font-weight:500;color:#888;">— part of Meridian</span>') +
-      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>
+      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>${reminder ? REMINDER_LINE : ''}
 <p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Here's your secure sign-in link for Time Off — request and track your vacation, PTO, and holiday time right from your phone.</p>` +
       BUTTON(url, 'Sign in to Time Off') + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
   };
@@ -128,13 +140,15 @@ function genericEmail(actionType: string, url: string, code = '') {
   };
 }
 
-async function sendViaResend(to: string, subject: string, html: string) {
+// Returns Resend's message id (null if the response carried none) so the email_log row can be matched by the webhook.
+async function sendViaResend(to: string, subject: string, html: string): Promise<string | null> {
   const resp = await fetch(RESEND_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ from: RESEND_FROM, to: [to], subject, html }),
   });
   if (!resp.ok) throw new Error(`Resend send failed (${resp.status}): ${await resp.text()}`);
+  return await resendMessageId(resp);
 }
 
 Deno.serve(async (req: Request) => {
@@ -149,6 +163,9 @@ Deno.serve(async (req: Request) => {
     return new Response(JSON.stringify({ error: 'invalid signature' }), { status: 401 });
   }
 
+  // Filled in as the request is understood, so the catch below can log a failed send with whatever is known.
+  const logCtx: { email: string; kind: string; subject: string | null; profileId: string | null; loc: string | null; reminderRowId: string | null; meta: any } =
+    { email: '', kind: 'auth_other', subject: null, profileId: null, loc: null, reminderRowId: null, meta: null };
   try {
     const user = data.user || {};
     const emailData = data.email_data || {};
@@ -157,6 +174,8 @@ Deno.serve(async (req: Request) => {
     const url = confirmationUrl(emailData.token_hash, actionType, emailData.redirect_to || '');
     const code: string = /^\d{6}$/.test(String(emailData.token || '')) ? String(emailData.token) : '';
 
+    logCtx.email = normEmail(email);
+    logCtx.profileId = user.id || null;
     let chosen;
     if (actionType === 'magiclink') {
       // Time Off-only people get the Time Off email (fix 2026-12-19): a staged invite marked timeoff_only, OR an
@@ -164,34 +183,61 @@ Deno.serve(async (req: Request) => {
       // Before, only the staged invite was checked, so anyone who already had an account got the full-Meridian email.
       const { data: inv } = await supabase
         .from('pending_invites')
-        .select('access_type, staged_name')
+        .select('access_type, staged_name, staged_loc, invited_at')
         .ilike('email', email)
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
       let timeOffOnly = inv?.access_type === 'timeoff_only';
       let greetName: string = inv?.staged_name || '';
+      let profileLoc: string | null = null;
       if (user.id) {
         const [{ data: prof }, { data: ov }] = await Promise.all([
-          supabase.from('profiles').select('name, role').eq('id', user.id).maybeSingle(),
+          supabase.from('profiles').select('name, role, accessible_locs').eq('id', user.id).maybeSingle(),
           supabase.from('panel_access_overrides').select('panel_id').eq('scope_type', 'user').eq('scope_id', String(user.id))
             .eq('panel_id', '__timeoff_only__').eq('mode', 'deny').limit(1).maybeSingle(),
         ]);
         if (ov && !['admin', 'owner'].includes(prof?.role || '')) timeOffOnly = true;
         if (prof?.name && !String(prof.name).includes('@')) greetName = prof.name;
+        const locs = Array.isArray(prof?.accessible_locs) ? prof.accessible_locs.filter((l: string) => l && l !== '__none__') : [];
+        if (locs.length === 1) profileLoc = String(locs[0]);
       }
       const who = greetName ? String(greetName).split(/\s+/)[0] : '';
+      // An automated reminder queued by scripts/timeoff-invite-reminders.mjs in the last 15 minutes for this address?
+      // A failed lookup just means the email goes out as an ordinary invite / sign-in link -- never a failed send.
+      const queued = await findQueuedReminder(supabase, email);
+      const reminder = !!queued;
+      logCtx.reminderRowId = queued?.id || null;
+      logCtx.kind = classifyAuthEmail({ actionType, hasInvite: !!inv, everSignedIn: !!user.last_sign_in_at, reminderClaimed: reminder });
+      logCtx.loc = queued?.loc || inv?.staged_loc || profileLoc || null;
+      logCtx.meta = queued?.meta || null;
       chosen = timeOffOnly
-        ? timeOffOnlyMagicLinkEmail(who, url, code)
-        : fullMagicLinkEmail(who, url, code);
+        ? timeOffOnlyMagicLinkEmail(who, url, code, reminder)
+        : fullMagicLinkEmail(who, url, code, reminder);
     } else {
       chosen = genericEmail(actionType, url, code);
+      logCtx.meta = { action_type: actionType };
     }
+    logCtx.subject = chosen.subject;
 
-    await sendViaResend(email, chosen.subject, chosen.html);
+    const providerMessageId = await sendViaResend(email, chosen.subject, chosen.html);
+    const sentEntry = { status: 'sent', subject: chosen.subject, provider_message_id: providerMessageId, error: null };
+    if (logCtx.reminderRowId) {
+      await updateEmailLog(supabase, logCtx.reminderRowId, sentEntry);
+    } else {
+      await logEmail(supabase, { kind: logCtx.kind, email: logCtx.email, profileId: logCtx.profileId, loc: logCtx.loc,
+        subject: chosen.subject, providerMessageId, status: 'sent', source: 'auth-send-email', meta: logCtx.meta });
+    }
     return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
   } catch (err) {
     console.error('auth-send-email: send failed', err);
+    // Log the failure too (never throws), so the console and the 8am summary can list it by person.
+    if (logCtx.email) {
+      const msg = String((err as Error)?.message || err);
+      if (logCtx.reminderRowId) await updateEmailLog(supabase, logCtx.reminderRowId, { status: 'failed', error: msg, subject: logCtx.subject });
+      else await logEmail(supabase, { kind: logCtx.kind, email: logCtx.email, profileId: logCtx.profileId, loc: logCtx.loc,
+        subject: logCtx.subject, status: 'failed', error: msg, source: 'auth-send-email', meta: logCtx.meta });
+    }
     // Supabase's Auth Hook error contract expects `error` to be an OBJECT ({http_code, message}),
     // not a bare string -- found 2026-12-10 while diagnosing why a real Resend failure (see the
     // RESEND_FROM fix above) surfaced to the signed-in client as the opaque, contentless

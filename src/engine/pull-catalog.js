@@ -155,6 +155,14 @@ export const PULL_CATALOG = Object.freeze([
   S({ workflowFile: 'time-off-holiday-reminders.yml', label: 'Time Off holiday reminders', category: 'notifications',
     description: "Reminds anyone with an unused holiday day (Memorial Day/Thanksgiving/Christmas, GM/Area Supervisor tier) to use it before the month ends -- the engine itself no-ops outside May/November/December, so only pause/cadence (not an hour-of-day gate) applies here.",
     cronTickMinutes: 10080, defaultCadenceMinutes: 10080, selfGated: false }),
+  // Time Off communication console (2026-12-22). Both scripts decide for themselves what is due (the reminder rule in
+  // src/engine/time-off-comms.js; the summary's 8am-Chicago + once-a-day guard), so only pause applies here.
+  S({ workflowFile: 'time-off-invite-reminders.yml', label: 'Time Off invite reminders', category: 'notifications',
+    description: "Sends a fresh sign-in link to anyone invited who hasn't signed in, on the days picked in Time Off > Communications > Settings (default 4 days before the link expires, 2 days before, last day). Three runs overnight so a big wave stays under the sign-in email limit.",
+    cronTickMinutes: 1440, defaultCadenceMinutes: 1440, selfGated: true }),
+  S({ workflowFile: 'time-off-comm-summary.yml', label: 'Time Off email summary', category: 'notifications',
+    description: 'The 8am Central email to the admins picked in Time Off > Communications > Settings: what went out, what was delivered, what failed and why.',
+    cronTickMinutes: 1440, defaultCadenceMinutes: 1440, selfGated: true }),
 
   // ── External content ───────────────────────────────────────────────────────
   S({ workflowFile: 'news-rss-pull.yml', label: 'Local news RSS sync', category: 'content',

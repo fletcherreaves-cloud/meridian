@@ -274,6 +274,35 @@ export async function postResend({ to, subject, html, text, attachments }) {
   }
 }
 
+// Same request as postResend, but returns { ok, id, error } so the caller can write an email_log row carrying Resend's
+// message id (Time Off communication console, 2026-12-22 -- the resend-webhook function matches delivery events by it).
+// Never throws. `from` overrides the sender display (address stays the verified domain).
+export async function postResendWithId({ to, subject, html, text, fromName }) {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) return { ok: false, id: null, error: 'RESEND_API_KEY not set' };
+  const from = fromName ? `${fromName} <notifications@notify.meridianbi.app>` : RESEND_FROM;
+  const payload = { from, to: [to], subject };
+  if (html) payload.html = html;
+  if (text) payload.text = text;
+  try {
+    const resp = await fetch(RESEND_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      let detail = '';
+      try { detail = await resp.text(); } catch { /* ignore */ }
+      return { ok: false, id: null, error: `Resend ${resp.status}: ${detail}`.slice(0, 1000) };
+    }
+    let id = null;
+    try { id = (await resp.json())?.id || null; } catch { /* no body */ }
+    return { ok: true, id, error: null };
+  } catch (e) {
+    return { ok: false, id: null, error: String(e?.message || e) };
+  }
+}
+
 // row: an eom_count_notifications row shape from buildNotificationRow() (trigger_kind,
 // class_statuses, uncounted_items, kb_links). storeInfo: { loc, name }.
 export async function sendEmailNotification(row, storeInfo) {

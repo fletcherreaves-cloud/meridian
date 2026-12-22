@@ -167,6 +167,8 @@ registerPhIcons(PH_TIMEOFF);
 // Time Off modals/approve-deny buttons get a Phosphor close/check/x instead of the shared text glyphs.
 const ToModal = (props) => h(ModalShell, { closeIcon: h(Ph, { name: 'x', size: 'md' }), ...props });
 const ToIconButton = (props) => h(IconButton, { ...props, glyph: h(Ph, { name: props.kind, size: 'md' }) });
+// Communications tab (2026-12-22) is its own lazy chunk: only Time Off admins ever open it.
+const LazyCommunicationsTab = React.lazy(() => import('./time-off-comms.js'));
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
@@ -7945,7 +7947,9 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
     setReBusy(true); setReMsg(null);
     try {
       const { sendStagedInvites } = await import('../lib/staged-invite-send.js');
-      const { results, sent, failed } = await sendStagedInvites(supabase, list.map(i => ({ email: i.email, accessType: i.accessType, stagedName: i.stagedName, grantAdmin: i.grantAdmin, superAdmin: i.superAdmin })),
+      // grantAdmin/superAdmin deliberately off: a re-invite only sends a fresh link. The staged admin grant was applied on
+      // the first send; re-applying it could undo a later promotion (e.g. drop a super admin back to admin).
+      const { results, sent, failed } = await sendStagedInvites(supabase, list.map(i => ({ email: i.email, accessType: i.accessType, stagedName: i.stagedName, grantAdmin: false, superAdmin: false })),
         { note: 'Re-invited from Invite Status', onProgress: ({ done, total }) => setReMsg({ ok: true, text: `Sending ${done} of ${total}…` }) });
       setSentEmails(prev => { const n = new Set(prev); for (const [e, r] of Object.entries(results)) if (r.ok) n.add(e); return n; });
       const firstErr = Object.values(results).find(r => !r.ok)?.msg;
@@ -8701,6 +8705,10 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
     // broadcast is a strictly stronger action than reviewing a request, so it stays at the same
     // trust tier as Users & Balances/Reports rather than widening to every approver.
     isAdmin && { id: 'announcements', label: 'Announcements' },
+    // Communications (owner ask 2026-12-21: "Need a communication console") -- the email log, bounces/failures to fix,
+    // automated invite reminders and the 8am summary settings. Admins only, same tier as Announcements: managers do not
+    // send invites or reminders (owner, 2026-12-21).
+    isAdmin && { id: 'communications', label: 'Communications' },
     (isAdmin || iOversee) && { id: 'settings', label: 'Settings' },
   ].filter(Boolean);
 }
@@ -9627,6 +9635,13 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // rather than the `const iOversee` further down -- this hook has to run before this
   // component's `if (loading) return ...` early return below, same rules-of-hooks reason that
   // effect's own inline `iOverseeNow` exists instead of reusing that later const).
+  // Deep link from the 8am Time Off email summary ("Open the Communication console": ?panel=time-off&tab=communications).
+  // Admins only; anyone else just lands on My Time Off.
+  useEffect(() => {
+    if (loading || !isAdmin || typeof location === 'undefined') return;
+    const sp = new URLSearchParams(location.search);
+    if (sp.get('panel') === 'time-off' && sp.get('tab') === 'communications') setTab('communications');
+  }, [loading, isAdmin]);
   useEffect(() => {
     if (loading || !initialApprovalRequestId) return;
     const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending')
@@ -9802,6 +9817,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'record-vacation' && effectiveAdmin && h(AdminRecordTimeOffTab, { roster: eligibleRoster, pendingInvites, profiles, accountStatus, balances: balancesBothYears, requests, policies, me, admins, isTimeOffAdmin: effectiveAdmin, onChanged: loadAll, demoMode }),
       tab === 'reports' && (effectiveAdmin || scopedReportsAccess) && h(AdminReportsTab, { balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock, lifelenzRoster }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster, stagedInvites: pendingInvites }),
+      tab === 'communications' && effectiveAdmin && h(React.Suspense, { fallback: div({ style: { padding: 24, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Loading…') },
+        h(LazyCommunicationsTab, { me, admins, profiles, roster: eligibleRoster, pendingInvites, lastLogins, onChanged: loadAll })),
       // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but
       // read-only and restricted to Grant & Carryover / Blackout Dates -- see visibleTimeOffTabs'
       // own comment and AdminSettingsTab's `readOnly` prop above. `onChanged` is intentionally
