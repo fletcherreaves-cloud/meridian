@@ -30,3 +30,17 @@ Steps are now numbered 1..n by position.
 
 **Escalation email:** sent by `scripts/time-off-escalate.mjs` itself, because `send-push` needs a signed-in user. It uses
 the shared Time Off gate, so it goes to the owner only until `TIMEOFF_EMAIL_MODE=recipient`.
+
+## Leaders over the store can decide too (same day, v6.311)
+
+**Owner:** "anyone with admin, or rights over the individual requesting time off should also be able to grant it as well.
+Unless you think that is a bad idea."
+
+- **Rule:** Time Off admin, or on the chain, or a leader over the store who outranks the requester (`can_decide_time_off`).
+  SQL: `supabase/schema-timeoff-overseers-decide-2026-12-22.sql`.
+- **Why the rank limit:** store access alone is not authority. 215 of the invited people are shift managers with access to
+  their store; without the limit they could approve each other or their GM.
+- **Decisions only.** Balance editing keeps the narrower chain rule. Notices still go to the chain.
+- **Approvals tab:** the main list stays "routed to me" (owner, 2026-12-20); the others are in their own section.
+- **Known limit:** a regular (not super) Time Off admin sees only their own stores' requests, so they can decide only those.
+- **Known gap, left alone:** an admin can approve their own request at the database level. The app never shows the button.

@@ -43,13 +43,14 @@ describe('timeoff_approving_guide -- content', () => {
 
   it('describes routing the way the engine and database do it: Primary, then Secondary, no self-approval', () => {
     const engine = read('../engine/time-off.js');
-    const enforcement = read('../../supabase/schema-time-off-teams-enforcement-2026-12-07.sql');
+    const enforcement = read('../../supabase/schema-timeoff-approval-chain-2026-12-22.sql');
     expect(engine).toContain("if (stepOrder === 1) return 'Primary'");
     expect(engine).toContain('Nobody approves their own request');
-    expect(enforcement).toMatch(/step_order in \(1, 2\)/);
+    expect(enforcement).toContain('any step');
     expect(article.detail).toContain('**Primary**');
     expect(article.detail).toContain('**Secondary**');
     expect(article.detail).toContain('Every approver on the list can approve or deny at any time');
+    expect(article.detail).toContain('Leaders over the store can step in too');
     expect(article.detail).toContain('Nobody approves their own time off');
     expect(article.detail).toContain('Time Off admins');
   });

@@ -56,6 +56,19 @@ export function isApproverViewer({ role, personId, routingRows = [], tempCoverag
     || (tempCoverageRows || []).some(t => t && t.coveringPersonId === personId);
 }
 
+// Whether to offer Approve / Deny on a request (owner, 2026-12-22: "anyone with admin, or rights over the individual").
+// Mirrors the database's can_decide_time_off(): an admin, someone named as an approver, or a GM-or-above who outranks the
+// requester. The store match needs no check here, because a leader only sees requests at their own stores. Display only.
+const TIME_OFF_ROLE_RANK = { admin: 1, owner: 1, vp: 2, do: 3, om: 4, area_supervisor: 5, gm: 6, sm_am_dm: 7, manager: 7 };
+export function outranksForTimeOff(viewerRole, requesterRole) {
+  const v = TIME_OFF_ROLE_RANK[viewerRole], r = TIME_OFF_ROLE_RANK[requesterRole];
+  return !!v && !!r && v <= APPROVER_ROLE_MAX_LEVEL && v < r;
+}
+export function mayOfferDecision({ isAdmin = false, viewer, requesterRole, routingRows = [], tempCoverageRows = [] } = {}) {
+  return !!isAdmin || outranksForTimeOff(viewer?.role, requesterRole)
+    || (!!viewer?.id && isApproverViewer({ role: null, personId: viewer.id, routingRows, tempCoverageRows }));
+}
+
 // ============================================================================
 // View As Role scoping for Time Off (owner ask, 2026-12-07: "fix the me mimicking as role to
 // work in this time off section... simulate approving time off and other factors"). Pure

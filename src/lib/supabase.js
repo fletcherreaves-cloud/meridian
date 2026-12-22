@@ -11462,13 +11462,16 @@ export async function notifyTimeOffEvent({ userId, title, detail, loc, requestId
 // -- the SAME function the UPDATE policy uses -- once per distinct (loc, person) pair, so what the
 // Approvals list shows matches exactly what an approve/deny is allowed to change. Returns a Set of
 // `${loc}|${personId}` keys. A failed check leaves that pair out (fail closed).
-export async function loadDecidableTimeOffKeys(pairs = []) {
+export function loadDecidableTimeOffKeys(pairs = []) { return timeOffKeysWhere('is_active_time_off_approver', pairs); }
+// Requests this person may decide as a leader over the store, without being on the approval chain (owner, 2026-12-22).
+export function loadOverseenTimeOffKeys(pairs = []) { return timeOffKeysWhere('oversees_time_off_requester', pairs); }
+async function timeOffKeysWhere(rule, pairs) {
   const keys = new Set();
   if (!supabase) return keys;
   const uniq = [...new Map(pairs.filter(p => p && p.personId).map(p => [`${p.loc}|${p.personId}`, p])).values()];
   const results = await Promise.all(uniq.map(async (p) => {
     try {
-      const { data, error } = await supabase.rpc('is_active_time_off_approver', { p_loc: p.loc == null ? null : String(p.loc), p_person_id: p.personId });
+      const { data, error } = await supabase.rpc(rule, { p_loc: p.loc == null ? null : String(p.loc), p_person_id: p.personId });
       return !error && data === true ? `${p.loc}|${p.personId}` : null;
     } catch { return null; }
   }));
@@ -11494,7 +11497,7 @@ export async function decideTimeOffRequest({ id, status, comment, overrideBucket
   // this check the app reported success, wrote an audit entry and sent the employee an "approved" /
   // "denied" notice for a decision that never happened (found 2026-12-20, Time Off go-live review).
   if (!Array.isArray(touched) || touched.length === 0) {
-    return { error: 'This request was not changed. It may be routed to a different approver, or it was already decided or removed. Refresh the page to see where it stands.' };
+    return { error: 'This request was not changed. You may not be able to decide it, or it was already decided or removed. Refresh the page to see where it stands.' };
   }
   // A reopen (status 'pending' coming FROM 'denied' -- see undoTimeOffDenial() below, the
   // Denied Requests report's "Undo" action, 2026-12-06) is a real, distinct event, not an
