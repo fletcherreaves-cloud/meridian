@@ -10,8 +10,8 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-const H = vi.hoisted(() => ({ keys: vi.fn() }));
-vi.mock('../lib/supabase.js', async (orig) => ({ ...(await orig()), loadDecidableTimeOffKeys: (...a) => H.keys(...a) }));
+const H = vi.hoisted(() => ({ keys: vi.fn(), over: vi.fn(async () => new Set()) }));
+vi.mock('../lib/supabase.js', async (orig) => ({ ...(await orig()), loadDecidableTimeOffKeys: (...a) => H.keys(...a), loadOverseenTimeOffKeys: (...a) => H.over(...a) }));
 
 import { ApprovalsTab } from '../views/time-off.js';
 
@@ -22,7 +22,7 @@ const requests = [
 const profilesById = { 'p-a': { name: 'Alpha Person' }, 'p-b': { name: 'Bravo Person' } };
 
 let root, host;
-afterEach(() => { act(() => root?.unmount()); host?.remove(); H.keys.mockReset(); });
+afterEach(() => { act(() => root?.unmount()); host?.remove(); H.keys.mockReset(); H.over.mockReset(); H.over.mockResolvedValue(new Set()); });
 async function mount(props) {
   host = document.createElement('div'); document.body.appendChild(host);
   root = createRoot(host);
@@ -43,6 +43,25 @@ describe('Approvals shows only requests routed to the approver', () => {
     await mount({ routedOnly: true });
     expect(host.textContent).not.toContain('Alpha Person');
     expect(host.textContent).not.toContain('Bravo Person');
+  });
+  it('a leader over the store finds the others in their own section, and can act there (owner, 2026-12-22)', async () => {
+    H.keys.mockResolvedValue(new Set(['3708|p-a']));
+    H.over.mockResolvedValue(new Set(['3708|p-a', '3708|p-b']));
+    await mount({ routedOnly: true });
+    const sec = host.querySelector('[data-overseen-requests]');
+    expect(sec.textContent).toContain('Waiting on another approver (1)');
+    expect(host.textContent).not.toContain('Bravo Person'); // closed until opened
+    await act(async () => { sec.querySelector('button').click(); });
+    expect(sec.textContent).toContain('Bravo Person');
+    expect(sec.textContent).not.toContain('Alpha Person'); // never listed twice
+    expect(sec.querySelectorAll('[title="Approve"], [aria-label="Approve"]').length).toBeGreaterThan(0);
+  });
+  it('shows the section with nothing routed to them, and opens it for a linked request', async () => {
+    H.keys.mockResolvedValue(new Set());
+    H.over.mockResolvedValue(new Set(['3708|p-b']));
+    await mount({ routedOnly: true, highlightRequestId: 'theirs' });
+    expect(host.textContent).toContain('Nothing waiting on your decision');
+    expect(host.textContent).toContain('Bravo Person');
   });
   it('a Time Off admin still sees every pending request and no check is made', async () => {
     await mount({ routedOnly: true, isAdmin: true });

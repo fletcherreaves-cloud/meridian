@@ -24,7 +24,7 @@ import * as React from 'react';
 import {
   supabase, loadTimeOffPolicies, saveTimeOffPolicies, loadTimeOffAdmins, grantTimeOffAdmin, revokeTimeOffAdmin,
   loadTimeOffBalances, saveTimeOffBalance, loadTimeOffRequests, submitTimeOffRequest, decideTimeOffRequest,
-  cancelTimeOffRequest, awardTimeOff, getTimeOffOverlapCount, loadTimeOffApprovalRouting, loadTimeOffBlackoutDates, loadDecidableTimeOffKeys,
+  cancelTimeOffRequest, awardTimeOff, getTimeOffOverlapCount, loadTimeOffApprovalRouting, loadTimeOffBlackoutDates, loadDecidableTimeOffKeys, loadOverseenTimeOffKeys,
   loadTimeOffRequestDraft, saveTimeOffRequestDraft, clearTimeOffRequestDraft, loadTimeOffAccountStatus,
   setTimeOffAccountStatus, loadTimeOffExceptionDismissals, dismissTimeOffException, undoTimeOffExceptionDismissal, setTimeOffDismissalsHiddenFromRecent,
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
@@ -63,7 +63,7 @@ import {
   recordDefaultDays, canBackdateTimeOff,
   buildPatchByLoc, rankLabelForStep, DEFAULT_ESCALATE_HOURS, approverAccessGap, previewApprovalChain, approverNamesFromRouting, timeOffNoticeDetail, upcomingTimeOffFor, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
-  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, takenScheduledSplit, isApproverViewer, foldName, nameMatches,} from '../engine/time-off.js';
+  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, takenScheduledSplit, isApproverViewer, mayOfferDecision, foldName, nameMatches,} from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
@@ -929,16 +929,27 @@ export function ApprovalsTab({
   const filterRouted = routedOnly && !isAdmin && !demoMode;
   const pairKey = allPending.map(r => `${r.loc}|${r.personId}`).sort().join(',');
   const [decidable, setDecidable] = useState(null);
+  // Requests routed to someone else that this viewer may still decide as a leader over the store (owner, 2026-12-22).
+  // Kept apart from "routed to me" so the main list stays short, which is what the owner asked for on 2026-12-20.
+  const [overseen, setOverseen] = useState(null);
+  const [showOverseen, setShowOverseen] = useState(false);
   useEffect(() => {
     if (!filterRouted) return undefined;
     let live = true;
-    loadDecidableTimeOffKeys(allPending.map(r => ({ loc: r.loc, personId: r.personId })))
+    const pairs = allPending.map(r => ({ loc: r.loc, personId: r.personId }));
+    loadDecidableTimeOffKeys(pairs)
       .then(keys => { if (live) setDecidable(keys); })
       .catch(() => { if (live) setDecidable(new Set()); });
+    loadOverseenTimeOffKeys(pairs)
+      .then(keys => { if (live) setOverseen(keys); })
+      .catch(() => { if (live) setOverseen(new Set()); });
     return () => { live = false; };
   }, [pairKey, filterRouted]); // eslint-disable-line react-hooks/exhaustive-deps
   const pending = !filterRouted ? allPending
     : allPending.filter(r => decidable && decidable.has(`${r.loc}|${r.personId}`));
+  const others = !filterRouted || !decidable ? []
+    : allPending.filter(r => overseen && overseen.has(`${r.loc}|${r.personId}`) && !decidable.has(`${r.loc}|${r.personId}`));
+  const othersOpen = showOverseen || others.some(r => r.id === highlightRequestId);
   const myLevel = roleLevel(me?.role);
   // Who may DECIDE a direct-report-proposed balance change (owner ask, 2026-12-06: "OM/DO or
   // higher") -- om=4, do=3, vp=2, admin/owner=1, so myLevel<=4 covers exactly that set; `isAdmin`
@@ -1108,14 +1119,7 @@ export function ApprovalsTab({
           h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: balanceBusyId === r.id, onClick: () => decideBalance(r.id, 'approved') })));
     }))));
 
-  if (!pending.length) return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } }, landingSection, balanceChangesSection, kpiRow,
-    div({ style: { fontSize: 12, color: 'var(--text3)', padding: 16 } }, 'Nothing waiting on your decision.'));
-
-  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
-    landingSection,
-    balanceChangesSection,
-    kpiRow,
-    div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, pending.map(r => {
+  const requestCard = r => {
       const who = profilesById[r.personId];
       const bl = blackoutInfo(r);
       const vil = vacationInLieuInfo(r);
@@ -1170,7 +1174,21 @@ export function ApprovalsTab({
           btn({ onClick: () => decide(r.id, 'approved', null, 'vacation'), disabled: busyId === r.id,
               style: { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'var(--warn)', color: '#000', fontWeight: 700, cursor: 'pointer', fontSize: 12 } }, 'Approve w/ Vacation in lieu')),
       ), { key: r.id });
-    })),
+    };
+  const othersSection = others.length > 0 && div({ 'data-overseen-requests': '', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+    btn({ type: 'button', onClick: () => setShowOverseen(v => !v), 'aria-expanded': othersOpen,
+      style: { textAlign: 'left', background: 'none', border: 'none', padding: '4px 2px', fontSize: 13, fontWeight: 800, color: 'var(--text)', cursor: 'pointer' } },
+      phLabel(othersOpen ? 'caret-down' : 'caret-right', `Waiting on another approver (${others.length})`)),
+    othersOpen && div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'These went to someone else first. You oversee these people, so you can approve or deny them too.'),
+    othersOpen && others.map(requestCard));
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    landingSection,
+    balanceChangesSection,
+    kpiRow,
+    !pending.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: 16 } }, 'Nothing waiting on your decision.')
+      : div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, pending.map(requestCard)),
+    othersSection,
     denyTarget && h(DenyReasonModal, {
       request: denyTarget, who: profilesById[denyTarget.personId], busy: busyId === denyTarget.id,
       onCancel: () => setDenyTarget(null),
@@ -1390,7 +1408,7 @@ const HATCH_BG = 'repeating-linear-gradient(45deg, var(--bdr) 0, var(--bdr) 6px,
 // entered data, not a fabricated signal.
 const STORE_CLOSED_RE = /closed|holiday/i;
 
-export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenPerson, onDecided }) {
+export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenPerson, onDecided, mayDecide = () => true }) {
   const today = new Date();
   const [viewY, setViewY] = useState(today.getFullYear());
   const [viewM, setViewM] = useState(today.getMonth() + 1); // 1-12
@@ -1551,7 +1569,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
         !selectedCell.people.length && div({ style: { fontSize: 12, color: 'var(--text3)', padding: '8px 0' } }, 'Nobody is off this date.'),
         selectedCell.people.map(r => {
           const who = profilesById[r.personId];
-          const canDecide = r.status === 'pending' && r.personId !== me?.id;
+          const canDecide = r.status === 'pending' && r.personId !== me?.id && mayDecide(r);
           return div({ key: r.id }, card(div({ style: { padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 } },
             btn({
               onClick: () => onOpenPerson && onOpenPerson(r.personId),
@@ -1682,7 +1700,7 @@ export function TakenScheduledLine({ balance, requests = [], policies, maxDates 
     + (dates.length ? ` (${dates.join(', ')}${ts.entries.length > maxDates ? ', …' : ''})` : ''));
 }
 
-export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], roster = [], policies, onClose, onDecide, onPersonSaved }) {
+export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], roster = [], policies, onClose, onDecide, onPersonSaved, mayDecide = () => true }) {
   const [busyId, setBusyId] = useState(null);
   if (!person) return null;
   const year = YEAR();
@@ -1759,7 +1777,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
         div({ style: { fontSize: 13, fontWeight: 700, marginBottom: 8 } }, `Request history · ${history.length}`),
         !history.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'No requests on file.')
           : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, history.map(r => {
-            const canDecide = r.status === 'pending' && r.personId !== me?.id;
+            const canDecide = r.status === 'pending' && r.personId !== me?.id && mayDecide(r);
             return div({ key: r.id, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
               div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
                 h(DateChip, { iso: r.startDate }),
@@ -9755,6 +9773,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
 
   // Approvals shows while something is waiting, or for an approver-level viewer with nothing waiting (isApproverViewer).
   // View as uses the simulated role, so "View as GM" shows it and "View as SM/AM/DM" does not.
+  // Who sees Approve / Deny on the calendar and on a person's page. Demo data is not checked, so everything is offered there.
+  const mayDecide = r => demoMode || mayOfferDecision({ isAdmin: effectiveAdmin, viewer: meView, requesterRole: profilesById[r.personId]?.role, routingRows: routing, tempCoverageRows: tempCoverage });
   const iOversee = simRequests.some(r => r.personId !== meView?.id && r.status === 'pending')
     || isApproverViewer({ role: meView?.role, personId: meView?.id, routingRows: routing, tempCoverageRows: tempCoverage });
   // Flat, peer-level tab structure (owner, 2026-12-06: "the tabs at top... really want the look
@@ -9863,7 +9883,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
       tab === 'request' && h(RequestTab, { me, balances, nextYearBalances, policies, requests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
-      tab === 'calendar' && h(TeamCalendarTab, { me: meView, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => {
+      tab === 'calendar' && h(TeamCalendarTab, { me: meView, mayDecide, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }
         // Same silent-failure trap as ApprovalsTab's decide() (that function's own comment has
         // the full why) -- a balance-floor trigger rejection must not pass as a quiet no-op here.
@@ -9903,7 +9923,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
     ),
     personModal && h(PersonDrilldownModal, {
       person: personModal, me: meView, isAdmin: effectiveAdmin, balances: balancesBothYears, requests, accountStatus, statusChanges, staffAssignments, roster: eligibleRoster, policies,
-      onClose: () => setPersonModal(null), onPersonSaved: loadAll,
+      onClose: () => setPersonModal(null), onPersonSaved: loadAll, mayDecide,
       onDecide: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }
         // Same silent-failure trap as ApprovalsTab's decide() (that function's own comment has
