@@ -439,13 +439,22 @@ describe('TimeOffProfileScreen', () => {
   it('notification prefs are REAL now -- flipping one persists to localStorage AND pushes to user_settings (2026-12-06 follow-on)', async () => {
     const { container } = await mount(h(TimeOffProfileScreen, { me }));
     await act(async () => {});
-    const digestToggle = [...container.querySelectorAll('button[aria-label*="digest" i]')][0];
+    // The weekly coverage email switch (2026-12-22) replaced the never-built "who's off" digest toggle; it is ON by
+    // default, so the first click turns it off (scripts/timeoff-coverage-digest.mjs reads coverageEmail:false as opt-out).
+    const digestToggle = [...container.querySelectorAll('button[aria-label="Weekly coverage email"]')][0];
     expect(digestToggle).toBeTruthy();
     await act(async () => { digestToggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const saved = JSON.parse(localStorage.getItem('mf_timeoff_notif_prefs_v1'));
-    expect(saved.digest).toBe(true);
+    expect(saved.coverageEmail).toBe(false);
     expect(saved.savedAt).toBeTypeOf('number'); // pushBlob's merge-key stamp
-    expect(saveUserSetting).toHaveBeenCalledWith('timeoff_notif_prefs', expect.objectContaining({ digest: true, push: true, email: true }));
+    expect(saveUserSetting).toHaveBeenCalledWith('timeoff_notif_prefs', expect.objectContaining({ coverageEmail: false, push: true, email: true }));
+  });
+
+  it('the weekly coverage switch shows only for roles that get the email', async () => {
+    const crew = await mount(h(TimeOffProfileScreen, { me: { ...me, id: 'crew-9', role: 'manager' } }));
+    await act(async () => {});
+    expect(crew.container.querySelector('button[aria-label="Weekly coverage email"]')).toBeNull();
+    expect(crew.container.textContent).not.toMatch(/digest/i);
   });
 
   it('a newer cloud pref value hydrates over the stale localStorage default', async () => {

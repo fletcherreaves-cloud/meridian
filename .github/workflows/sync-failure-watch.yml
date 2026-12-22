@@ -98,6 +98,7 @@ on:
       - Time Off Holiday Reminders
       - Time Off Invite Reminders
       - Time Off Nightly Backup
+      - Time Off Weekly Coverage Digest
       - Weekly Cycle Digest Send (roll-up email)
       - Weekly Platform Digest
       - YouTube Mentions Pull

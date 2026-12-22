@@ -27,7 +27,8 @@ describe('Time Off only avatar', () => {
     expect(app).toMatch(/onOpenProfile: \(\) => setTimeOffProfileOpen\(o => !o\)/);
     expect(app).toMatch(/profileOpen: timeOffProfileOpen, onCloseProfile: \(\) => setTimeOffProfileOpen\(false\)/);
     const panel = readFileSync('src/views/time-off.js', 'utf8');
-    expect(panel).toMatch(/if \(profileOpen && me\) return h\(TimeOffProfileScreen, \{ me, onBack:/);
+    // 2026-12-22: the full app's header Notifications button opens the same screen (ownProfileOpen).
+    expect(panel).toMatch(/if \(\(profileOpen \|\| ownProfileOpen\) && me\) return h\(TimeOffProfileScreen, \{ me, onBack:/);
   });
 });
 

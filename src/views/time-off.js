@@ -71,6 +71,7 @@ import {
 import { benefitEligibilityChangeRows, indexEligibilityEvents, benefitEligibilityEvents, eligibilityEventsForRow, eligibilityNotesForRow, describeEligibilityEvent } from '../engine/time-off.js';
 import { avgHoursPerDayByGeid, classifyAndAverage } from '../engine/payroll-hours.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
+import { receivesCoverageDigest, COVERAGE_EMAIL_PREF } from '../engine/time-off-digest.js';
 import { resolveAnnouncementAudience, canReceiveAnnouncement, stagedInviteMatcher } from '../engine/time-off-announcements.js';
 import { FormattedText } from '../components/FormattedText.js';
 import { FORMAT_COLORS, FORMAT_HIGHLIGHT, parseBlocks, imageMarkup } from '../engine/simple-format.js';
@@ -2745,9 +2746,12 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
 //         SEPARATE store from the GitHub Actions secret of the same name) were NOT run from this
 //         session either, same as push's VAPID secrets -- see
 //         memory/finding-timeoff-email-delivery-2026-12-07.md.
-//       · "Weekly digest": still NOT wired -- no digest job exists yet to reuse. Unchanged,
-//         deliberately out of scope for both the push and email dispatches; a real follow-on, not
-//         claimed done.
+//       · "Weekly coverage email" (2026-12-22): REAL. scripts/timeoff-coverage-digest.mjs reads this
+//         toggle (key COVERAGE_EMAIL_PREF, 'coverageEmail') server-side every Monday; only an explicit
+//         false opts out, so it is ON for anyone who never touched it. Shown only to roles that get a
+//         digest (receivesCoverageDigest). It replaces the old "Weekly who's off digest" toggle, whose
+//         'digest' key defaulted to false and was saved as false by anyone who flipped another toggle,
+//         so reusing that key would have opted people out who never chose to.
 //   - Sign Out calls the SAME `supabase.auth.signOut()` AuthGate.js's own real sign-out button
 //     already calls -- a real action, not a stub, unchanged by this pass.
 const _NOTIF_PREFS_KEY = 'mf_timeoff_notif_prefs_v1';
@@ -2767,7 +2771,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
   const [roster, setRoster] = useState([]);
   const [staffAssignments, setStaffAssignments] = useState([]);
   const [loadError, setLoadError] = useState(false);
-  const [prefs, setPrefs] = useState({ push: true, email: true, digest: false });
+  const [prefs, setPrefs] = useState({ push: true, email: true, digest: false, [COVERAGE_EMAIL_PREF]: true });
 
   useEffect(() => {
     (async () => {
@@ -2783,7 +2787,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
     })();
     // Cross-device now (was localStorage-only) -- local first (instant), cloud applied after if
     // newer. See src/lib/blob-sync.js's own header for the savedAt merge rule.
-    hydrateBlob(_NOTIF_PREFS_KEY, _NOTIF_PREFS_SETTING, (blob) => setPrefs(p => ({ ...p, push: blob.push, email: blob.email, digest: blob.digest })));
+    hydrateBlob(_NOTIF_PREFS_KEY, _NOTIF_PREFS_SETTING, (blob) => setPrefs(p => ({ ...p, push: blob.push, email: blob.email, digest: blob.digest, [COVERAGE_EMAIL_PREF]: blob[COVERAGE_EMAIL_PREF] !== false })));
   }, []);
 
   function setPref(key, val) {
@@ -2843,12 +2847,12 @@ export function TimeOffProfileScreen({ me, onBack }) {
           'alerts in the notification bell, plus device push and email for new requests and decisions, both ',
           'honoring the toggles below. While this app is still owner-only, Time Off emails land in ',
           'the owner\'s own inbox rather than yours -- that changes once other employees are ',
-          'actually using it. The weekly digest isn\'t built yet; its toggle is saved and ready.'),
+          'actually using it.'),
         [
           { key: 'push', label: 'Push notifications on this device', sub: 'Request approved/denied, reminders to act, balance changes' },
           { key: 'email', label: 'Email reminders', sub: 'A backup channel if push is off or unreachable' },
-          { key: 'digest', label: 'Weekly "who\'s off" digest', sub: 'Monday mornings, your store only' },
-        ].map(row => div({ key: row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14 } },
+          receivesCoverageDigest(me?.role) && { key: COVERAGE_EMAIL_PREF, label: 'Weekly coverage email', sub: 'Monday 8am: requests waiting on you, who is off this week and next, overlaps and low balances for your stores' },
+        ].filter(Boolean).map(row => div({ key: row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14 } },
           div(null,
             div({ style: { fontSize: 14, fontWeight: 700 } }, row.label),
             div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, row.sub)),
@@ -8713,6 +8717,13 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
   ].filter(Boolean);
 }
 
+// Which ?tab= deep links an email may open, for this viewer (2026-12-22). Pure so the rule is testable.
+export function timeOffDeepLinkTab(tab, { isAdmin = false, iOversee = false } = {}) {
+  if (tab === 'communications') return !!isAdmin;
+  if (tab === 'approvals') return !!(isAdmin || iOversee);
+  return tab === 'calendar';
+}
+
 // ============================================================================
 // Shell
 // ============================================================================
@@ -9504,6 +9515,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // the shell level, same as personModal, so the entry point renders once in the header row
   // below and reaches every tab, including the real "Time Off only" lockdown.
   const [helpOpen, setHelpOpen] = useState(false);
+  // In the full app (no Time Off only shell, so no avatar to open the profile screen), a header "Notifications" button
+  // opens the same TimeOffProfileScreen in place (2026-12-22): without it, a GM or supervisor with full-app access could
+  // not reach the "Weekly coverage email" switch, or any other notification setting.
+  const [ownProfileOpen, setOwnProfileOpen] = useState(false);
   const goToSyncExceptions = useCallback(() => { setReportsJump({ section: 'sync' }); setTab('reports'); }, []);
 
   const loadAll = useCallback(async () => {
@@ -9635,12 +9650,18 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // rather than the `const iOversee` further down -- this hook has to run before this
   // component's `if (loading) return ...` early return below, same rules-of-hooks reason that
   // effect's own inline `iOverseeNow` exists instead of reusing that later const).
-  // Deep link from the 8am Time Off email summary ("Open the Communication console": ?panel=time-off&tab=communications).
-  // Admins only; anyone else just lands on My Time Off.
+  // Deep links from Time Off emails: the 8am admin summary (?panel=time-off&tab=communications, admins only) and the
+  // weekly coverage digest (tab=approvals for anyone who approves, tab=calendar for anyone). A link to a tab the viewer
+  // can't see just lands on My Time Off.
   useEffect(() => {
-    if (loading || !isAdmin || typeof location === 'undefined') return;
+    if (loading || typeof location === 'undefined') return;
     const sp = new URLSearchParams(location.search);
-    if (sp.get('panel') === 'time-off' && sp.get('tab') === 'communications') setTab('communications');
+    if (sp.get('panel') !== 'time-off') return;
+    const want = sp.get('tab');
+    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending')
+      || isApproverViewer({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage });
+    if (timeOffDeepLinkTab(want, { isAdmin, iOversee: iOverseeNow })) setTab(want);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, isAdmin]);
   useEffect(() => {
     if (loading || !initialApprovalRequestId) return;
@@ -9655,7 +9676,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   const _toRoot = { 'data-timeoff-root': '' };
   if (loading) return div({ ..._toRoot, style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12, background: 'var(--bg)' } }, 'Loading…');
   if (!supabase) return div({ ..._toRoot, style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12, background: 'var(--bg)' } }, 'Time Off needs a live connection -- not available in local-only mode.');
-  if (profileOpen && me) return h(TimeOffProfileScreen, { me, onBack: () => onCloseProfile && onCloseProfile() });
+  if ((profileOpen || ownProfileOpen) && me) return h(TimeOffProfileScreen, { me, onBack: () => { setOwnProfileOpen(false); if (onCloseProfile) onCloseProfile(); } });
 
   // View As Role simulation (see this function's own header comment) -- pure derivation lives in
   // engine/time-off.js's viewAsSimState()/inSimScope() (independently tested there); `simulating`
@@ -9769,6 +9790,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         onClick: () => setHelpOpen(true), type: 'button', title: 'Help & Support',
         style: { padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: 'pointer', border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)' },
       }, phLabel('question', 'Help')),
+      !compactHeader && me && btn({
+        onClick: () => setOwnProfileOpen(true), type: 'button', title: 'Your Time Off notification settings', 'data-timeoff-notif-settings': true,
+        style: { padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: 'pointer', border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)' },
+      }, phLabel('bell', 'Notifications')),
       // Admin guide (owner, 2026-12-20: "add a button in admin section for direct link to this help article").
       // Opens the Time Off admin guide (timeoff_onboarding_guide) in place, the same article card the "?" icons
       // open. Time Off admins only, and hidden in Employee view or View As, like the admin tabs (effectiveAdmin).

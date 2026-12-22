@@ -1,0 +1,59 @@
+name: Time Off Weekly Coverage Digest
+
+# The weekly Time Off coverage email (2026-12-22): each GM gets their store (requests waiting on them and for how long,
+# who is off this week and next, overlap warnings, low balances); Area Supervisors / OMs / DOs / VPs get one roll-up over
+# all their stores, worst first. Opt-out: "Weekly coverage email" in each person's Time Off notification settings.
+# Design: memory/plan-timeoff-weekly-digests-2026-12-22.md.
+#
+# Monday 8am Central year-round: fires Mondays at 13:11 and 14:11 UTC (minute 11 keeps it off the top-of-hour crush);
+# the script keeps only the run that lands in the 8 o'clock Chicago window (13:11 in summer, 14:11 in winter) and never
+# sends anyone two digests within 6 days, so daylight saving needs no cron edit.
+#
+# Who it goes to: until the owner says "start emails", every digest goes ONLY to the owner, labelled with who it was
+# meant for. That gate is read from the repository variables below (Settings > Secrets and variables > Actions >
+# Variables), a separate store from the Edge Function secret TIMEOFF_EMAIL_MODE: both must be set to 'recipient' to go
+# live. Unset = owner_only (fail safe).
+on:
+  schedule:
+    - cron: '11 13 * * 1'
+    - cron: '11 14 * * 1'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Send now, ignoring the Monday 8am window and the once-a-week guard (1 = on)'
+        required: false
+        default: '0'
+      dry_run:
+        description: 'Build and print only, send nothing (1 = on)'
+        required: false
+        default: '0'
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Send the weekly Time Off coverage digests
+        run: node scripts/timeoff-coverage-digest.mjs
+        env:
+          VITE_SUPABASE_URL:              ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY:      ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RESEND_API_KEY:                 ${{ secrets.RESEND_API_KEY }}
+          TIMEOFF_EMAIL_MODE:             ${{ vars.TIMEOFF_EMAIL_MODE }}
+          TIMEOFF_EMAIL_OWNER:            ${{ vars.TIMEOFF_EMAIL_OWNER }}
+          TIMEOFF_EMAIL_ALLOWLIST:        ${{ vars.TIMEOFF_EMAIL_ALLOWLIST }}
+          TIMEOFF_DIGEST_INCLUDE_ADMINS:  ${{ vars.TIMEOFF_DIGEST_INCLUDE_ADMINS }}
+          TIMEOFF_DIGEST_SEND_ALL_CLEAR:  ${{ vars.TIMEOFF_DIGEST_SEND_ALL_CLEAR }}
+          TIMEOFF_DIGEST_FORCE:           ${{ github.event.inputs.force || '0' }}
+          TIMEOFF_DIGEST_DRY_RUN:         ${{ github.event.inputs.dry_run || '0' }}
