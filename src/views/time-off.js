@@ -29,7 +29,7 @@ import {
   setTimeOffAccountStatus, loadTimeOffExceptionDismissals, dismissTimeOffException, undoTimeOffExceptionDismissal, setTimeOffDismissalsHiddenFromRecent,
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
   loadLifelenzRosterStatusChanges,
-  saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, updateTimeOffApprovalRoutingStep, deleteTimeOffApprovalRoutingRow,
+  saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, updateTimeOffApprovalRoutingStep, setTimeOffLeadersCanDecide, deleteTimeOffApprovalRoutingRow,
   loadTimeOffTempCoverage, saveTimeOffTempCoverageRow, deleteTimeOffTempCoverageRow,
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
   loadLifelenzHireDates, loadProfileRosterDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
@@ -2775,9 +2775,9 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
 const _NOTIF_PREFS_KEY = 'mf_timeoff_notif_prefs_v1';
 const _NOTIF_PREFS_SETTING = 'timeoff_notif_prefs';
 
-function ToggleSwitch({ on, onChange, label }) {
+function ToggleSwitch({ on, onChange, label, disabled = false }) {
   return h('button', {
-    type: 'button', onClick: () => onChange(!on), 'aria-label': label,
+    type: 'button', role: 'switch', 'aria-checked': !!on, disabled, onClick: () => onChange(!on), 'aria-label': label,
     style: { width: 42, height: 24, borderRadius: 999, border: 'none', position: 'relative', flexShrink: 0, cursor: 'pointer', background: on ? 'var(--text)' : 'var(--bdr2)' },
   },
     span({ style: { position: 'absolute', top: 3, left: on ? 21 : 3, width: 18, height: 18, borderRadius: '50%', background: 'var(--surf)', transition: 'left .15s' } }));
@@ -4674,7 +4674,7 @@ const storeOptions = () => { const on = new Set(timeOffLocs()); return STORE_OPT
 // the owner's own explicit sign-off (also restated in this dispatch's prompt): it never blocks a
 // save, and it does NOT gate who can actually decide a request -- that stays `canDecide` (below)
 // and the RLS policies on time_off_requests/time_off_approval_steps, untouched by this feature.
-export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles = [], onChanged, staffAssignments = [], prefill = null, pendingInvites = [] }) {
+export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles = [], onChanged, staffAssignments = [], prefill = null, pendingInvites = [], policies = null }) {
   // `routing` here includes prewired rules still waiting for a first sign-in (shown in the lists);
   // suggestions and coverage gaps read only the live ones, the same rows requests resolve against.
   const liveRouting = useMemo(() => activeRoutingRows(routing, profiles), [routing, profiles]);
@@ -4688,6 +4688,18 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
   const [editing, setEditing] = useState(null); // the step open for Change: { id, approver, hours, saving, error }
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
+  // Saves as soon as it is flipped. Shows the new state right away and goes back if the save is refused.
+  const [leadersOn, setLeadersOn] = useState(!!policies?.leadersCanDecide);
+  const [leadersSaving, setLeadersSaving] = useState(false);
+  const [leadersError, setLeadersError] = useState(null);
+  useEffect(() => { setLeadersOn(!!policies?.leadersCanDecide); }, [policies?.leadersCanDecide]);
+  async function saveLeaders(on) {
+    setLeadersOn(on); setLeadersSaving(true); setLeadersError(null);
+    const { error } = await setTimeOffLeadersCanDecide(on);
+    setLeadersSaving(false);
+    if (error) { setLeadersOn(!on); setLeadersError(error); return; }
+    onChanged();
+  }
 
   const suggestions = useMemo(() => roster
     .filter(r => r.personId)
@@ -4921,6 +4933,16 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Who approves what'), h(PageTitle, null, 'Teams')),
+    card(div({ 'data-leaders-switch': '', style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 8 } },
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
+        div({ style: { minWidth: 0 } },
+          div({ style: { fontWeight: 700, fontSize: 13 } }, 'Leaders outside the chain can approve'),
+          div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2, maxWidth: 520 } },
+            leadersOn
+              ? 'On: a GM, supervisor, OM, DO or VP can approve or deny for anyone below them at their own stores, even when they are not on that person\'s approval chain.'
+              : 'Off: only Time Off admins and the people on the approval chain can approve or deny. Turn on to let a GM, supervisor, OM, DO or VP do it for anyone below them at their own stores.')),
+        h(ToggleSwitch, { on: leadersOn, disabled: leadersSaving, label: 'Leaders outside the chain can approve', onChange: saveLeaders })),
+      leadersError && div({ role: 'alert', style: { fontSize: 12, color: 'var(--crit)' } }, `Could not save: ${leadersError}`))),
     waitingCount > 0 && Banner({ tone: 'info' },
       `${waitingCount} approval step${waitingCount === 1 ? ' is' : 's are'} set up for people who haven't signed in yet. Each one starts working the moment that person first signs in; until then the next live rule, or the org-wide default, covers the request.`),
     Banner({ tone: orgRows.length ? 'info' : 'warn' },
@@ -5877,7 +5899,7 @@ function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, adm
     activeSection === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers, readOnly }),
     activeSection === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged, readOnly }),
     !readOnly && section === 'admins' && h(AdminAdminsListTab, { admins, roster, profiles, onChanged }),
-    !readOnly && TEAMS_SETTINGS_ENABLED && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill, pendingInvites }),
+    !readOnly && TEAMS_SETTINGS_ENABLED && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill, pendingInvites, policies }),
   );
 }
 
@@ -9774,7 +9796,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // Approvals shows while something is waiting, or for an approver-level viewer with nothing waiting (isApproverViewer).
   // View as uses the simulated role, so "View as GM" shows it and "View as SM/AM/DM" does not.
   // Who sees Approve / Deny on the calendar and on a person's page. Demo data is not checked, so everything is offered there.
-  const mayDecide = r => demoMode || mayOfferDecision({ isAdmin: effectiveAdmin, viewer: meView, requesterRole: profilesById[r.personId]?.role, routingRows: routing, tempCoverageRows: tempCoverage });
+  const mayDecide = r => demoMode || mayOfferDecision({ isAdmin: effectiveAdmin, leadersCanDecide: policies?.leadersCanDecide, viewer: meView, requesterRole: profilesById[r.personId]?.role, routingRows: routing, tempCoverageRows: tempCoverage });
   const iOversee = simRequests.some(r => r.personId !== meView?.id && r.status === 'pending')
     || isApproverViewer({ role: meView?.role, personId: meView?.id, routingRows: routing, tempCoverageRows: tempCoverage });
   // Flat, peer-level tab structure (owner, 2026-12-06: "the tabs at top... really want the look
