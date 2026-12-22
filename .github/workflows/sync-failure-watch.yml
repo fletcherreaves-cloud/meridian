@@ -93,8 +93,10 @@ on:
       - Squadle Checklist Pull
       - Standing Stream Reconciliation
       - Supabase Health Check
+      - Time Off Email Summary
       - Time Off Escalation Timers
       - Time Off Holiday Reminders
+      - Time Off Invite Reminders
       - Time Off Nightly Backup
       - Weekly Cycle Digest Send (roll-up email)
       - Weekly Platform Digest

@@ -1,0 +1,46 @@
+name: Time Off Invite Reminders
+
+# Automated invite reminders (Time Off communication console, 2026-12-22). scripts/timeoff-invite-reminders.mjs decides
+# who is due (src/engine/time-off-comms.js) and sends each a fresh sign-in link through the normal Auth hook.
+# Three runs overnight, an hour-plus apart, so a big wave of reminders is spread under the Auth limit of 150 sign-in
+# links an hour (each run sends at most 60, less whatever the log shows in the trailing hour). A person can never get
+# two automated reminders within 20 hours, so the extra runs only pick up what an earlier run deferred.
+# 07:13 / 08:37 / 10:07 UTC = about 1:13am / 2:37am / 4:07am Central -- off the top of the hour, well before staff are up.
+on:
+  schedule:
+    - cron: '13 7 * * *'
+    - cron: '37 8 * * *'
+    - cron: '7 10 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Plan and print only, send nothing (1 = on)'
+        required: false
+        default: '0'
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: time-off-invite-reminders
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Send due invite reminders
+        run: node scripts/timeoff-invite-reminders.mjs
+        env:
+          VITE_SUPABASE_URL:          ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY:     ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY:  ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TIMEOFF_REMINDERS_DRY_RUN:  ${{ github.event.inputs.dry_run || '0' }}

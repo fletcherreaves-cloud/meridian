@@ -178,3 +178,10 @@ export function buildPushUrl(row, appUrl) {
 export function buildPushPayload(row, appUrl) {
   return { title: row?.title, body: row?.detail || '', url: buildPushUrl(row, appUrl) };
 }
+
+// email_log.kind for an app_notifications row (Time Off communication console, 2026-12-22): an announcement email
+// (createTimeOffAnnouncement sets payload.announcementId), any other Time Off event, or a non-Time Off notice.
+export function emailLogKindFor(row) {
+  if (row?.payload && row.payload.announcementId) return 'announcement';
+  return row?.type === 'time_off' ? 'time_off_notice' : 'notice';
+}

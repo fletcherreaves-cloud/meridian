@@ -1,0 +1,46 @@
+name: Time Off Email Summary
+
+# The daily Time Off email summary for admins (Time Off communication console, 2026-12-22): what went out in the last
+# 24 hours, what was delivered, what failed and why, and invites running out with no reminders left -- to the people
+# picked in Time Off > Communications > Settings only.
+# 8am Central year-round: fires at 13:05 and 14:05 UTC and the script keeps only the run that lands in the 8 o'clock
+# Chicago window (and never sends twice in 20 hours), so daylight saving needs no cron edit.
+on:
+  schedule:
+    - cron: '5 13 * * *'
+    - cron: '5 14 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Send now, ignoring the 8am window and the once-a-day guard (1 = on)'
+        required: false
+        default: '0'
+      dry_run:
+        description: 'Build and print only, send nothing (1 = on)'
+        required: false
+        default: '0'
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Send the Time Off email summary
+        run: node scripts/timeoff-comm-summary.mjs
+        env:
+          VITE_SUPABASE_URL:          ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY:  ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RESEND_API_KEY:             ${{ secrets.RESEND_API_KEY }}
+          TIMEOFF_SUMMARY_FORCE:      ${{ github.event.inputs.force || '0' }}
+          TIMEOFF_SUMMARY_DRY_RUN:    ${{ github.event.inputs.dry_run || '0' }}
