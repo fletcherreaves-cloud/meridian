@@ -5,7 +5,7 @@
 // (The DAR re-upload half of the original fix shipped as v6.187, #2509.)
 import { describe, it, expect } from 'vitest';
 
-const { shouldSkipRun, yesterdayMissingPure, pullDatesPure } = await import('../../scripts/qsrsoft-mcp-pull.mjs');
+const { shouldSkipRun, yesterdayMissingPure, lateStoresPure, pullDatesPure } = await import('../../scripts/qsrsoft-mcp-pull.mjs');
 const { centralBusinessDateISO, centralLastClosedBusinessDateISO } = await import('../../scripts/lib/count-window.mjs');
 
 describe('qsrsoft-mcp-pull: yesterday missing overrides the 24h gate', () => {
@@ -21,6 +21,19 @@ describe('qsrsoft-mcp-pull: yesterday missing overrides the 24h gate', () => {
   it('a pause still wins', async () => {
     const r = await shouldSkipRun(stub([{ key: 'qsrsoft-mcp-pull.yml', cadence_minutes: null, paused: true, paused_reason: 'x' }]), recent, { yesterdayMissing: true });
     expect(r).toMatchObject({ skip: true, reason: 'paused' });
+  });
+
+  it('a late store is chased again after 4 hours, not every hour, and a pause still wins (2026-12-23)', async () => {
+    const at = h => new Date(Date.now() - h * 3600e3);
+    const late = { lateStores: ['0031357'] };
+    expect((await shouldSkipRun(stub([]), at(2), late)).skip).toBe(true);
+    expect(await shouldSkipRun(stub([]), at(5), late)).toMatchObject({ skip: false, reason: 'late-stores' });
+    expect((await shouldSkipRun(stub([]), at(5), { lateStores: [] })).skip).toBe(true);
+    expect((await shouldSkipRun(stub([{ key: 'qsrsoft-mcp-pull.yml', cadence_minutes: null, paused: true, paused_reason: 'x' }]), at(5), late)).skip).toBe(true);
+  });
+  it('lateStoresPure: missing from either table, compared with the day before', () => {
+    expect(lateStoresPure([{ last: ['a', 'b'], prior: ['a', 'b'] }, { last: ['a'], prior: ['a', 'b'] }])).toEqual(['b']);
+    expect(lateStoresPure([{ last: ['a', 'new'], prior: ['a'] }])).toEqual([]);
   });
 
   it('yesterdayMissingPure', () => {
