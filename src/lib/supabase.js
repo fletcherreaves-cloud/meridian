@@ -11388,6 +11388,22 @@ export async function loadTimeOffRequests({ personId } = {}) {
   }));
 }
 
+// The team view for crew (supabase/schema-timeoff-team-view-2026-12-23.sql): approved days and names at the caller's own stores.
+// null (not []) when a function is missing or errors, so the panel can tell "nobody is off" from "could not ask".
+async function _teamRpc(fn) {
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase.rpc(fn);
+    if (error) { console.warn(`[${fn}] load error:`, error.message); return null; }
+    return Array.isArray(data) ? data : [];
+  } catch (e) { console.warn(`[${fn}] load error:`, e?.message || e); return null; }
+}
+export async function loadTimeOffTeamDays() {
+  const rows = await _teamRpc('time_off_team_days');
+  return rows && rows.map(r => ({ id: r.id, personId: r.person_id, loc: r.loc, startDate: r.start_date, endDate: r.end_date }));
+}
+export const loadTimeOffTeamNames = () => _teamRpc('time_off_team_names');
+
 export async function submitTimeOffRequest({ personId, loc, bucket, startDate, endDate, daysRequested, note }) {
   if (!supabase) return { error: 'Supabase not configured', id: null };
   const row = {
