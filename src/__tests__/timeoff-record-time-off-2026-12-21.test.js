@@ -211,3 +211,23 @@ describe('Record Time Off: backdating (owner, 2026-12-21: "Let all admins backda
     expect(usedOf('vacation')).toBe(5);
   });
 });
+
+describe('Record Time Off: your own time off (owner, 2026-12-23)', () => {
+  const asMe = { me: { id: 'p-a', name: 'Test Person A', role: 'gm' } };
+  const withRule = async (answer, fn) => {
+    const rpc = vi.spyOn(H.backend.client, 'rpc').mockImplementation(async (f) => (f === 'may_approve_own_time_off' ? { data: answer, error: null } : { data: 0, error: null }));
+    try { await fn(); } finally { rpc.mockRestore(); }
+  };
+  it('an admin not on the list is told right away and cannot save', async () => {
+    await withRule(false, async () => {
+      const c = await mount(asMe); await pickPersonA(c);
+      expect(q(c, '[data-rv-problem]').textContent).toMatch(/can't record your own time off/);
+      expect(q(c, '[data-rv-record]')?.disabled ?? true).toBe(true);
+    });
+  });
+  it('an admin on the list, and anyone else\'s time off, are unchanged', async () => {
+    await withRule(true, async () => { const c = await mount(asMe); await pickPersonA(c); expect(q(c, '[data-rv-problem]')).toBeNull(); });
+    document.body.innerHTML = '';
+    await withRule(false, async () => { const c = await mount(); await pickPersonA(c); expect(q(c, '[data-rv-problem]')).toBeNull(); });
+  });
+});
