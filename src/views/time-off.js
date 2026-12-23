@@ -63,7 +63,7 @@ import {
   recordDefaultDays, canBackdateTimeOff,
   buildPatchByLoc, rankLabelForStep, DEFAULT_ESCALATE_HOURS, approverAccessGap, previewApprovalChain, approverNamesFromRouting, timeOffNoticeDetail, upcomingTimeOffFor, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
-  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, takenScheduledSplit, isApproverViewer, mayOfferDecision, foldName, nameMatches,} from '../engine/time-off.js';
+  buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, takenScheduledSplit, isApproverViewer, showsApprovals, balanceCarryoverNote, mayOfferDecision, foldName, nameMatches,} from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
@@ -491,16 +491,13 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
     return m;
   }, [weekDays, offThisWeek]);
 
-  // A balance card's footer line (mockup: "2.5 days pending approval" / "Resets Jan 1") -- real
+  // A balance card's footer line (mockup: "2.5 days pending approval") -- real
   // pending days for that bucket when there are any, else the real carryover-policy outcome
   // (same three formulas AdminReportsTab's at-risk banner already derives from the same
   // policies row) rather than a guessed/generic reset date.
   function balanceFooterNote(bucketId, pendingDays) {
     if (pendingDays > 0) return `${fmtDaysCount(pendingDays, policies, bucketId)} pending approval`;
-    if (!policies) return null;
-    if (policies.carryoverRule === 'unlimited_carryover') return 'Carries over, no cap';
-    if (policies.carryoverRule === 'capped_carryover') return `Carries over up to ${policies.carryoverCapDays ?? '—'} day${policies.carryoverCapDays === 1 ? '' : 's'}`;
-    return 'Resets Jan 1 -- unused days are forfeited';
+    return balanceCarryoverNote(policies, myYear);
   }
 
   // Approval-chain PREVIEW -- same resolution submit() snapshots, just read-only ahead of time so
@@ -9730,6 +9727,19 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
     setPersonModal({ key: String(rowOrId), personId: null, name: String(rowOrId), role: null, loc: null });
   }, [eligibleRoster, profilesById]);
 
+  // Someone below approver level and not named in routing can still be the approver of a waiting request (a reporting-line step), so ask the database
+  // which waiting requests they may decide. Only asked for that group; everyone else is settled by role or by name.
+  const [decidableKeys, setDecidableKeys] = useState(null);
+  const askDecidable = !loading && !isAdmin && !demoMode && !!me?.id && !isApproverViewer({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage });
+  const waitingPairs = askDecidable ? requests.filter(r => r.personId !== me?.id && r.status === 'pending').map(r => ({ loc: r.loc, personId: r.personId })) : [];
+  const waitingKey = waitingPairs.map(r => `${r.loc}|${r.personId}`).sort().join(',');
+  useEffect(() => {
+    if (!waitingKey) { setDecidableKeys(null); return undefined; }
+    let live = true;
+    loadDecidableTimeOffKeys(waitingPairs).then(keys => { if (live) setDecidableKeys(keys); }).catch(() => { if (live) setDecidableKeys(null); });
+    return () => { live = false; };
+  }, [waitingKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // If flipping to "Employee" view leaves the current tab pointing at something an employee
   // wouldn't see (an admin-only tab, or Approvals with nothing actually pending), jump back to
   // "My Time Off" rather than render a blank pane for a tab that's no longer in the tab bar.
@@ -9737,8 +9747,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // valid admin tab, so the current tab stays exactly where it was (lossless, no re-fetch).
   useEffect(() => {
     if (!viewingAsEmployee) return;
-    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending')
-      || isApproverViewer({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage });
+    const iOverseeNow = showsApprovals({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage, requests, decidableKeys });
     const employeeTabs = visibleTimeOffTabs({ isAdmin: false, iOversee: iOverseeNow, iManageDirectReports: myDirectReports.length > 0, iManageHierarchy: myHierarchyRoster.length > 0 });
     if (!employeeTabs.some(t => t.id === tab)) setTab('request');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -9759,17 +9768,15 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
     const sp = new URLSearchParams(location.search);
     if (sp.get('panel') !== 'time-off') return;
     const want = sp.get('tab');
-    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending')
-      || isApproverViewer({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage });
+    const iOverseeNow = showsApprovals({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage, requests, decidableKeys });
     if (timeOffDeepLinkTab(want, { isAdmin, iOversee: iOverseeNow })) setTab(want);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, isAdmin]);
+  }, [loading, isAdmin, !!decidableKeys?.size]);
   useEffect(() => {
     if (loading || !initialApprovalRequestId) return;
-    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending')
-      || isApproverViewer({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage });
+    const iOverseeNow = showsApprovals({ role: me?.role, personId: me?.id, routingRows: routing, tempCoverageRows: tempCoverage, requests, decidableKeys });
     if (isAdmin || iOverseeNow) setTab('approvals');
-  }, [loading, initialApprovalRequestId, isAdmin, requests, me?.id]);
+  }, [loading, initialApprovalRequestId, isAdmin, requests, me?.id, !!decidableKeys?.size]);
 
   // Forces this whole subtree to the standalone fixed light palette defined in meridian.css under
   // [data-timeoff-root] -- see that block's own header comment for why (owner decision,
@@ -9808,8 +9815,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // View as uses the simulated role, so "View as GM" shows it and "View as SM/AM/DM" does not.
   // Who sees Approve / Deny on the calendar and on a person's page. Demo data is not checked, so everything is offered there.
   const mayDecide = r => demoMode || mayOfferDecision({ isAdmin: effectiveAdmin, leadersCanDecide: policies?.leadersCanDecide, viewer: meView, requesterRole: profilesById[r.personId]?.role, routingRows: routing, tempCoverageRows: tempCoverage });
-  const iOversee = simRequests.some(r => r.personId !== meView?.id && r.status === 'pending')
-    || isApproverViewer({ role: meView?.role, personId: meView?.id, routingRows: routing, tempCoverageRows: tempCoverage });
+  const iOversee = showsApprovals({ role: meView?.role, personId: meView?.id, routingRows: routing, tempCoverageRows: tempCoverage, requests: simRequests, decidableKeys });
   // Flat, peer-level tab structure (owner, 2026-12-06: "the tabs at top... really want the look
   // and feel of the mockup here"). The mockup's own real nav (read directly from
   // AdminReports.dc.html/AdminUsers.dc.html) is an Employee/Admin ROLE-VIEW toggle, and in Admin

@@ -151,4 +151,11 @@ describe('AuthGate — notification-consent screen on a brand-new user sign-in',
     expect(setConsentMock).toHaveBeenCalledWith('declined');
     expect(container.textContent).toContain('app');
   });
+
+  it('a full account is told about operations alerts', async () => {
+    detectCapabilityMock.mockResolvedValue('off');
+    ({ container, root } = await mount());
+    await driveToConsentScreen(container);
+    expect(container.textContent).toContain('sales swing');
+  });
 });

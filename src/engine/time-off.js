@@ -56,6 +56,14 @@ export function isApproverViewer({ role, personId, routingRows = [], tempCoverag
     || (tempCoverageRows || []).some(t => t && t.coveringPersonId === personId);
 }
 
+// Whether the Approvals and Settings tabs show for this viewer (run-through, 2026-12-23). It used to be true whenever ANY coworker's request
+// was waiting, because everyone at a store can see the store's requests, so a crew member got an empty Approvals tab. Now: approver-level or a named
+// approver, or someone the database says can decide one of the waiting requests (`decidableKeys`, from loadDecidableTimeOffKeys).
+export function showsApprovals({ role, personId, routingRows = [], tempCoverageRows = [], requests = [], decidableKeys = null } = {}) {
+  return isApproverViewer({ role, personId, routingRows, tempCoverageRows })
+    || (!!decidableKeys && (requests || []).some(r => r.personId !== personId && r.status === 'pending' && decidableKeys.has(`${r.loc}|${r.personId}`)));
+}
+
 // Whether to offer Approve / Deny on a request (owner, 2026-12-22: "anyone with admin, or rights over the individual").
 // Mirrors the database's can_decide_time_off(): an admin, someone named as an approver, or, when the "Leaders outside the
 // chain can approve" setting is on, a GM-or-above who outranks the requester. The store match needs no check here, because a leader only sees requests at their own stores. Display only.
@@ -3318,6 +3326,18 @@ export function reportingChainForStore(loc, roster = [], { excludeName = null } 
 export const TIME_OFF_FIRST_YEAR = 2027;
 export function timeOffCurrentYear(now = new Date()) {
   return Math.max(now.getFullYear(), TIME_OFF_FIRST_YEAR);
+}
+
+// The line under a balance (run-through, 2026-12-23). It said "Resets Jan 1 -- unused days are forfeited" with no year. Everyone's first balances are
+// for 2027, so a person signing in during the last week of December 2026 read that as losing them within days. Always name the year.
+export function balanceCarryoverNote(policies, year) {
+  if (!policies) return null;
+  if (policies.carryoverRule === 'unlimited_carryover') return `For ${year}. Carries over, no cap.`;
+  if (policies.carryoverRule === 'capped_carryover') {
+    const cap = policies.carryoverCapDays;
+    return `For ${year}. Carries over up to ${cap ?? '—'} day${cap === 1 ? '' : 's'}.`;
+  }
+  return `For ${year}. Use by Dec 31, ${year}; unused days are forfeited.`;
 }
 
 // ── Time Off notice text (owner, 2026-12-21, after the first live phone test) ─────────────────

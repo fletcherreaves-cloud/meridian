@@ -20,7 +20,7 @@ import {
   loadEmailLog, loadEmailSuppressions, clearEmailSuppression, loadCommSettings, saveCommSettings, loadInviteReminderRows, fixInviteEmail,
 } from '../lib/time-off-comms-data.js';
 import {
-  summarizeEmailLog, commNeedsAttention, planInviteReminders, buildPersonResolver, filterEmailLog, failureReason,
+  summarizeEmailLog, commNeedsAttention, planInviteReminders, buildPersonResolver, filterEmailLog, failureReason, isTextAlertAddress,
   normalizeReminderDays, describeReminderSchedule, reminderDayLabel, KIND_LABELS, STATUS_LABELS, EMAIL_KINDS, EMAIL_STATUSES,
   statusTone, normEmail, DAY_MS, MAX_REMINDER_DAY,
 } from '../engine/time-off-comms.js';
@@ -177,7 +177,7 @@ function NeedsAttention({ attention, plan, settings, resolve, busy, superAdmin, 
                 span({ style: muted }, fmtWhen(p.at))),
               div({ style: { fontSize: 11.5, color: 'var(--text2)', marginTop: 3, wordBreak: 'break-word' } }, failureReason(p))),
             div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-              btn({ style: smallBtn(true), onClick: () => onFix({ email: p.email, profileId: p.profileId || who.personId, name: who.name }) }, 'Fix email'),
+              !isTextAlertAddress(p.email) && btn({ style: smallBtn(true), onClick: () => onFix({ email: p.email, profileId: p.profileId || who.personId, name: who.name }) }, 'Fix email'),
               inviteByEmail.has(p.email) && p.status === 'failed' && btn({ style: smallBtn(), disabled: busy === p.email, onClick: () => onReinvite(p.email) }, busy === p.email ? 'Sending…' : 'Send again'),
               p.suppressed && superAdmin && btn({ style: smallBtn(), disabled: busy === p.email, onClick: () => onClear(p.email), title: 'The address is fine after all (e.g. the mailbox was full)' }, 'Clear flag')));
         })),
