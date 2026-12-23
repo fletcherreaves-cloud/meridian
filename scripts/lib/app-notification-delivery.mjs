@@ -6,7 +6,7 @@
 //     EOM count notifications' own sendPushNotifications() in qsrsoft-onhand-pull.mjs calls the
 //     identical function.
 //   - postResend() (resend-notify.mjs) is already exported generic ({to,subject,html,text}) --
-//     EOM's own sendEmailNotification()/sendSmsViaCarrierGateway() and the EOM Digest roll-up
+//     EOM's own sendEmailNotification() and the EOM Digest roll-up
 //     (eom-digest-notify.mjs) all call this same function today, per that file's own comment.
 // Only the PAYLOAD building here is new; no new secret, no new provider, no new HTTP client.
 //

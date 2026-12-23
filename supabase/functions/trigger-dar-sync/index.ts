@@ -73,7 +73,7 @@ const WORKFLOWS: Record<string, { file: string; inputs: Record<string, string>; 
   // digest-send.yml's own `workflow_dispatch.inputs` block.
   digest: { file: 'eom-digest-send.yml', label: 'EOM Digest Report', inputs: { level: '', loc: '', exclude: '', force: '1', period: '', date: '', debug: '0' } },
   // dispatch #228 — on-demand "regenerate with fresh data and resend" for the per-store EOM
-  // count-completion notification (email/SMS/push, dispatch #209/#211/#216) — distinct from the
+  // count-completion notification (email/push, dispatch #209/#211/#216) — distinct from the
   // `digest` entry above, which resends the roll-up digest, not the per-store fire-once
   // notification. Called by the EOM Dashboard's per-store "Store message" modal's "🔄 Resend"
   // button (eom-dashboard.js). Inputs must stay in sync with

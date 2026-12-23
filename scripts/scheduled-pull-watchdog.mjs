@@ -60,16 +60,16 @@
 // looked stale in the app and nobody had been told). Found live: this watchdog's own
 // escalation path had NO throttle at all (every ~2h detection cycle posted a fresh
 // comment on the open issue, forever, for as long as the stream stayed stale) and NO
-// push notification of any kind (sync-failure-watch.yml sends email+SMS via Resend on a
+// push notification of any kind (sync-failure-watch.yml sends email via Resend on a
 // workflow FAILURE; this watchdog's "data never showed up" failure mode had no equivalent
 // — a silently-stale stream was "covered" by an open GitHub issue nobody was pinged about).
 // Measured consequence: issue #1531 (Sales Ledger email) and #1263 (Cash Sheet email) had
 // accumulated 1676 and 1776 unthrottled comments respectively, open since 2026-10-22 and
 // 2026-09-15 — genuine multi-month outages sitting in plain sight with no alert ever sent.
-// Mirrors sync-failure-watch.yml's own design exactly: immediate email+SMS on first
+// Mirrors sync-failure-watch.yml's own design exactly: immediate email on first
 // detection (new issue + retrigger), a NOTIFY_THROTTLE_HOURS-gated email-only comment on
-// continued staleness (no repeat SMS for something already known to be down), and no
-// comment/send at all inside the throttle window. Reuses postResend()/EMAIL_TO/SMS_TO from
+// continued staleness, and no
+// comment/send at all inside the throttle window. Reuses postResend()/EMAIL_TO from
 // scripts/lib/resend-notify.mjs rather than duplicating sync-failure-watch.yml's inlined
 // copy — this script already has a checkout+npm ci step (unlike that workflow's bare
 // github-script job), so importing the real module is strictly better than copying it a
@@ -100,7 +100,7 @@
 
 import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { STREAMS } from '../src/engine/stream-freshness.js';
-import { postResend, EMAIL_TO, SMS_TO } from './lib/resend-notify.mjs';
+import { postResend, EMAIL_TO } from './lib/resend-notify.mjs';
 
 export const NOTIFY_THROTTLE_HOURS = Number(process.env.WATCHDOG_NOTIFY_THROTTLE_HOURS ?? 12);
 import { PULL_REGISTRY } from './lib/scheduled-pull-registry.mjs';
@@ -287,7 +287,7 @@ function buildBody({ label, latest, staleHours, thresholdHours, workflowFile }, 
  * calls. `deps.dryRun` — compute and report, but never actually call the GitHub API
  * (used by --dry-run and by tests that only want the detection half).
  */
-// Email+SMS (first detection) / email-only (throttled-through continued escalation) — see
+// Email (first detection) / email (throttled-through continued escalation) — see
 // this file's 2026-12-13 header comment. `notifyImpl` defaults to the real `postResend`
 // but is injectable so a test can assert on it without touching the network; the real
 // `postResend` itself already no-ops (returns false, no fetch) when RESEND_API_KEY is
@@ -303,7 +303,6 @@ async function _notifyFirstDetection(base, notifyImpl) {
   const staleTxt = base.staleHours === Infinity ? 'unreadable (no usable date found)' : `${base.staleHours.toFixed(1)}h stale`;
   const text = `Meridian: ${base.label} is ${staleTxt} (threshold ${base.thresholdHours}h). Automatically re-triggered ${base.workflowFile}.`;
   await notifyImpl({ to: EMAIL_TO, subject: `🟡 Meridian scheduled pull may be stale: ${base.label}`, text }).catch(() => {});
-  await notifyImpl({ to: SMS_TO, subject: 'Meridian', text: text.length > 300 ? text.slice(0, 297) + '...' : text }).catch(() => {});
 }
 
 async function _notifyContinuedEscalation(base, issueNumber, notifyImpl) {
@@ -316,8 +315,7 @@ async function _notifyContinuedEscalation(base, issueNumber, notifyImpl) {
 // one-email-per-stream alerts) ───────────────────────────────────────────────────────────
 // Three streams going stale in the SAME run used to produce three separate emails
 // back-to-back. main() now collects every notification-worthy stream from this run into one
-// array and sends ONE combined email (plus, only if at least one is a brand-new incident,
-// one combined SMS) instead. A muted stream (STREAMS' `notifyMuted` flag, e.g. the long-known
+// array and sends ONE combined email instead. A muted stream (STREAMS' `notifyMuted` flag, e.g. the long-known
 // Cash Sheet/Sales Ledger outages, task #232) is never pushed here at all — checkStream()
 // still tracks it (GH issue, retrigger) but silences it from both the digest and the old
 // per-stream path, so it stops being the thing that pads out every digest forever.
@@ -336,10 +334,6 @@ export async function sendDigest(entries, notifyImpl = postResend) {
     : `🔴 Meridian: ${entries.length} scheduled pull${entries.length === 1 ? '' : 's'} still stale`;
   const text = `Meridian scheduled-pull watchdog:\n${entries.map(_digestLine).join('\n')}`;
   await notifyImpl({ to: EMAIL_TO, subject, text }).catch(() => {});
-  if (firstDetections.length) {
-    const smsText = `Meridian: ${firstDetections.length} new stale stream${firstDetections.length === 1 ? '' : 's'} (${firstDetections.map(e => e.label).join(', ')}).`;
-    await notifyImpl({ to: SMS_TO, subject: 'Meridian', text: smsText.length > 300 ? smsText.slice(0, 297) + '...' : smsText }).catch(() => {});
-  }
 }
 
 export async function checkStream(key, deps) {

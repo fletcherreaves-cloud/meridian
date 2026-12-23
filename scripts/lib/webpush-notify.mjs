@@ -1,6 +1,6 @@
 // scripts/lib/webpush-notify.mjs — Web Push delivery (dispatch #216)
 //
-// Wires real OS-level device alerts alongside the existing email/SMS channels
+// Wires real OS-level device alerts alongside the existing email channel
 // (scripts/lib/resend-notify.mjs, dispatch #211). Thin wrapper around the `web-push` npm
 // package's sendNotification(), matching resend-notify.mjs's own non-throwing error-handling
 // convention (console.warn + continue, never crash the whole pull run over one subscriber's
@@ -51,7 +51,7 @@ export function configureWebPush() {
 // still sends fine without it, it just can't clean up a dead row afterward.
 // payload: { title, body, url } — JSON.stringify'd; public/sw.js's push handler parses it back.
 // Returns true on a successful send, false on any failure (including "skipped, not configured")
-// — never throws, matching sendEmailNotification/sendSmsViaCarrierGateway's own boolean contract.
+// — never throws, matching sendEmailNotification's own boolean contract.
 export async function sendWebPush(subscription, payload) {
   if (!configured && !configureWebPush()) {
     console.warn('[webpush-notify] VITE_VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY not set — skipping push send');

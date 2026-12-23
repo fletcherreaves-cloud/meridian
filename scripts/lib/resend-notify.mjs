@@ -1,13 +1,11 @@
-// scripts/lib/resend-notify.mjs — Resend email + SMS-via-carrier-gateway delivery (dispatch #211)
+// scripts/lib/resend-notify.mjs — Resend email delivery (dispatch #211)
 //
-// Wires real delivery into the FUTURE HOOK dispatch #209 left in
-// scripts/qsrsoft-onhand-pull.mjs (search that file for "FUTURE HOOK"). Both functions POST to
-// the SAME Resend API (https://api.resend.com/emails) with different recipients/formatting —
-// "SMS" here is a short plain-text email sent through the AT&T email-to-SMS gateway
-// (3346722598@txt.att.net), per the owner's own framing ("email and SMS" = one Resend
-// integration, two sends). No Twilio, no second provider.
+// Every alert goes out by email (https://api.resend.com/emails). It also used to send a short
+// text copy through a phone carrier's email-to-text address; the owner had that removed
+// 2026-12-23 (the carrier bounced them, and each one only repeated an email). Never put a
+// phone number in this file: the repository is public.
 //
-// Neither send function throws on a delivery failure — matching this file's own sibling
+// No send function throws on a delivery failure — matching this file's own sibling
 // insert-error pattern in qsrsoft-onhand-pull.mjs (console.warn + continue, never crash the
 // whole pull run over a non-critical side effect). No retry within the run (dispatch #211 Task
 // 1.3) — a known gap, not something to build here; the next scheduled run's own fire-once guard
@@ -37,7 +35,6 @@ const RESEND_URL = 'https://api.resend.com/emails';
 // specifically to prevent that from happening on this merge.
 const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
 export const EMAIL_TO = 'fletcher.reaves@mcreaves.com';
-export const SMS_TO = '3346722598@txt.att.net'; // AT&T email-to-SMS gateway
 
 // ⚠️ TEMPORARY SAFETY GATE (owner, 2026-12-07, verbatim: "let's not start sending any emails to
 // anyone but me at this time though. no one else is live on the app" / "only email me for now!").
@@ -223,26 +220,6 @@ ${links ? `<h3 style="margin:16px 0 8px">Helpful links</h3><ul style="padding-le
   return { subject, html };
 }
 
-// ── SMS body (carrier email-to-SMS gateway) — short plain text, no HTML, no links ─────────────
-export function buildSmsBody(row, storeInfo) {
-  const label = storeInfo?.name || storeInfo?.loc || '';
-  const trig = triggerLabel(row.trigger_kind);
-  const ui = row.uncounted_items || { totalCount: 0, totalValue: 0 };
-
-  // Pick the single most decision-relevant status line: the trigger class(es)' own status,
-  // since that's what just happened — the other classes' detail belongs in the email, not a text.
-  const trigClasses = String(row.trigger_kind || '').split('+').flatMap(k => k.split('_')).filter(k => CLASS_LABELS[k]);
-  const statusBits = trigClasses.map(cls => {
-    const cs = row.class_statuses?.[cls];
-    return `${CLASS_LABELS[cls]} ${STATUS_LABELS[cs?.status] || '—'}${cs?.pct != null ? ` (${pctOf(cs)})` : ''}`;
-  }).join(', ');
-
-  let body = `Meridian: ${label} — ${trig} complete. ${statusBits}.`;
-  if (ui.totalCount) body += ` ${ui.totalCount} item(s) left (${money(ui.totalValue)}).`;
-  // Hard cap ~300 chars per dispatch #211 Task 1.2 — carrier gateways often truncate/reject long text.
-  return body.length > 300 ? body.slice(0, 297) + '...' : body;
-}
-
 // Exported (dispatch #215 Task 3) so scripts/lib/eom-digest-notify.mjs's roll-up digest send
 // reuses the exact same Resend POST implementation rather than a second copy.
 export async function postResend({ to, subject, html, text, attachments }) {
@@ -308,10 +285,4 @@ export async function postResendWithId({ to, subject, html, text, fromName }) {
 export async function sendEmailNotification(row, storeInfo) {
   const { subject, html } = buildEmailContent(row, storeInfo);
   return postResend({ to: EMAIL_TO, subject, html });
-}
-
-export async function sendSmsViaCarrierGateway(row, storeInfo) {
-  const body = buildSmsBody(row, storeInfo);
-  // Carrier gateways are picky — no subject line beyond something minimal, plain text body.
-  return postResend({ to: SMS_TO, subject: 'Meridian', text: body });
 }

@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Dispatch #216 Task 5 — scoped integration-style test of the ACTUAL hook-point wiring in
 // scripts/qsrsoft-onhand-pull.mjs's notifyRow() -> sendPushNotifications(), mirroring
-// eom-notification-delivery-pull.test.js's own pattern (#211) for the email/SMS channels: import
+// eom-notification-delivery-pull.test.js's own pattern (#211) for the email channels: import
 // the real exported notifyRow from the pull script and exercise it directly, mocking only the
 // leaf dependencies (webpush-notify.mjs's sendWebPush + the supabase-js client factory), so
 // deleting the hook-point call would make these assertions fail rather than leave them passing
@@ -19,13 +19,11 @@ vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test-key');
 afterAll(() => { vi.unstubAllEnvs(); });
 
 const sendEmailMock = vi.fn().mockResolvedValue(true);
-const sendSmsMock = vi.fn().mockResolvedValue(true);
 vi.mock('../../scripts/lib/resend-notify.mjs', async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
     sendEmailNotification: (...args) => sendEmailMock(...args),
-    sendSmsViaCarrierGateway: (...args) => sendSmsMock(...args),
   };
 });
 
@@ -54,7 +52,6 @@ import { computeCountProgress, diagnoseIncompleteCount, detectCountNotifications
 
 beforeEach(() => {
   sendEmailMock.mockClear();
-  sendSmsMock.mockClear();
   sendWebPushMock.mockClear().mockResolvedValue(true);
   _mockSubs = [];
 });
@@ -74,12 +71,11 @@ function mkRealNotificationRow(loc) {
   return buildNotificationRow(loc, PERIOD, detection, diag);
 }
 
-describe('notifyRow — the push channel fires once per subscribed device, alongside email/SMS', () => {
-  it('no subscriptions: sendWebPush is never called (email/SMS still fire as before)', async () => {
+describe('notifyRow — the push channel fires once per subscribed device, alongside email', () => {
+  it('no subscriptions: sendWebPush is never called (email still fire as before)', async () => {
     const row = mkRealNotificationRow('0011657');
     await notifyRow(row);
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
-    expect(sendSmsMock).toHaveBeenCalledTimes(1);
     expect(sendWebPushMock).not.toHaveBeenCalled();
   });
 
@@ -109,7 +105,7 @@ describe('notifyRow — the push channel fires once per subscribed device, along
     expect(endpoints).toEqual(['https://push.example/a', 'https://push.example/b']);
   });
 
-  it('a rejected push send for one subscriber does not stop email/SMS or the next subscriber', async () => {
+  it('a rejected push send for one subscriber does not stop email or the next subscriber', async () => {
     sendWebPushMock.mockResolvedValueOnce(false); // sendWebPush itself never throws (own tests cover this)
     _mockSubs = [
       { id: 'sub-1', endpoint: 'https://push.example/a', p256dh: 'p1', auth_key: 'a1' },
@@ -118,12 +114,11 @@ describe('notifyRow — the push channel fires once per subscribed device, along
     const row = mkRealNotificationRow('0011657');
     await notifyRow(row);
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
-    expect(sendSmsMock).toHaveBeenCalledTimes(1);
     expect(sendWebPushMock).toHaveBeenCalledTimes(2);
   });
 });
 
-describe('deliverNotifications — push fires per row too, same as email/SMS', () => {
+describe('deliverNotifications — push fires per row too, same as email', () => {
   it('two notification rows, one subscriber each -> 2 push sends total', async () => {
     _mockSubs = [{ id: 'sub-1', endpoint: 'https://push.example/a', p256dh: 'p1', auth_key: 'a1' }];
     const rows = [mkRealNotificationRow('0011657'), mkRealNotificationRow('0005183')];

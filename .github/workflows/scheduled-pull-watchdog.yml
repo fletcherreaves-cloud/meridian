@@ -19,7 +19,7 @@
 # whether any run even started. Neither file replaces the other; do not merge them.
 #
 # Detection + retrigger logic (staleness math, GitHub REST calls, at-most-one-retrigger-
-# per-incident throttle via a tracking issue, and — added 2026-12-13 — email/SMS push
+# per-incident throttle via a tracking issue, and — added 2026-12-13 — an email
 # notification + a comment throttle on continued escalation) all live in the script — see
 # its own header comment for the full design.
 

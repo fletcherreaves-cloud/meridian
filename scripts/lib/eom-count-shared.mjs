@@ -12,7 +12,7 @@ import { safeCreateClient } from './safe-supabase-client.mjs';
 import { nextMonthStart } from './month-bounds.mjs';
 import { FOB_CLASSES, normClass, countedDate, fobSnapshotByStore, BELIEVES_DONE_PCT } from '../../src/engine/eom-inventory.js';
 import { buildStoreFobReport } from '../../src/engine/fob-report.js';
-import { sendEmailNotification, sendSmsViaCarrierGateway, triggerLabel } from './resend-notify.mjs';
+import { sendEmailNotification, triggerLabel } from './resend-notify.mjs';
 import { sendWebPush } from './webpush-notify.mjs';
 import { STORE_NAMES, DEFAULT_TARGETS, unpadLoc } from '../../src/constants.js';
 
@@ -144,21 +144,19 @@ async function sendPushNotifications(row, storeInfo) {
   }
 }
 
-// Dispatch #211 — deliver a single fired notification over BOTH channels (email + SMS-via-
-// carrier-gateway). Exported (rather than inlined in the run loop below) so the hook-point
+// Dispatch #211 — deliver a single fired notification by email. Exported (rather than inlined in the run loop below) so the hook-point
 // wiring itself is unit-testable against a mocked resend-notify module, per this repo's own
 // "would this verification still pass if the change were reverted" rule — a test that only
 // exercises resend-notify.mjs directly could not tell "wired in" from "wired in, then deleted".
-// dispatch #216 extended this to a THIRD channel (sendPushNotifications, above) — comment left
-// as "BOTH" historically accurate to #211's own scope; see the #216 comment above for the add.
+// Dispatch #216 added device push alongside it (sendPushNotifications, above). A text-message
+// copy existed until 2026-12-23, when the owner had it removed.
 export async function notifyRow(row) {
   const storeInfo = { loc: row.loc, name: STORE_NAMES[unpadLoc(row.loc)] || row.loc };
   await sendEmailNotification(row, storeInfo);
-  await sendSmsViaCarrierGateway(row, storeInfo);
   await sendPushNotifications(row, storeInfo);
 }
 
-// Every fired notification gets BOTH channels (owner asked for both, not a per-notification
+// Every fired notification gets both email and push (owner asked for every channel, not a per-notification
 // choice) — no per-row filtering or channel selection here.
 export async function deliverNotifications(rows) {
   for (const row of (rows || [])) await notifyRow(row);

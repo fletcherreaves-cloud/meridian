@@ -169,7 +169,7 @@ export const STREAMS = [
   // real, ongoing incident (task #232, open since 2026-09-15/2026-10-22, 1900+/1700+ GitHub
   // issue comments each) that IS still tracked -- stays crit/warn here, Stream Health still
   // shows it, scheduled-pull-watchdog.mjs still retriggers the workflow and comments on the
-  // issue -- but stops PUSHING a notification about it (email/SMS) until the owner is ready to
+  // issue -- but stops PUSHING a notification about it (email) until the owner is ready to
   // work it, per the owner's own "dial back the alerts, this is overkill" request. Read only by
   // scheduled-pull-watchdog.mjs's checkStream(); streamFreshness()/worstStream() below are
   // UNCHANGED by this flag on purpose -- the in-app checklist/badges still show the real

@@ -4,7 +4,7 @@ export default {version:'5.252', date:'2026-08-29', changes:[
   'the exact hook point dispatch #209 deliberately left open pending a provider + recipient. The ' +
   'owner has since added RESEND_API_KEY as a GitHub secret and chosen delivery targets: email to ' +
   'fletcher.reaves@mcreaves.com, and "SMS" via the AT&T email-to-SMS gateway ' +
-  '(3346722598@txt.att.net) sent as a second, short plain-text send through the SAME Resend ' +
+  'sent as a second, short plain-text send through the SAME Resend ' +
   'integration -- no Twilio, no second provider. Every fired notification gets BOTH channels, ' +
   'no per-notification channel selection.' +
   '\n\n' +
