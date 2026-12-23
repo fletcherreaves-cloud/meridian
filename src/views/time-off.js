@@ -23,7 +23,7 @@
 import * as React from 'react';
 import {
   supabase, loadTimeOffPolicies, saveTimeOffPolicies, loadTimeOffAdmins, grantTimeOffAdmin, revokeTimeOffAdmin,
-  loadTimeOffBalances, saveTimeOffBalance, loadTimeOffRequests, submitTimeOffRequest, decideTimeOffRequest,
+  loadTimeOffBalances, saveTimeOffBalance, loadTimeOffRequests, loadTimeOffTeamDays, loadTimeOffTeamNames, submitTimeOffRequest, decideTimeOffRequest,
   cancelTimeOffRequest, awardTimeOff, getTimeOffOverlapCount, loadMayApproveOwnTimeOff, loadTimeOffApprovalRouting, loadTimeOffBlackoutDates, loadDecidableTimeOffKeys, loadOverseenTimeOffKeys,
   loadTimeOffRequestDraft, saveTimeOffRequestDraft, clearTimeOffRequestDraft, loadTimeOffAccountStatus,
   setTimeOffAccountStatus, loadTimeOffExceptionDismissals, dismissTimeOffException, undoTimeOffExceptionDismissal, setTimeOffDismissalsHiddenFromRecent,
@@ -62,7 +62,7 @@ import {
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, fromDisplayAmount, viewAsSimState, inSimScope,
   recordDefaultDays, canBackdateTimeOff,
   buildPatchByLoc, rankLabelForStep, DEFAULT_ESCALATE_HOURS, approverAccessGap, previewApprovalChain, approverNamesFromRouting, timeOffNoticeDetail, upcomingTimeOffFor, isTempCoverageActive, computeCoverageGaps,
-  holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
+  holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy, usesTeamView, teamViewRequests, mergeTeamDays, mergeTeamNames,
   buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, takenScheduledSplit, isApproverViewer, showsApprovals, balanceCarryoverNote, mayOfferDecision, foldName, nameMatches,} from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
@@ -831,7 +831,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
                 h(Avatar, { name: r.name, color: roleColor(r.role), size: 30 }),
                 div({ style: { minWidth: 0 } },
                   div({ style: { fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.name),
-                  div({ style: { fontSize: 12, color: 'var(--text2)' } }, `${fmtDate(r.startDate)}–${fmtDate(r.endDate)} · ${BUCKET_LABEL[r.bucket] || r.bucket}`))),
+                  div({ style: { fontSize: 12, color: 'var(--text2)' } }, r.bucket ? `${fmtDate(r.startDate)}–${fmtDate(r.endDate)} · ${BUCKET_LABEL[r.bucket] || r.bucket}` : fmtSpan(r)))),
             )),
         offThisWeek.length > 0 && div({ style: { fontSize: 12.5, color: 'var(--text2)', marginTop: 12, paddingTop: 12, borderTop: '.5px solid var(--bdr)' } },
           `${offThisWeek.length} teammate${offThisWeek.length === 1 ? '' : 's'} off this store this week`),
@@ -1383,6 +1383,8 @@ export function MyPeopleTab({ roster = [] }) {
 // pending request without leaving the calendar (reuses the SAME decideTimeOffRequest the
 // Approvals tab calls -- onDecided is wired to it one level up, in TimeOffPanel).
 // ============================================================================
+// "Jan 4" or "Jan 4 – Jan 8": the dates alone, for a coworker's approved days in the team view.
+const fmtSpan = r => r.startDate === r.endDate ? fmtDate(r.startDate) : `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`;
 // Short display form for a calendar-pill name: "You" for the signed-in viewer's own time off,
 // else first name + last initial (owner-specified exactly, 2026-12-06 calendar rebuild) -- never
 // a full name, which would crowd a day cell with more than one or two people off.
@@ -1575,7 +1577,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
               h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role) }),
               div(null,
                 div({ style: { fontWeight: 700, fontSize: 12.5 } }, who?.name || who?.email || r.personId),
-                div({ style: { fontSize: 11, color: 'var(--text3)' } }, `${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`)),
+                div({ style: { fontSize: 11, color: 'var(--text3)' } }, r.bucket ? `${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}` : fmtSpan(r))),
             ),
             div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
               h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
@@ -1697,9 +1699,23 @@ export function TakenScheduledLine({ balance, requests = [], policies, maxDates 
     + (dates.length ? ` (${dates.join(', ')}${ts.entries.length > maxDates ? ', …' : ''})` : ''));
 }
 
-export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], roster = [], policies, onClose, onDecide, onPersonSaved, mayDecide = () => true }) {
+// What crew see when they tap a coworker (owner, 2026-12-23): the name and approved days off.
+export function TeammateCard({ person, requests = [], onClose }) {
+  const today = dKey(new Date());
+  const days = requests.filter(r => r.personId === person.personId && r.status === 'approved' && r.endDate >= today)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  return h(ToModal, { title: person.name, icon: h(Avatar, { name: person.name, color: roleColor(null) }), onClose },
+    div({ 'data-teammate-card': true, style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 8 } },
+      div({ style: { fontSize: 13, fontWeight: 700 } }, 'Approved time off'),
+      !days.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'No approved time off coming up.')
+        : days.map(r => div({ key: r.id, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
+          h(DateChip, { iso: r.startDate }), span({ style: { fontWeight: 700, fontSize: 12 } }, fmtSpan(r))))));
+}
+
+export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], roster = [], policies, onClose, onDecide, onPersonSaved, mayDecide = () => true, teamView = false }) {
   const [busyId, setBusyId] = useState(null);
   if (!person) return null;
+  if (teamView) return h(TeammateCard, { person, requests, onClose });
   const year = YEAR();
   const vacBal = person.personId ? balances.find(b => b.personId === person.personId && b.bucket === 'vacation' && b.year === year) : null;
   const ptoBal = person.personId ? balances.find(b => b.personId === person.personId && b.bucket === 'pto' && b.year === year) : null;
@@ -9632,7 +9648,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         }
       }
       setMe(myProfile);
-      const [adminRows, pol, bal, reqs, route, tempCov, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails, links, tiers, balNext] = await Promise.all([
+      const teamView = !!myProfile && usesTeamView({ role: myProfile.role });
+      const [adminRows, pol, bal, reqRows, route, tempCov, black, ownProfRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails, links, tiers, balNext, teamDays, teamNames] = await Promise.all([
         loadTimeOffAdmins(), loadTimeOffPolicies(), loadTimeOffBalances({ year: YEAR() }), loadTimeOffRequests({}),
         loadTimeOffApprovalRouting(), loadTimeOffTempCoverage(), loadTimeOffBlackoutDates(), loadTimeOffEligibleProfiles(),
         loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
@@ -9640,7 +9657,14 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         loadTimeOffIdentityLinks(), loadTimeOffBenefitTiers(),
         // Next year's balances, for the request form only (a Dec request for Jan dates is checked against next year's row).
         loadTimeOffBalances({ year: YEAR() + 1 }),
+        // Crew see coworkers as names and approved days (usesTeamView); everyone else reads the full rows above.
+        teamView ? loadTimeOffTeamDays() : null, teamView ? loadTimeOffTeamNames() : null,
       ]);
+      const amIAdmin = !!myProfile && (myProfile.role === 'admin' || myProfile.role === 'owner' || adminRows.some(a => a.personId === myProfile.id));
+      const teamOnly = teamView && !amIAdmin;
+      const reqs = !teamOnly ? reqRows : teamDays ? mergeTeamDays(reqRows, teamDays)
+        : teamViewRequests(reqRows, { personId: myProfile.id, routingRows: route, tempCoverageRows: tempCov });
+      const profRows = teamOnly && teamNames ? mergeTeamNames(ownProfRows, teamNames) : ownProfRows;
       setAdmins(adminRows);
       setPolicies(pol);
       setBenefitTiers(tiers);
@@ -9659,7 +9683,6 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       setBalanceChangeRequests(balChanges);
       setLifelenzRoster(lzRoster || []);
       setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact, orgEmails, identityLinks: links }));
-      const amIAdmin = !!myProfile && (myProfile.role === 'admin' || myProfile.role === 'owner' || adminRows.some(a => a.personId === myProfile.id));
       setIsAdmin(amIAdmin);
       // Only Sync Exceptions reads the roster change log, and only admins see that tab -- skip the
       // request for everyone else. null = log unavailable (draft migration not run yet) -> the
@@ -9797,7 +9820,6 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // engine/view-as.js validated as strictly below the real role, so `|| !!viewAsRole` can never simulate an equal or higher one.
   const simState = viewAsSimState({ isAdmin: isAdmin || !!viewAsRole, viewAsRole, viewAsScope, staffAssignments });
   const { simulating, simAltitude } = simState;
-  const simRequests = simulating ? requests.filter(r => inSimScope(r.loc, simState)) : requests;
   const simBalances = simulating ? balances.filter(b => inSimScope(b.loc, simState)) : balances;
   const simRoster = simulating ? eligibleRoster.filter(r => inSimScope(r.loc, simState)) : eligibleRoster;
   // `meView` overrides ONLY `role` (and, for a store-tier simulation, `accessible_locs`, so
@@ -9809,6 +9831,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // reflect the SIMULATED role's authority (e.g. "View as GM" can no longer see the OM/DO-only
   // balance-change decision section) with no changes needed inside ApprovalsTab itself.
   const meView = simulating ? { ...me, role: viewAsRole, accessible_locs: simAltitude === 'store' ? (Array.isArray(viewAsScope) ? viewAsScope : [viewAsScope]) : me?.accessible_locs } : me;
+  // Previewing a crew role shows coworkers the way crew see them; a real crew sign-in already loaded them that way.
+  const teamView = usesTeamView({ role: meView?.role, isAdmin: isAdmin && !simulating });
+  const shownRequests = simulating && teamView ? teamViewRequests(requests, { personId: me?.id }) : requests;
+  const simRequests = simulating ? shownRequests.filter(r => inSimScope(r.loc, simState)) : requests;
   const simScopeLabel = simulating ? (Array.isArray(viewAsScope) ? (viewAsScope.length === 1 ? sName(unpadLoc(viewAsScope[0])) : viewAsScope.length + ' stores') : simAltitude === 'store' ? sName(unpadLoc(viewAsScope)) : viewAsScope ? viewAsScope : null) : null;
 
   // Approvals shows while something is waiting, or for an approver-level viewer with nothing waiting (isApproverViewer).
@@ -9921,7 +9947,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       phLabel('flask', 'Showing invented demo data -- not real employees or balances. Browsing every tab is safe; an action button (Approve/Deny/etc.) still calls the real backend and will fail harmlessly against these fake ids, so prefer looking over clicking during a demo.', { top: true }))),
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
-      tab === 'request' && h(RequestTab, { me, balances, nextYearBalances, policies, requests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
+      tab === 'request' && h(RequestTab, { me, balances, nextYearBalances, policies, requests: shownRequests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
       tab === 'calendar' && h(TeamCalendarTab, { me: meView, mayDecide, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }
         // Same silent-failure trap as ApprovalsTab's decide() (that function's own comment has
@@ -9961,7 +9987,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'settings' && (effectiveAdmin || iOversee) && h(AdminSettingsTab, { policies, routing: allRouting, tempCoverage, blackouts, admins, roster: eligibleRoster, profiles, onChanged: loadAll, staffAssignments, prefill: routingPrefill, benefitTiers, readOnly: !effectiveAdmin, pendingInvites }),
     ),
     personModal && h(PersonDrilldownModal, {
-      person: personModal, me: meView, isAdmin: effectiveAdmin, balances: balancesBothYears, requests, accountStatus, statusChanges, staffAssignments, roster: eligibleRoster, policies,
+      person: personModal, me: meView, isAdmin: effectiveAdmin, balances: balancesBothYears, requests: shownRequests, accountStatus, statusChanges, staffAssignments, roster: eligibleRoster, policies,
+      teamView: teamView && personModal.personId !== me?.id && !shownRequests.some(r => r.personId === personModal.personId && !r.limited),
       onClose: () => setPersonModal(null), onPersonSaved: loadAll, mayDecide,
       onDecide: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }

@@ -853,3 +853,12 @@ mode, not just in isolation.
   (v6.255) lacked the no-store dismissal key fix and showed two district-level people as still open.
 - **Queued follow-up (owner ask):** each Sync Exceptions entry should show a suggested match and why (same email,
   same name at the same store, matching LifeLenz id), or say "No likely match".
+
+## Team view for crew (2026-12-23, owner: "Hide coworker details")
+Below GM a coworker is a name plus approved days off, nothing else. GM and above, Time Off admins, and named approvers (for the
+people they approve) keep full details; everyone keeps all of their own.
+- Rule: `usesTeamView()` in `src/engine/time-off.js`, and `time_off_is_leader()` in the database. Both use the same role ranks; change them together.
+- Database: `supabase/schema-timeoff-team-view-2026-12-23.sql`. Crew get teammates only from `time_off_team_days()` and `time_off_team_names()`.
+  `time_off_team_names()` also returns role and org key for GM-and-above people: the request form needs them to resolve approvers.
+- Any new screen that shows a coworker to crew must read those two functions, not the tables. `TeammateCard` is the crew version of the person card.
+- Tests: `src/__tests__/timeoff-team-view-2026-12-23.test.js` (renders the whole panel).

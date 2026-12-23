@@ -77,6 +77,32 @@ export function mayOfferDecision({ isAdmin = false, leadersCanDecide = false, vi
     || (!!viewer?.id && isApproverViewer({ role: null, personId: viewer.id, routingRows, tempCoverageRows }));
 }
 
+// Team view for crew (owner, 2026-12-23): below GM, a coworker shows as a name and approved days off. GM and above and Time Off admins
+// see full details; a named approver sees full details for the people they approve. The database enforces the same rule
+// (supabase/schema-timeoff-team-view-2026-12-23.sql); this is what the screens use, and what "View as" a crew role previews.
+export function usesTeamView({ role, isAdmin = false } = {}) {
+  return !isAdmin && !(TIME_OFF_ROLE_RANK[role] <= APPROVER_ROLE_MAX_LEVEL);
+}
+// What a team-view person may see of a coworker's request: approved dates only. `limited` marks the row for the screens.
+const _teamDay = r => ({ id: r.id, personId: r.personId, loc: r.loc, startDate: r.startDate, endDate: r.endDate, status: 'approved', bucket: null, daysRequested: null, note: null, limited: true });
+export function teamViewRequests(requests = [], { personId, routingRows = [], tempCoverageRows = [] } = {}) {
+  const l = x => unpadLoc(x || ''), has = (locs, loc) => (locs || []).some(x => l(x) === l(loc));
+  const approves = r => (routingRows || []).some(a => a.approverPersonId === personId && (a.personId === r.personId || (a.loc && l(a.loc) === l(r.loc)) || (a.patch && has(a.patchLocs, r.loc))))
+    || (tempCoverageRows || []).some(c => c.coveringPersonId === personId && ((c.personId && c.personId === r.personId) || (c.loc && l(c.loc) === l(r.loc)) || has(c.patchLocs, r.loc)));
+  return requests.flatMap(r => (r.personId === personId || approves(r)) ? [r] : r.status === 'approved' ? [_teamDay(r)] : []);
+}
+// The database's own answers joined up: the rows this person may read in full, plus the team's approved days and names.
+export function mergeTeamDays(requests = [], teamDays = []) {
+  const have = new Set(requests.map(r => r.id));
+  return [...requests, ...teamDays.filter(d => !have.has(d.id)).map(_teamDay)];
+}
+export function mergeTeamNames(profiles = [], teamNames = []) {
+  const have = new Set(profiles.map(p => p.id));
+  return [...profiles, ...teamNames.filter(n => !have.has(n.id)).map(n => ({
+    id: n.id, name: n.name, email: null, role: n.role || null, person: n.person || null, accessible_locs: n.locs || [], disabled_at: n.inactive ? 'inactive' : null,
+  }))];
+}
+
 // ============================================================================
 // View As Role scoping for Time Off (owner ask, 2026-12-07: "fix the me mimicking as role to
 // work in this time off section... simulate approving time off and other factors"). Pure
