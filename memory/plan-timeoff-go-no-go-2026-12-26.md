@@ -33,7 +33,7 @@ has an owner answer. A "not yet" in D does not block Jan 1.
 | A5 | Time Off admins in place | 2 admins, 1 super admin, as profiles today; the backup admin's grant applies when their staged invite is sent (v6.287) | `time_off_admins` |
 | A6 | Balances match the owner's staging sheet, signed off by the super admin | Open: sheet being checked by the owner and the super admin | Owner + super admin |
 | A7 | ~~Staging-sheet bulk import (#2616) dry run~~ | Dropped Dec 21 (owner): #2616 closed unmerged. The sheet was already imported through the regular Bulk Import on Dec 19, and its "All stores" fix is on main separately. | n/a |
-| A8 | Email allow-list proven: one send to an address outside the list is refused | Open. Needs recipient mode on, which is the owner's switch. Proposed: turn it on for the test group only and prove it then. | Owner's go, then Mise |
+| A8 | Email allow-list proven: one send to an address outside the list is refused | Open. Needs recipient mode on, which is the owner's switch. Proposed: prove it when the owner says "start emails", before the first real batch. | Owner's go, then Mise |
 | A9 | Owner's own Time Off-only test account | Done Dec 21: owner's existing test login re-enabled as Time Off-only, SM/AM/DM at 3708, its requests routed to the owner, 2027 test balance 10 vacation / 3 PTO / 2 holiday, still flagged is_test. Checked as that user through RLS: Time Off-only true, sees only its own 3 balance rows. Owner OK'd switching its role to test other levels. | Owner signs in on his phone |
 | A10 | Approvers are invited before their crews | Open. Re-measured Dec 22: 161 of 170 rules still wait for a first sign-in. Dec 21: only 9 of 170 routing rules have an approver who has signed in; 37 approvers (26 store, 11 personal) have no login yet. A rule waits until its approver signs in, and until then that person's requests go to the org-wide catch-all (an office staff approver). Send the approver batch first, or accept that early requests land on the catch-all. | Owner, invite order |
 
@@ -57,12 +57,13 @@ has an owner answer. A "not yet" in D does not block Jan 1.
 
 | # | Decision | Needed by |
 |---|---|---|
-| C1 | Test group: names, and their emails confirmed | Before the test, by Dec 24 if possible |
+| C1 | Test group | Dropped Dec 23 by the owner. Replaced by the run-through in `finding-timeoff-runthrough-2026-12-23.md` (passed), plus one real sign-in each by the owner and the super admin |
 | C2 | What the 14 no-store support staff can see beyond Time Off | Dec 23 |
-| C3 | Who approves the 3 office staff (owner is asking the office lead; until then they stay on the admin bell). Owners: decided Dec 21, owners do not need approvers. | Dec 23 |
+| C3 | Who approves the 3 office staff | Done Dec 23: a three-step chain named by the owner, 48 hours a step. Owners do not need approvers. |
 | C4 | "Start emails": until then send-push stays on HOLD and the email path goes to the owner only | Before wave 1 invites |
 | C5 | Taken / Scheduled split | Done: merged Dec 21 as v6.290 under the owner's rule that verified changes merge to main until the first invite batch goes out |
-| C7 | Block Time Off admins from approving their own request | Done Dec 23 (v6.313): blocked for the backup admin and all future admins; the owner and the super admin keep it |
+| C7 | Block Time Off admins from approving their own request | Done Dec 23 (v6.313, database rule live and proven): blocked for the backup admin and all future admins; the owner and the super admin keep it |
+| C8 | Coworker privacy question from the run-through (details with the owner) | Before invites, Dec 27 |
 | C6 | Payback rule: how earned days are counted when someone leaves before their 1-year anniversary | Not blocking Jan 1 |
 
 ## D. Nice to have, does not block Jan 1

@@ -7,7 +7,7 @@ import { friendlyAuthError } from '../lib/auth-errors.js';
 import { clearDeviceDataCache, claimSnapshotOwner } from '../lib/device-cache.js';
 import { canSeePanel, getOrgRoles, getGloballyDisabledPanels } from '../engine/permissions.js';
 import { isRestrictedToTimeOffOnly } from '../app/panel-registry.js';
-import { setLeanTimeOffStartup } from '../lib/lean-startup.js';
+import { setLeanTimeOffStartup, getLeanTimeOffStartup } from '../lib/lean-startup.js';
 
 const { useState, useEffect } = React;
 const h = React.createElement;
@@ -470,10 +470,10 @@ function NotificationConsentScreen({ onDone }) {
 
   if (capability === 'checking') return null; // avoid a flash of the wrong affordance
 
-  const copy = div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.6 } },
-    'Meridian can send push alerts straight to this device — a sudden sales swing, a schedule ',
-    'change, an inventory count reminder, scoped to your role. It’s entirely optional, and ',
-    'you can turn it on or off anytime from the 🔔 bell in the top bar.');
+  // Time Off only accounts never get the operations alerts, so describe the ones they do get (run-through, 2026-12-23).
+  const copy = div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.6 } }, getLeanTimeOffStartup()
+    ? 'Get an alert on this device when your time off request is approved or denied, or when a request needs your decision. It’s optional, and you can turn it on or off anytime in your Profile.'
+    : 'Meridian can send push alerts straight to this device — a sudden sales swing, a schedule change, an inventory count reminder, scoped to your role. It’s entirely optional, and you can turn it on or off anytime from the 🔔 bell in the top bar.');
 
   if (capability === 'unsupported' || capability === 'ios-install' || capability === 'denied') {
     const note = capability === 'ios-install'

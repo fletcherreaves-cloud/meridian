@@ -334,7 +334,9 @@ export const STREAMS = [
   // anything in the app has started reading the data yet. `dt` is a genuine completed-day
   // business date here (not a forward-looking schedule field), so no updatedAt-style clamp
   // workaround is needed the way lifelenz_schedule's entry above needed one.
-  { key: 'qsrMcp', label: 'QSRSoft MCP (Time Slice Summary)', dsField: 'qsrMcpTimeSliceRows', dateField: 'dt', cadenceDays: 1, group: 'sales', vendor: 'QSRSoft Native MCP Server (OAuth2)', what: "Time Slice Summary + Service Time Statistics via QSRSoft's sanctioned OAuth2 API — the compliant alternative to credential-login scraping." },
+  // Each day's rows land the next morning about 5:30am CT, ~59h after the row date's midnight, so the watchdog's default 40h limit alarmed at
+  // 10am every day (Dec 18-23 2026, all false). 62h stays quiet on a normal day and alarms the same morning if a pull is missed.
+  { key: 'qsrMcp', label: 'QSRSoft MCP (Time Slice Summary)', dsField: 'qsrMcpTimeSliceRows', dateField: 'dt', cadenceDays: 1, watchdogGraceHours: 38, group: 'sales', vendor: 'QSRSoft Native MCP Server (OAuth2)', what: "Time Slice Summary + Service Time Statistics via QSRSoft's sanctioned OAuth2 API — the compliant alternative to credential-login scraping." },
   // ── Added 2026-09-16 (coverage audit) — 8 streams already eager-loaded into ds and consumed
   // by a live panel (Performance Reviews' auto-populate, One Pager, At-A-Glance's forecast) but
   // never covered here. Confirmed via a dedicated agent pass before adding, per this file's own

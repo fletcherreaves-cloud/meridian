@@ -215,6 +215,12 @@ export function commNeedsAttention({ logRows = [], suppressions = [], inviteStat
 // ── Who is this address? ────────────────────────────────────────────────────────────────────────
 // roster: Time Off eligible roster rows ({personId, name, email, loc}); profiles: {id, name, email, accessible_locs};
 // pendingInvites: camelCase rows ({email, stagedName, stagedLoc}). Returns resolve(email, profileId) -> {name, loc, personId}.
+// Meridian's own data alerts also go out as texts, through a phone carrier's email-to-text address (number@txt.att.net). They land in the same log but are
+// nobody's email, so they get a plain label and no "Fix email" (owner, 2026-12-23: "noticed, lack of name").
+export const TEXT_ALERT_LABEL = 'Text alert to a phone (system)';
+const TEXT_GATEWAYS = /@(txt|mms)\.att\.net$|@(vtext|vzwpix)\.com$|@tmomail\.net$|@messaging\.sprintpcs\.com$/;
+export const isTextAlertAddress = (email) => TEXT_GATEWAYS.test(normEmail(email));
+
 export function buildPersonResolver({ roster = [], profiles = [], pendingInvites = [] } = {}) {
   const byId = new Map(), byEmail = new Map();
   const put = (id, email, v) => {
@@ -231,7 +237,7 @@ export function buildPersonResolver({ roster = [], profiles = [], pendingInvites
   for (const i of pendingInvites) put(null, i.email, { name: i.stagedName || null, loc: i.stagedLoc ? String(i.stagedLoc).replace(/^0+/, '') : null, personId: null });
   return (email, profileId) => {
     const a = (profileId && byId.get(profileId)) || byEmail.get(normEmail(email)) || null;
-    return { name: a?.name || null, loc: a?.loc || null, personId: a?.personId || profileId || null };
+    return { name: a?.name || (isTextAlertAddress(email) ? TEXT_ALERT_LABEL : null), loc: a?.loc || null, personId: a?.personId || profileId || null };
   };
 }
 
