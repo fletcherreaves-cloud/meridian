@@ -23,13 +23,17 @@ describe('qsrsoft-mcp-pull: yesterday missing overrides the 24h gate', () => {
     expect(r).toMatchObject({ skip: true, reason: 'paused' });
   });
 
-  it('a late store is chased again after 4 hours, not every hour, and a pause still wins (2026-12-23)', async () => {
+  it('a late store is chased at every hourly tick, and a pause still wins (2026-12-23)', async () => {
     const at = h => new Date(Date.now() - h * 3600e3);
     const late = { lateStores: ['0031357'] };
-    expect((await shouldSkipRun(stub([]), at(2), late)).skip).toBe(true);
-    expect(await shouldSkipRun(stub([]), at(5), late)).toMatchObject({ skip: false, reason: 'late-stores' });
+    expect((await shouldSkipRun(stub([]), at(0.5), late)).skip).toBe(true);
+    expect(await shouldSkipRun(stub([]), at(59 / 60), late)).toMatchObject({ skip: false, reason: 'late-stores' });
     expect((await shouldSkipRun(stub([]), at(5), { lateStores: [] })).skip).toBe(true);
     expect((await shouldSkipRun(stub([{ key: 'qsrsoft-mcp-pull.yml', cadence_minutes: null, paused: true, paused_reason: 'x' }]), at(5), late)).skip).toBe(true);
+  });
+  it('a late-store run asks for that one day, not the whole week', async () => {
+    const src = (await import('node:fs')).readFileSync('scripts/qsrsoft-mcp-pull.mjs', 'utf8');
+    expect(src).toContain("pullDatesPure(lastClosedISO, gate.reason === 'late-stores' ? 1 : DAYS_BACK)");
   });
   it('lateStoresPure: missing from either table, compared with the day before', () => {
     expect(lateStoresPure([{ last: ['a', 'b'], prior: ['a', 'b'] }, { last: ['a'], prior: ['a', 'b'] }])).toEqual(['b']);
