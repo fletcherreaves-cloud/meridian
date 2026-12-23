@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // scripts/eom-notification-resend.mjs — dispatch #228: on-demand "regenerate with fresh data and
-// resend" for the per-store EOM count-completion notification (email + SMS + push, dispatch
+// resend" for the per-store EOM count-completion notification (email + push, dispatch
 // #209/#211/#216) — NOT the EOM Digest roll-up (that already has its own on-demand resend via
 // scripts/eom-digest-send.mjs / trigger-dar-sync's `digest` workflow entry).
 //
@@ -23,7 +23,7 @@
 // from whatever qsr_onhand currently holds, which is exactly what "regenerate" means when a GM's
 // correction has already landed via the normal pull cadence.
 //
-// Required env: VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY (email/SMS),
+// Required env: VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY (email),
 //   VITE_VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY (push) — same as qsrsoft-onhand-pull.yml's own
 //   notification-send env block. No QSRSoft/Playwright credentials needed (no live pull here).
 // CLI/env args:

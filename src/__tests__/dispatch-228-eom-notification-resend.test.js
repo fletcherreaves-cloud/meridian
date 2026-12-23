@@ -44,13 +44,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../../scripts/lib/safe-supabase-client.mjs', () => ({ safeCreateClient: () => null }));
 
 const sendEmailMock = vi.fn().mockResolvedValue(true);
-const sendSmsMock = vi.fn().mockResolvedValue(true);
 vi.mock('../../scripts/lib/resend-notify.mjs', async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
     sendEmailNotification: (...args) => sendEmailMock(...args),
-    sendSmsViaCarrierGateway: (...args) => sendSmsMock(...args),
   };
 });
 
@@ -60,7 +58,7 @@ import {
 import { notifyRow } from '../../scripts/lib/eom-count-shared.mjs';
 import { triggerLabel, buildEmailContent } from '../../scripts/lib/resend-notify.mjs';
 
-beforeEach(() => { sendEmailMock.mockClear(); sendSmsMock.mockClear(); });
+beforeEach(() => { sendEmailMock.mockClear(); });
 
 const PERIOD = '2026-08';
 const LOC = '0003708';
@@ -173,7 +171,6 @@ describe('the real send pipeline accepts a buildResendRow() row unmodified', () 
     const row = buildResendRow('0011657', PERIOD, rows, { asOf: ASOF }); // Purcell, per STORE_NAMES
     await notifyRow(row);
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
-    expect(sendSmsMock).toHaveBeenCalledTimes(1);
     const [emailRow, storeInfo] = sendEmailMock.mock.calls[0];
     expect(emailRow).toBe(row);
     expect(storeInfo.name).toBe('Purcell');
@@ -208,6 +205,5 @@ describe('resendNotificationForStore — graceful no-op when Supabase is unavail
     const result = await resendNotificationForStore(LOC, PERIOD, { dateStr: '2026-08-31', asOf: ASOF });
     expect(result).toBeNull();
     expect(sendEmailMock).not.toHaveBeenCalled();
-    expect(sendSmsMock).not.toHaveBeenCalled();
   });
 });

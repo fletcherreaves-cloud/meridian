@@ -9,7 +9,7 @@ the owner providing a provider + recipient. The owner has now:
 - Added `RESEND_API_KEY` as a GitHub Actions repo secret (confirmed by the owner, not yet
   independently verified by a real send — Task 3 below is that verification).
 - Chosen the delivery targets: **email** to `fletcher.reaves@mcreaves.com`, and **"SMS"** via the
-  AT&T email-to-SMS gateway (`3346722598@txt.att.net`) — sent as a second, plain-text-formatted
+  AT&T email-to-SMS gateway (address removed 2026-12-23) — sent as a second, plain-text-formatted
   email through the SAME Resend integration. No Twilio, no second provider. This means "email and
   SMS" is really "two Resend sends with different recipients and formatting," not two integrations.
 
@@ -29,7 +29,7 @@ the owner providing a provider + recipient. The owner has now:
    `STORE_NAMES`/similar already imported elsewhere in this repo — check before adding a new
    lookup).
 2. `sendSmsViaCarrierGateway(row, storeInfo)` — same Resend API call, `to:
-   '3346722598@txt.att.net'`, but the body must be SHORT plain text (carrier email-to-SMS gateways
+   <address removed 2026-12-23>`, but the body must be SHORT plain text (carrier email-to-SMS gateways
    often truncate or reject long/HTML content) — one or two sentences: store name, trigger
    class(es), a one-line status summary for the classes that matter most (don't try to cram all
    four classes' detail into a text — pick what's most decision-relevant, e.g. "Purcell: Food+Cond

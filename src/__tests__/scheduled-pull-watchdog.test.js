@@ -222,18 +222,18 @@ describe('checkStream() — real detection + retrigger against a mocked GitHub A
   // false-positive staleness buried a real ~8-day outage inside 500+ unthrottled escalation
   // comments with zero push notification of any kind. See scripts/scheduled-pull-watchdog.mjs's
   // header comment and memory/finding-lifelenz-dar-watchdog-datecol-2026-12-13.md.
-  it('first detection (new issue) sends an immediate email AND SMS', async () => {
+  it('first detection (new issue) sends one immediate email', async () => {
     const { impl } = makeFetchImpl({ openIssue: null });
     const { impl: notifyImpl, sends } = makeNotifyImpl();
     const fetchLatest = vi.fn(async () => '2026-08-26');
     const result = await checkStream('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
 
     expect(result.action).toBe('retriggered');
-    expect(sends.length).toBe(2); // email + SMS
+    expect(sends.length).toBe(1);
     expect(sends.some(s => s.subject.includes('LifeLenz labor/schedule'))).toBe(true);
   });
 
-  it('continued escalation past the throttle window comments AND sends an email, but no SMS', async () => {
+  it('continued escalation past the throttle window comments AND sends an email', async () => {
     const existing = { number: 7, title: '🟡 Scheduled pull may be stale: LifeLenz labor/schedule', created_at: '2026-08-20T00:00:00Z' };
     // Last comment was 13h before NOW -- past NOTIFY_THROTTLE_HOURS (12h) -- so this escalates.
     const comments = [{ created_at: new Date(NOW.getTime() - 13 * 3.6e6).toISOString() }];
@@ -245,7 +245,7 @@ describe('checkStream() — real detection + retrigger against a mocked GitHub A
     expect(result.action).toBe('escalated');
     const commentCall = calls.find(c => c.url.includes('/issues/7/comments') && c.method === 'POST');
     expect(commentCall, 'past the throttle window -- expected a new comment').toBeTruthy();
-    expect(sends.length).toBe(1); // email only, no repeat SMS
+    expect(sends.length).toBe(1);
   });
 
   it('continued staleness WITHIN the throttle window does not comment or notify again', async () => {
@@ -351,7 +351,7 @@ describe('listIssueComments() — pagination fix for issues past 100 comments (2
 // Sales Ledger are both long-known, deliberately deferred outages (task #232) that should stay
 // tracked (GH issue, retrigger) but stop pushing a notification every cycle.
 describe('checkStream() — notifyMuted streams (2026-12-13)', () => {
-  it('a muted stream (salesLedger) still retriggers + opens an issue, but sends NO email/SMS', async () => {
+  it('a muted stream (salesLedger) still retriggers + opens an issue, but sends NO email', async () => {
     const { impl, calls } = makeFetchImpl({ openIssue: null });
     const { impl: notifyImpl, sends } = makeNotifyImpl();
     const fetchLatest = vi.fn(async () => '2026-08-26');
@@ -420,7 +420,7 @@ describe('checkStream() with `collect` — digest mode (2026-12-13)', () => {
   });
 });
 
-describe('sendDigest() — one combined email (and conditional SMS) per run', () => {
+describe('sendDigest() — one combined email per run', () => {
   it('sends nothing when the collect array is empty', async () => {
     const { impl: notifyImpl, sends } = makeNotifyImpl();
     await sendDigest([], notifyImpl);
@@ -434,7 +434,7 @@ describe('sendDigest() — one combined email (and conditional SMS) per run', ()
       { kind: 'first', label: 'Cash Sheet (email)', staleHours: 61.5, thresholdHours: 40 },
       { kind: 'continued', label: 'Daily Glimpse (email)', staleHours: 61.0, thresholdHours: 40, issueNumber: 2301 },
     ], notifyImpl);
-    expect(sends.length).toBe(2); // one combined email + one combined SMS (first detections present) -- not three of each
+    expect(sends.length).toBe(1); // one combined email, not three
     const email = sends[0];
     expect(email.text).toContain('Sales Ledger (email)');
     expect(email.text).toContain('Cash Sheet (email)');
@@ -442,19 +442,19 @@ describe('sendDigest() — one combined email (and conditional SMS) per run', ()
     expect(email.text).toContain('#2301');
   });
 
-  it('sends one email only (no SMS) when every entry is a continued escalation, nothing NEW', async () => {
+  it('sends one email when every entry is a continued escalation, nothing NEW', async () => {
     const { impl: notifyImpl, sends } = makeNotifyImpl();
     await sendDigest([{ kind: 'continued', label: 'Daily Glimpse (email)', staleHours: 61, thresholdHours: 40, issueNumber: 2301 }], notifyImpl);
-    expect(sends.length).toBe(1); // email only, no SMS -- nothing NEW this run
+    expect(sends.length).toBe(1);
   });
 
-  it('sends exactly one SMS (not one per stream) when multiple first detections land in the same run', async () => {
+  it('sends exactly one email (not one per stream) when multiple first detections land in the same run', async () => {
     const { impl: notifyImpl, sends } = makeNotifyImpl();
     await sendDigest([
       { kind: 'first', label: 'Sales Ledger (email)', staleHours: 61.5, thresholdHours: 40 },
       { kind: 'first', label: 'Cash Sheet (email)', staleHours: 61.5, thresholdHours: 40 },
     ], notifyImpl);
-    expect(sends.length).toBe(2); // one email + one SMS, not two of each
+    expect(sends.length).toBe(1);
   });
 });
 

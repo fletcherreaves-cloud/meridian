@@ -1,13 +1,13 @@
 // @ts-nocheck
-// Dispatch #211 — unit tests for scripts/lib/resend-notify.mjs's real email + SMS-via-carrier-
-// gateway delivery. Mocked global.fetch throughout — zero real network calls, per this repo's
+// Dispatch #211 — unit tests for scripts/lib/resend-notify.mjs's real email
+// delivery. Mocked global.fetch throughout — zero real network calls, per this repo's
 // verification bar for a live external credential (the actual RESEND_API_KEY validity, delivery
-// without a verified domain, and AT&T gateway delivery are NOT provable from a sandbox; see
+// without a verified domain are NOT provable from a sandbox; see
 // scripts/test-eom-notification-send.mjs for the live smoke test these functions also power).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
-  sendEmailNotification, sendSmsViaCarrierGateway, buildEmailContent, buildSmsBody,
-  triggerLabel, EMAIL_TO, SMS_TO, fobComponentsTableHtml,
+  sendEmailNotification, buildEmailContent,
+  triggerLabel, EMAIL_TO, fobComponentsTableHtml,
 } from '../../scripts/lib/resend-notify.mjs';
 
 const ROW = {
@@ -284,24 +284,6 @@ describe('buildEmailContent — dispatch #214, FOB tool links "Investigate furth
   });
 });
 
-describe('buildSmsBody', () => {
-  it('is short plain text, store name, trigger class(es), a decision-relevant status line, no KB links, no HTML', () => {
-    const body = buildSmsBody(ROW, STORE_INFO);
-    expect(body.length).toBeLessThanOrEqual(300);
-    expect(body).toContain('Purcell');
-    expect(body).toMatch(/Food/);
-    expect(body).toMatch(/Condiment/);
-    expect(body).not.toContain('<'); // no HTML markup
-    expect(body).not.toContain('support.qsrsoft.com'); // no KB links in SMS
-  });
-
-  it('hard-truncates to under ~300 chars even with a very long store name', () => {
-    const longStore = { loc: '0011657', name: 'A'.repeat(400) };
-    const body = buildSmsBody(ROW, longStore);
-    expect(body.length).toBeLessThanOrEqual(300);
-  });
-});
-
 describe('sendEmailNotification — Resend API request shape', () => {
   it('POSTs to the Resend API with the correct URL, auth header, from, and recipient', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
@@ -326,26 +308,7 @@ describe('sendEmailNotification — Resend API request shape', () => {
   });
 });
 
-describe('sendSmsViaCarrierGateway — Resend API request shape', () => {
-  it('POSTs to the same Resend API but to the AT&T gateway address with a plain-text body', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
-    global.fetch = fetchMock;
-
-    const ok = await sendSmsViaCarrierGateway(ROW, STORE_INFO);
-
-    expect(ok).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, opts] = fetchMock.mock.calls[0];
-    expect(url).toBe('https://api.resend.com/emails');
-    const body = JSON.parse(opts.body);
-    expect(body.to).toEqual([SMS_TO]);
-    expect(body.to).toEqual(['3346722598@txt.att.net']);
-    expect(body.text).toBeTruthy();
-    expect(body.html).toBeUndefined(); // plain text only for the carrier gateway
-  });
-});
-
-describe('error handling — both functions warn and return false, never throw', () => {
+describe('error handling — sends warn and return false, never throw', () => {
   it('sendEmailNotification: a non-2xx Resend response warns and resolves false', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 422, text: async () => 'invalid recipient' });
@@ -357,11 +320,11 @@ describe('error handling — both functions warn and return false, never throw',
     expect(warnSpy.mock.calls.some(c => c.join(' ').includes('422'))).toBe(true);
   });
 
-  it('sendSmsViaCarrierGateway: a thrown fetch error warns and resolves false, does not throw', async () => {
+  it('sendEmailNotification: a thrown fetch error warns and resolves false, does not throw', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     global.fetch = vi.fn().mockRejectedValue(new Error('network down'));
 
-    await expect(sendSmsViaCarrierGateway(ROW, STORE_INFO)).resolves.toBe(false);
+    await expect(sendEmailNotification(ROW, STORE_INFO)).resolves.toBe(false);
     expect(warnSpy).toHaveBeenCalled();
     expect(warnSpy.mock.calls.some(c => c.join(' ').includes('network down'))).toBe(true);
   });

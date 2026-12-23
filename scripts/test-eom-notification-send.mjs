@@ -4,11 +4,9 @@
 // A mocked-fetch unit test (src/__tests__/resend-notify.test.js) proves the send functions build
 // correct Resend API requests. It cannot prove RESEND_API_KEY is a valid live credential, that
 // Resend's shared onboarding@resend.dev sender actually delivers to an arbitrary recipient
-// without a verified domain, or that the AT&T email-to-SMS gateway address actually arrives as a
-// text on a phone. Those are real unknowns only a live send answers.
+// without a verified domain. Those are real unknowns only a live send answers.
 //
-// Sends ONE real test email (to fletcher.reaves@mcreaves.com) and ONE real test text (to the
-// AT&T gateway) using the ACTUAL Task 1 send functions — not a copy, not a curl approximation —
+// Sends ONE real test email using the ACTUAL Task 1 send functions — not a copy, not a curl approximation —
 // with obviously-fake content so nothing reads as a real EOM count event.
 //
 // Run manually (needs a real RESEND_API_KEY in the environment):
@@ -21,9 +19,9 @@
 // This script cannot be run by the agent that wrote it — GitHub Actions secrets (RESEND_API_KEY)
 // are only available inside an actual triggered Actions run, never in the sandboxed dev
 // environment. Live delivery confirmation is a post-merge step: the PM triggers this (or the
-// workflow_dispatch input) and the owner confirms both messages actually arrived.
+// workflow_dispatch input) and the owner confirms the message actually arrived.
 
-import { sendEmailNotification, sendSmsViaCarrierGateway } from './lib/resend-notify.mjs';
+import { sendEmailNotification } from './lib/resend-notify.mjs';
 
 export const TEST_ROW = {
   loc: '0011657',
@@ -54,13 +52,11 @@ export async function main() {
     process.exit(1);
     return; // belt-and-suspenders for a mocked process.exit in tests — real Node stops above.
   }
-  console.log('[test-eom-notification-send] Sending ONE test email + ONE test text via Resend (dispatch #211 verification)...');
+  console.log('[test-eom-notification-send] Sending ONE test email via Resend (dispatch #211 verification)...');
   const emailOk = await sendEmailNotification(TEST_ROW, TEST_STORE_INFO);
-  const smsOk = await sendSmsViaCarrierGateway(TEST_ROW, TEST_STORE_INFO);
   console.log(`[test-eom-notification-send] email send ${emailOk ? 'OK (Resend accepted it)' : 'FAILED — see warning above'}`);
-  console.log(`[test-eom-notification-send] sms send   ${smsOk ? 'OK (Resend accepted it)' : 'FAILED — see warning above'}`);
-  console.log('[test-eom-notification-send] "OK" only means Resend accepted the request — check the actual inbox/phone to confirm delivery.');
-  if (!emailOk || !smsOk) process.exit(1);
+  console.log('[test-eom-notification-send] "OK" only means Resend accepted the request — check the actual inbox to confirm delivery.');
+  if (!emailOk) process.exit(1);
 }
 
 // CLI-run guard (matches scripts/backfill-identity-vault.mjs and others' precedent) — lets
