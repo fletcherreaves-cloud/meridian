@@ -244,15 +244,43 @@ async function getLastRunAt() {
 // starts at the last WRITE, and this workflow's GitHub cron fired 18 hours late (10:54 PM CT),
 // found the morning's write under 24h old and skipped, leaving Dec 15 out of the speed table
 // until a hand-run. A pause in pull_schedule_config still wins.
-export async function shouldSkipRun(supabaseClient, lastRunAt, { yesterdayMissing = false } = {}) {
+//
+// opts.lateStores (2026-12-23): the date can be there while one store is not. 31357's Dec 21 row was not ready when the
+// morning pull ran, and nothing looked again until the next day. A late store makes the run due again, but only
+// LATE_STORE_RETRY_HOURS after the last write, so a store with no drive-thru data costs a few extra pulls a day, not one
+// every hour. Each pull covers the trailing week, so a store still missing is picked up by the next morning's pull.
+export const LATE_STORE_RETRY_HOURS = 4;
+export async function shouldSkipRun(supabaseClient, lastRunAt, { yesterdayMissing = false, lateStores = [], now = new Date() } = {}) {
   const schedConfig = (await loadPullScheduleConfig(supabaseClient))['qsrsoft-mcp-pull.yml'];
   const gate = isDueToRun(schedConfig, 1440, lastRunAt);
   if (gate.reason !== 'paused' && yesterdayMissing) return { skip: false, reason: 'yesterday-missing', pausedReason: null };
+  if (gate.reason !== 'paused' && !gate.due && lateStores.length && lastRunAt && now - lastRunAt >= LATE_STORE_RETRY_HOURS * 3600e3) {
+    return { skip: false, reason: 'late-stores', pausedReason: null };
+  }
   return { skip: !gate.due, reason: gate.reason, pausedReason: gate.pausedReason };
 }
 
-// Pure: true when either table's newest dt is missing or older than the last closed business
-// date (newestDts: { [table]: 'YYYY-MM-DD' | null }).
+// Pure: stores that reported the day before the last closed day but not on it, in either table. Comparing with the day
+// before, not a fixed list, means a store that closes for good is only chased for one day.
+export function lateStoresPure(tables) {
+  const late = new Set();
+  for (const { last, prior } of tables) for (const loc of prior) if (!last.includes(loc)) late.add(loc);
+  return [...late].sort();
+}
+async function readLateStores(lastClosedISO) {
+  const priorISO = pullDatesPure(lastClosedISO, 2)[1];
+  const tables = [];
+  for (const table of ['qsr_mcp_time_slice_summary', 'qsr_mcp_service_time_stats']) {
+    const { data, error } = await supabase.from(table).select('loc, dt').in('dt', [lastClosedISO, priorISO]);
+    if (error) { console.warn(`[freshness] could not read stores from ${table}:`, error.message); continue; }
+    const on = d => (data || []).filter(r => r.dt === d).map(r => r.loc);
+    tables.push({ last: on(lastClosedISO), prior: on(priorISO) });
+  }
+  return lateStoresPure(tables);
+}
+
+// Pure: true when either table's newest dt is missing or older than the last closed business date
+// (newestDts: { [table]: 'YYYY-MM-DD' | null }).
 export function yesterdayMissingPure(newestDts, lastClosedISO) {
   return Object.values(newestDts).some(dt => !dt || dt < lastClosedISO);
 }
@@ -307,7 +335,8 @@ async function main() {
   const todayISO = centralBusinessDateISO(now);
   const lastClosedISO = centralLastClosedBusinessDateISO(now);
   const yesterdayMissing = yesterdayMissingPure(await readNewestDts(), lastClosedISO);
-  const gate = await shouldSkipRun(supabase, lastRunAt, { yesterdayMissing });
+  const lateStores = yesterdayMissing ? [] : await readLateStores(lastClosedISO);
+  const gate = await shouldSkipRun(supabase, lastRunAt, { yesterdayMissing, lateStores });
   if (gate.skip) {
     console.log(`[qsrsoft-mcp-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
     return;
@@ -317,6 +346,7 @@ async function main() {
   console.log('[qsrsoft-mcp-pull] obtained fresh access token');
 
   if (gate.reason === 'yesterday-missing') console.log(`[qsrsoft-mcp-pull] running -- ${lastClosedISO} not in both tables yet`);
+  if (gate.reason === 'late-stores') console.log(`[qsrsoft-mcp-pull] running -- ${lastClosedISO} is missing ${lateStores.length} store(s): ${lateStores.join(', ')}`);
   const dates = pullDatesPure(lastClosedISO, DAYS_BACK); // last closed CT business day back DAYS_BACK days — completed days only
 
   const tracker = makeOutcomeTracker('qsrsoft-mcp-pull');

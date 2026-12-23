@@ -9,8 +9,9 @@ name: Weekly Platform Digest
 # run, in order:
 #   1. record-bundle-size.mjs — builds the app and appends ONE line to the committed
 #      memory/bundle-size-history.jsonl log (mirrors qsrsoft-kb-analyze.yml's own
-#      "commit the result back" pattern). Committed under memory/ so this bot-only commit is
-#      skipped by vercel.json's ignoreCommand (no Vercel deployment spent on a non-code change).
+#      "commit the result back" pattern). Kept on its own branch, bot/bundle-size-history: main is
+#      protected and refuses the bot's push (2026-12-22, both runs so far failed there and never sent
+#      the digest). Saving the history can fail without stopping the email.
 #   2. weekly-platform-digest-send.mjs — reads that (freshly updated) log plus Stream Health +
 #      Crash Reporting straight from Supabase, and emails ONE digest via the same Resend path
 #      every other scheduled digest in this repo already uses (owner-only gate still applies).
@@ -47,13 +48,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Load past bundle sizes
+        run: |
+          git fetch --depth=1 origin bot/bundle-size-history || { echo "No history yet."; exit 0; }
+          git show FETCH_HEAD:memory/bundle-size-history.jsonl > memory/bundle-size-history.jsonl
+
       - name: Record this week's bundle size
         run: node scripts/record-bundle-size.mjs
         env:
           VITE_SUPABASE_URL:      ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
 
-      - name: Commit bundle-size history
+      - name: Save bundle-size history
+        continue-on-error: true
         run: |
           git config user.name  "meridian-bot"
           git config user.email "bot@meridianbi.local"
@@ -62,7 +69,7 @@ jobs:
             echo "No bundle-size-history changes."
           else
             git commit -m "chore: weekly bundle-size history entry [skip ci]"
-            git push
+            git push --force origin HEAD:refs/heads/bot/bundle-size-history
           fi
 
       - name: Send Weekly Platform Digest

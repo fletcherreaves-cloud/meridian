@@ -12,6 +12,9 @@ Draft, Dec 21 ~03:00 UTC. Live counts below were read through the Supabase Manag
 (service access, aggregates only, no names). Re-read every count on Dec 26 before deciding; this
 page is a starting point, not the verdict. Names stay out of this repo (it is public): roles only.
 
+**Refreshed Dec 22 (night):** still 258 staged and 0 invited. The test invite moved off Dec 23 at the owner's request; if no real
+test has run by Dec 26, make the call on Mon Dec 28 instead.
+
 **Rule for the call:** GO only if every line in sections A and B is verified, and every line in C
 has an owner answer. A "not yet" in D does not block Jan 1.
 
@@ -26,9 +29,9 @@ has an owner answer. A "not yet" in D does not block Jan 1.
 | A5 | Time Off admins in place | 2 admins, 1 super admin, as profiles today; the backup admin's grant applies when their staged invite is sent (v6.287) | `time_off_admins` |
 | A6 | Balances match the owner's staging sheet, signed off by the super admin | Open: sheet being checked by the owner and the super admin | Owner + super admin |
 | A7 | ~~Staging-sheet bulk import (#2616) dry run~~ | Dropped Dec 21 (owner): #2616 closed unmerged. The sheet was already imported through the regular Bulk Import on Dec 19, and its "All stores" fix is on main separately. | n/a |
-| A8 | Email allow-list proven: one send to an address outside the list is refused | Open | Mise, before Dec 23 |
+| A8 | Email allow-list proven: one send to an address outside the list is refused | Open. Needs recipient mode on, which is the owner's switch. Proposed: turn it on for the test group only and prove it then. | Owner's go, then Mise |
 | A9 | Owner's own Time Off-only test account | Done Dec 21: owner's existing test login re-enabled as Time Off-only, SM/AM/DM at 3708, its requests routed to the owner, 2027 test balance 10 vacation / 3 PTO / 2 holiday, still flagged is_test. Checked as that user through RLS: Time Off-only true, sees only its own 3 balance rows. Owner OK'd switching its role to test other levels. | Owner signs in on his phone |
-| A10 | Approvers are invited before their crews | Open. Measured Dec 21: only 9 of 170 routing rules have an approver who has signed in; 37 approvers (26 store, 11 personal) have no login yet. A rule waits until its approver signs in, and until then that person's requests go to the org-wide catch-all (an office staff approver). Send the approver batch first, or accept that early requests land on the catch-all. | Owner, invite order |
+| A10 | Approvers are invited before their crews | Open. Re-measured Dec 22: 161 of 170 rules still wait for a first sign-in. Dec 21: only 9 of 170 routing rules have an approver who has signed in; 37 approvers (26 store, 11 personal) have no login yet. A rule waits until its approver signs in, and until then that person's requests go to the org-wide catch-all (an office staff approver). Send the approver batch first, or accept that early requests land on the catch-all. | Owner, invite order |
 
 ## B. Product works on a real phone (blocks go-live)
 
@@ -37,24 +40,25 @@ has an owner answer. A "not yet" in D does not block Jan 1.
 | B1 | Password sign-in at first login, and "Sign in with an email code" | Shipped v6.282-6.284; not yet tried on a phone by a real user | Phone check with the super admin |
 | B2 | Sign-out wipes the device | Shipped v6.258; phone check open | Same |
 | B3 | Request → approve / deny (reason required) / cancel | Shipped; approve/deny/cancel now report a refused change instead of silent success; phone check open | Same |
-| B4 | Approver sees only requests routed to them; GM and above always have Approvals | Shipped v6.286, tests green | Phone check |
+| B4 | Any approver on the chain can decide at any step, 48-hour escalation (v6.310); leaders outside the chain only if the Teams switch is on (v6.312, off). Approver sees only requests routed to them; GM and above always have Approvals | Shipped v6.286, tests green | Phone check |
 | B5 | Record Vacation + balance previews before saving | Shipped v6.285 | Phone check |
 | B6 | Time Off-only screen weight | Met at v6.261 | Phone check only |
 | B7 | Guides: employee, approver (on Approvals tab), admin (admin area), print/PDF | Shipped v6.281 | Owner read-through |
 | B8 | Backups + restore drill | Done Dec 20 (scheduled run + restore drill passed) | — |
-| B9 | A backup that ran within 24 h of the first send, and the rollback version named in advance | Open: check on the day of the first send | Mise |
+| B9 | A backup that ran within 24 h of the first send, and the rollback version named in advance | Nightly backup succeeded Dec 19-22. Check again on the day of the first send | Mise |
 | B10 | Phone check results recorded item by item (B1-B5) | Open | Owner + super admin |
-| B11 | send-push state written plainly: HOLD, or the owner's go with the date | HOLD as of Dec 21 | Owner |
+| B11 | send-push state written plainly: HOLD, or the owner's go with the date | HOLD as of Dec 22: deployed, sends only to the owner | Owner |
 
 ## C. Decisions only the owner can make
 
 | # | Decision | Needed by |
 |---|---|---|
-| C1 | Dec 23 test group: names, and their emails confirmed | Dec 22 |
+| C1 | Test group: names, and their emails confirmed | Before the test, by Dec 24 if possible |
 | C2 | What the 14 no-store support staff can see beyond Time Off | Dec 23 |
 | C3 | Who approves the 3 office staff (owner is asking the office lead; until then they stay on the admin bell). Owners: decided Dec 21, owners do not need approvers. | Dec 23 |
 | C4 | "Start emails": until then send-push stays on HOLD and the email path goes to the owner only | Before wave 1 invites |
 | C5 | Taken / Scheduled split | Done: merged Dec 21 as v6.290 under the owner's rule that verified changes merge to main until the first invite batch goes out |
+| C7 | Block Time Off admins from approving their own request (the app hides the button; the database allows it). Recommended: yes | Before Jan 1 |
 | C6 | Payback rule: how earned days are counted when someone leaves before their 1-year anniversary | Not blocking Jan 1 |
 
 ## D. Nice to have, does not block Jan 1
