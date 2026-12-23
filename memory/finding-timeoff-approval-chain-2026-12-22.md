@@ -43,7 +43,7 @@ Unless you think that is a bad idea."
 - **Decisions only.** Balance editing keeps the narrower chain rule. Notices still go to the chain.
 - **Approvals tab:** the main list stays "routed to me" (owner, 2026-12-20); the others are in their own section.
 - **Known limit:** a regular (not super) Time Off admin sees only their own stores' requests, so they can decide only those.
-- **Known gap, left alone:** an admin can approve their own request at the database level. The app never shows the button.
+- **Closed Dec 23 (v6.313):** an admin could approve their own request at the database level. See below.
 
 ## It is a setting, off by default (same day, v6.312)
 
@@ -51,3 +51,14 @@ Unless you think that is a bad idea."
 `time_off_policies.leaders_can_decide`, switch in Settings > Teams, SQL `schema-timeoff-leaders-setting-2026-12-22.sql`.
 It has its own save (`setTimeOffLeadersCanDecide`), kept out of `saveTimeOffPolicies` on purpose: that form sends every
 field it loaded, so an old open page could switch an access rule back.
+
+## Admins and their own time off (Dec 23, v6.313)
+
+**Owner:** block the backup admin "and any future admins from approving his own time off, leave me and [the super admin] as is."
+
+- `time_off_self_approvers` lists who may approve their own. It was filled once with the two enabled top-level admins of that
+  day. It has no write policy, so nobody can add themselves; a new name goes in by SQL on the owner's word.
+- A list, not a role check, because "future admins" includes people with the owner role (4 are staged) and new super admins.
+- Trigger `time_off_requests_b_no_self_approval` covers both routes: deciding a pending request, and recording time off as
+  already approved. SQL: `supabase/schema-timeoff-no-self-approval-2026-12-23.sql`.
+- Left alone: a Time Off admin can still edit their own balance. Using it still needs someone else's approval.

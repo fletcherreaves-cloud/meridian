@@ -158,7 +158,7 @@ const KB_ARTICLES = {
       '- If the Primary has not acted in time (48 hours unless an admin changed it), the next approver is notified, and then the one after that. Every approver on the list can approve or deny at any time, even before that.',
       '- Someone covering for an approver who is out takes over for the dates they cover.',
       '- A Time Off admin can always decide. If an admin has turned on **Leaders outside the chain can approve** (Settings → Teams), a GM, supervisor, OM, DO or VP can also approve or deny for anyone below them at their own stores. In **Approvals** those are under **Waiting on another approver**.',
-      '- Nobody approves their own time off. When a GM asks for time off, it skips them and goes to the next approver.',
+      '- Nobody approves their own time off, and that includes Time Off admins. When a GM asks for time off, it skips them and goes to the next approver.',
       '- If nobody is set up for a store, or the approver has not signed in yet, the request goes to the next approver set up, and finally to the Time Off admins.',
       '',
       '### Finding requests',

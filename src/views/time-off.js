@@ -24,7 +24,7 @@ import * as React from 'react';
 import {
   supabase, loadTimeOffPolicies, saveTimeOffPolicies, loadTimeOffAdmins, grantTimeOffAdmin, revokeTimeOffAdmin,
   loadTimeOffBalances, saveTimeOffBalance, loadTimeOffRequests, submitTimeOffRequest, decideTimeOffRequest,
-  cancelTimeOffRequest, awardTimeOff, getTimeOffOverlapCount, loadTimeOffApprovalRouting, loadTimeOffBlackoutDates, loadDecidableTimeOffKeys, loadOverseenTimeOffKeys,
+  cancelTimeOffRequest, awardTimeOff, getTimeOffOverlapCount, loadMayApproveOwnTimeOff, loadTimeOffApprovalRouting, loadTimeOffBlackoutDates, loadDecidableTimeOffKeys, loadOverseenTimeOffKeys,
   loadTimeOffRequestDraft, saveTimeOffRequestDraft, clearTimeOffRequestDraft, loadTimeOffAccountStatus,
   setTimeOffAccountStatus, loadTimeOffExceptionDismissals, dismissTimeOffException, undoTimeOffExceptionDismissal, setTimeOffDismissalsHiddenFromRecent,
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
@@ -3038,6 +3038,15 @@ export function AdminRecordTimeOffTab({ roster = [], pendingInvites = [], profil
   const [bucket, setBucket] = useState('vacation');
   const [query, setQuery] = useState('');
   const [personId, setPersonId] = useState(null);
+  // An admin's own time off is decided by someone else (owner, 2026-12-23); the database refuses it. Asked up front so the
+  // form says so before anything is entered. null = not known, then the database decides on save.
+  const [ownOk, setOwnOk] = useState(null);
+  useEffect(() => {
+    if (demoMode) return undefined;
+    let live = true;
+    loadMayApproveOwnTimeOff().then(v => { if (live) setOwnOk(v); }).catch(() => {});
+    return () => { live = false; };
+  }, [me?.id, demoMode]);
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
   const [daysStr, setDaysStr] = useState(''); // the amount as typed, in the type's display unit (days or hours)
@@ -3095,7 +3104,9 @@ export function AdminRecordTimeOffTab({ roster = [], pendingInvites = [], profil
   const holidayUsed = isHoliday && start && person ? holidayMonthAlreadyUsed({ personId: person.personId, startDate: start, otherRequests: requests }) : null;
   const holidayNextTo = isHoliday && start && person ? holidayAdjacencyConflict({ personId: person.personId, startDate: start, otherRequests: requests }) : null;
   let problem = null;
-  if (!start || !end) problem = isHoliday ? 'Pick the day.' : 'Pick a First day and a Last day.';
+  const ownBlocked = !!person && person.personId === me?.id && ownOk === false;
+  if (ownBlocked) problem = 'You can\'t record your own time off. Send it from My Time Off and another approver will decide.';
+  else if (!start || !end) problem = isHoliday ? 'Pick the day.' : 'Pick a First day and a Last day.';
   else if (start > end) problem = 'First day must be on or before Last day.';
   else if (start < yMin || end > yMax) problem = isHoliday ? `The day must be in ${year}.` : `Both days must be in ${year}.`;
   else if (!backdateOK && start < today) problem = 'Only a Time Off admin can record days before today. Pick today or a later day, or ask a Time Off admin to record it.';
@@ -3292,7 +3303,7 @@ export function AdminRecordTimeOffTab({ roster = [], pendingInvites = [], profil
       !backdateOK && div({ 'data-rv-no-backdate': true, style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, 'You can record today or later. Days before today are recorded by a Time Off admin.'),
       div({ style: { marginTop: 10 } }, lbl({ style: _rvLabel, htmlFor: 'rv-note' }, 'Note (optional)'),
         h('input', { id: 'rv-note', 'data-rv-note': true, type: 'text', value: note, maxLength: 500, placeholder: `Recorded by ${me?.name || me?.email || 'admin'}`, onChange: e => setNote(e.target.value), style: _rvInput })),
-      (start || end) && problem && div({ 'data-rv-problem': true, style: { marginTop: 10, fontSize: 12.5, color: 'var(--crit)', fontWeight: 600 } }, problem),
+      (start || end || ownBlocked) && problem && div({ 'data-rv-problem': true, style: { marginTop: 10, fontSize: 12.5, color: 'var(--crit)', fontWeight: 600 } }, problem),
       overlaps.length > 0 && div({ 'data-rv-overlap': true, style: { marginTop: 10 } }, Banner({ tone: 'warn' },
         `Heads up: ${person.name} already has time off on record for ${overlaps.map(r => `${_rvRange(r.startDate, r.endDate)} (${BUCKET_LABEL[r.bucket] || r.bucket}, ${r.status})`).join(', ')}, which overlaps these dates. Check you are not recording the same days twice.`)),
       over && div({ 'data-rv-over': true, style: { marginTop: 10, padding: '10px 14px', borderRadius: 10, border: '1px solid var(--crit)', background: 'var(--surf2)', color: 'var(--crit)', fontSize: 12.5, fontWeight: 700, lineHeight: 1.5 } },

@@ -12,6 +12,10 @@ Draft, Dec 21 ~03:00 UTC. Live counts below were read through the Supabase Manag
 (service access, aggregates only, no names). Re-read every count on Dec 26 before deciding; this
 page is a starting point, not the verdict. Names stay out of this repo (it is public): roles only.
 
+**Owner decisions, Dec 23:** no small test group. Instead Mise runs the whole flow on test logins, and the owner and the super
+admin each do one real sign-in before the first batch. **Invites go out Dec 27-29,** approvers first. The super admin confirms
+the balances before that. The 3 office staff get three approvers in order (their rules are in the app, not here).
+
 **Refreshed Dec 22 (night):** still 258 staged and 0 invited. The test invite moved off Dec 23 at the owner's request; if no real
 test has run by Dec 26, make the call on Mon Dec 28 instead.
 
@@ -58,7 +62,7 @@ has an owner answer. A "not yet" in D does not block Jan 1.
 | C3 | Who approves the 3 office staff (owner is asking the office lead; until then they stay on the admin bell). Owners: decided Dec 21, owners do not need approvers. | Dec 23 |
 | C4 | "Start emails": until then send-push stays on HOLD and the email path goes to the owner only | Before wave 1 invites |
 | C5 | Taken / Scheduled split | Done: merged Dec 21 as v6.290 under the owner's rule that verified changes merge to main until the first invite batch goes out |
-| C7 | Block Time Off admins from approving their own request (the app hides the button; the database allows it). Recommended: yes | Before Jan 1 |
+| C7 | Block Time Off admins from approving their own request | Done Dec 23 (v6.313): blocked for the backup admin and all future admins; the owner and the super admin keep it |
 | C6 | Payback rule: how earned days are counted when someone leaves before their 1-year anniversary | Not blocking Jan 1 |
 
 ## D. Nice to have, does not block Jan 1

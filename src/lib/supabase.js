@@ -11608,6 +11608,14 @@ export async function awardTimeOff({ personId, loc, bucket, startDate, endDate, 
   return { error: null, id: data.id };
 }
 
+// May this account approve its own time off? (owner, 2026-12-23) Only two admins may; the database enforces it. null = could
+// not check, and the screen then lets the database decide.
+export async function loadMayApproveOwnTimeOff() {
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc('may_approve_own_time_off');
+  return error ? null : data === true;
+}
+
 export async function getTimeOffOverlapCount({ loc, startDate, endDate }) {
   if (!supabase) return 0;
   const { data, error } = await supabase.rpc('time_off_overlap_count', {
