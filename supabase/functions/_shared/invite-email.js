@@ -1,0 +1,108 @@
+// supabase/functions/_shared/invite-email.js -- the sign-in / invite email itself: subject and HTML (moved out of
+// auth-send-email/index.ts 2026-12-24 so the app can show the real email before it goes out).
+//
+// Plain JS (no Deno-only APIs, no imports): the Edge Function sends exactly what this returns, and Time Off > Users,
+// Bulk Import and Communications > Settings preview exactly the same thing. Change the wording here and redeploy
+// auth-send-email; never keep a second copy in the app.
+//
+// `message` (owner, 2026-12-24: "add a custom message for that email before sending in the settings or when a batch is
+// setup") is plain text typed by a Time Off admin. It is escaped, never treated as HTML, and only goes on an invite or an
+// invite reminder, not on a routine sign-in link (inviteMessageFor).
+
+const escapeHtml = (v) => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+export const MAX_INVITE_MESSAGE = 1500;
+export function cleanInviteMessage(v) {
+  return String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim().slice(0, MAX_INVITE_MESSAGE);
+}
+// Blank line = new paragraph, single line break = line break.
+export function messageBlock(message) {
+  const text = cleanInviteMessage(message);
+  if (!text) return '';
+  return text.split(/\n\s*\n/).map(p => `<p style="font-size:15px;line-height:1.6;margin:0 0 16px;">${escapeHtml(p.trim()).replace(/\n/g, '<br>')}</p>`).join('');
+}
+// Which message goes on this email. The invite's own message wins (an empty one means "no message for this batch");
+// an invite with none saved uses the standing message from Communications > Settings.
+export function inviteMessageFor({ kind, inviteMessage = null, defaultMessage = null } = {}) {
+  if (kind !== 'invite' && kind !== 'invite_reminder') return '';
+  return cleanInviteMessage(inviteMessage == null ? defaultMessage : inviteMessage);
+}
+
+const WRAP_OPEN = (brandLine) =>
+  `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1a1a1a;">
+<div style="font-size:20px;font-weight:700;letter-spacing:-0.02em;margin-bottom:28px;">
+${brandLine}
+</div>`;
+const WRAP_CLOSE = `</div>`;
+const BUTTON = (url, label) =>
+  `<p style="margin:0 0 28px;"><a href="${url}" style="display:inline-block;background-color:#f5bc00;color:#000000;font-weight:700;font-size:14px;text-decoration:none;padding:12px 26px;border-radius:6px;">${label}</a></p>`;
+const FOOTER = (expiryNote) => `
+<p style="font-size:13px;color:#666666;line-height:1.6;margin:0 0 8px;">${expiryNote}</p>
+<p style="font-size:13px;color:#666666;line-height:1.6;margin:0 0 8px;">Not expecting this? You can safely ignore it.</p>
+<p style="font-size:13px;color:#666666;line-height:1.6;margin:0;">Questions getting started? Ask whoever sent you this invite.</p>`;
+
+// 6-digit code block (fix 2026-12-19): the app's "Forgot password?" screen asks for the code from this email, but the
+// email only carried a button, so there was nothing to type in -- and a one-time link is often used up by an email
+// security scanner before the person clicks it. Every sign-in email now shows the code too; the link still works.
+const CODE_BLOCK = (code) => code ? `<p style="font-size:14px;line-height:1.6;margin:0 0 8px;color:#444444;">Or enter this code on the sign-in screen:</p>
+<p style="font-size:30px;font-weight:800;letter-spacing:0.3em;margin:0 0 24px;font-family:'SFMono-Regular',Menlo,Consolas,monospace;">${code}</p>` : '';
+
+const LINK_EXPIRY_NOTE = "The link and the code are good for 7 days and each works once. If the link says it has expired or been used, enter the code instead.";
+
+// Automated invite reminder (scripts/timeoff-invite-reminders.mjs): same branded email, "Reminder:" on the subject and
+// one extra line, so the person can tell it apart from the first invite. Owner, 2026-12-21: no new template needed.
+const REMINDER_LINE = `<p style="font-size:15px;line-height:1.6;margin:0 0 16px;">A quick reminder: you haven't signed in yet. Here's a fresh link.</p>`;
+function reminderSubject(subject, reminder) {
+  return reminder ? `Reminder: ${subject}` : subject;
+}
+
+export function fullMagicLinkEmail(firstName, url, code = '', reminder = false, message = '') {
+  return {
+    subject: reminderSubject('Your Meridian sign-in link', reminder),
+    html: WRAP_OPEN('<span style="color:#f5bc00;">&#9679;</span> Meridian') +
+      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>${reminder ? REMINDER_LINE : ''}${messageBlock(message)}
+<p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Here's your secure sign-in link for Meridian — your restaurant's operations dashboard. It pulls your store's sales, labor, food cost, and guest-satisfaction numbers into one place automatically, so you're not hunting across half a dozen logins.</p>
+<p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Includes Time Off — request and track vacation, PTO, and holiday time from the same place.</p>` +
+      BUTTON(url, 'Sign in to Meridian') + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
+  };
+}
+
+export function timeOffOnlyMagicLinkEmail(firstName, url, code = '', reminder = false, message = '') {
+  return {
+    subject: reminderSubject('Your Time Off sign-in link', reminder),
+    html: WRAP_OPEN('🗓&nbsp; Time Off') +
+      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>${reminder ? REMINDER_LINE : ''}${messageBlock(message)}
+<p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Here's your secure sign-in link for Time Off — request and track your vacation, PTO, and holiday time right from your phone.</p>` +
+      BUTTON(url, 'Sign in to Time Off') + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
+  };
+}
+
+// Fallbacks for auth email kinds this app doesn't currently generate (recovery/invite/
+// email_change/signup/reauthentication) -- kept close to Supabase's own defaults so none of
+// those flows silently break if one is ever triggered, now that this function is the exclusive
+// sender for EVERY GoTrue auth email once the hook is enabled, not just magic links.
+const GENERIC_SUBJECTS = {
+  recovery: 'Reset your password',
+  invite: "You've been invited",
+  email_change: 'Confirm your new email address',
+  email_change_current: 'Confirm your new email address',
+  signup: 'Confirm your email address',
+  reauthentication: 'Your verification code',
+};
+export function genericEmail(actionType, url, code = '') {
+  const subject = GENERIC_SUBJECTS[actionType] || 'Meridian — action required';
+  const label = actionType === 'recovery' ? 'Reset your password'
+    : actionType === 'invite' ? 'Accept invitation'
+    : actionType === 'signup' ? 'Confirm email address'
+    : 'Continue';
+  return {
+    subject,
+    html: WRAP_OPEN('<span style="color:#f5bc00;">&#9679;</span> Meridian') +
+      BUTTON(url, label) + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
+  };
+}
+
+// The email for a magic link: Time Off only people get the Time Off version, everyone else the full Meridian one.
+export function magicLinkEmail({ timeOffOnly = true, firstName = '', url = '#', code = '', reminder = false, message = '' } = {}) {
+  return timeOffOnly ? timeOffOnlyMagicLinkEmail(firstName, url, code, reminder, message) : fullMagicLinkEmail(firstName, url, code, reminder, message);
+}

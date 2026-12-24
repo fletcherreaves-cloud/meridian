@@ -6,6 +6,7 @@
 import { supabase, writeTimeOffAuditLog } from './supabase.js';
 import { normalizeReminderDays } from '../engine/time-off-comms.js';
 import { normalizeLowBalanceDays, LOW_BALANCE_DAYS } from '../engine/time-off-digest.js';
+import { cleanInviteMessage } from '../../supabase/functions/_shared/invite-email.js';
 
 const TENANT_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -50,7 +51,7 @@ export async function clearEmailSuppression(email) {
   return { error: null };
 }
 
-export const DEFAULT_COMM_SETTINGS = { remindersEnabled: true, reminderDays: [4, 2, 0], summaryEnabled: true, summaryRecipientIds: [], lowBalanceDays: LOW_BALANCE_DAYS, coverageExtraRecipientIds: [] };
+export const DEFAULT_COMM_SETTINGS = { remindersEnabled: true, reminderDays: [4, 2, 0], summaryEnabled: true, summaryRecipientIds: [], lowBalanceDays: LOW_BALANCE_DAYS, coverageExtraRecipientIds: [], inviteMessage: '' };
 
 export async function loadCommSettings() {
   if (!supabase) return { settings: { ...DEFAULT_COMM_SETTINGS }, error: 'Not connected' };
@@ -63,7 +64,7 @@ export async function loadCommSettings() {
     settings: {
       remindersEnabled: r.reminders_enabled !== false, reminderDays: normalizeReminderDays(r.reminder_days),
       summaryEnabled: r.summary_enabled !== false, summaryRecipientIds: r.summary_recipient_ids || [],
-      lowBalanceDays: normalizeLowBalanceDays(r.low_balance_days), coverageExtraRecipientIds: r.coverage_extra_recipient_ids || [], updatedAt: r.updated_at,
+      lowBalanceDays: normalizeLowBalanceDays(r.low_balance_days), coverageExtraRecipientIds: r.coverage_extra_recipient_ids || [], inviteMessage: r.invite_message || '', updatedAt: r.updated_at,
     },
     error: null,
   };
@@ -81,6 +82,7 @@ export async function saveCommSettings(s) {
     summary_recipient_ids: [...new Set((s.summaryRecipientIds || []).filter(Boolean))],
     low_balance_days: normalizeLowBalanceDays(s.lowBalanceDays),
     coverage_extra_recipient_ids: [...new Set((s.coverageExtraRecipientIds || []).filter(Boolean))],
+    invite_message: cleanInviteMessage(s.inviteMessage) || null,
     updated_by: auth?.user?.id || null,
     updated_at: new Date().toISOString(),
   };
@@ -88,6 +90,24 @@ export async function saveCommSettings(s) {
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({ action: 'comm_settings.save', targetType: 'time_off_comm_settings', targetId: TENANT_ID, after: row });
   return { error: null };
+}
+
+// The message for one batch, saved on its invites just before they are sent (auth-send-email reads it from there).
+// null = use the standing message from Settings; '' = no message. Reports an error unless every invite took it, so a
+// batch never goes out with the wrong text.
+export async function saveInviteMessage(emails, message) {
+  if (!supabase) return { error: 'Not connected' };
+  const list = [...new Set((emails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean))];
+  const value = message == null ? null : cleanInviteMessage(message);
+  let saved = 0;
+  try {
+    for (let i = 0; i < list.length; i += 100) {
+      const { data, error } = await supabase.from('pending_invites').update({ invite_message: value }).in('email', list.slice(i, i + 100)).select('email');
+      if (error) return { error: error.message };
+      saved += (data || []).length;
+    }
+  } catch (e) { return { error: e?.message || 'network error' }; }
+  return { error: saved < list.length ? `saved on ${saved} of ${list.length} invites` : null };
 }
 
 // The reminder bookkeeping columns from pending_invites (same RLS as the rest of that table).

@@ -32,9 +32,10 @@ import {
 } from '../lib/supabase.js';
 import { resolveScope, AssignmentCycleError } from '../engine/assignment-graph.js';
 import { isSyntheticLifelenzEmail } from '../engine/time-off.js';
-import { BulkImportTool } from './bulk-import.js';
 import { buildOrgStructureSuggestion } from '../engine/org-structure-match.js';
 
+// Loaded when opened: this file is in the startup bundle, and Bulk Import (with its email preview) is an occasional admin tool.
+const BulkImportTool = React.lazy(() => import('./bulk-import.js').then(m => ({ default: m.BulkImportTool })));
 const h    = React.createElement;
 const div  = (p,...c) => h('div',p,...c);
 const span = (p,...c) => h('span',p,...c);
@@ -733,9 +734,9 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
       user: profileReportUser, orgRoles, userRole,
       onClose: () => setProfileReportUser(null),
     }),
-    bulkImportOpen && h(BulkImportTool, {
+    bulkImportOpen && h(React.Suspense, { fallback: null }, h(BulkImportTool, {
       profiles: users, onChanged: loadUsers, onClose: () => setBulkImportOpen(false),
-    }),
+    })),
     inviteWizardOpen && h(InviteUserWizard, {
       orgRoles: sortedRoles, onClose: () => setInviteWizardOpen(false), onInvited: loadUsers,
     })

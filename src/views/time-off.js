@@ -44,6 +44,8 @@ import {
 } from '../lib/supabase.js';
 import { sendInviteLink } from '../lib/invite-send.js';
 import { sendStagedInvite, sendStagedInvites } from '../lib/staged-invite-send.js';
+import { InviteMessageField, CopyEmailsModal, useInviteMessage } from './time-off-invite-tools.js';
+import { saveInviteMessage } from '../lib/time-off-comms-data.js';
 import { findDuplicateProfiles, describeDuplicateReason, validateMergePair } from '../engine/profile-dedup.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { ChangeEmailBtn } from '../components/AuthGate.js';
@@ -3452,6 +3454,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // group/patch/store). A wave = the staged, not-yet-emailed rows the current filters show.
   const [waveConfirm, setWaveConfirm] = useState(false);
   const [waveProgress, setWaveProgress] = useState(null); // { done, total, sent, failed } while sending / after
+  // Message for this batch (owner, 2026-12-24), saved on its invites right before the first one goes out.
+  const waveMessage = useInviteMessage(waveConfirm);
+  const [waveError, setWaveError] = useState(null);
+  const [copyEmails, setCopyEmails] = useState(null); // null | { initial }
   async function sendStagedRow(row) {
     setInviteBusy(row.key);
     const res = await sendStagedInvite(supabase, { email: row.email, accessType: row.accessType, stagedName: row.name !== row.email ? row.name : null, grantAdmin: row.grantAdmin, superAdmin: row.superAdmin });
@@ -3460,8 +3466,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     if (res.ok) onChanged();
   }
   async function sendWave(rows) {
-    setWaveConfirm(false);
+    setWaveError(null);
     setWaveProgress({ done: 0, total: rows.length, sent: 0, failed: 0 });
+    const saved = await saveInviteMessage(rows.map(r => r.email), waveMessage.toSave);
+    if (saved.error) { setWaveProgress(null); setWaveError(`Nothing was sent. The message could not be saved (${saved.error}).`); return; }
+    setWaveConfirm(false); waveMessage.reset();
     const { results } = await sendStagedInvites(supabase, rows.map(r => ({ email: r.email, accessType: r.accessType, stagedName: r.name !== r.email ? r.name : null, grantAdmin: r.grantAdmin, superAdmin: r.superAdmin })),
       { onProgress: p => setWaveProgress(p) });
     setInviteMsg(m => { const n = { ...m }; for (const r of rows) { const x = results[r.email]; if (x && !x.ok) n[r.key] = x.msg; } return n; });
@@ -3859,6 +3868,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         btn({ onClick: () => setBulkImportOpen(true),
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           phLabel('upload-simple', 'Bulk Import')),
+        btn({ onClick: () => setCopyEmails({}), title: 'Copy the email addresses of everyone in this view, to paste into Gmail or Outlook',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          'Copy emails'),
         // Owner ask 2026-12-19: Apply Auto Grants and Merge Duplicate Profiles are rarely needed once
         // everyone is staged (staged allotments are written at first sign-in), so they sit under
         // "More" to keep the Users page simple. Still in the page, still the same handlers.
@@ -3916,12 +3928,17 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
             : waveProgress ? `Sent ${waveProgress.sent} invite${waveProgress.sent === 1 ? '' : 's'}${waveProgress.failed ? `, ${waveProgress.failed} could not be sent (see their rows)` : ''}.`
             : waveConfirm ? `Email a sign-in link to ${wave.length} ${wave.length === 1 ? 'person' : 'people'}? Each keeps their staged role, stores and allotments.`
             : `${wave.length} staged ${wave.length === 1 ? 'person' : 'people'} in this view ${wave.length === 1 ? "hasn't" : "haven't"} been invited yet. Narrow the view by store, patch, group or role to send a smaller wave.`),
+        !waveProgress && waveConfirm && h(InviteMessageField, { id: 'wave-message', label: 'Message for this batch (optional)', value: waveMessage.value, onChange: waveMessage.setValue, disabled: waveMessage.loading,
+          firstName: wave[0].name && wave[0].name !== wave[0].email ? String(wave[0].name).split(/\s+/)[0] : '', timeOffOnly: wave[0].accessType === 'timeoff_only',
+          hint: 'Starts with the message from Communications, Settings. Changes here are for this batch only.' }),
+        waveError && !waveProgress && div({ role: 'alert', style: { width: '100%', fontSize: 12, fontWeight: 700, color: 'var(--crit)' } }, waveError),
         div({ style: { display: 'flex', gap: 8 } },
+          !waveProgress && !waveConfirm && btn({ onClick: () => setCopyEmails({ initial: ['not_invited'] }), style: { ...pill, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)' } }, 'Copy emails'),
           !sending && waveProgress && btn({ onClick: () => setWaveProgress(null), style: { ...pill, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)' } }, 'Done'),
           !waveProgress && !waveConfirm && btn({ onClick: () => setWaveConfirm(true), style: { ...pill, border: 'none', background: 'var(--good)', color: '#fff' } },
             `Send invites (${wave.length})`),
-          !waveProgress && waveConfirm && btn({ onClick: () => sendWave(wave), style: { ...pill, border: 'none', background: 'var(--good)', color: '#fff' } }, `Yes, send ${wave.length}`),
-          !waveProgress && waveConfirm && btn({ onClick: () => setWaveConfirm(false), style: { ...pill, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)' } }, 'Cancel')));
+          !waveProgress && waveConfirm && btn({ onClick: () => sendWave(wave), disabled: waveMessage.loading, style: { ...pill, border: 'none', background: 'var(--good)', color: '#fff' } }, `Yes, send ${wave.length}`),
+          !waveProgress && waveConfirm && btn({ onClick: () => { setWaveConfirm(false); setWaveError(null); waveMessage.reset(); }, style: { ...pill, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)' } }, 'Cancel')));
     })(),
     card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
       div({ className: 'to-users-grid', style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 600,
@@ -4179,6 +4196,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false), hireDateByKey, profileDatesByPersonId, jobCodeTable,
       stagedEmails: stagedRows.map(r => r.email) }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
+    copyEmails && h(CopyEmailsModal, { rows: filtered, profiles, lastLogins, initial: copyEmails.initial, onClose: () => setCopyEmails(null),
+      scopeNote: filtered.length < listRows.length ? 'Only the people your filters show right now' : 'Everyone on the Users list. Filter the list first to copy one store, patch or role.' }),
     bulkImportOpen && h(BulkImportTool, { profiles, onChanged, onClose: () => setBulkImportOpen(false), createdBy: me?.id }),
     dupMergeOpen && canMergeProfiles && h(MergeDuplicateProfilesModal, { profiles, roster, pairs: duplicatePairs, onChanged, onClose: () => setDupMergeOpen(false) }),
     linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),

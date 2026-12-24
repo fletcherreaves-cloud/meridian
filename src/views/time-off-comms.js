@@ -8,7 +8,7 @@
 //                      Send again / Re-invite, Clear flag.
 //   Email log       -- every email the app sent (invites, reminders, sign-in links, Time Off notices, announcements,
 //                      the admin summary): search by name or email, filter by kind / status / store / window.
-//   Settings        -- automated reminder days (default 4 days before the 7-day link expires, 2 days before, last day),
+//   Settings        -- the standing message on invite emails, with a preview; automated reminder days (default 4 days before the 7-day link expires, 2 days before, last day),
 //                      reminders on/off, the 8am summary on/off and who gets it, and the weekly coverage email's low-balance
 //                      line and extra recipients. Super admins edit; other admins read.
 // What decides who is due / what needs attention is src/engine/time-off-comms.js -- the same code the overnight reminder
@@ -27,6 +27,7 @@ import {
 import { receivesCoverageDigest, normalizeLowBalanceDays, MAX_LOW_BALANCE_DAYS } from '../engine/time-off-digest.js';
 import { Avatar, StatusPill, PageTitle, SegmentedPills, AlertBanner } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
+import { InviteMessageField } from './time-off-invite-tools.js';
 import { sName, unpadLoc } from '../constants.js';
 
 const { useState, useEffect, useMemo, useCallback } = React;
@@ -276,6 +277,10 @@ function CommSettingsView({ settings, superAdmin, admins, profiles, onSaved }) {
     h('input', { type: 'checkbox', checked, disabled: ro, onChange }), label);
   return div({ 'data-comms-settings': true, style: { display: 'flex', flexDirection: 'column', gap: 12 } },
     ro && h(AlertBanner, { tone: 'info', label: 'Only a Time Off super admin can change these settings.' }),
+    section('Invite email',
+      'What people get when you invite them. A message here is added to every invite and reminder. You can change it for one batch when you send it.',
+      h(InviteMessageField, { id: 'comms-invite-message', label: 'Message on every invite (optional)', value: draft.inviteMessage || '', disabled: ro,
+        onChange: v => setDraft(s => ({ ...s, inviteMessage: v })), hint: 'Leave blank to send the email without a message.' })),
     section('Automated invite reminders',
       'For anyone invited who has not signed in. Each reminder sends a fresh sign-in link. Sign-in links last 7 days; days are counted back from the first invite link expiring. Reminders stop after the last one, when the person signs in, or if their address bounced.',
       check(!!draft.remindersEnabled, e => setDraft(s => ({ ...s, remindersEnabled: e.target.checked })), 'Send reminders automatically', 'on'),
