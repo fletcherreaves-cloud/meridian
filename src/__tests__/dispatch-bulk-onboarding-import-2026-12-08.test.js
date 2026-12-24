@@ -284,6 +284,7 @@ const loadPendingInvites = vi.fn().mockResolvedValue([]);
 const loadOrgEmailDirectory = vi.fn().mockResolvedValue([]);
 const savePanelAccessOverridesBatch = vi.fn().mockResolvedValue({ error: null, rows: [] });
 const markPendingInviteSent = vi.fn().mockResolvedValue(undefined);
+const inviteMessageMock = vi.fn();
 const profilesUpdateMock = vi.fn().mockResolvedValue({ error: null });
 const profilesMaybeSingleMock = vi.fn().mockResolvedValue({ data: null });
 
@@ -295,6 +296,9 @@ const fromMock = vi.fn((table) => {
       select: () => ({ eq: () => ({ maybeSingle: () => profilesMaybeSingleMock() }) }),
     };
   }
+  // v6.318: the batch message is saved on the invites before they go out; the standing message is read from settings.
+  if (table === 'pending_invites') return { update: (patch) => ({ in: (col, emails) => ({ select: async () => { inviteMessageMock(emails, patch.invite_message); return { data: emails.map(email => ({ email })), error: null }; } }) }) };
+  if (table === 'time_off_comm_settings') return { select: () => ({ eq: () => ({ limit: async () => ({ data: [], error: null }) }) }) };
   throw new Error('unexpected table ' + table);
 });
 
@@ -423,6 +427,7 @@ describe('BulkImportTool', () => {
     await act(async () => { click(sendBtn); await new Promise(r => setTimeout(r, 1700)); });
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
     expect(signInWithOtp.mock.calls[0][0].email).toBe('ready@example.com');
+    expect(inviteMessageMock).toHaveBeenCalledWith(['ready@example.com'], null);
     expect(savePanelAccessOverridesBatch).toHaveBeenCalledTimes(1);
     expect(onChanged).toHaveBeenCalled();
   });

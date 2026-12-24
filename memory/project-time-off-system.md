@@ -862,3 +862,21 @@ people they approve) keep full details; everyone keeps all of their own.
   `time_off_team_names()` also returns role and org key for GM-and-above people: the request form needs them to resolve approvers.
 - Any new screen that shows a coworker to crew must read those two functions, not the tables. `TeammateCard` is the crew version of the person card.
 - Tests: `src/__tests__/timeoff-team-view-2026-12-23.test.js` (renders the whole panel).
+
+## Invite email message, preview and Copy emails (v6.318, 2026-12-24)
+
+Owner ask: see what invites look like, add a custom message "in the settings or when a batch is setup", and copy batched
+addresses for emails sent outside Time Off.
+
+- The sign-in/invite email's subject and HTML live in `supabase/functions/_shared/invite-email.js`. `auth-send-email` sends it and
+  the app previews it (`InviteEmailPreview`), so there is one copy of the wording. **Changing the wording needs an
+  `auth-send-email` redeploy** (`--no-verify-jwt`).
+- Message, plain text, 1,500 characters, escaped: `time_off_comm_settings.invite_message` is the standing one
+  (Communications > Settings); `pending_invites.invite_message` is per invite, written by `saveInviteMessage` just before a batch
+  goes out. null = use the standing one, '' = none. If the save fails, nothing is sent.
+- Only `invite` and `invite_reminder` emails carry it (`inviteMessageFor`), never a routine sign-in link. The function reads it
+  separately with a 1s limit, so a failed read sends the email without the message instead of failing the sign-in.
+- `src/views/time-off-invite-tools.js` holds the message box, preview and Copy emails modal, used by Users, Bulk Import and
+  Settings. Grouping is `src/engine/time-off-email-list.js`; addresses an invite would refuse are left out and named.
+- SQL: `supabase/schema-timeoff-invite-message-2026-12-24.sql` (two nullable columns, rollback in its header). It must be in place
+  before the app version ships: sending a batch and saving Settings both write the new columns.

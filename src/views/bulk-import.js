@@ -39,6 +39,8 @@ import {
   markPendingInviteSent,
 } from '../lib/supabase.js';
 import { sendStagedInvite } from '../lib/staged-invite-send.js';
+import { InviteMessageField, CopyEmailsModal, useInviteMessage } from './time-off-invite-tools.js';
+import { saveInviteMessage } from '../lib/time-off-comms-data.js';
 import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import {
@@ -375,9 +377,19 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
     setSelectedSend(prev => { const n = new Set(prev); n.has(email) ? n.delete(email) : n.add(email); return n; });
   }
 
+  // Message for this batch (owner, 2026-12-24), saved on its invites right before the first one goes out.
+  const batchMessage = useInviteMessage(readyToSend.length > 0);
+  const [batchError, setBatchError] = useState(null);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const firstPicked = readyToSend.find(p => selectedSend.has(p.email)) || readyToSend[0];
+  const copyRows = useMemo(() => readyToSend.filter(p => !selectedSend.size || selectedSend.has(p.email))
+    .map(p => ({ staged: true, email: p.email, name: p.stagedName || p.email, invitedAt: p.invitedAt })), [readyToSend, selectedSend]);
+
   async function sendSelected() {
     if (!selectedSend.size) return;
-    setSendBusy(true);
+    setSendBusy(true); setBatchError(null);
+    const saved = await saveInviteMessage([...selectedSend], batchMessage.toSave);
+    if (saved.error) { setBatchError(`Nothing was sent. The message could not be saved (${saved.error}).`); setSendBusy(false); return; }
     const msgs = {};
     for (const email of selectedSend) {
       const pend = readyToSend.find(p => p.email === email);
@@ -393,7 +405,7 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
       msgs[email] = res.msg;
     }
     setSendMsg(m => ({ ...m, ...msgs }));
-    setSelectedSend(new Set());
+    setSelectedSend(new Set()); batchMessage.reset();
     setSendBusy(false);
     await loadCtx();
     onChanged?.();
@@ -464,9 +476,17 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
           'Everyone staged from here — or from any other invite screen — and not yet sent. Send a few today and the rest later; nobody is emailed until you check them and click Send.'),
         div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' } },
           h(StatusPill, { label: `${readyToSend.length} staged, not sent`, tone: readyToSend.length ? 'warn' : 'muted' }),
-          btn({ onClick: sendSelected, disabled: sendBusy || !selectedSend.size, type: 'button',
+          readyToSend.length > 0 && btn({ onClick: () => setCopyOpen(true), type: 'button',
+            style: { marginLeft: 'auto', padding: '8px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12, cursor: 'pointer' } }, 'Copy emails'),
+          btn({ onClick: sendSelected, disabled: sendBusy || batchMessage.loading || !selectedSend.size, type: 'button',
             style: { padding: '8px 16px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, fontSize: 12, cursor: (sendBusy || !selectedSend.size) ? 'not-allowed' : 'pointer', opacity: (sendBusy || !selectedSend.size) ? .6 : 1 } },
             sendBusy ? 'Sending…' : `Send Selected (${selectedSend.size})`)),
+        readyToSend.length > 0 && h(InviteMessageField, { id: 'bulk-message', label: 'Message for this batch (optional)', value: batchMessage.value, onChange: batchMessage.setValue, disabled: sendBusy || batchMessage.loading,
+          firstName: firstPicked?.stagedName ? String(firstPicked.stagedName).split(/\s+/)[0] : '', timeOffOnly: firstPicked?.accessType === 'timeoff_only',
+          hint: 'Starts with the message from Communications, Settings. Changes here are for this batch only.' }),
+        batchError && div({ role: 'alert', style: { fontSize: 12, fontWeight: 700, color: 'var(--crit)' } }, batchError),
+        copyOpen && h(CopyEmailsModal, { rows: copyRows, initial: ['not_invited', 'not_signed_in'], onClose: () => setCopyOpen(false),
+          scopeNote: selectedSend.size ? 'The people you ticked' : 'Everyone staged here. Tick people first to copy only them.' }),
         !readyToSend.length ? div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Nothing staged right now.')
           : div({ style: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 260, overflowY: 'auto' } },
               readyToSend.map(p => div({ key: p.email, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 6, background: 'var(--surf2)' } },

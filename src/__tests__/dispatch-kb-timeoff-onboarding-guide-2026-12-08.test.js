@@ -52,7 +52,7 @@ describe('Knowledge Base -- timeoff_onboarding_guide (rewritten for go-live, 202
 
   it('describes sign-in as the code shows it: link or 6-digit code, 7 days, single use, then a password', () => {
     const authGate = read('../components/AuthGate.js');
-    const sendEmail = read('../../supabase/functions/auth-send-email/index.ts');
+    const sendEmail = read('../../supabase/functions/_shared/invite-email.js') + read('../../supabase/functions/auth-send-email/index.ts');
     // The code the claims rest on.
     expect(sendEmail).toMatch(/good for 7 days and each works once/);
     expect(sendEmail).toMatch(/\^\\d\{6\}\$/);

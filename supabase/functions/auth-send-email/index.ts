@@ -32,6 +32,8 @@ import { Webhook } from 'https://esm.sh/standardwebhooks@1.0.0';
 import {
   classifyAuthEmail, findQueuedReminder, logEmail, updateEmailLog, resendMessageId, normEmail,
 } from '../_shared/email-log.js';
+// The email's subject and HTML live in one shared file, so the app's preview is the email this sends.
+import { magicLinkEmail, genericEmail, inviteMessageFor } from '../_shared/invite-email.js';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -56,7 +58,6 @@ const RESEND_URL = 'https://api.resend.com/emails';
 const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
 
 const supabase = createClient(SUPABASE_URL, SERVICE_KEY);
-const escapeHtml = (v: string) => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
 
 function confirmationUrl(tokenHash: string, actionType: string, redirectTo: string) {
   const u = new URL(SUPABASE_URL + '/auth/v1/verify');
@@ -66,78 +67,25 @@ function confirmationUrl(tokenHash: string, actionType: string, redirectTo: stri
   return u.toString();
 }
 
-const WRAP_OPEN = (brandLine: string) =>
-  `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1a1a1a;">
-<div style="font-size:20px;font-weight:700;letter-spacing:-0.02em;margin-bottom:28px;">
-${brandLine}
-</div>`;
-const WRAP_CLOSE = `</div>`;
-const BUTTON = (url: string, label: string) =>
-  `<p style="margin:0 0 28px;"><a href="${url}" style="display:inline-block;background-color:#f5bc00;color:#000000;font-weight:700;font-size:14px;text-decoration:none;padding:12px 26px;border-radius:6px;">${label}</a></p>`;
-const FOOTER = (expiryNote: string) => `
-<p style="font-size:13px;color:#666666;line-height:1.6;margin:0 0 8px;">${expiryNote}</p>
-<p style="font-size:13px;color:#666666;line-height:1.6;margin:0 0 8px;">Not expecting this? You can safely ignore it.</p>
-<p style="font-size:13px;color:#666666;line-height:1.6;margin:0;">Questions getting started? Ask whoever sent you this invite.</p>`;
-
-// 6-digit code block (fix 2026-12-19): the app's "Forgot password?" screen asks for the code from this email, but the
-// email only carried a button, so there was nothing to type in -- and a one-time link is often used up by an email
-// security scanner before the person clicks it. Every sign-in email now shows the code too; the link still works.
-const CODE_BLOCK = (code: string) => code ? `<p style="font-size:14px;line-height:1.6;margin:0 0 8px;color:#444444;">Or enter this code on the sign-in screen:</p>
-<p style="font-size:30px;font-weight:800;letter-spacing:0.3em;margin:0 0 24px;font-family:'SFMono-Regular',Menlo,Consolas,monospace;">${code}</p>` : '';
-
-const LINK_EXPIRY_NOTE = "The link and the code are good for 7 days and each works once. If the link says it has expired or been used, enter the code instead.";
-
-// Automated invite reminder (scripts/timeoff-invite-reminders.mjs): same branded email, "Reminder:" on the subject and
-// one extra line, so the person can tell it apart from the first invite. Owner, 2026-12-21: no new template needed.
-const REMINDER_LINE = `<p style="font-size:15px;line-height:1.6;margin:0 0 16px;">A quick reminder: you haven't signed in yet. Here's a fresh link.</p>`;
-function reminderSubject(subject: string, reminder: boolean) {
-  return reminder ? `Reminder: ${subject}` : subject;
-}
-
-function fullMagicLinkEmail(firstName: string, url: string, code = '', reminder = false) {
-  return {
-    subject: reminderSubject('Your Meridian sign-in link', reminder),
-    html: WRAP_OPEN('<span style="color:#f5bc00;">&#9679;</span> Meridian') +
-      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>${reminder ? REMINDER_LINE : ''}
-<p style="font-size:15px;line-height:1.6;margin:0 0 16px;">Here's your secure sign-in link for Meridian — your restaurant's operations dashboard. It pulls your store's sales, labor, food cost, and guest-satisfaction numbers into one place automatically, so you're not hunting across half a dozen logins.</p>
-<p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Includes Time Off — request and track vacation, PTO, and holiday time from the same place.</p>` +
-      BUTTON(url, 'Sign in to Meridian') + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
-  };
-}
-
-function timeOffOnlyMagicLinkEmail(firstName: string, url: string, code = '', reminder = false) {
-  return {
-    subject: reminderSubject('Your Time Off sign-in link', reminder),
-    html: WRAP_OPEN('🗓&nbsp; Time Off <span style="font-size:12px;font-weight:500;color:#888;">— part of Meridian</span>') +
-      `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>${reminder ? REMINDER_LINE : ''}
-<p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Here's your secure sign-in link for Time Off — request and track your vacation, PTO, and holiday time right from your phone.</p>` +
-      BUTTON(url, 'Sign in to Time Off') + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
-  };
-}
-
-// Fallbacks for auth email kinds this app doesn't currently generate (recovery/invite/
-// email_change/signup/reauthentication) -- kept close to Supabase's own defaults so none of
-// those flows silently break if one is ever triggered, now that this function is the exclusive
-// sender for EVERY GoTrue auth email once the hook is enabled, not just magic links.
-const GENERIC_SUBJECTS: Record<string, string> = {
-  recovery: 'Reset your password',
-  invite: "You've been invited",
-  email_change: 'Confirm your new email address',
-  email_change_current: 'Confirm your new email address',
-  signup: 'Confirm your email address',
-  reauthentication: 'Your verification code',
-};
-function genericEmail(actionType: string, url: string, code = '') {
-  const subject = GENERIC_SUBJECTS[actionType] || 'Meridian — action required';
-  const label = actionType === 'recovery' ? 'Reset your password'
-    : actionType === 'invite' ? 'Accept invitation'
-    : actionType === 'signup' ? 'Confirm email address'
-    : 'Continue';
-  return {
-    subject,
-    html: WRAP_OPEN('<span style="color:#f5bc00;">&#9679;</span> Meridian') +
-      BUTTON(url, label) + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
-  };
+// The admin's message for an invite or reminder (2026-12-24). Read separately from the invite lookup above and time-boxed:
+// a missing column, an error or a slow database just means the email goes out without the message, never a failed sign-in.
+async function loadInviteMessage(email: string, kind: string): Promise<string> {
+  if (kind !== 'invite' && kind !== 'invite_reminder') return '';
+  let timer: number | undefined;
+  try {
+    const slow = new Promise<null>(r => { timer = setTimeout(() => r(null), 1000); });
+    const got = await Promise.race([slow, Promise.all([
+      supabase.from('pending_invites').select('invite_message').ilike('email', email).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('time_off_comm_settings').select('invite_message').limit(1).maybeSingle(),
+    ])]);
+    if (!got) { console.warn('auth-send-email: invite message lookup timed out'); return ''; }
+    const [inv, settings] = got;
+    if (inv.error || settings.error) console.warn('auth-send-email: invite message lookup failed', inv.error?.message || settings.error?.message);
+    return inviteMessageFor({ kind, inviteMessage: inv.data?.invite_message ?? null, defaultMessage: settings.data?.invite_message ?? null });
+  } catch (e) {
+    console.warn('auth-send-email: invite message lookup threw', (e as Error)?.message || e);
+    return '';
+  } finally { clearTimeout(timer); }
 }
 
 // Returns Resend's message id (null if the response carried none) so the email_log row can be matched by the webhook.
@@ -211,9 +159,8 @@ Deno.serve(async (req: Request) => {
       logCtx.kind = classifyAuthEmail({ actionType, hasInvite: !!inv, everSignedIn: !!user.last_sign_in_at, reminderClaimed: reminder });
       logCtx.loc = queued?.loc || inv?.staged_loc || profileLoc || null;
       logCtx.meta = queued?.meta || null;
-      chosen = timeOffOnly
-        ? timeOffOnlyMagicLinkEmail(who, url, code, reminder)
-        : fullMagicLinkEmail(who, url, code, reminder);
+      const message = await loadInviteMessage(email, logCtx.kind);
+      chosen = magicLinkEmail({ timeOffOnly, firstName: who, url, code, reminder, message });
     } else {
       chosen = genericEmail(actionType, url, code);
       logCtx.meta = { action_type: actionType };
