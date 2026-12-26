@@ -102,6 +102,10 @@ export function genericEmail(actionType, url, code = '') {
   };
 }
 
+// Who the email says it is from (owner, 2026-12-26). Same rule as magicLinkEmail: Time Off only people see "Time Off",
+// everyone else "Meridian". Only the display name changes; the address stays the verified one.
+export function emailSenderName(timeOffOnly) { return timeOffOnly ? 'Time Off' : 'Meridian'; }
+
 // The email for a magic link: Time Off only people get the Time Off version, everyone else the full Meridian one.
 export function magicLinkEmail({ timeOffOnly = true, firstName = '', url = '#', code = '', reminder = false, message = '' } = {}) {
   return timeOffOnly ? timeOffOnlyMagicLinkEmail(firstName, url, code, reminder, message) : fullMagicLinkEmail(firstName, url, code, reminder, message);

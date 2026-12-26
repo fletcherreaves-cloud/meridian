@@ -8,7 +8,7 @@ export default {version:'6.030', date:'2026-12-10', changes:[
   'touched: src/constants.js\'s supervisorGroups key, src/engine/contact-directory.js\'s comments, ' +
   'the auth-send-email/index.ts comment, memory/finding-auth-send-email-hook-2026-12-09.md, and ' +
   'the same 14 test files whose assertions depend on exact string equality with constants.js. ' +
-  'Also re-patched the live profiles.name value for his account (zukarreaves@zoho.com) to ' +
+  'Also re-patched the live profiles.name value for his account (a personal address) to ' +
   '"ZüKarr Eaves" directly via the Supabase REST API. ' +
   'src/app/changelog/6.029.js is left untouched -- it is now historical record of what was ' +
   'believed and done at the time, same standing practice as never rewriting changelog history. ' +

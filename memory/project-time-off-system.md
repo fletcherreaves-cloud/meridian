@@ -880,3 +880,11 @@ addresses for emails sent outside Time Off.
   Settings. Grouping is `src/engine/time-off-email-list.js`; addresses an invite would refuse are left out and named.
 - SQL: `supabase/schema-timeoff-invite-message-2026-12-24.sql` (two nullable columns, rollback in its header). It must be in place
   before the app version ships: sending a batch and saving Settings both write the new columns.
+
+## Sender name on invites and sign-in emails (v6.319, 2026-12-26)
+
+Owner: "change the sender name to Time Off". `emailSenderName(timeOffOnly)` in `_shared/invite-email.js` picks the display
+name in `auth-send-email`: "Time Off" for Time Off only people, "Meridian" for everyone else (their email is about signing in
+to Meridian). The address is unchanged. Other Time Off emails already used "Time Off" (`emailFromName`, `fromName`).
+The daily summary email was switched off the same day at the owner's request (`time_off_comm_settings.summary_enabled`);
+turn it back on in Communications, Settings when invites start.

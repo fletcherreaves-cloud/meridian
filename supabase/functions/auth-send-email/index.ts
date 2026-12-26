@@ -33,7 +33,7 @@ import {
   classifyAuthEmail, findQueuedReminder, logEmail, updateEmailLog, resendMessageId, normEmail,
 } from '../_shared/email-log.js';
 // The email's subject and HTML live in one shared file, so the app's preview is the email this sends.
-import { magicLinkEmail, genericEmail, inviteMessageFor } from '../_shared/invite-email.js';
+import { magicLinkEmail, genericEmail, inviteMessageFor, emailSenderName } from '../_shared/invite-email.js';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -50,12 +50,12 @@ const HOOK_SECRET = (Deno.env.get('SEND_EMAIL_HOOK_SECRET') || '').replace(/^v1,
 const RESEND_URL = 'https://api.resend.com/emails';
 // Real verified sending domain -- same one send-push/index.ts already uses in production. Was
 // 'onboarding@resend.dev' (Resend's own sandbox test domain), found 2026-12-10 to be the actual
-// reason a real invite (ZüKarr, zukarreaves@zoho.com) never arrived: Resend's sandbox sender can
+// reason a real invite never arrived: Resend's sandbox sender can
 // ONLY deliver to the Resend account owner's own verified email, and silently/explicitly rejects
 // every other recipient (403) -- it was never going to work for a real second recipient, no
 // matter how many times the invite was re-sent. equipment-survey/index.ts has the identical bug
 // (same hardcoded sandbox sender, same comment chain) -- fixed there too, same commit.
-const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
+const RESEND_FROM_ADDRESS = 'notifications@notify.meridianbi.app';
 
 const supabase = createClient(SUPABASE_URL, SERVICE_KEY);
 
@@ -89,11 +89,11 @@ async function loadInviteMessage(email: string, kind: string): Promise<string> {
 }
 
 // Returns Resend's message id (null if the response carried none) so the email_log row can be matched by the webhook.
-async function sendViaResend(to: string, subject: string, html: string): Promise<string | null> {
+async function sendViaResend(to: string, subject: string, html: string, fromName: string): Promise<string | null> {
   const resp = await fetch(RESEND_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: RESEND_FROM, to: [to], subject, html }),
+    body: JSON.stringify({ from: `${fromName} <${RESEND_FROM_ADDRESS}>`, to: [to], subject, html }),
   });
   if (!resp.ok) throw new Error(`Resend send failed (${resp.status}): ${await resp.text()}`);
   return await resendMessageId(resp);
@@ -125,6 +125,7 @@ Deno.serve(async (req: Request) => {
     logCtx.email = normEmail(email);
     logCtx.profileId = user.id || null;
     let chosen;
+    let timeOffOnly = false; // also picks the sender name below; password-reset style emails stay "Meridian"
     if (actionType === 'magiclink') {
       // Time Off-only people get the Time Off email (fix 2026-12-19): a staged invite marked timeoff_only, OR an
       // existing account with the same "__timeoff_only__" access setting the app itself uses (is_timeoff_only_user()).
@@ -136,7 +137,7 @@ Deno.serve(async (req: Request) => {
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
-      let timeOffOnly = inv?.access_type === 'timeoff_only';
+      timeOffOnly = inv?.access_type === 'timeoff_only';
       let greetName: string = inv?.staged_name || '';
       let profileLoc: string | null = null;
       if (user.id) {
@@ -167,7 +168,7 @@ Deno.serve(async (req: Request) => {
     }
     logCtx.subject = chosen.subject;
 
-    const providerMessageId = await sendViaResend(email, chosen.subject, chosen.html);
+    const providerMessageId = await sendViaResend(email, chosen.subject, chosen.html, emailSenderName(timeOffOnly));
     const sentEntry = { status: 'sent', subject: chosen.subject, provider_message_id: providerMessageId, error: null };
     if (logCtx.reminderRowId) {
       await updateEmailLog(supabase, logCtx.reminderRowId, sentEntry);
@@ -187,7 +188,7 @@ Deno.serve(async (req: Request) => {
     }
     // Supabase's Auth Hook error contract expects `error` to be an OBJECT ({http_code, message}),
     // not a bare string -- found 2026-12-10 while diagnosing why a real Resend failure (see the
-    // RESEND_FROM fix above) surfaced to the signed-in client as the opaque, contentless
+    // sender fix above) surfaced to the signed-in client as the opaque, contentless
     // "Could not send invite: {}" instead of the real reason. With the string shape this function
     // used before, GoTrue couldn't extract a message from the hook's error response at all, so
     // ANY failure here -- not just this one -- was silently losing its real cause before it ever

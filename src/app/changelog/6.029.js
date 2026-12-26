@@ -6,7 +6,7 @@ export default {version:'6.029', date:'2026-12-10', changes:[
   '(notifications@notify.meridianbi.app) scripts/lib/resend-notify.mjs already migrated to on ' +
   '2026-12-07. Resend\'s sandbox sender can ONLY deliver to the Resend account owner\'s own ' +
   'verified email -- every other recipient gets a silent/explicit 403, which is exactly why a ' +
-  'real invite (ZuKarr Eaves, zukarreaves@zoho.com) never arrived no matter how many times it was ' +
+  'real invite (ZuKarr Eaves, a personal address) never arrived no matter how many times it was ' +
   're-sent from the in-app wizard. Also fixed the function\'s error-response shape: it returned ' +
   '`{error: "<string>"}` on failure, but Supabase\'s Auth Hook error contract expects `{error: ' +
   '{http_code, message}}` -- with the string shape, GoTrue could not extract any real message from ' +
