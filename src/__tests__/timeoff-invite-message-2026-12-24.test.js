@@ -14,7 +14,7 @@ vi.mock('../lib/time-off-comms-data.js', async (orig) => ({ ...(await orig()), s
 vi.mock('../lib/staged-invite-send.js', () => ({ sendStagedInvites: (...a) => sendStagedInvites(...a), sendStagedInvite: (...a) => sendStagedInvite(...a), inviteRedirectTo: () => 'http://x/' }));
 
 const { AdminUsersTab } = await import('../views/time-off.js');
-const { magicLinkEmail, inviteMessageFor, messageBlock, cleanInviteMessage } = await import('../../supabase/functions/_shared/invite-email.js');
+const { magicLinkEmail, inviteMessageFor, messageBlock, cleanInviteMessage, emailSenderName } = await import('../../supabase/functions/_shared/invite-email.js');
 const { emailListGroups, joinEmails } = await import('../engine/time-off-email-list.js');
 const h = React.createElement;
 
@@ -63,6 +63,15 @@ describe('the email itself', () => {
     }
   });
 
+  it('Time Off people see "Time Off" as the sender, everyone else "Meridian" (owner, 2026-12-26)', () => {
+    expect(emailSenderName(true)).toBe('Time Off');
+    expect(emailSenderName(false)).toBe('Meridian');
+    const src = readFileSync('supabase/functions/auth-send-email/index.ts', 'utf8');
+    expect(src).toContain('from: `${fromName} <${RESEND_FROM_ADDRESS}>`');
+    expect(src).toContain('sendViaResend(email, chosen.subject, chosen.html, emailSenderName(timeOffOnly))');
+    // one timeOffOnly for the wording and the sender: a second `let` would shadow it and send every email as "Meridian"
+    expect(src.match(/let timeOffOnly/g)).toHaveLength(1);
+  });
   it('only invites and reminders carry it; the batch message beats the standing one, and an emptied one means none', () => {
     const d = 'Standing hello';
     expect(inviteMessageFor({ kind: 'sign_in', inviteMessage: 'Batch', defaultMessage: d })).toBe('');
