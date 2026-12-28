@@ -393,7 +393,7 @@ describe('wiring (would fail if a call site were reverted)', () => {
     const src = read('supabase/functions/auth-send-email/index.ts');
     expect(src).toMatch(/from '\.\.\/_shared\/email-log\.js'/);
     expect(src).toMatch(/findQueuedReminder\(supabase, email\)/);
-    expect(src).toMatch(/magicLinkEmail\(\{ timeOffOnly, firstName: who, url, code, reminder, message \}\)/);
+    expect(src).toMatch(/magicLinkEmail\(\{ timeOffOnly, firstName: who, url, code, reminder, message, saveSteps: logCtx\.kind !== 'sign_in' \}\)/);
     expect(src).toMatch(/const providerMessageId = await sendViaResend/);
     expect(src).toMatch(/source: 'auth-send-email'/);
   });

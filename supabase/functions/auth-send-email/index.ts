@@ -161,7 +161,8 @@ Deno.serve(async (req: Request) => {
       logCtx.loc = queued?.loc || inv?.staged_loc || profileLoc || null;
       logCtx.meta = queued?.meta || null;
       const message = await loadInviteMessage(email, logCtx.kind);
-      chosen = magicLinkEmail({ timeOffOnly, firstName: who, url, code, reminder, message });
+      // The save-to-your-phone steps go on invites and invite reminders, not on every later sign-in code.
+      chosen = magicLinkEmail({ timeOffOnly, firstName: who, url, code, reminder, message, saveSteps: logCtx.kind !== 'sign_in' });
     } else {
       chosen = genericEmail(actionType, url, code);
       logCtx.meta = { action_type: actionType };
