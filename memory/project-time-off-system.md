@@ -888,3 +888,10 @@ name in `auth-send-email`: "Time Off" for Time Off only people, "Meridian" for e
 to Meridian). The address is unchanged. Other Time Off emails already used "Time Off" (`emailFromName`, `fromName`).
 The daily summary email was switched off the same day at the owner's request (`time_off_comm_settings.summary_enabled`);
 turn it back on in Communications, Settings when invites start.
+
+## Phone polish (2026-12-28, v6.320)
+
+Owner's iPhone Safari test as a requester. Three findings, all fixed:
+- **Zoomed in after sign-in:** iOS zooms into any box under 16px and stays zoomed. `AuthGate.js`'s `TextInput` is 16px; a `pointer:coarse` rule under `[data-timeoff-root]` does the same for Time Off. Pinch zoom stays on.
+- **Popup trapped under the tabs, title cut off:** iPhone Safari clips `position:fixed` to a scrolling ancestor. Popups now go through `src/components/TimeOffOverlay.js` (a portal to `<body>` that repeats `[data-timeoff-root]`). **Any new Time Off popup must use `ToModal` or `TimeOffOverlay`.** Vitest draws it in place (`src/test-setup/timeoff-overlay-inline.js`); the real placement is tested in `timeoff-phone-polish-2026-12-28.test.js`. This was not reproducible in Chromium, so a real iPhone is the only proof. The full app's own `ModalShell` popups were not moved.
+- **Alert wording:** `noticeHeading()` in `engine/app-notifications.js`: notices about the reader have no store prefix and read "Your time off was approved!"; anything carrying `payload.requestId` (approver) keeps the store. Email and push use the same titles, no `send-push` redeploy needed.

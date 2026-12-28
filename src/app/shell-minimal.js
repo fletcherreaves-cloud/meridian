@@ -67,7 +67,7 @@ const { useState, useEffect, useRef } = React;
 // useful behind the avatar for screenshots/manual testing in the meantime. This fallback is
 // explicitly NOT the permanent destination — see the comment above and this dispatch's own
 // report for how to wire the real one in.
-function MinimalAvatarMenu({ onOpenProfile }) {
+function MinimalAvatarMenu({ onOpenProfile, userName }) {
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState('');
   const ref = useRef(null);
@@ -87,7 +87,8 @@ function MinimalAvatarMenu({ onOpenProfile }) {
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
 
-  const initial = ((email || 'U').trim()[0] || 'U').toUpperCase();
+  // The person's name first; the login email only until the name has loaded (or when there is none).
+  const initial = ((String(userName || '').trim() || email || 'U').trim()[0] || 'U').toUpperCase();
   const toggle = () => { if (onOpenProfile) { onOpenProfile(); return; } setOpen(o => !o); };
 
   return div({ ref, style: { position: 'relative', flexShrink: 0 } },
@@ -156,7 +157,7 @@ function TimeOffIconTile() {
 // rather than this file inventing a destination. `onOpenProfile` — see MinimalAvatarMenu's own
 // header comment just above: the hook for the parallel Profile-screen dispatch to wire a real
 // destination into, once both PRs are merged.
-export function MinimalTimeOffShell({ perm, seesPanel, onOpenModal, onOpenProfile, children }) {
+export function MinimalTimeOffShell({ perm, seesPanel, onOpenModal, onOpenProfile, userName, children }) {
   return div({
     className: 'mf-app-root-minimal',
     // Pinned to the visible screen (owner phone test, 2026-12-21: opened from an email link, the top bar with the bell
@@ -189,13 +190,13 @@ export function MinimalTimeOffShell({ perm, seesPanel, onOpenModal, onOpenProfil
       ),
       div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 } },
         h(NotificationBell, { seesPanel, onOpenModal, phosphor: true }),
-        h(MinimalAvatarMenu, { onOpenProfile }),
+        h(MinimalAvatarMenu, { onOpenProfile, userName }),
       ),
     ),
     // Same scroll-container class/shape as App.js's real '.mf-main-content' (every routePanel
     // renders inside it there too) — kept consistent so panel-screenshot.js's ancestor-scroll-
     // container lookup and any panel that assumes it's the one scrolling still behave the same
     // way under this shell as under the real one.
-    div({ className: 'mf-main-content', style: { flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain', padding: '16px' } }, children),
+    div({ className: 'mf-main-content', style: { flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: '16px' } }, children),
   );
 }

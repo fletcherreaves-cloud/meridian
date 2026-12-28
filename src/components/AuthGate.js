@@ -1,13 +1,14 @@
 // @ts-nocheck
 import * as React from 'react';
 import { supabase, logAppAccess, setNotificationConsent, loadPanelAccessOverrides, clearForceRelogin, writeTimeOffAuditLog } from '../lib/supabase.js';
-import { detectPushCapability, subscribeToPush } from '../lib/push-subscribe.js';
+import { IOS_INSTALL_HINT, detectPushCapability, subscribeToPush } from '../lib/push-subscribe.js';
 import { TOUR_PENDING_FLAG_KEY } from './OnboardingTour.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
 import { clearDeviceDataCache, claimSnapshotOwner } from '../lib/device-cache.js';
 import { canSeePanel, getOrgRoles, getGloballyDisabledPanels } from '../engine/permissions.js';
 import { isRestrictedToTimeOffOnly } from '../app/panel-registry.js';
 import { setLeanTimeOffStartup, getLeanTimeOffStartup } from '../lib/lean-startup.js';
+import { TimeOffOverlay } from './TimeOffOverlay.js';
 
 const { useState, useEffect } = React;
 const h = React.createElement;
@@ -60,7 +61,8 @@ function TextInput({ label, type, value, onChange, placeholder, autoFocus, autoC
       inputMode:    inputMode || undefined,
       style: {
         padding: '9px 12px', background: SURF2, border: `1px solid ${BDR}`,
-        borderRadius: R, color: TEXT, fontSize: 13, outline: 'none', width: '100%',
+        borderRadius: R, color: TEXT, outline: 'none', width: '100%',
+        fontSize: 16, // iPhone zooms the page into any box below 16px and stays zoomed after sign-in (owner phone test, 2026-12-28)
         WebkitAppearance: 'none', boxSizing: 'border-box',
       },
     })
@@ -477,7 +479,7 @@ function NotificationConsentScreen({ onDone }) {
 
   if (capability === 'unsupported' || capability === 'ios-install' || capability === 'denied') {
     const note = capability === 'ios-install'
-      ? 'To enable alerts on iPhone/iPad, add Meridian to your Home Screen first, then reopen it from there.'
+      ? IOS_INSTALL_HINT
       : capability === 'denied'
         ? 'Notifications are currently blocked for this site in your browser settings.'
         : 'Device alerts aren’t supported in this browser.';
@@ -769,7 +771,7 @@ export function ChangePasswordBtn({ style = {} }) {
       },
     }, 'Change password'),
 
-    open && div({
+    open && h(TimeOffOverlay, { themed: getLeanTimeOffStartup() }, div({
       style: {
         position: 'fixed', inset: 0, zIndex: 9999,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -805,7 +807,7 @@ export function ChangePasswordBtn({ style = {} }) {
               h(PrimaryBtn, { loading, disabled: !pass || !confirm }, 'Set Password')
             )
       )
-    )
+    ))
   );
 }
 
@@ -864,7 +866,7 @@ export function ChangeEmailBtn({ currentEmail, style = {} }) {
       },
     }, 'Change email'),
 
-    open && div({
+    open && h(TimeOffOverlay, { themed: getLeanTimeOffStartup() }, div({
       style: {
         position: 'fixed', inset: 0, zIndex: 9999,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -899,7 +901,7 @@ export function ChangeEmailBtn({ currentEmail, style = {} }) {
               h(PrimaryBtn, { loading, disabled: !email.trim() }, 'Send Confirmation')
             )
       )
-    )
+    ))
   );
 }
 

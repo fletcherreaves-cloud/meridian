@@ -102,7 +102,7 @@ describe('decideTimeOffRequest -- notifies the requester', () => {
     const notifs = H.backend.table('app_notifications');
     expect(notifs).toHaveLength(1);
     expect(notifs[0].target_user_ids).toEqual(['requester-1']);
-    expect(notifs[0].title).toBe('Time off request approved');
+    expect(notifs[0].title).toBe('Your time off was approved!');
     // The real dates, now written for people ("Dec 10 – Dec 11, 2026", timeOffNoticeDetail, 2026-12-21).
     expect(notifs[0].detail).toMatch(/Dec 10.*2026/);
     expect(notifs[0].loc).toBe('3708');
@@ -112,7 +112,7 @@ describe('decideTimeOffRequest -- notifies the requester', () => {
     const id = await seedRequest();
     await lib.decideTimeOffRequest({ id, status: 'denied', comment: 'Blackout week' });
     const notifs = H.backend.table('app_notifications');
-    expect(notifs[0].title).toBe('Time off request denied');
+    expect(notifs[0].title).toBe('Your time off request was denied');
     expect(notifs[0].detail).toContain('Blackout week');
   });
 

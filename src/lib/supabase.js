@@ -17,7 +17,7 @@ import { findPartialStoreDays } from '../engine/dar-completeness.js';
 import { businessDate } from '../utils/date.js';
 import { isBlankFobRow, fobAsOf, fobIso } from '../engine/fob-snapshots.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
-import { buildAppNotification, isNotificationForUser, countVisibleUnread } from '../engine/app-notifications.js';
+import { TIME_OFF_DECISION_TITLES, buildAppNotification, isNotificationForUser, countVisibleUnread } from '../engine/app-notifications.js';
 import { ownerNotificationTargets, OFFICIAL_TARGETS_REFUSAL } from '../engine/panel-ownership.js';
 import { validateOverrideInput } from '../engine/target-overrides.js';
 import { ALL_DAYPART_HOUR_SLOTS } from '../engine/daypart-peaks.js';
@@ -11548,9 +11548,7 @@ export async function decideTimeOffRequest({ id, status, comment, overrideBucket
   if (before?.person_id && (status === 'approved' || status === 'denied' || reopening)) {
     const when = before.start_date && before.end_date
       ? (before.start_date === before.end_date ? before.start_date : `${before.start_date} – ${before.end_date}`) : '';
-    const title = status === 'approved' ? 'Time off request approved'
-      : status === 'denied' ? 'Time off request denied'
-      : 'Time off request reopened for review';
+    const title = TIME_OFF_DECISION_TITLES[status === 'approved' || status === 'denied' ? status : 'reopened'];
     const _bucketLabel = b => ({ vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid', holiday: 'Holiday' })[b] || b;
     const bucketNote = bucketOverridden ? `Approved as ${_bucketLabel(patch.bucket)} in lieu of ${_bucketLabel(before.bucket)} (PTO balance was insufficient).` : null;
     // Richer text (owner, 2026-12-21): type, dates and amount, and what is left after an approval. Best effort -- the

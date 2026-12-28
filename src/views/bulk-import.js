@@ -49,6 +49,7 @@ import {
 } from '../engine/bulk-onboarding.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
+import { TimeOffOverlay } from '../components/TimeOffOverlay.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { exportReportCSV } from '../utils/report-export.js';
@@ -411,7 +412,7 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
     onChanged?.();
   }
 
-  return h(ModalShell, {
+  return h(TimeOffOverlay, null, h(ModalShell, {
     title: 'Bulk Import', subtitle: 'Onboard many people at once — review everything before anything is sent', onClose, maxWidth: 920, scroll: true,
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 18 } },
@@ -507,5 +508,5 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
               span(null, p.email), h(StatusPill, { label: 'Sent', tone: 'good' }))))),
       ),
     ),
-  );
+  ));
 }

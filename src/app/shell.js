@@ -9,8 +9,8 @@ import { SignOutBtn, ChangePasswordBtn, ChangeEmailBtn } from '../components/Aut
 import { PanelHoldContext, HoldPill, isHeldForViewer } from '../components/PanelHold.js';
 import { DataHealthBadge } from '../components/DataHealthBadge.js';
 import { supabase, loadEomCountNotifications, countUnreadEomCountNotifications, markEomCountNotificationRead, dismissEomCountNotification, loadAppNotifications, countUnreadAppNotifications, markAppNotificationRead, dismissAppNotification, checkSupabaseConnectivity, loadTimeOffLastLogins } from '../lib/supabase.js';
-import { detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../lib/push-subscribe.js';
-import { SEVERITY_COLOR } from '../engine/app-notifications.js';
+import { IOS_INSTALL_HINT, detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../lib/push-subscribe.js';
+import { SEVERITY_COLOR, noticeHeading } from '../engine/app-notifications.js';
 import { dedupeNotifications } from '../engine/alert-quality.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { useUpdateAvailable } from '../lib/update-check.js';
@@ -1050,7 +1050,7 @@ function DeviceAlertsToggle() {
   const row = { padding: '8px 12px', borderBottom: '.5px solid var(--bdr)', fontSize: '10px', color: 'var(--text2)' };
   if (state === 'checking') return null; // avoid a flash of the wrong affordance
   if (state === 'unsupported') return div({ style: row }, 'Device alerts aren\'t supported in this browser.');
-  if (state === 'ios-install') return div({ style: row }, 'Add Meridian to your Home Screen first, then reopen it from there to enable device alerts.');
+  if (state === 'ios-install') return div({ style: row }, IOS_INSTALL_HINT);
   if (state === 'denied') return div({ style: row }, 'Notifications are blocked for this site. Enable them in your browser/site settings to turn on device alerts.');
   return div({ style: row },
     btn({
@@ -1078,9 +1078,10 @@ function GenericNotificationRow({ row, onClick, onDismiss }) {
     onMouseLeave: e => { e.currentTarget.style.background = unread ? 'rgba(245,188,0,.07)' : 'transparent'; },
   },
     div({ style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: row.detail ? 3 : 0 } },
-      unread && span({ title: 'Unread', style: { width: 6, height: 6, borderRadius: '50%', background: 'var(--gold)', flexShrink: 0 } }),
-      span({ title: row.severity, style: { width: 6, height: 6, borderRadius: '50%', background: SEVERITY_COLOR[row.severity] || SEVERITY_COLOR.info, flexShrink: 0 } }),
-      span({ style: { fontSize: '11px', fontWeight: 700, color: 'var(--text)' } }, row.loc ? `${sName(row.loc)} — ${row.title}` : row.title),
+      // One dot either way, so read and unread titles line up: gold while an ordinary notice is unread, else its severity.
+      span({ title: unread ? 'Unread' : row.severity, style: { width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
+        background: unread && !['crit', 'warn'].includes(row.severity) ? 'var(--gold)' : (SEVERITY_COLOR[row.severity] || SEVERITY_COLOR.info) } }),
+      span({ style: { fontSize: '11px', fontWeight: 700, color: 'var(--text)' } }, noticeHeading(row, sName)),
       span({ style: { fontSize: '9px', color: 'var(--text3)', marginLeft: 'auto', whiteSpace: 'nowrap' } }, timeAgoShort(row.created_at)),
       h(DismissBtn, { onDismiss: () => onDismiss(row) })
     ),

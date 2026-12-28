@@ -131,7 +131,9 @@ export function ModalShell({
         style: {
           background: 'var(--surf)', borderRadius: 'var(--rl)', border: '.5px solid var(--bdr2)',
           width: '100%', maxWidth, display: 'flex', flexDirection: 'column',
-          maxHeight: scroll ? undefined : '88vh', overflow: 'hidden',
+          // 100% as well as 88vh: on a phone 88vh can be taller than what shows between the browser bars, and a
+          // centered card that is too tall loses its title and close button off the top.
+          maxHeight: scroll ? undefined : 'min(88vh, 100%)', overflow: 'hidden',
         },
       },
       div(
