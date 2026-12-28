@@ -199,7 +199,7 @@ describe('inviteAcceptanceReportCsvRows / payrollManualEntryListCsvRows / timeOf
     const { headers, rows } = inviteAcceptanceReportCsvRows(report, { statusLabelOf: s => ({ stale: 'Overdue' }[s] || s) });
     expect(headers).toContain('Status');
     // + Location column after Email (2026-12-19); this row has no location, so it is blank.
-    expect(rows[0]).toEqual(['Alice', 'alice@x.com', '', 'gm', '2026-12-01', '', '', 'Overdue', 10]);
+    expect(rows[0]).toEqual(['Alice', 'alice@x.com', '', 'gm', '2026-12-01', '', '', 'Overdue', 10, 'alice@x.com']);
   });
 
   it('payrollManualEntryListCsvRows includes the chosen pay period and a flat row per request', () => {

@@ -33,7 +33,7 @@ import {
   classifyAuthEmail, findQueuedReminder, logEmail, updateEmailLog, resendMessageId, normEmail,
 } from '../_shared/email-log.js';
 // The email's subject and HTML live in one shared file, so the app's preview is the email this sends.
-import { magicLinkEmail, genericEmail, inviteMessageFor, emailSenderName } from '../_shared/invite-email.js';
+import { magicLinkEmail, genericEmail, emailChangeSends, emailChangeEmail, inviteMessageFor, emailSenderName } from '../_shared/invite-email.js';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -140,8 +140,8 @@ Deno.serve(async (req: Request) => {
     logCtx.email = normEmail(email);
     logCtx.profileId = user.id || null;
     let chosen;
-    let timeOffOnly = false; // also picks the sender name below; password-reset style emails stay "Meridian"
-    if (actionType === 'magiclink') {
+    let timeOffOnly = false; // also picks the sender name below
+    {
       // Time Off-only people get the Time Off email (fix 2026-12-19): a staged invite marked timeoff_only, OR an
       // existing account with the same "__timeoff_only__" access setting the app itself uses (is_timeoff_only_user()).
       // Before, only the staged invite was checked, so anyone who already had an account got the full-Meridian email.
@@ -166,7 +166,28 @@ Deno.serve(async (req: Request) => {
         const locs = Array.isArray(prof?.accessible_locs) ? prof.accessible_locs.filter((l: string) => l && l !== '__none__') : [];
         if (locs.length === 1) profileLoc = String(locs[0]);
       }
+      logCtx.loc = inv?.staged_loc || profileLoc || null;
       const who = greetName ? String(greetName).split(/\s+/)[0] : '';
+      if (actionType === 'email_change') {
+        // One hook call, up to two emails (see emailChangeSends). If the second fails the whole request errors and the
+        // person is told, rather than waiting for a link that never comes.
+        const newEmail: string = user.new_email || '';
+        const sends = emailChangeSends({ currentEmail: email, newEmail, tokenHash: emailData.token_hash, tokenHashNew: emailData.token_hash_new });
+        if (!sends.length) throw new Error('email change request carried no new address');
+        const contact = timeOffOnly ? await loadInviteContact() : null;
+        for (const s of sends) {
+          logCtx.email = normEmail(s.to);
+          logCtx.meta = { action_type: actionType, which: s.which };
+          const mail = emailChangeEmail({ timeOffOnly, firstName: who, url: confirmationUrl(s.tokenHash, actionType, emailData.redirect_to || ''),
+            which: s.which, newEmail, both: sends.length > 1, contact });
+          logCtx.subject = mail.subject;
+          const id = await sendViaResend(s.to, mail.subject, mail.html, emailSenderName(timeOffOnly));
+          await logEmail(supabase, { kind: logCtx.kind, email: logCtx.email, profileId: logCtx.profileId, loc: logCtx.loc,
+            subject: mail.subject, providerMessageId: id, status: 'sent', source: 'auth-send-email', meta: logCtx.meta });
+        }
+        return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (actionType === 'magiclink') {
       // An automated reminder queued by scripts/timeoff-invite-reminders.mjs in the last 15 minutes for this address?
       // A failed lookup just means the email goes out as an ordinary invite / sign-in link -- never a failed send.
       const queued = await findQueuedReminder(supabase, email);
@@ -178,9 +199,10 @@ Deno.serve(async (req: Request) => {
       const [message, contact] = await Promise.all([loadInviteMessage(email, logCtx.kind), timeOffOnly ? loadInviteContact() : null]);
       // The save-to-your-phone steps go on invites and invite reminders, not on every later sign-in code.
       chosen = magicLinkEmail({ timeOffOnly, firstName: who, url, code, reminder, message, saveSteps: logCtx.kind !== 'sign_in', contact });
-    } else {
-      chosen = genericEmail(actionType, url, code);
-      logCtx.meta = { action_type: actionType };
+      } else {
+        chosen = genericEmail(actionType, url, code, { timeOffOnly, contact: timeOffOnly ? await loadInviteContact() : null });
+        logCtx.meta = { action_type: actionType };
+      }
     }
     logCtx.subject = chosen.subject;
 

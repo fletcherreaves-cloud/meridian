@@ -54,7 +54,7 @@ import {
   daysRequested, vacationDaysForRange, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
-  inviteAcceptanceReport, inviteStatusByGroup, payrollManualEntryList, currentOpenPayPeriod, recentPayPeriodsFromAnchor,
+  originalInviteFor, inviteAcceptanceReport, inviteStatusByGroup, payrollManualEntryList, currentOpenPayPeriod, recentPayPeriodsFromAnchor,
   inviteAcceptanceReportCsvRows, payrollManualEntryListCsvRows,
   timeOffAtRiskReportCsvRows, timeOffAdminActionReport, timeOffAdminActionReportCsvRows,
   managerResponseTimeReport, managerResponseTimeReportCsvRows,
@@ -1716,7 +1716,7 @@ export function TeammateCard({ person, requests = [], onClose }) {
           h(DateChip, { iso: r.startDate }), span({ style: { fontWeight: 700, fontSize: 12 } }, fmtSpan(r))))));
 }
 
-export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], roster = [], policies, onClose, onDecide, onPersonSaved, mayDecide = () => true, teamView = false }) {
+export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], roster = [], policies, onClose, onDecide, onPersonSaved, mayDecide = () => true, teamView = false, pendingInvites = [] }) {
   const [busyId, setBusyId] = useState(null);
   if (!person) return null;
   if (teamView) return h(TeammateCard, { person, requests, onClose });
@@ -1775,9 +1775,11 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
         // domain email happens to also exist -- those can both be true at once now.
         person.preferredEmail && div(null, h('b', null, 'Email: '), person.preferredEmail,
           person.domainEmail && person.preferredEmail === person.domainEmail && span({ style: { color: 'var(--text3)', marginLeft: 6, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'work · preferred'),
-          !(person.domainEmail && person.preferredEmail === person.domainEmail) && span({ style: { color: 'var(--text3)', marginLeft: 6, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'lifelenz · preferred')),
+          person.accountEmail && person.preferredEmail === person.accountEmail && person.preferredEmail !== person.domainEmail && span({ style: { color: 'var(--text3)', marginLeft: 6, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'signs in with this'),
+          !person.accountEmail && !(person.domainEmail && person.preferredEmail === person.domainEmail) && span({ style: { color: 'var(--text3)', marginLeft: 6, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'lifelenz · preferred')),
         person.email && person.email !== person.preferredEmail && div(null, h('b', null, 'Other email on file: '), person.email),
         !person.preferredEmail && !person.email && div({ style: { color: 'var(--text3)' } }, 'No email on file.'),
+        isAdmin && (inv => inv && div({ 'data-original-invite': true }, h('b', null, 'Original invite sent to: '), `${inv.email} on ${fmtDate(String(inv.invitedAt).slice(0, 10))}`))(originalInviteFor(person, pendingInvites)),
         reportChain.length > 0 && div(null, h('b', null, 'Reports to: '),
           reportChain.map(c => `${c.person} (${roleLabelOf(c.role) || c.role})`).join(' → '))),
       person.personId && div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
@@ -2856,7 +2858,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
         div(null,
           div({ style: { fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em' } }, me?.name || me?.email || 'You'),
           div({ style: { fontSize: 13.5, color: 'var(--text2)', marginTop: 2 } },
-            `${roleLabelOf(me?.role)} · ${storeLabel}${me?.person || me?.id ? ' · ID ' + (me.person || me.id) : ''}`)),
+            `${roleLabelOf(me?.role)} · ${storeLabel}${me?.person ? ' · ID ' + me.person : ''}`)),
       ),
 
       card(div({ style: { padding: 20, display: 'flex', flexDirection: 'column', gap: 12 } },
@@ -2867,22 +2869,18 @@ export function TimeOffProfileScreen({ me, onBack }) {
               div({ style: { display: 'flex', alignItems: 'center', gap: 12 } },
                 h(Avatar, { name: chain[0].name, color: roleColor(chain[0].role), size: 34 }),
                 div({ style: { flex: 1 } },
-                  div({ style: { fontSize: 14, fontWeight: 700 } }, chain[0].name, span({ style: { fontWeight: 600, color: 'var(--text3)' } }, ' · ' + roleLabelOf(chain[0].role))),
+                  div({ style: { fontSize: 14, fontWeight: 700 } }, chain[0].name, chain[0].role && span({ style: { fontWeight: 600, color: 'var(--text3)' } }, ' · ' + roleLabelOf(chain[0].role))),
                   div({ style: { fontSize: 12, color: 'var(--text2)' } },
                     chain[0].escalateAfterHours ? `Moves to a backup after ${chain[0].escalateAfterHours} hours with no action` : 'No automatic escalation configured'))),
               chain.length > 1 && div({ style: { fontSize: 12.5, color: 'var(--text3)', paddingLeft: 46, marginTop: 4 } },
-                'Backup: ' + chain.slice(1).map(s => `${s.name} (${roleLabelOf(s.role)})`).join(' → ')),
+                'Backup: ' + chain.slice(1).map(s => s.role ? `${s.name} (${roleLabelOf(s.role)})` : s.name).join(' → ')),
             )),
       ),
 
       card(div({ style: { padding: 20, display: 'flex', flexDirection: 'column', gap: 16 } },
         div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.05em' } }, 'Notifications'),
         div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: -8, lineHeight: 1.5 } },
-          'Saved to your account -- synced across every device you sign in on. Live today: in-app ',
-          'alerts in the notification bell, plus device push and email for new requests and decisions, both ',
-          'honoring the toggles below. While this app is still owner-only, Time Off emails land in ',
-          'the owner\'s own inbox rather than yours -- that changes once other employees are ',
-          'actually using it.'),
+          'Choose how you hear about your time off. You always see alerts under the bell in the app.'),
         [
           { key: 'push', label: 'Push notifications on this device', sub: 'Request approved/denied, reminders to act, balance changes' },
           { key: 'email', label: 'Email reminders', sub: 'A backup channel if push is off or unreachable' },
@@ -8027,12 +8025,12 @@ function _inviteRow(r, idx, isLast, onOpenPerson, removal = null, reinvite = nul
         h(Avatar, { name: r.name || r.email, color: roleColor(r.role), size: 22 }),
         div({ style: { minWidth: 0, overflow: 'hidden' } },
           div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.name || r.email),
-          (r.name || r.loc) ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [r.name ? r.email : null, r.loc ? sName(r.loc) : null].filter(Boolean).join(' · ')) : null))
+          (r.name || r.loc) ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [r.name ? r.email : null, r.invitedAt && r.invitedTo && r.invitedTo.toLowerCase() !== String(r.email).toLowerCase() ? `invited at ${r.invitedTo}` : null, r.loc ? sName(r.loc) : null].filter(Boolean).join(' · ')) : null))
     : div({ style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
         h(Avatar, { name: r.name || r.email, color: roleColor(r.role), size: 22 }),
         div({ style: { minWidth: 0, overflow: 'hidden' } },
           div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.name || r.email),
-          (r.name || r.loc) ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [r.name ? r.email : null, r.loc ? sName(r.loc) : null].filter(Boolean).join(' · ')) : null));
+          (r.name || r.loc) ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, [r.name ? r.email : null, r.invitedAt && r.invitedTo && r.invitedTo.toLowerCase() !== String(r.email).toLowerCase() ? `invited at ${r.invitedTo}` : null, r.loc ? sName(r.loc) : null].filter(Boolean).join(' · ')) : null));
   const statusCell = div(null,
     h(StatusPill, { label: _INVITE_STATUS_LABEL[r.status] || r.status, tone: _INVITE_STATUS_TONE[r.status] || 'muted' }),
     r.daysSinceInvite != null
@@ -9667,7 +9665,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         const uid = userRes?.user?.id || null;
         if (uid) {
           const { data } = await supabase.from('profiles').select('id, name, email, role, accessible_locs, person').eq('id', uid).maybeSingle();
-          myProfile = data || null;
+          // The address on their sign-in is the live one; the saved copy catches up within the hour after a change.
+          myProfile = data ? { ...data, email: userRes.user.email || data.email } : null;
         }
       }
       setMe(myProfile);
@@ -10014,7 +10013,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
     personModal && h(PersonDrilldownModal, {
       person: personModal, me: meView, isAdmin: effectiveAdmin, balances: balancesBothYears, requests: shownRequests, accountStatus, statusChanges, staffAssignments, roster: eligibleRoster, policies,
       teamView: teamView && personModal.personId !== me?.id && !shownRequests.some(r => r.personId === personModal.personId && !r.limited),
-      onClose: () => setPersonModal(null), onPersonSaved: loadAll, mayDecide,
+      onClose: () => setPersonModal(null), onPersonSaved: loadAll, mayDecide, pendingInvites,
       onDecide: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }
         // Same silent-failure trap as ApprovalsTab's decide() (that function's own comment has

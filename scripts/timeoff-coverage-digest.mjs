@@ -81,22 +81,22 @@ export async function runCoverageDigest({
   let sent = 0, failed = 0, notSent = 0, first = true;
   const results = [];
   for (const d of plan.digests) {
-    const who = `${d.recipient.name} (${d.recipient.role}, ${d.kind}, ${d.stores.length} store${d.stores.length === 1 ? '' : 's'})`;
+    const who = `${d.recipient.role} (${d.kind}, ${d.stores.length} store${d.stores.length === 1 ? '' : 's'})`; // role only: run logs carry no names or addresses
     if (recent.has(d.recipient.id)) { log(`  - ${who}: already sent this week`); notSent++; continue; }
     const delivery = digestDelivery(d, { config, planEmails: planTimeOffEmails });
     if (!delivery.to) { log(`  - ${who}: not sent (${delivery.reason})`); notSent++; results.push({ profileId: d.recipient.id, skipped: delivery.reason }); continue; }
-    if (suppressed.has(delivery.to)) { log(`  - ${who}: not sent, ${delivery.to} is flagged bounced or spam`); notSent++; results.push({ profileId: d.recipient.id, skipped: 'suppressed' }); continue; }
+    if (suppressed.has(delivery.to)) { log(`  - ${who}: not sent, the address is flagged bounced or spam`); notSent++; results.push({ profileId: d.recipient.id, skipped: 'suppressed' }); continue; }
     const email = buildCoverageDigestEmail(d, {
       now, appUrl, storeName: sNameC, policies,
       preview: delivery.preview ? { name: d.recipient.name, email: d.recipient.email, noAddress: !delivery.ownAddressOk } : null,
     });
-    if (dryRun) { log(`[dry run] would send "${email.subject}" to ${delivery.to}`); results.push({ profileId: d.recipient.id, to: delivery.to, subject: email.subject, dryRun: true }); continue; }
+    if (dryRun) { log(`[dry run] would send "${email.subject}"`); results.push({ profileId: d.recipient.id, to: delivery.to, subject: email.subject, dryRun: true }); continue; }
     if (!first) await sleep(spacingMs);
     first = false;
     let r = await send({ to: delivery.to, subject: email.subject, html: email.html, text: email.text, fromName: 'Time Off' });
     if (!r.ok && /\b429\b|rate.?limit/i.test(String(r.error || ''))) { await sleep(2000); r = await send({ to: delivery.to, subject: email.subject, html: email.html, text: email.text, fromName: 'Time Off' }); }
     if (r.ok) sent++; else failed++;
-    log(`  ${r.ok ? '+' : 'x'} ${who} -> ${delivery.preview ? 'owner preview' : 'own address'}${r.ok ? '' : `: ${r.error}`}`);
+    log(`  ${r.ok ? '+' : 'x'} ${who} -> ${delivery.preview ? 'owner preview' : 'own address'}${r.ok ? '' : ': failed, see the email log'}`);
     await logEmail(db, {
       kind: 'digest', email: delivery.to, profileId: d.recipient.id, loc: d.kind === 'store' ? d.stores[0].loc : null,
       subject: email.subject, providerMessageId: r.id || null, status: r.ok ? 'sent' : 'failed', error: r.ok ? null : r.error,

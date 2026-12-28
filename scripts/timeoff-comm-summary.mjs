@@ -69,8 +69,8 @@ export async function runCommSummary({
   let sent = 0, failed = 0;
   for (const p of recipients) {
     const to = normEmail(p.email);
-    if (suppressed.has(to)) { log(`  - skipped a recipient whose address is flagged (${to})`); continue; }
-    if (dryRun) { log(`[dry run] would send "${email.subject}" to ${to}`); continue; }
+    if (suppressed.has(to)) { log(`  - skipped a recipient whose address is flagged`); continue; }
+    if (dryRun) { log(`[dry run] would send "${email.subject}"`); continue; }
     const r = await send({ to, subject: email.subject, html: email.html, text: email.text, fromName: 'Time Off' });
     if (r.ok) sent++; else failed++;
     await logEmail(db, { kind: 'admin_summary', email: to, profileId: p.id, subject: email.subject, providerMessageId: r.id || null,

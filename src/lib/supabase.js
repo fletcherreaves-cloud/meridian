@@ -11172,7 +11172,16 @@ export async function loadPendingInvites() {
     .select('email, role, accessible_locs, position_tag, access_type, grant_admin, super_admin, created_by, created_at, consumed_at, invited_at, last_reminder_at, staged_name, staged_loc, staged_grant_year, staged_vacation_days, staged_pto_days, staged_holiday_days, staged_job_code')
     .order('created_at', { ascending: false });
   if (error) { console.warn('[pending_invites] load error:', error.message); return []; }
+  // Which account each sent invite became, from the email log (2026-12-28): the invite row is keyed by the address it went to, so once
+  // that person changes their email this is the only link between the two. Fails soft: rows then match by email, as before.
+  const accountOf = new Map();
+  try {
+    const log = await fetchAll((from, to) => supabase.from('email_log').select('profile_id, recipient_email').eq('kind', 'invite')
+      .not('profile_id', 'is', null).order('created_at').order('id').range(from, to), 1000, 'email_log invites');
+    for (const l of log || []) accountOf.set(String(l.recipient_email || '').trim().toLowerCase(), l.profile_id);
+  } catch (e) { console.warn('[email_log] invite accounts:', e?.message || e); }
   return (data || []).map(r => ({
+    profileId: accountOf.get(String(r.email || '').trim().toLowerCase()) || null,
     email: r.email, role: r.role, accessibleLocs: r.accessible_locs, positionTag: r.position_tag,
     accessType: r.access_type, grantAdmin: r.grant_admin, superAdmin: r.super_admin,
     createdBy: r.created_by, createdAt: r.created_at, consumedAt: r.consumed_at, invitedAt: r.invited_at, lastReminderAt: r.last_reminder_at || null,
