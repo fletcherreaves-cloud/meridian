@@ -8,6 +8,8 @@ import { clearDeviceDataCache, claimSnapshotOwner } from '../lib/device-cache.js
 import { canSeePanel, getOrgRoles, getGloballyDisabledPanels } from '../engine/permissions.js';
 import { isRestrictedToTimeOffOnly } from '../app/panel-registry.js';
 import { setLeanTimeOffStartup, getLeanTimeOffStartup } from '../lib/lean-startup.js';
+import { rememberSignInApp, signInSaysTimeOff } from '../lib/sign-in-app.js';
+import { nameHomeScreenAppTimeOff } from '../lib/home-screen-name.js';
 import { TimeOffOverlay } from './TimeOffOverlay.js';
 
 const { useState, useEffect } = React;
@@ -200,6 +202,7 @@ export async function resolveSessionSecurityGate(userId) {
     const sees = (panel) => canSeePanel(panel, { roleId: prof.role, userId, roles, overrides, globalList });
     const _timeOffOnly = isRestrictedToTimeOffOnly(sees);
     setLeanTimeOffStartup(userId, _timeOffOnly);   // App skips every operational data stage for this user (lib/lean-startup.js)
+    rememberSignInApp(_timeOffOnly);               // the screens around sign-in say Time Off or Meridian (lib/sign-in-app.js)
     if (_timeOffOnly && !hasFreshLoginProof(userId)) {
       return { mustReauth: true, reason: 'timeoff_only' };
     }
@@ -503,8 +506,11 @@ function NotificationConsentScreen({ onDone }) {
 }
 
 // ── Login card wrapper ──────────────────────────────────────────────────────────
-function LoginCard({ children, showOrgName }) {
+// signedIn: the set-password and alerts steps come after sign-in, so the "if you need access" note is left off (owner, 2026-12-28).
+function LoginCard({ children, signedIn = false }) {
   const orgName = (() => { try { return localStorage.getItem('mf_org_name') || ''; } catch { return ''; } })();
+  const timeOff = signInSaysTimeOff();
+  useEffect(() => { if (timeOff) nameHomeScreenAppTimeOff(); }, [timeOff]); // browser tab and saved-app name match the card
   return div({
     style: {
       display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -523,12 +529,12 @@ function LoginCard({ children, showOrgName }) {
         div({ style: {
           fontFamily: "'Syne',-apple-system,sans-serif",
           fontSize: 22, fontWeight: 800, letterSpacing: '-.03em', color: AMBER, marginBottom: 4,
-        }}, 'Meridian'),
+        }}, timeOff ? 'Time Off' : 'Meridian'),
         div({ style: { fontSize: 11, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.6px' } },
-          orgName ? orgName + ' · Operations Intelligence' : 'Operations Intelligence')
+          timeOff ? 'Vacation, PTO and holidays' : orgName ? orgName + ' · Operations Intelligence' : 'Operations Intelligence')
       ),
       children,
-      div({
+      !signedIn && div({
         style: { marginTop: 24, paddingTop: 16, borderTop: `1px solid ${BDR}`,
           fontSize: 10, color: TEXT3, textAlign: 'center' }
       },
@@ -666,7 +672,7 @@ export function AuthGate({ children }) {
     return div({
       style: { display: 'flex', alignItems: 'center', justifyContent: 'center',
         height: '100vh', background: 'var(--bg,#090e18)', color: TEXT3, fontSize: 12 }
-    }, 'Loading Meridian…');
+    }, 'Loading…');
   }
 
   // Merged/disabled account (2026-12-12) — a permanent block, shown instead of silently bouncing
@@ -687,7 +693,7 @@ export function AuthGate({ children }) {
 
   // Authenticated + password-set interstitial (OTP verified, need password before entering app)
   if (session && pendingPwSet) {
-    return h(LoginCard, null,
+    return h(LoginCard, { signedIn: true },
       h(SetPasswordScreen, {
         required: pwRequired,
         onDone: () => { setPendingPwSet(false); setPwRequired(false); setPendingConsent(true); setScreen('login'); }
@@ -698,7 +704,7 @@ export function AuthGate({ children }) {
   // Authenticated + notification-consent interstitial (task #91 follow-on) — only for the one
   // first-sign-in path right above, never shown again once a choice is recorded.
   if (session && pendingConsent) {
-    return h(LoginCard, null,
+    return h(LoginCard, { signedIn: true },
       h(NotificationConsentScreen, { onDone: () => setPendingConsent(false) })
     );
   }

@@ -909,3 +909,6 @@ Resend: free = 100 emails a day (UTC day), over that is refused with 429 and **n
 
 ## Team Calendar is for approvers (2026-12-28, v6.323)
 Owner: "remove team calendar from view of anyone who can only request time off." The tab now shows for Time Off admins, anyone who has the Approvals tab (GM and above, named approvers), and people with My Team, My People or scoped Reports (`visibleTimeOffTabs`). "Off this week" on My Time Off is unchanged. The `tab=calendar` email link follows the same rule.
+
+## Sign-in screens say Time Off (2026-12-28, v6.324)
+Owner, from the first real invite: "Need to change Meridian to Time Off", and the "if you need access" note made no sense once in. `src/lib/sign-in-app.js`: before sign-in the screens say Time Off unless this device was last used by someone with the full app (a saved home-screen app starts with empty storage, so nothing remembered means Time Off). The access note is on signed-out screens only. Pilot invite went to an owner-held dummy account marked `is_test`: delivered in seconds, account, balances and Time Off only restriction all correct.

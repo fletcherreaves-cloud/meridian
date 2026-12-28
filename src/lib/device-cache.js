@@ -19,7 +19,7 @@ export const KEEP_DEVICE_KEYS = new Set([
   'mf_settings', 'mf_kpi_secs', 'mf_beta_mode', 'mf_dev_strip_v1', 'mf_tutorial_v1', 'mf_whats_new_seen', 'mf_announcements_dismissed_v1',
   'mf_app_open_v1', 'mf_usage_device_v1', 'mf_fresh_login_v1', 'mf_new_signin_tour_pending', 'mf_fob_view_style',
   'mf_smart_labor_basis', 'mf_fc_table_source', 'mf_comment_mode', 'mf_signals_debug', 'mf_curated_home_format', 'mf_curated_home_data_view',
-  'mf_curated_home_scoreboard_metrics', 'mf_org_name',
+  'mf_curated_home_scoreboard_metrics', 'mf_org_name', 'mf_sign_in_app',
   'mf_supabase', 'mf_load_trace', 'mf_click_trace', 'mf_dev_links_v1',
 ]);
 export const isDeviceDataKey = k => typeof k === 'string' && k.startsWith('mf_') && !KEEP_DEVICE_KEYS.has(k) && !k.startsWith('mf_logo_');
