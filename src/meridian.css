@@ -261,6 +261,16 @@ html[data-theme="daybreak"][data-mode="dark"]{
   --amber:#B45309;--adim:rgba(255,90,31,.10);
   color:var(--text);
 }
+[data-timeoff-root] textarea{font-family:var(--sans)}
+/* Phones and tablets (owner phone test, 2026-12-28): iPhone zooms the page into any box whose text is under 16px and
+   stays zoomed. Pinch zoom stays on. */
+@media (pointer:coarse){
+  [data-timeoff-root] :is(input:not([type=checkbox]):not([type=radio]),select,textarea){font-size:16px !important}
+}
+/* An empty date box is blank on iPhone, with nothing to say it can be tapped. -webkit-touch-callout exists only there. */
+@supports (-webkit-touch-callout:none){
+  [data-timeoff-root] input[type=date][data-date-empty]::before{content:'Choose a date';color:var(--text3)}
+}
 
 *{box-sizing:border-box;margin:0;padding:0}
 /* Owner-reported 2026-11-15: a wide child (the DataErrorBanner's failure message, un-wrapped)

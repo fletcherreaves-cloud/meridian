@@ -7,6 +7,7 @@ import { magicLinkEmail, cleanInviteMessage, MAX_INVITE_MESSAGE } from '../../su
 import { emailListGroups, joinEmails, EMAIL_FORMATS } from '../engine/time-off-email-list.js';
 import { loadCommSettings } from '../lib/time-off-comms-data.js';
 import { ModalShell } from '../components/ModalShell.js';
+import { TimeOffOverlay } from '../components/TimeOffOverlay.js';
 import { SegmentedPills } from '../components/PersonBadge.js';
 
 const { useState, useEffect, useMemo, useRef } = React;
@@ -68,7 +69,7 @@ export function CopyEmailsModal({ rows, profiles = [], lastLogins = {}, scopeNot
     try { await navigator.clipboard.writeText(text); setNote(`Copied ${emails.length} address${emails.length === 1 ? '' : 'es'}.`); }
     catch { box.current?.focus(); box.current?.select(); setNote('Your browser blocked copying. The list is selected: press Ctrl+C or Cmd+C.'); }
   }
-  return h(ModalShell, { title: 'Copy emails', subtitle: scopeNote || undefined, onClose, maxWidth: 560, scroll: true },
+  return h(TimeOffOverlay, null, h(ModalShell, { title: 'Copy emails', subtitle: scopeNote || undefined, onClose, maxWidth: 560, scroll: true },
     div({ 'data-copy-emails': '', style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
       div({ style: { display: 'flex', gap: 14, flexWrap: 'wrap' } }, groups.filter(g => g.emails.length).map(g =>
         h('label', { key: g.id, style: { display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, cursor: 'pointer' } },
@@ -81,5 +82,5 @@ export function CopyEmailsModal({ rows, profiles = [], lastLogins = {}, scopeNot
         btn({ onClick: copy, disabled: !emails.length, style: { ...plainBtn, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', padding: '9px 18px', fontSize: 12.5, opacity: emails.length ? 1 : .6 } }, `Copy ${emails.length} email${emails.length === 1 ? '' : 's'}`),
         note && div({ role: 'status', style: { fontSize: 12, fontWeight: 700, color: 'var(--text)' } }, note)),
       div({ style: muted }, 'Paste them into BCC so nobody sees anyone else\'s address.'),
-      skipped.length > 0 && div({ style: muted }, `Left out, no usable email: ${skipped.slice(0, 8).join(', ')}${skipped.length > 8 ? ` and ${skipped.length - 8} more` : ''}.`)));
+      skipped.length > 0 && div({ style: muted }, `Left out, no usable email: ${skipped.slice(0, 8).join(', ')}${skipped.length > 8 ? ` and ${skipped.length - 8} more` : ''}.`))));
 }

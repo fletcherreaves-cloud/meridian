@@ -7,6 +7,7 @@
 // icon shows a small "Loading..." card (and the panel a bare backdrop), and a failed load just closes.
 import * as React from 'react';
 import { KB_INDEX } from '../engine/kb-index.js';
+import { TimeOffOverlay } from './TimeOffOverlay.js';
 
 const h = React.createElement;
 
@@ -52,12 +53,15 @@ export function KnowledgeBasePanel({onClose}) {
 // same link as a bordered button (Time Off's "Admin guide" header button).
 export function InfoIcon({articleKey, inline, label, labelStyle}) {
   const [open, setOpen] = React.useState(false);
+  const anchor = React.useRef(null);
   const { kb, failed } = useKnowledgeBase(open);
   const title = Object.prototype.hasOwnProperty.call(KB_INDEX, articleKey) ? KB_INDEX[articleKey] : null;
   if (title == null) return null;
   const article = kb && kb.KB_ARTICLES[articleKey];
+  // Inside Time Off the card is drawn at the top of the page, like its other popups (see TimeOffOverlay).
+  const show = card => (anchor.current?.closest?.('[data-timeoff-root]') ? h(TimeOffOverlay, null, card) : card);
 
-  return h('div', {style:{display:inline?'inline':'inline-flex',alignItems:'center',gap:2,
+  return h('div', {ref:anchor, style:{display:inline?'inline':'inline-flex',alignItems:'center',gap:2,
     verticalAlign:'middle',marginLeft:label?0:4}},
     label ? h('button', {
       type:'button', 'data-kb-article':articleKey,
@@ -75,7 +79,7 @@ export function InfoIcon({articleKey, inline, label, labelStyle}) {
       onMouseEnter:e=>{e.currentTarget.style.background='rgba(255,188,13,.25)';e.currentTarget.style.color='var(--amber)';},
       onMouseLeave:e=>{e.currentTarget.style.background='var(--surf3)';e.currentTarget.style.color='var(--text3)';}
     },'?'),
-    open && !failed && (article
+    open && !failed && show(article
       ? h(kb.InfoCard, {article, onClose:()=>setOpen(false)})
       : h('div', {style:LOADING_CARD_STYLE, onClick:e=>{e.stopPropagation();setOpen(false);}}, 'Loading...'))
   );

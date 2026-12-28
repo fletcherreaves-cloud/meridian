@@ -167,3 +167,28 @@ export function countVisibleUnread(rows, { forUserId = null, isVisible = null } 
   // dropdown makes (alert-quality.js), not a second implementation.
   return dedupeNotifications(shown).length;
 }
+
+// ── Wording for the person a notice is about (owner phone test, 2026-12-28) ─────────────────────
+// "3708 — Ardmore-Broadway — Time off request approved" confused an ordinary user: it is their own time off, so it says
+// so and leaves the store out. Shared by decideTimeOffRequest() (new notices) and noticeHeading() (older saved ones).
+export const TIME_OFF_DECISION_TITLES = {
+  approved: 'Your time off was approved!',
+  denied: 'Your time off request was denied',
+  reopened: 'Your time off request is being reviewed again',
+};
+const OLD_TIME_OFF_TITLES = {
+  'Time off request approved': TIME_OFF_DECISION_TITLES.approved,
+  'Time off request denied': TIME_OFF_DECISION_TITLES.denied,
+  'Time off request reopened for review': TIME_OFF_DECISION_TITLES.reopened,
+};
+
+/** A Time Off notice about the reader (a decision, a reminder, an announcement), not a request for them to act on. */
+export function isOwnTimeOffNotice(row) {
+  return String(row?.type || '').startsWith('time_off') && !row?.payload?.requestId;
+}
+
+/** The bold line in the bell. Approvers and operations alerts keep the store, since those can cover several. */
+export function noticeHeading(row, storeName = String) {
+  if (isOwnTimeOffNotice(row)) return OLD_TIME_OFF_TITLES[row.title] || row.title;
+  return row.loc ? `${storeName(row.loc)} — ${row.title}` : row.title;
+}

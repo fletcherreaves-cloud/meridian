@@ -27,6 +27,7 @@ import {
 import { receivesCoverageDigest, normalizeLowBalanceDays, MAX_LOW_BALANCE_DAYS } from '../engine/time-off-digest.js';
 import { Avatar, StatusPill, PageTitle, SegmentedPills, AlertBanner } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
+import { TimeOffOverlay } from '../components/TimeOffOverlay.js';
 import { InviteMessageField } from './time-off-invite-tools.js';
 import { sName, unpadLoc } from '../constants.js';
 
@@ -363,7 +364,7 @@ function FixEmailModal({ target, accounts, inviteByEmail, onClose, onDone }) {
     setBusy(false);
     onDone(`Email changed to ${to}.${sentNote}`);
   }
-  return h(ModalShell, { title: 'Fix email', onClose, maxWidth: 460 },
+  return h(TimeOffOverlay, null, h(ModalShell, { title: 'Fix email', onClose, maxWidth: 460 },
     div({ style: { display: 'flex', flexDirection: 'column', gap: 12, padding: 4 } },
       h(PersonCell, { name: target.name, email: target.email, loc: null }),
       mode === 'signed_in'
@@ -383,7 +384,7 @@ function FixEmailModal({ target, accounts, inviteByEmail, onClose, onDone }) {
               div({ style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
                 btn({ onClick: onClose, style: smallBtn() }, 'Cancel'),
                 btn({ onClick: go, disabled: busy || !next.trim(), style: smallBtn(true) }, busy ? 'Working…' : 'Change email'))),
-    ));
+    )));
 }
 
 export default AdminCommunicationsTab;

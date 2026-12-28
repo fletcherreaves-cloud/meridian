@@ -25,11 +25,16 @@ function isStandaloneDisplay() {
 }
 
 // 'unsupported' | 'ios-install' | 'denied' | 'off' | 'on'
+// The one step an iPhone or iPad needs before it can get alerts. No product name: Time Off people see this too.
+const IOS_INSTALL_HINT = 'To get alerts on iPhone or iPad, tap Share, then Add to Home Screen, and open it from there.';
+
 async function detectPushCapability() {
+  // Checked first: in an ordinary iPhone Safari tab PushManager does not exist at all, so the check below would say
+  // "not supported" when the real answer is "add it to your Home Screen".
+  if (isIOSDevice() && !isStandaloneDisplay()) return 'ios-install';
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') {
     return 'unsupported';
   }
-  if (isIOSDevice() && !isStandaloneDisplay()) return 'ios-install';
   if (Notification.permission === 'denied') return 'denied';
   try {
     const reg = await navigator.serviceWorker.ready;
@@ -79,4 +84,4 @@ async function unsubscribeFromPush() {
   }
 }
 
-export { urlBase64ToUint8Array, isIOSDevice, isStandaloneDisplay, detectPushCapability, subscribeToPush, unsubscribeFromPush };
+export { IOS_INSTALL_HINT, urlBase64ToUint8Array, isIOSDevice, isStandaloneDisplay, detectPushCapability, subscribeToPush, unsubscribeFromPush };

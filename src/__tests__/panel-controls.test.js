@@ -242,7 +242,7 @@ describe('ModalShell — scroll and tintHeader additions default to unchanged be
     const backdropStyle = el.props.style;
     expect(backdropStyle.alignItems).toBe('center');
     const card = el.props.children; // single child -> not wrapped in an array
-    expect(card.props.style.maxHeight).toBe('88vh');
+    expect(card.props.style.maxHeight).toBe('min(88vh, 100%)');
     const header = card.props.children[0];
     expect(header.props.style.background).toBeUndefined();
   });

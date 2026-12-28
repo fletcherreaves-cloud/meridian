@@ -60,7 +60,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    setupFiles: ['./src/test-setup/kb-preload.js'],
+    setupFiles: ['./src/test-setup/kb-preload.js', './src/test-setup/timeoff-overlay-inline.js'],
     globals: true,
     // 2026-12-15 INCIDENT: this sandbox's shell carries the REAL VITE_SUPABASE_URL / anon key /
     // service-role key, and ~85 test files import supabase.js or scripts that read them while

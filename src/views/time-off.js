@@ -85,6 +85,7 @@ import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
+import { TimeOffOverlay } from '../components/TimeOffOverlay.js';
 import { Ph, phLabel, registerPhIcons } from '../components/Ph.js';
 import { PH_TIMEOFF } from './time-off-icons.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
@@ -168,7 +169,8 @@ const h = React.createElement;
 // (calendar, bell) are already eager via src/components/Ph.js. One weight (Regular), sizes sm/md/lg.
 registerPhIcons(PH_TIMEOFF);
 // Time Off modals/approve-deny buttons get a Phosphor close/check/x instead of the shared text glyphs.
-const ToModal = (props) => h(ModalShell, { closeIcon: h(Ph, { name: 'x', size: 'md' }), ...props });
+// TimeOffOverlay: drawn at the top of the page, so iPhone Safari cannot trap the popup in the scrolling area.
+const ToModal = (props) => h(TimeOffOverlay, null, h(ModalShell, { closeIcon: h(Ph, { name: 'x', size: 'md' }), ...props }));
 const ToIconButton = (props) => h(IconButton, { ...props, glyph: h(Ph, { name: props.kind, size: 'md' }) });
 // Communications tab (2026-12-22) is its own lazy chunk: only Time Off admins ever open it.
 const LazyCommunicationsTab = React.lazy(() => import('./time-off-comms.js'));
@@ -682,18 +684,18 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
         // above regardless, but showing a live End field next to that would read as a bug).
         bucket === 'holiday'
           ? div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Day'),
-              h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
+              h('input', { type: 'date', value: startDate, 'data-date-empty': !startDate || undefined, onChange: e => setStartDate(e.target.value),
                 style: _REQ_DATE_STYLE }),
-              div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'Holidays are always a single day -- any day within the holiday\'s own month (Memorial Day → May, Thanksgiving → November, Christmas → December).'))
+              div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'A holiday is one day off, any day in that holiday\'s month: May for Memorial Day, November for Thanksgiving, December for Christmas.'))
           // Phone fix (owner screenshots, Dec 21): iOS Safari gives a date input an intrinsic width wider than half a phone-width
           // card and ignores width:100% while its native appearance is on, so End ran past the card edge even with minWidth 0.
           // The row now wraps to one column below ~2 x 150px, and the inputs drop the native appearance so the width applies.
           : div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 } },
               div({ style: { minWidth: 0 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
-                h('input', { type: 'date', value: startDate, 'data-req-start': true, onChange: e => onStartChange(e.target.value),
+                h('input', { type: 'date', value: startDate, 'data-req-start': true, 'data-date-empty': !startDate || undefined, onChange: e => onStartChange(e.target.value),
                   style: _REQ_DATE_STYLE })),
               div({ style: { minWidth: 0 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
-                h('input', { type: 'date', value: endDate, min: startDate || undefined, 'data-req-end': true, onChange: e => setEndDate(e.target.value),
+                h('input', { type: 'date', value: endDate, min: startDate || undefined, 'data-req-end': true, 'data-date-empty': !endDate || undefined, onChange: e => setEndDate(e.target.value),
                   style: _REQ_DATE_STYLE })),
             ),
         nDays > 0 && div({ style: {
@@ -731,7 +733,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
                 h(StepCircle, { n: i + 1, state: i === 0 ? 'done' : 'pending' }),
                 h(Avatar, { name: s.you ? 'You' : s.name, color: roleColor(s.role), size: 26 }),
                 div({ style: { fontSize: 11, fontWeight: 700, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 84 } }, s.you ? 'You' : s.name),
-                div({ style: { fontSize: 9.5, color: 'var(--text3)', textAlign: 'center' } }, s.you ? 'Requester' : roleLabelOf(s.role)),
+                div({ style: { fontSize: 9.5, color: 'var(--text3)', textAlign: 'center' } }, s.you ? 'Requester' : (s.role ? roleLabelOf(s.role) : 'Approver')),
               ),
             ])),
           ),
