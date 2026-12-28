@@ -1,7 +1,7 @@
 name: Resend Usage Check
 
 # On demand only: which Resend plan the account is on, and how many emails went out per day and by kind.
-# Reads only, sends nothing. Logs are public, so scripts/resend-usage.mjs prints counts and never addresses or subjects.
+# Sends one email to Resend's own test inbox (only a send reports the plan). Logs are public, so scripts/resend-usage.mjs prints counts and never addresses or subjects.
 on:
   workflow_dispatch:
     inputs:

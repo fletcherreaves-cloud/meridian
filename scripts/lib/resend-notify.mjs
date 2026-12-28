@@ -33,7 +33,7 @@ const RESEND_URL = 'https://api.resend.com/emails';
 // means every one of them would have started actually receiving mail, for the first time, with no
 // further code change, the moment this PR merged. See EMAIL_DIGESTS_OWNER_ONLY_GATE below, added
 // specifically to prevent that from happening on this merge.
-const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
+export const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
 export const EMAIL_TO = 'fletcher.reaves@mcreaves.com';
 
 // ⚠️ TEMPORARY SAFETY GATE (owner, 2026-12-07, verbatim: "let's not start sending any emails to
