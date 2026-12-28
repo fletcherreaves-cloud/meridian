@@ -46,7 +46,7 @@ const fieldStyle = { width: '100%', boxSizing: 'border-box', padding: 10, border
 
 // The email to send from your own address before the invites go out. Edits here are for this copy only; `onChange` (Settings)
 // keeps them.
-export function HeadsUpEmail({ value, onChange, rows = 12 }) {
+export function HeadsUpEmail({ value, onChange, rows = 17 }) {
   const [note, setNote] = useState(null);
   const box = useRef(null);
   async function copy(text, what) {
