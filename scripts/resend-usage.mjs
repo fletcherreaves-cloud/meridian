@@ -1,10 +1,12 @@
 // How much email Meridian has sent through Resend, and which plan the account is on (owner, 2026-12-28: "review resend and
-// make sure we know our limits"). Reads only, sends nothing. This repo's workflow logs are public, so it prints COUNTS and
+// make sure we know our limits"). Sends one email, to Resend's own test inbox (delivered@resend.dev), because only a
+// send reports the plan and the usage so far. This repo's workflow logs are public, so it prints COUNTS and
 // fixed category names only: never an address, a subject or a store.
 //
 // Plan: Resend sends the `x-resend-daily-quota` header to free accounts only (docs, "Usage limits"). Free = 100 emails a day,
 // reset at midnight UTC, and one over the limit is refused, not queued. Paid = monthly limit only. Every recipient counts.
 import { pathToFileURL } from 'node:url';
+import { RESEND_FROM } from './lib/resend-notify.mjs';
 
 export function categoryOf(subject = '') {
   const s = String(subject);
@@ -33,11 +35,14 @@ export function planLine(headers) {
 async function main() {
   const key = process.env.RESEND_API_KEY;
   if (!key) throw new Error('RESEND_API_KEY is not set');
+  const t = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: RESEND_FROM, to: 'delivered@resend.dev', subject: 'Usage check', text: 'Usage check' }) });
+  console.log(planLine(t.headers));
+  console.log(`Test send: ${t.status}. Usage headers: ${[...t.headers.keys()].filter(k => /quota|ratelimit/.test(k)).join(', ') || 'none'}`);
   const since = Date.now() - Number(process.env.DAYS || 14) * 86400e3, all = [];
-  let after = '', first = null;
+  let after = '';
   for (let page = 0; page < 40; page++) {
     const r = await fetch(`https://api.resend.com/emails?limit=100${after ? `&after=${encodeURIComponent(after)}` : ''}`, { headers: { Authorization: `Bearer ${key}` } });
-    if (!first) { first = r; console.log(planLine(r.headers)); }
     if (!r.ok) { const j = await r.json().catch(() => ({})); console.log(`Could not list emails: ${r.status} ${String(j.name || '').replace(/[^a-z_]/gi, '')}`); break; }
     const j = await r.json(), rows = j.data || [];
     all.push(...rows.filter(e => new Date(e.created_at).getTime() >= since));
