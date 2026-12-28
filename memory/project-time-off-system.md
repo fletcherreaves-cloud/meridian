@@ -906,3 +906,6 @@ Owner sends a heads-up from their own address first, so the invite itself carrie
 
 ## Email limits (2026-12-28)
 Resend: free = 100 emails a day (UTC day), over that is refused with 429 and **not queued**; paid = monthly limit only; every recipient counts; 10 requests a second. `Resend Usage Check` workflow (`scripts/resend-usage.mjs`) reports plan and counts (only a send returns the plan, so it sends one email to Resend's test inbox). Measured 2026-12-28: FREE plan, 357 in 30 days, 9 to 21 a day in the last two weeks, about two thirds of it data pull warnings. Supabase sign-in emails have their own cap, `rate_limit_email_sent` = 100 an hour, so more than 100 invites in an hour fail whatever the Resend plan.
+
+## Team Calendar is for approvers (2026-12-28, v6.323)
+Owner: "remove team calendar from view of anyone who can only request time off." The tab now shows for Time Off admins, anyone who has the Approvals tab (GM and above, named approvers), and people with My Team, My People or scoped Reports (`visibleTimeOffTabs`). "Off this week" on My Time Off is unchanged. The `tab=calendar` email link follows the same rule.

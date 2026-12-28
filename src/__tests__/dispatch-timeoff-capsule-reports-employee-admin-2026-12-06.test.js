@@ -366,14 +366,14 @@ describe('AdminReportsTab -- capsule tier row', () => {
 
 // ============================================================================
 describe('Employee/Admin preview toggle -- visibleTimeOffTabs effective-admin semantics', () => {
-  it('viewingAsEmployee is modeled by passing isAdmin:false -- admin-only tabs disappear, Team Calendar/My Time Off stay', () => {
+  it('viewingAsEmployee is modeled by passing isAdmin:false -- admin-only tabs disappear, My Time Off stays', () => {
     const asAdmin = visibleTimeOffTabs({ isAdmin: true, iOversee: false });
     const asEmployeePreview = visibleTimeOffTabs({ isAdmin: false, iOversee: false });
     expect(asAdmin.map(t => t.id)).toContain('users');
     expect(asAdmin.map(t => t.id)).toContain('reports');
     expect(asEmployeePreview.map(t => t.id)).not.toContain('users');
     expect(asEmployeePreview.map(t => t.id)).not.toContain('reports');
-    expect(asEmployeePreview.map(t => t.id)).toEqual(['request', 'calendar']);
+    expect(asEmployeePreview.map(t => t.id)).toEqual(['request']);
   });
 });
 

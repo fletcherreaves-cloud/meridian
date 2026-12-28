@@ -52,16 +52,23 @@ async function toCard(el) { // calendar -> today's list -> the coworker's card
   await click(el, 'Team Calendar'); const grid = el.textContent; await click(el, 'Taylor M.'); const day = document.body.textContent; await click(document.body, 'Taylor Mate');
   return { grid, day };
 }
+const hasCalendar = el => [...el.querySelectorAll('button')].some(b => b.textContent.includes('Team Calendar'));
+async function toCardFromHome(el) { // no Team Calendar tab: "Off this week" -> the coworker's card
+  expect(hasCalendar(el)).toBe(false); await click(el, 'Taylor Mate');
+}
 beforeEach(() => { document.body.innerHTML = ''; DB.calls = []; DB.me = ME; DB.tables = {}; });
 
 describe('crew', () => {
   const crewDb = () => ({ loadTimeOffRequests: [row('mine', 'me', 'pending')], loadTimeOffEligibleProfiles: [ME], loadTimeOffTeamDays: [DAY], loadTimeOffTeamNames: [NAME] });
-  it('see a coworker on the calendar by name and dates, and only a name and approved days on their card', async () => {
-    DB.tables = crewDb(); const el = await open(); const { grid, day } = await toCard(el);
-    expect(grid).toContain('Taylor M.'); expect(grid).toContain('You'); expect(day).toContain('approved');
+  it('have no Team Calendar, and see only a name and approved days on a coworker card', async () => {
+    DB.tables = crewDb(); const el = await open(); await toCardFromHome(el);
     const card = document.querySelector('[data-teammate-card]');
     expect(card.textContent).toContain('Approved time off');
     expect(document.body.textContent).not.toMatch(/taylor@example|Vacation available|PTO available|Request history|private note/);
+  });
+  it('lands on My Time Off from an old calendar link, never a blank page', async () => {
+    DB.tables = crewDb(); const was = location.href; history.replaceState(null, '', '?panel=time-off&tab=calendar');
+    try { const el = await open(); expect(hasCalendar(el)).toBe(false); expect(el.textContent).toContain('Off this week'); } finally { history.replaceState(null, '', was); }
   });
   it('still see the coworker under "Off this week", without a type of leave', async () => {
     DB.tables = crewDb(); const el = await open();
@@ -70,7 +77,7 @@ describe('crew', () => {
   });
   it('get the same view when the database functions cannot be reached and full rows come back', async () => {
     DB.tables = { loadTimeOffRequests: [row('a', 'mate', 'approved'), row('p', 'mate', 'pending'), row('d', 'mate', 'denied')], loadTimeOffEligibleProfiles: [ME, MATE], loadTimeOffTeamDays: null, loadTimeOffTeamNames: null };
-    const el = await open(); await toCard(el);
+    const el = await open(); await toCardFromHome(el);
     expect(document.querySelectorAll('[data-teammate-card] > div').length).toBe(2); // heading + the one approved request
     expect(document.body.textContent).not.toMatch(/taylor@example|Vacation available|private note/);
   });
@@ -94,8 +101,8 @@ describe('everyone else is unchanged', () => {
     expect(DB.calls).toContain('loadTimeOffRequests'); expect(DB.calls).not.toContain('loadTimeOffTeamDays');
   });
   it('an admin viewing as crew sees the crew card', async () => {
-    DB.me = { ...ME, role: 'admin', accessible_locs: null }; DB.tables = full;
-    const el = await open({ viewAsRole: 'sm_am_dm', viewAsScope: '3708' }); await toCard(el);
+    DB.me = { ...ME, role: 'admin' }; DB.tables = full;
+    const el = await open({ viewAsRole: 'sm_am_dm', viewAsScope: '3708' }); await toCardFromHome(el);
     expect(document.querySelector('[data-teammate-card]')).not.toBeNull(); expect(document.body.textContent).not.toContain('taylor@example.com');
   });
 });
