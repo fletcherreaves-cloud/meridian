@@ -170,9 +170,9 @@ beforeEach(() => {
 
 // ============================================================================
 describe('visibleTimeOffTabs (pure)', () => {
-  it('a plain non-admin, non-overseer viewer only sees My Time Off + Team Calendar', () => {
+  it('a plain non-admin, non-overseer viewer only sees My Time Off (Team Calendar removed 2026-12-28)', () => {
     const tabs = visibleTimeOffTabs({ isAdmin: false, iOversee: false });
-    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar']);
+    expect(tabs.map(t => t.id)).toEqual(['request']);
   });
 
   // Changed 2026-12-08 (approver settings-visibility dispatch, see

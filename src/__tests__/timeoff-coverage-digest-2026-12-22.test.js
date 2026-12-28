@@ -359,7 +359,8 @@ describe('wiring (would fail if a call site were reverted)', () => {
     const { timeOffDeepLinkTab } = await import('../views/time-off.js');
     expect(timeOffDeepLinkTab('approvals', { iOversee: true })).toBe(true);
     expect(timeOffDeepLinkTab('approvals', {})).toBe(false);
-    expect(timeOffDeepLinkTab('calendar', {})).toBe(true);
+    expect(timeOffDeepLinkTab('calendar', {})).toBe(false);
+    expect(timeOffDeepLinkTab('calendar', { iOversee: true })).toBe(true);
     expect(timeOffDeepLinkTab('communications', { iOversee: true })).toBe(false);
     expect(timeOffDeepLinkTab('communications', { isAdmin: true })).toBe(true);
     expect(timeOffDeepLinkTab('users', { isAdmin: true })).toBe(false);

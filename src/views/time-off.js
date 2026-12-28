@@ -8830,7 +8830,9 @@ function AdminActionAuditTab({ requests, roster, nameOf, storeLabelOf, onOpenPer
 export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = false, iManageHierarchy = false, scopedReports = false }) {
   return [
     { id: 'request', label: 'My Time Off' },
-    { id: 'calendar', label: 'Team Calendar' },
+    // Team Calendar is for people who approve, manage or administer (owner, 2026-12-28: "remove team calendar from view of
+    // anyone who can only request time off"). It comes and goes with Approvals.
+    (isAdmin || iOversee || iManageDirectReports || iManageHierarchy || scopedReports) && { id: 'calendar', label: 'Team Calendar' },
     (isAdmin || iOversee) && { id: 'approvals', label: 'Approvals' },
     iManageDirectReports && { id: 'team-balances', label: 'My Team' },
     iManageHierarchy && { id: 'my-people', label: 'My People' },
@@ -8856,7 +8858,7 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
 export function timeOffDeepLinkTab(tab, { isAdmin = false, iOversee = false } = {}) {
   if (tab === 'communications') return !!isAdmin;
   if (tab === 'approvals') return !!(isAdmin || iOversee);
-  return tab === 'calendar';
+  return tab === 'calendar' && !!(isAdmin || iOversee);
 }
 
 // ============================================================================
@@ -9805,7 +9807,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // component's `if (loading) return ...` early return below, same rules-of-hooks reason that
   // effect's own inline `iOverseeNow` exists instead of reusing that later const).
   // Deep links from Time Off emails: the 8am admin summary (?panel=time-off&tab=communications, admins only) and the
-  // weekly coverage digest (tab=approvals for anyone who approves, tab=calendar for anyone). A link to a tab the viewer
+  // weekly coverage digest (tab=approvals and tab=calendar for anyone who approves). A link to a tab the viewer
   // can't see just lands on My Time Off.
   useEffect(() => {
     if (loading || typeof location === 'undefined') return;
@@ -9914,6 +9916,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   const myReportsScopeLock = scopedReportsLock(me);
   const scopedReportsAccess = !isAdmin && !!myReportsScopeLock && myReportsScopeLock.scopeValue.id != null;
   const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: myDirectReports.length > 0, iManageHierarchy: myHierarchyRoster.length > 0, scopedReports: scopedReportsAccess });
+  // The calendar tab can go away while it is open (View as, or the last waiting request was decided): show My Time Off.
+  const shownTab = tab === 'calendar' && !TABS.some(t => t.id === 'calendar') ? 'request' : tab;
 
   return div({ ..._toRoot, style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, background: 'var(--bg)' } },
     error && div({ style: { padding: '8px 14px', color: 'var(--crit)', fontSize: 12 } }, error),
@@ -9966,10 +9970,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
     ),
     demoMode && Banner({ tone: 'warn' }, div(null,
       phLabel('flask', 'Showing invented demo data -- not real employees or balances. Browsing every tab is safe; an action button (Approve/Deny/etc.) still calls the real backend and will fail harmlessly against these fake ids, so prefer looking over clicking during a demo.', { top: true }))),
-    div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
+    div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: shownTab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
-      tab === 'request' && h(RequestTab, { me, balances, nextYearBalances, policies, requests: shownRequests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
-      tab === 'calendar' && h(TeamCalendarTab, { me: meView, mayDecide, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => {
+      shownTab === 'request' && h(RequestTab, { me, balances, nextYearBalances, policies, requests: shownRequests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
+      shownTab === 'calendar' && h(TeamCalendarTab, { me: meView, mayDecide, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }
         // Same silent-failure trap as ApprovalsTab's decide() (that function's own comment has
         // the full why) -- a balance-floor trigger rejection must not pass as a quiet no-op here.
