@@ -455,6 +455,7 @@ import { addCoverage, describeCoverage } from '../lib/upload-coverage.js'; // "D
 import { shouldShowUploadSummary } from '../lib/upload-summary-gate.js'; // card 3 (2026-12-15): background syncs never raise the Upload summary modal
 import { MinimalTimeOffShell } from '../app/shell-minimal.js';
 import { getLeanTimeOffStartup } from '../lib/lean-startup.js';
+import { nameHomeScreenAppTimeOff } from '../lib/home-screen-name.js';
 import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly, shouldRenderAccountSetupSplash, roleAfterProfileRead } from './panel-registry.js';
 import { SwingAlarm } from '../components/SwingAlarm.js';
 import { ModalShell, RoutePanelShell, DrawerShell, MinimizedDock, Z } from '../components/ModalShell.js';
@@ -2825,7 +2826,7 @@ function App() {
   React.useEffect(() => {
     if (!LEAN || !supabase) return;
     // Time Off only people see "Time Off", not "Meridian", in the browser tab (owner, 2026-12-21).
-    try { document.title = 'Time Off'; } catch { /* no document (tests) */ }
+    nameHomeScreenAppTimeOff();   // tab title, plus the name and icon a phone uses for Add to Home Screen
     homeSettledGateRef.current.resolve();
     setSupabaseClient(supabase);
     syncOrgRolesFromSupabase(supabase).then(roles => { if (roles) setOrgRoles(roles); }).catch(()=>{});

@@ -67,13 +67,25 @@ export function fullMagicLinkEmail(firstName, url, code = '', reminder = false, 
   };
 }
 
-export function timeOffOnlyMagicLinkEmail(firstName, url, code = '', reminder = false, message = '') {
+// How to keep Time Off on a phone like an app (owner, 2026-12-28). After signing in, because that is when the page is named
+// "Time Off" for the phone (src/lib/home-screen-name.js). The iPhone wording covers both Safari layouts: Share on the bar,
+// or behind the menu button by the address (iOS 26 and later). The saved app keeps its own sign-in, hence the last line.
+const SAVE_STEP = (label, text) => `<p style="font-size:14px;line-height:1.6;margin:0 0 10px;"><strong>${label}:</strong> ${text}</p>`;
+const SAVE_AS_APP = `<div style="background:#f6f6f6;border-radius:8px;padding:16px 18px 8px;margin:0 0 24px;">
+<p style="font-size:15px;font-weight:700;margin:0 0 8px;">Keep Time Off on your phone like an app</p>
+<p style="font-size:14px;line-height:1.6;margin:0 0 10px;">Sign in first, then:</p>` +
+  SAVE_STEP('iPhone (Safari)', 'Tap the Share button (a square with an arrow pointing up). If you don\'t see it, tap the menu button next to the web address first. Scroll down and tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.') +
+  SAVE_STEP('Android (Chrome)', 'Tap the three dots in the top corner, tap <strong>Add to Home screen</strong>, then <strong>Install</strong>.') +
+  `<p style="font-size:14px;line-height:1.6;margin:0 0 10px;">Open it from your home screen and sign in with your email and the password you chose.</p>
+</div>`;
+
+export function timeOffOnlyMagicLinkEmail(firstName, url, code = '', reminder = false, message = '', saveSteps = true) {
   return {
     subject: reminderSubject('Your Time Off sign-in link', reminder),
     html: WRAP_OPEN('🗓&nbsp; Time Off') +
       `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>${reminder ? REMINDER_LINE : ''}${messageBlock(message)}
-<p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Here's your secure sign-in link for Time Off — request and track your vacation, PTO, and holiday time right from your phone.</p>` +
-      BUTTON(url, 'Sign in to Time Off') + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
+<p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Here's your secure sign-in link for Time Off — track planned vacations, and manage and request PTO and holidays, right from your phone.</p>` +
+      BUTTON(url, 'Sign in to Time Off') + CODE_BLOCK(code) + (saveSteps ? SAVE_AS_APP : '') + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
   };
 }
 
@@ -107,6 +119,6 @@ export function genericEmail(actionType, url, code = '') {
 export function emailSenderName(timeOffOnly) { return timeOffOnly ? 'Time Off' : 'Meridian'; }
 
 // The email for a magic link: Time Off only people get the Time Off version, everyone else the full Meridian one.
-export function magicLinkEmail({ timeOffOnly = true, firstName = '', url = '#', code = '', reminder = false, message = '' } = {}) {
-  return timeOffOnly ? timeOffOnlyMagicLinkEmail(firstName, url, code, reminder, message) : fullMagicLinkEmail(firstName, url, code, reminder, message);
+export function magicLinkEmail({ timeOffOnly = true, firstName = '', url = '#', code = '', reminder = false, message = '', saveSteps = true } = {}) {
+  return timeOffOnly ? timeOffOnlyMagicLinkEmail(firstName, url, code, reminder, message, saveSteps) : fullMagicLinkEmail(firstName, url, code, reminder, message);
 }
