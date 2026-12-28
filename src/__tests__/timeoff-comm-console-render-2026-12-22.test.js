@@ -19,6 +19,7 @@ vi.mock('../lib/time-off-comms-data.js', () => ({
   loadEmailSuppressions: async () => ({ rows: data.sups, error: null }),
   loadCommSettings: async () => ({ settings: data.settings, error: null }),
   loadInviteReminderRows: async () => ({ rows: data.reminders, error: null }),
+  loadInviteContact: async () => ({ contact: { name: '', email: '', headsUp: null }, error: null }),
   saveCommSettings: (...a) => data.saveCommSettings(...a),
   fixInviteEmail: (...a) => data.fixInviteEmail(...a),
   clearEmailSuppression: (...a) => data.clearEmailSuppression(...a),

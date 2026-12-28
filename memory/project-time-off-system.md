@@ -899,3 +899,10 @@ Owner's iPhone Safari test as a requester. Three findings, all fixed:
 ## Save as an app (2026-12-28, v6.321)
 Owner asked for baked-in iPhone and Android steps in the invite. `SAVE_AS_APP` in `supabase/functions/_shared/invite-email.js` goes on invites and invite reminders only (`saveSteps`), not on later sign-in emails. iPhone steps follow Apple's iOS 26 and 27 guides (Share may sit behind the menu button by the address); Android follows Chrome's docs ("Add to Home screen", then "Install").
 `nameHomeScreenAppTimeOff()` (`src/lib/home-screen-name.js`) renames the saved app to "Time Off" with its own icon (`public/time-off.webmanifest`, `public/icons/time-off-*.png`). It runs in App's Time Off only startup, so people must sign in **before** saving; the email says so. A saved iPhone app keeps its own storage, so the first open asks for email and password. Changing the email text needs an `auth-send-email` deploy as well as a merge.
+
+## Heads-up email and invite contact (2026-12-28, v6.322)
+Owner sends a heads-up from their own address first, so the invite itself carries no custom message. The wording is `defaultHeadsUp()` (`src/engine/time-off-heads-up.js`), shown with Copy buttons in Copy emails and Communications > Settings; the app never sends it. The contact name, address and any edited wording are the `org_config` row `timeoff_invite_contact` (admin and owner accounts write; never put the values in this repo). `auth-send-email` reads the same row for the "Questions getting started?" line and falls back to the general wording.
+"The address on file in LifeLenz" was measured true for 241 of 258 staged people; the rest are mostly office, maintenance and leadership, who are not in LifeLenz.
+
+## Email limits (2026-12-28)
+Resend: free = 100 emails a day (UTC day), over that is refused with 429 and **not queued**; paid = monthly limit only; every recipient counts; 10 requests a second. `Resend Usage Check` workflow (`scripts/resend-usage.mjs`) reports plan and counts. Supabase sign-in emails have their own cap, `rate_limit_email_sent` = 100 an hour, so more than 100 invites in an hour fail whatever the Resend plan.

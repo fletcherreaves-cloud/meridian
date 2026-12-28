@@ -82,8 +82,8 @@ describe('the email itself', () => {
   it('auth-send-email sends the shared email with the message for this kind', () => {
     const src = readFileSync('supabase/functions/auth-send-email/index.ts', 'utf8');
     expect(src).toMatch(/loadInviteMessage\(email, logCtx\.kind\)/);
-    expect(src).toMatch(/magicLinkEmail\(\{ timeOffOnly, firstName: who, url, code, reminder, message, saveSteps: logCtx\.kind !== 'sign_in' \}\)/);
-    expect(src.indexOf('logCtx.kind = classifyAuthEmail')).toBeLessThan(src.indexOf('await loadInviteMessage'));
+    expect(src).toMatch(/magicLinkEmail\(\{ timeOffOnly, firstName: who, url, code, reminder, message, saveSteps: logCtx\.kind !== 'sign_in', contact \}\)/);
+    expect(src.indexOf('logCtx.kind = classifyAuthEmail')).toBeLessThan(src.indexOf('loadInviteMessage(email, logCtx.kind)'));
     expect(src).not.toContain('<div style="font-family');
   });
 });

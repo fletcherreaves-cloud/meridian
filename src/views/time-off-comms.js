@@ -28,7 +28,7 @@ import { receivesCoverageDigest, normalizeLowBalanceDays, MAX_LOW_BALANCE_DAYS }
 import { Avatar, StatusPill, PageTitle, SegmentedPills, AlertBanner } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { TimeOffOverlay } from '../components/TimeOffOverlay.js';
-import { InviteMessageField } from './time-off-invite-tools.js';
+import { InviteMessageField, InviteContactSettings } from './time-off-invite-tools.js';
 import { sName, unpadLoc } from '../constants.js';
 
 const { useState, useEffect, useMemo, useCallback } = React;
@@ -282,6 +282,9 @@ function CommSettingsView({ settings, superAdmin, admins, profiles, onSaved }) {
       'What people get when you invite them. A message here is added to every invite and reminder. You can change it for one batch when you send it.',
       h(InviteMessageField, { id: 'comms-invite-message', label: 'Message on every invite (optional)', value: draft.inviteMessage || '', disabled: ro,
         onChange: v => setDraft(s => ({ ...s, inviteMessage: v })), hint: 'Leave blank to send the email without a message.' })),
+    section('Heads-up email and contact',
+      'The heads-up is for you to copy and send from your own email before invites go out. Time Off does not send it. The name and address also go on the "Questions getting started?" line of every Time Off invite.',
+      h(InviteContactSettings, { disabled: ro, onSaved })),
     section('Automated invite reminders',
       'For anyone invited who has not signed in. Each reminder sends a fresh sign-in link. Sign-in links last 7 days; days are counted back from the first invite link expiring. Reminders stop after the last one, when the person signs in, or if their address bounced.',
       check(!!draft.remindersEnabled, e => setDraft(s => ({ ...s, remindersEnabled: e.target.checked })), 'Send reminders automatically', 'on'),
