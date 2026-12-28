@@ -1,0 +1,28 @@
+name: Resend Usage Check
+
+# On demand only: which Resend plan the account is on, and how many emails went out per day and by kind.
+# Reads only, sends nothing. Logs are public, so scripts/resend-usage.mjs prints counts and never addresses or subjects.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'How many days back'
+        required: false
+        default: '14'
+
+permissions:
+  contents: read
+
+jobs:
+  usage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node scripts/resend-usage.mjs
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          DAYS: ${{ inputs.days }}

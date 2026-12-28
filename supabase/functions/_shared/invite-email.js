@@ -36,10 +36,21 @@ ${brandLine}
 const WRAP_CLOSE = `</div>`;
 const BUTTON = (url, label) =>
   `<p style="margin:0 0 28px;"><a href="${url}" style="display:inline-block;background-color:#f5bc00;color:#000000;font-weight:700;font-size:14px;text-decoration:none;padding:12px 26px;border-radius:6px;">${label}</a></p>`;
-const FOOTER = (expiryNote) => `
+// Who to contact with questions (owner, 2026-12-28): a name and address saved in Communications > Settings, so neither is in
+// this file. Without a usable address the line falls back to "whoever sent you this invite".
+export function cleanInviteContact(v) {
+  const email = String(v?.email ?? '').trim(), name = String(v?.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return { name, email: /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(email) ? email : '' };
+}
+function questionsLine(contact) {
+  const { name, email } = cleanInviteContact(contact);
+  if (!email) return 'Questions getting started? Ask whoever sent you this invite.';
+  return `Questions getting started? Contact ${name ? `${escapeHtml(name)} at ` : ''}<a href="mailto:${escapeHtml(email)}" style="color:#1a1a1a;">${escapeHtml(email)}</a>.`;
+}
+const FOOTER = (expiryNote, contact = null) => `
 <p style="font-size:13px;color:#666666;line-height:1.6;margin:0 0 8px;">${expiryNote}</p>
 <p style="font-size:13px;color:#666666;line-height:1.6;margin:0 0 8px;">Not expecting this? You can safely ignore it.</p>
-<p style="font-size:13px;color:#666666;line-height:1.6;margin:0;">Questions getting started? Ask whoever sent you this invite.</p>`;
+<p style="font-size:13px;color:#666666;line-height:1.6;margin:0;">${questionsLine(contact)}</p>`;
 
 // 6-digit code block (fix 2026-12-19): the app's "Forgot password?" screen asks for the code from this email, but the
 // email only carried a button, so there was nothing to type in -- and a one-time link is often used up by an email
@@ -79,13 +90,13 @@ const SAVE_AS_APP = `<div style="background:#f6f6f6;border-radius:8px;padding:16
   `<p style="font-size:14px;line-height:1.6;margin:0 0 10px;">Open it from your home screen and sign in with your email and the password you chose.</p>
 </div>`;
 
-export function timeOffOnlyMagicLinkEmail(firstName, url, code = '', reminder = false, message = '', saveSteps = true) {
+export function timeOffOnlyMagicLinkEmail(firstName, url, code = '', reminder = false, message = '', saveSteps = true, contact = null) {
   return {
     subject: reminderSubject('Your Time Off sign-in link', reminder),
     html: WRAP_OPEN('🗓&nbsp; Time Off') +
       `<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">Hi ${firstName ? escapeHtml(firstName) : 'there'},</p>${reminder ? REMINDER_LINE : ''}${messageBlock(message)}
-<p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Here's your secure sign-in link for Time Off — track planned vacations, and manage and request PTO and holidays, right from your phone.</p>` +
-      BUTTON(url, 'Sign in to Time Off') + CODE_BLOCK(code) + (saveSteps ? SAVE_AS_APP : '') + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
+<p style="font-size:15px;line-height:1.6;margin:0 0 24px;">Here's your secure sign-in link for Time Off — track planned vacations, and manage and request PTO and holidays, right from your phone or any browser.</p>` +
+      BUTTON(url, 'Sign in to Time Off') + CODE_BLOCK(code) + (saveSteps ? SAVE_AS_APP : '') + FOOTER(LINK_EXPIRY_NOTE, contact) + WRAP_CLOSE,
   };
 }
 
@@ -119,6 +130,6 @@ export function genericEmail(actionType, url, code = '') {
 export function emailSenderName(timeOffOnly) { return timeOffOnly ? 'Time Off' : 'Meridian'; }
 
 // The email for a magic link: Time Off only people get the Time Off version, everyone else the full Meridian one.
-export function magicLinkEmail({ timeOffOnly = true, firstName = '', url = '#', code = '', reminder = false, message = '', saveSteps = true } = {}) {
-  return timeOffOnly ? timeOffOnlyMagicLinkEmail(firstName, url, code, reminder, message, saveSteps) : fullMagicLinkEmail(firstName, url, code, reminder, message);
+export function magicLinkEmail({ timeOffOnly = true, firstName = '', url = '#', code = '', reminder = false, message = '', saveSteps = true, contact = null } = {}) {
+  return timeOffOnly ? timeOffOnlyMagicLinkEmail(firstName, url, code, reminder, message, saveSteps, contact) : fullMagicLinkEmail(firstName, url, code, reminder, message);
 }

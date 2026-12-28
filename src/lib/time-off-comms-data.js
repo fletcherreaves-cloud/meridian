@@ -6,7 +6,8 @@
 import { supabase, writeTimeOffAuditLog } from './supabase.js';
 import { normalizeReminderDays } from '../engine/time-off-comms.js';
 import { normalizeLowBalanceDays, LOW_BALANCE_DAYS } from '../engine/time-off-digest.js';
-import { cleanInviteMessage } from '../../supabase/functions/_shared/invite-email.js';
+import { MAX_HEADS_UP } from '../engine/time-off-heads-up.js';
+import { cleanInviteMessage, cleanInviteContact } from '../../supabase/functions/_shared/invite-email.js';
 
 const TENANT_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -89,6 +90,27 @@ export async function saveCommSettings(s) {
   const { error } = await supabase.from('time_off_comm_settings').upsert(row, { onConflict: 'tenant_id' });
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({ action: 'comm_settings.save', targetType: 'time_off_comm_settings', targetId: TENANT_ID, after: row });
+  return { error: null };
+}
+
+// Who the invite's "Questions" line names, plus the heads-up email text (null = the built-in wording). Kept in org_config:
+// any signed-in full-app user can read it, only admin and owner accounts can change it. auth-send-email reads the same row.
+const CONTACT_KEY = 'timeoff_invite_contact';
+export async function loadInviteContact() {
+  const none = { name: '', email: '', headsUp: null };
+  if (!supabase) return { contact: none, error: 'Not connected' };
+  const { data, error } = await supabase.from('org_config').select('data').eq('key', CONTACT_KEY).eq('tenant_id', TENANT_ID).maybeSingle();
+  if (error) return { contact: none, error: error.message };
+  return { contact: { ...cleanInviteContact(data?.data), headsUp: data?.data?.headsUp || null }, error: null };
+}
+export async function saveInviteContact(c) {
+  if (!supabase) return { error: 'Not connected' };
+  const clean = cleanInviteContact(c);
+  if (String(c?.email || '').trim() && !clean.email) return { error: 'That email address does not look right.' };
+  const row = { key: CONTACT_KEY, tenant_id: TENANT_ID, data: { ...clean, headsUp: String(c?.headsUp || '').trim().slice(0, MAX_HEADS_UP) || null }, updated_at: new Date().toISOString() };
+  const { error } = await supabase.from('org_config').upsert(row, { onConflict: 'key,tenant_id' });
+  if (error) return { error: error.code === '42501' ? 'Only an owner or admin account can change this.' : error.message };
+  await writeTimeOffAuditLog({ action: 'comm_settings.save', targetType: 'org_config', targetId: CONTACT_KEY, after: row.data });
   return { error: null };
 }
 

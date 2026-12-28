@@ -88,6 +88,21 @@ async function loadInviteMessage(email: string, kind: string): Promise<string> {
   } finally { clearTimeout(timer); }
 }
 
+// The name and address on the email's "Questions" line, saved in Communications > Settings. Same rule as above: a slow or
+// failed lookup never holds up or blocks the email, it just leaves the general wording.
+async function loadInviteContact(): Promise<unknown> {
+  let timer: number | undefined;
+  try {
+    const slow = new Promise<null>(r => { timer = setTimeout(() => r(null), 1000); });
+    const got = await Promise.race([slow, supabase.from('org_config').select('data').eq('key', 'timeoff_invite_contact').limit(1).maybeSingle()]);
+    if (!got || got.error) console.warn('auth-send-email: invite contact lookup failed', got?.error?.message || 'timed out');
+    return got?.data?.data ?? null;
+  } catch (e) {
+    console.warn('auth-send-email: invite contact lookup threw', (e as Error)?.message || e);
+    return null;
+  } finally { clearTimeout(timer); }
+}
+
 // Returns Resend's message id (null if the response carried none) so the email_log row can be matched by the webhook.
 async function sendViaResend(to: string, subject: string, html: string, fromName: string): Promise<string | null> {
   const resp = await fetch(RESEND_URL, {
@@ -160,9 +175,9 @@ Deno.serve(async (req: Request) => {
       logCtx.kind = classifyAuthEmail({ actionType, hasInvite: !!inv, everSignedIn: !!user.last_sign_in_at, reminderClaimed: reminder });
       logCtx.loc = queued?.loc || inv?.staged_loc || profileLoc || null;
       logCtx.meta = queued?.meta || null;
-      const message = await loadInviteMessage(email, logCtx.kind);
+      const [message, contact] = await Promise.all([loadInviteMessage(email, logCtx.kind), timeOffOnly ? loadInviteContact() : null]);
       // The save-to-your-phone steps go on invites and invite reminders, not on every later sign-in code.
-      chosen = magicLinkEmail({ timeOffOnly, firstName: who, url, code, reminder, message, saveSteps: logCtx.kind !== 'sign_in' });
+      chosen = magicLinkEmail({ timeOffOnly, firstName: who, url, code, reminder, message, saveSteps: logCtx.kind !== 'sign_in', contact });
     } else {
       chosen = genericEmail(actionType, url, code);
       logCtx.meta = { action_type: actionType };
