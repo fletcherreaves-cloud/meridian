@@ -3,7 +3,7 @@
 **Owner request:** a store lost its city water for about a week over Christmas 2026; do not let that
 drag down next year's projections. Approved for every store, effect shown before release.
 
-**Rule.** `STORE_PROBLEM_EVENT_TYPES` (`constants.js`) = `utilities, power, outage, own_closure`.
+**Rule.** `STORE_PROBLEM_EVENT_TYPES` (`constants.js`) = `utilities, power, outage, own_closure, winter_storm`.
 `_pickLY` (`engine/forecast.js`) is the one last-year picker behind `fetchLY`, `fetchLYDates`,
 `fetchLYDate` and `fetchGC`. When the 52-week day is a problem day it averages the same weekday one
 week either side. It also reaches the `ae` model's own last-year lookup and 90-day level,
@@ -28,12 +28,28 @@ each store's assigned model):**
 | 15% | 7.31% | 4.87% | 4.53% |
 | 30% | 11.06% | 4.88% | 4.53% |
 
-**Next 60 days, all stores: 0 of 1,708 store-day forecasts change.** Only one event of these types
-was on file, so the first real effect is late December 2027.
+**Winter storms, added the same day (owner: "Add storms, go live").** The January 24-28, 2026 ice
+storm ran 77% / 73% / 27% / 13% / 7% below the weeks either side across the 20 tagged stores, and
+no store was near normal on the first two days. Effect on the next 60 days (317 of 1,708
+store-day forecasts change, all through that storm; before it was added, 0 changed):
+
+| Days | Changed store-days | Before | After |
+|---|---|---|---|
+| Jan 18, 2027 (fell back onto a storm day) | 4 | $23,097 | $27,622 |
+| Jan 23-24 | 32 | $247,738 | $371,763 |
+| Jan 25-27 | 45 | $468,139 | $494,833 |
+| Jan 28-31 | 44 | $600,343 | $590,856 |
+| Feb 1-27 | 192 | $2,540,218 | $2,509,509 |
+
+The small later drop is the storm no longer reading as growth over last year.
+
+**A good 52-week day is never disturbed.** The outlier test keeps its usual peers unless the 52-week
+day itself is being replaced; dropping a storm day from the peers narrowed the spread and rejected a
+good day at one store in the first version.
 
 **Known limit:** for days after Christmas the average still sits under a normal holiday week (about
 3% on average). The app loads about 400 days of sales, so the same week two years back is not
 available without loading more history.
 
-**Not included, owner decision open:** weather types (ice storm, hurricane). `fetchLY` still judges
-those by their actual sales.
+**Not included:** every other weather type (hurricane, ice, snow, tornado). Those are still judged by
+their actual sales. A real ice storm has to be tagged Winter Storm to be skipped.

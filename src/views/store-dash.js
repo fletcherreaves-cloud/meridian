@@ -4040,7 +4040,7 @@ function EventCalendar({userEvents, onUpdate, onClose, stores, viewToggle}) {
         'ℹ️ ',
         locCounts.filter(([,n])=>n>=HEAVY_TAGS).map(([l,n])=>(STORE_NAMES[l]||l)+' ('+n+')').join(', '),
         ' — over a year of tagged days. Tagging does not affect last-year comparison, with one ',
-        'exception: store problem days (utilities, power, outage, own store closed) are skipped when ',
+        'exception: store problem days (utilities, power, outage, own store closed, winter storm) are skipped when ',
         'other comparable days exist. Any other day is skipped only if its own sales are far out of line.'),
       div({style:{padding:'8px 18px',borderBottom:'.5px solid var(--bdr)',display:'flex',gap:8,
         alignItems:'center',flexWrap:'wrap',background:'var(--surf2)'}},

@@ -514,9 +514,15 @@ function _pickLY(valueOf, loc, date, userEvents) {
   }
   if (!found.length) return [];
   const usable = found.filter(f => !isStoreProblemDay(userEvents, loc, f.dt));
-  const clean = _robustCandidates(usable.length ? usable : found);
+  const lyWasProblem = usable.length > 0 && isStoreProblemDay(userEvents, loc, addD(date, -364));
+  // A problem on some OTHER candidate must not change the verdict on a good 52-week day, so the
+  // outlier test keeps its usual peers unless the 52-week day is the one being replaced.
+  let clean = _robustCandidates(lyWasProblem ? usable : found);
+  const cleanUsable = clean.filter(f => usable.includes(f));
+  if (cleanUsable.length) clean = cleanUsable;
+  else if (usable.length) clean = _robustCandidates(usable);
   const at = off => clean.find(f => f.off === off);
-  if (usable.length && isStoreProblemDay(userEvents, loc, addD(date, -364))) {
+  if (lyWasProblem) {
     const pair = [at(-371), at(-357)].filter(Boolean);
     if (pair.length) return pair;
   }

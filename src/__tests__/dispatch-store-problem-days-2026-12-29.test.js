@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Store problem days (utilities, power, outage, own store closed) are not used as last year.
+// Store problem days (utilities, power, outage, own store closed, winter storm) are not used as last year.
 // Owner request 2026-12-29. See memory/finding-store-problem-days-forecast-2026-12-29.md.
 import { describe, it, expect } from 'vitest';
 import { forecastDay, fetchLY, fetchLYDate, fetchLYDates, fetchGC, isStoreProblemDay, getDOWTrend, bLocIdx } from '../engine/forecast.js';
@@ -17,8 +17,8 @@ const idxOf = vals => index(Object.entries(vals).map(([o, v]) => ({ loc: LOC, da
 const tag = (offs, entry) => ({ [LOC]: Object.fromEntries(offs.map(o => [key(add(REF, o)), entry])) });
 
 describe('which tags count as a store problem', () => {
-  it('is exactly the four types, all of them real event types', () => {
-    expect([...STORE_PROBLEM_EVENT_TYPES].sort()).toEqual(['outage', 'own_closure', 'power', 'utilities']);
+  it('is exactly these five types, all of them real event types', () => {
+    expect([...STORE_PROBLEM_EVENT_TYPES].sort()).toEqual(['outage', 'own_closure', 'power', 'utilities', 'winter_storm']);
     for (const t of STORE_PROBLEM_EVENT_TYPES) expect(EVENT_TYPES[t]).toBeTruthy();
   });
   it('reads single, multi-tag and combined entries, and ignores canceled ones', () => {
@@ -29,6 +29,11 @@ describe('which tags count as a store problem', () => {
     expect(on({ type: 'x', tags: [{ type: 'outage' }], combinedEvents: [{ type: 'outage', status: 'canceled' }, { type: 'school' }] })).toBe(false);
     for (const t of ['school', 'sports', 'weather', 'hurricane', 'promo', 'tech', 'maintenance', 'comp_closure']) expect(on({ type: t }), t).toBe(false);
     expect(isStoreProblemDay(undefined, LOC, REF)).toBe(false);
+  });
+  it('covers every store a statewide winter storm lists, and no other', () => {
+    const map = orgEventsToDayMap([{ id: 2, loc: '*STATE:OK*', dateStart: '2026-01-24', dateEnd: '2026-01-24', type: 'winter_storm', label: 'Storm', scope: 'state', scopeState: 'OK', scopeLocs: ['3708', '5985'], verification: 'Confirmed' }], () => '', {});
+    const day = new Date('2026-01-24T12:00:00');
+    expect(['3708', '5985', '6178'].map(l => isStoreProblemDay(map, l, day))).toEqual([true, true, false]);
   });
   it('reads a multi-day event exactly as the calendar stores it, for that store only', () => {
     const map = orgEventsToDayMap([{ id: 1, loc: LOC, dateStart: '2025-08-10', dateEnd: '2025-08-14', type: 'utilities', label: 'Water', scope: 'store', verification: 'Confirmed' }], () => '', {});
@@ -55,6 +60,15 @@ describe('last year when the 52-week day was a store problem', () => {
   });
   it('a problem on a fallback day alone does not disturb a clean 52-week day', () => {
     expect(fetchLY(idxOf(VALS), null, LOC, REF, tag([-357], { type: 'power' }))).toBe(8000);
+    // Dropping the storm day from the peer group would make 9,000 look like an outlier here.
+    const tight = idxOf({ '-364': 9000, '-357': 10000, '-371': 2500, '-378': 10050, '-350': 9950, '-385': 8900 });
+    const ev = tag([-371], { type: 'winter_storm' });
+    expect(fetchLY(tight, null, LOC, REF)).toBe(fetchLY(tight, null, LOC, REF, ev));
+  });
+  it('never falls back onto a problem day when the 52-week day is missing', () => {
+    const { ['-364']: _gone, ...rest } = VALS;
+    expect(fetchLY(idxOf(rest), null, LOC, REF)).toBe(9800);
+    expect(fetchLY(idxOf(rest), null, LOC, REF, tag([-357], { type: 'winter_storm' }))).toBe(10200);
   });
   it('never leaves a store with no last-year number when every candidate is tagged', () => {
     const idx = idxOf(VALS), ev = tag([-364, -357, -371, -378, -350, -385, -343], { type: 'own_closure' });

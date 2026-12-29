@@ -620,10 +620,11 @@ const EVENT_TYPE_VISIBILITY={
   tax_free:'calendar', black_friday:'calendar', small_biz_sat:'calendar', cyber_monday:'calendar',
 };
 // Event types that mean OUR store could not run normally that day. The forecast skips these days as
-// a last-year comparison (owner request 2026-12-29, after Holdenville's city water outage); see
-// isStoreProblemDay in engine/forecast.js. Deliberately short: weather, competitors, school and
-// sports days are NOT here, and those are still judged only by their actual sales.
-const STORE_PROBLEM_EVENT_TYPES=new Set(['utilities','power','outage','own_closure']);
+// a last-year comparison (owner request 2026-12-29, after a store's city water outage; winter storms
+// added the same day, after the January 2026 ice storm). See isStoreProblemDay in engine/forecast.js.
+// Deliberately short: other weather, competitors, school and sports days are NOT here, and those are
+// still judged only by their actual sales.
+const STORE_PROBLEM_EVENT_TYPES=new Set(['utilities','power','outage','own_closure','winter_storm']);
 // Fallback for any EVENT_TYPES key not yet added to the map above (belt-and-suspenders alongside
 // the coverage test) — 'calendar' errs toward visible-by-default, matching `other`'s default.
 function defaultVisibilityFor(type) { return EVENT_TYPE_VISIBILITY[type] || 'calendar'; }

@@ -1616,7 +1616,7 @@ function EventRegistryModal({stores, userEvents, onTagEvent, onClose}){
         'ℹ️ ',
         locCounts.filter(([,n])=>n>=HEAVY_TAGS).map(([l,n])=>(STORE_NAMES[l]||l)+' ('+n+')').join(', '),
         ' — over a year of tagged days. Tagging does not affect last-year comparison, with one ',
-        'exception: store problem days (utilities, power, outage, own store closed) are skipped when ',
+        'exception: store problem days (utilities, power, outage, own store closed, winter storm) are skipped when ',
         'other comparable days exist. Any other day is skipped only if its own sales are far out of line. ',
         'Worth checking these are real events and not a recurring ',
         'rule filling the calendar.'),
