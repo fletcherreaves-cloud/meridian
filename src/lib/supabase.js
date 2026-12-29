@@ -51,6 +51,17 @@ if (!URL || !KEY) {
 // is active (lib/preview-guard.js) -- one choke point instead of ~200 call sites. Reads, auth and realtime pass through.
 export const supabase = (URL && KEY) ? wrapSupabaseClient(createClient(URL, KEY)) : null;
 
+// Is this really the signed-in person's current password? Asked before a password change, so a phone left
+// signed in cannot be used to lock its owner out. Uses a throwaway client that stores nothing, so the
+// person's own session and the app's sign-in listeners are untouched, and its session is ended right away.
+export async function checkCurrentPassword(email, password) {
+  if (!URL || !KEY || !email) return { ok: false, error: { message: 'Could not check your password. Try again.' } };
+  const probe = createClient(URL, KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'mf_password_check' } });
+  const { data, error } = await probe.auth.signInWithPassword({ email, password });
+  if (data?.session) await probe.auth.signOut({ scope: 'local' }).catch(() => {});
+  return { ok: !error && !!data?.session, error: error || null };
+}
+
 // ── Cached current-user resolver (dispatch, 2026-12-09) ──────────────────────────────────────
 // A live browser trace showed 463 Supabase requests / 28.5s at startup. Root cause: this file
 // called `supabase.auth.getUser()` independently at ~47 separate call sites — EVERY save/load
