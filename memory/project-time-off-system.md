@@ -912,3 +912,11 @@ Owner: "remove team calendar from view of anyone who can only request time off."
 
 ## Sign-in screens say Time Off (2026-12-28, v6.324)
 Owner, from the first real invite: "Need to change Meridian to Time Off", and the "if you need access" note made no sense once in. `src/lib/sign-in-app.js`: before sign-in the screens say Time Off unless this device was last used by someone with the full app (a saved home-screen app starts with empty storage, so nothing remembered means Time Off). The access note is on signed-out screens only. Pilot invite went to an owner-held dummy account marked `is_test`: delivered in seconds, account, balances and Time Off only restriction all correct.
+
+## Changing your sign-in email (2026-12-28, v6.325)
+Owner: "what happens if user changes their email here", "let's wire to where we know where original invite was sent in app", "Should also show updated email as well in app".
+- Supabase's Secure Email Change is on: ONE hook call carries two links and `auth-send-email` must send both. Field names are crossed (`token_hash_new` = current address, `token_hash` = new address); `emailChangeSends` in `_shared/invite-email.js` is the only place that knows it.
+- The sign-in account is the live email. `scripts/lib/timeoff-account-email-sync.mjs` copies it to `profiles.email` hourly (start of `time-off-escalate.mjs`) and writes an `account.email_changed` audit row. My profile reads the sign-in email directly.
+- The invite row is never moved by a change, so it keeps the address the invite went to. `loadPendingInvites()` adds `profileId` from `email_log` (kind `invite`), which is what ties an invite to an account after a change. `originalInviteFor` / Invite Status `invitedTo` read it. (An admin's "Fix email", before first sign-in, does move the row: that is a new invite.)
+- Someone with an account is shown and reached at their account email (`accountEmail`), ahead of LifeLenz's.
+- Time Off job logs carry counts and roles only, never names or addresses.

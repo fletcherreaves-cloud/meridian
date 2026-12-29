@@ -32,6 +32,7 @@ import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { planEscalations, timeOffNoticeDetail } from '../src/engine/time-off.js';
 import { buildAppNotification } from '../src/engine/app-notifications.js';
 import { pathToFileURL } from 'node:url';
+import { syncAccountEmails } from './lib/timeoff-account-email-sync.mjs';
 import { postResendWithId } from './lib/resend-notify.mjs';
 import { loadNotifPrefs } from './lib/timeoff-digest-io.mjs';
 import { loadSuppressions, activeSuppressedSet } from './lib/timeoff-comms-io.mjs';
@@ -196,8 +197,11 @@ async function main() {
   if (!URL || !SERVICE) die('VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required.');
   const db = safeCreateClient(URL, SERVICE);
   if (!db) die('could not construct a Supabase client.');
+  // First, so this run's notices go to the address each person signs in with now. A problem here never holds up an escalation.
+  let syncFailed = false;
+  try { await syncAccountEmails(db); } catch (err) { syncFailed = true; console.error('x account emails: ' + (err?.message || err)); }
   const { failed } = await runEscalations({ db, send: process.env.RESEND_API_KEY ? postResendWithId : null, appUrl: process.env.MERIDIAN_APP_URL || undefined });
-  if (failed) process.exit(1); // let sync-failure-watch.yml surface it
+  if (failed || syncFailed) process.exit(1); // let sync-failure-watch.yml surface it
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) main().catch(e => die(e.stack || e.message));

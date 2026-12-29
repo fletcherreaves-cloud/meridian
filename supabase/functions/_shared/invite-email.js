@@ -104,6 +104,7 @@ export function timeOffOnlyMagicLinkEmail(firstName, url, code = '', reminder = 
 // email_change/signup/reauthentication) -- kept close to Supabase's own defaults so none of
 // those flows silently break if one is ever triggered, now that this function is the exclusive
 // sender for EVERY GoTrue auth email once the hook is enabled, not just magic links.
+const BRAND = (timeOffOnly) => timeOffOnly ? '🗓&nbsp; Time Off' : '<span style="color:#f5bc00;">&#9679;</span> Meridian';
 const GENERIC_SUBJECTS = {
   recovery: 'Reset your password',
   invite: "You've been invited",
@@ -112,16 +113,40 @@ const GENERIC_SUBJECTS = {
   signup: 'Confirm your email address',
   reauthentication: 'Your verification code',
 };
-export function genericEmail(actionType, url, code = '') {
-  const subject = GENERIC_SUBJECTS[actionType] || 'Meridian — action required';
+export function genericEmail(actionType, url, code = '', { timeOffOnly = false, contact = null } = {}) {
+  const subject = GENERIC_SUBJECTS[actionType] || (timeOffOnly ? 'Time Off: action required' : 'Meridian — action required');
   const label = actionType === 'recovery' ? 'Reset your password'
     : actionType === 'invite' ? 'Accept invitation'
     : actionType === 'signup' ? 'Confirm email address'
     : 'Continue';
   return {
     subject,
-    html: WRAP_OPEN('<span style="color:#f5bc00;">&#9679;</span> Meridian') +
-      BUTTON(url, label) + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE) + WRAP_CLOSE,
+    html: WRAP_OPEN(BRAND(timeOffOnly)) +
+      BUTTON(url, label) + CODE_BLOCK(code) + FOOTER(LINK_EXPIRY_NOTE, contact) + WRAP_CLOSE,
+  };
+}
+
+// Changing the sign-in email (owner, 2026-12-28: "what happens if user changes their email here"). Supabase asks both
+// addresses to confirm when Secure Email Change is on, in ONE hook call, and this function has to send both emails. The
+// field names are crossed on purpose by Supabase: token_hash_new belongs to the CURRENT address, token_hash to the NEW one.
+// Returns [{ to, tokenHash, which }], new address first. With the setting off there is only the new-address link.
+export function emailChangeSends({ currentEmail = '', newEmail = '', tokenHash = '', tokenHashNew = '' } = {}) {
+  const out = [];
+  if (newEmail && tokenHash) out.push({ to: newEmail, tokenHash, which: 'new' });
+  if (currentEmail && tokenHashNew) out.push({ to: currentEmail, tokenHash: tokenHashNew, which: 'current' });
+  return out;
+}
+export function emailChangeEmail({ timeOffOnly = true, firstName = '', url = '#', which = 'new', newEmail = '', both = true, contact = null } = {}) {
+  const app = timeOffOnly ? 'Time Off' : 'Meridian';
+  const p = (t, gap = 16) => `<p style="font-size:15px;line-height:1.6;margin:0 0 ${gap}px;">${t}</p>`;
+  return {
+    subject: which === 'new' ? `Confirm your new ${app} email` : `Confirm the change to your ${app} email`,
+    html: WRAP_OPEN(BRAND(timeOffOnly)) + p(`Hi ${firstName ? escapeHtml(firstName) : 'there'},`, 12) +
+      p(`You asked to change your ${app} sign-in email to <strong>${escapeHtml(newEmail)}</strong>.`) +
+      p(both ? `We emailed a link to your old address and your new one. Open both to finish. Until then, keep signing in with your old email.`
+        : 'Open the link to finish. Until then, keep signing in with your old email.', 24) +
+      BUTTON(url, which === 'new' ? 'Confirm new email' : 'Confirm the change') +
+      FOOTER("The link is good for 7 days and works once. If you didn't ask for this, don't open it, and nothing will change.", contact) + WRAP_CLOSE,
   };
 }
 

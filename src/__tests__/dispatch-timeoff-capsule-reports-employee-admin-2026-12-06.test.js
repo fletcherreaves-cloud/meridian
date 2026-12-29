@@ -478,8 +478,8 @@ describe('TimeOffProfileScreen', () => {
     const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Confirmation'));
     await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(updateUser).toHaveBeenCalledWith({ email: 'new.address@mcreaves.com' });
-    expect(container.textContent).toContain('Check new.address@mcreaves.com');
-    expect(container.textContent).toContain('confirmation link');
+    expect(container.textContent).toContain('We emailed a link to new.address@mcreaves.com');
+    expect(container.textContent).toContain('Until then, keep signing in with your old email');
   });
 
   it('rejects an invalid email client-side without ever calling supabase.auth.updateUser()', async () => {

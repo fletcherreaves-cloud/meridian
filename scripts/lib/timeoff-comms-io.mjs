@@ -56,6 +56,14 @@ export async function loadAccounts(db) {
     for (const u of users) if (u.email) map.set(normEmail(u.email), { id: u.id, lastSignInAt: u.last_sign_in_at || null });
     if (users.length < perPage) break;
   }
+  // Someone who changed their email since the invite is still the same account: the email log ties the invited address to it, so
+  // they count as signed in and are never reminded at the old address.
+  const byId = new Map([...map.values()].map(a => [a.id, a]));
+  const log = await pageAll(() => db.from('email_log').select('id, profile_id, recipient_email').eq('kind', 'invite').not('profile_id', 'is', null));
+  for (const l of log) {
+    const invited = normEmail(l.recipient_email);
+    if (invited && !map.has(invited) && byId.has(l.profile_id)) map.set(invited, byId.get(l.profile_id));
+  }
   return map;
 }
 

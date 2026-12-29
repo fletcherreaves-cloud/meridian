@@ -57,10 +57,12 @@ export async function runInviteReminders({
 
   let sent = 0, failed = 0;
   const failures = [];
+  let n = 0;
   for (const st of plan.due) {
     const email = st.email;
+    const ref = `#${++n}`; // run logs carry counts only; who got what is in Communications > email log
     const label = reminderDayLabel(st.dueOffset);
-    if (dryRun) { log(`[dry run] would remind ${email} (${label})`); continue; }
+    if (dryRun) { log(`[dry run] would remind ${ref} (${label})`); continue; }
 
     const { data: q, error: qErr } = await db.from('email_log').insert({
       kind: 'invite_reminder', recipient_email: email, status: 'queued', source: 'invite-reminders',
@@ -68,7 +70,7 @@ export async function runInviteReminders({
       profile_id: accounts.get(email)?.id || null,
       meta: { offset: st.dueOffset, anchor: st.anchor },
     }).select('id').maybeSingle();
-    if (qErr) log(`  ! could not queue the log row for ${email} (${qErr.message}); sending anyway`);
+    if (qErr) log(`  ! could not queue the log row for ${ref} (${qErr.message}); sending anyway`);
 
     let error = null;
     try {
@@ -85,12 +87,12 @@ export async function runInviteReminders({
       }
       // A rate limit or network blip is retried next run; a refused address is not retried every night.
       if (!isRetryableSendError(error)) await db.from('pending_invites').update(reminderBookkeepingPatch(st, { now })).eq('email', email);
-      log(`  x ${email} (${label}): ${error.message || error}`);
+      log(`  x ${ref} (${label}): send failed, see the email log`);
     } else {
       sent++;
       const { error: bErr } = await db.from('pending_invites').update(reminderBookkeepingPatch(st, { now })).eq('email', email);
-      if (bErr) log(`  ! sent to ${email} but could not record it (${bErr.message})`);
-      log(`  > ${email} (${label})`);
+      if (bErr) log(`  ! sent ${ref} but could not record it (${bErr.message})`);
+      log(`  > ${ref} (${label})`);
     }
     if (spacingMs) await sleep(spacingMs);
   }

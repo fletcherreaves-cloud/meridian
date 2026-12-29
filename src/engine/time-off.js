@@ -254,6 +254,7 @@ export function buildEligibleRoster({
     const matchedContact = p.person ? contactByPersonKey.get(_key(p.person)) : null;
     upsert(key, {
       personId: p.id, personKey: p.person || null, name: p.name || p.email || '(unnamed)',
+      accountEmail: p.email || null, // what they sign in with and what Time Off emails go to (2026-12-28)
       email: matchedContact?.email || p.email || null, phone: matchedContact?.cellPhone || null,
       role: p.role, // singleRealLoc: the ['__none__'] zero-store marker is not a store (unpadLoc('__none__') rendered "NaN").
       loc: singleRealLoc(p.accessible_locs) ? unpadLoc(singleRealLoc(p.accessible_locs)) : null,
@@ -383,7 +384,9 @@ export function buildEligibleRoster({
     const realLifelenzEmail = (row.email && !isSyntheticLifelenzEmail(row.email)) ? row.email : null;
     return {
       key: row.key, personId: row.personId || null, personKey: row.personKey || null,
-      name: row.name, email: row.email || null, domainEmail, preferredEmail: realLifelenzEmail || domainEmail || null,
+      name: row.name, email: row.email || null, domainEmail, accountEmail: row.accountEmail || null,
+      // Someone with an account is reached at the address they sign in with, even if LifeLenz has another one.
+      preferredEmail: row.accountEmail || realLifelenzEmail || domainEmail || null,
       phone: row.phone || null, role: row.role || null,
       loc: row.loc ?? null, accessibleLocs: row.accessibleLocs ?? null, lifelenzStatus: row.lifelenzStatus || null,
       lifelenzPersonKey: row.lifelenzPersonKey || null, jobTitleCode: row.jobTitleCode || null,
@@ -620,6 +623,17 @@ export function suggestApprovalRouting(row, { roster = [], routingRows = [], sta
   if (currentApproverPersonId && currentApproverPersonId === approver.personId) return null; // already routes there -- no diff
 
   return { personId: row.personId, approverPersonId: approver.personId, approverName: approver.name, basis, currentApproverPersonId, currentSource };
+}
+
+// Where a person's original invite went, and when (owner, 2026-12-28: "know where original invite was sent in app").
+// { email, invitedAt } or null when no invite was ever emailed to them.
+export function originalInviteFor(person, pendingInvites = []) {
+  if (!person) return null;
+  const sent = (pendingInvites || []).filter(i => i && i.email && i.invitedAt);
+  const low = v => String(v || '').trim().toLowerCase();
+  const inv = (person.personId && sent.find(i => i.profileId === person.personId))
+    || sent.find(i => low(i.email) === low(person.accountEmail || person.email)) || null;
+  return inv ? { email: inv.email, invitedAt: inv.invitedAt } : null;
 }
 
 // Staged invites as Users-panel rows (owner, 2026-12-19: "see them on one page with their vacation/pto/holiday
@@ -2325,13 +2339,14 @@ export function timeOffDetailReportCsvRows(report, {
 // 'no_record' (a real account with no pending_invites row to join at all -- see above).
 export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], lastLogins = {}, now = null, staleDays = 7 } = {}) {
   const today = now ? new Date(now) : new Date();
-  const profileByEmail = new Map();
+  const profileByEmail = new Map(), profileById = new Map();
   const mergedAwayEmails = new Set();
   for (const p of profiles) {
     if (!p?.email) continue;
     const email = String(p.email).trim().toLowerCase();
     if (p.mergedInto || p.merged_into) { mergedAwayEmails.add(email); continue; }
     profileByEmail.set(email, p);
+    if (p.id) profileById.set(p.id, p);
   }
   const claimedEmails = new Set();
   const daysSince = (iso) => {
@@ -2350,7 +2365,9 @@ export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], las
     // duplicate profile itself.
     if (mergedAwayEmails.has(email)) continue;
     claimedEmails.add(email);
-    const profile = profileByEmail.get(email) || null;
+    // By address first, then by the account the invite became (inv.profileId): they changed their email since.
+    const profile = profileByEmail.get(email) || profileById.get(inv.profileId) || null;
+    if (profile?.email) claimedEmails.add(String(profile.email).trim().toLowerCase());
     // "Accepted" means the person has actually SIGNED IN (owner, 2026-12-22: "who still hasn't
     // signed in"). consumed_at is NOT that: sending an invite creates the account right away
     // (invite-ensure-user -> handle_new_user stamps consumed_at at send time), so consumed_at would
@@ -2366,7 +2383,7 @@ export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], las
     const status = accepted ? 'accepted' : stale ? 'stale' : inv.invitedAt ? 'pending' : 'not_sent';
     rows.push({
       // Staged name when there is no account yet (owner, 2026-12-19: "add the name, then email").
-      email: inv.email, profileId: profile?.id || null, name: profile?.name || inv.stagedName || null,
+      email: profile && String(profile.email).trim().toLowerCase() !== email ? profile.email : inv.email, invitedTo: inv.email, profileId: profile?.id || null, name: profile?.name || inv.stagedName || null,
       // Location (owner, 2026-12-19: "and location"): the staged home store, else an account's single store.
       loc: inv.stagedLoc || (Array.isArray(profile?.accessible_locs) && profile.accessible_locs.length === 1 ? profile.accessible_locs[0] : null),
       role: inv.role || null, hasInviteRecord: true,
@@ -2973,13 +2990,13 @@ export function timeOffAuditFieldDiff(entry, { nameOf = String, storeLabelOf = S
 // display-label table of its own, same dependency-injection convention every other CsvRows
 // function in this file already uses for bucket/status labels.
 export function inviteAcceptanceReportCsvRows(report, { statusLabelOf = (s) => s, locLabelOf = (l) => l, generatedAt = null } = {}) {
-  const headers = ['Name', 'Email', 'Location', 'Role', 'Invited', 'Accepted', 'Last login', 'Status', 'Days since invite'];
+  const headers = ['Name', 'Email', 'Location', 'Role', 'Invited', 'Accepted', 'Last login', 'Status', 'Days since invite', 'Invite sent to'];
   const rows = (report?.rows || []).map(r => [
     r.name || '', r.email, r.loc ? locLabelOf(r.loc) : '', r.role || '',
     r.invitedAt ? String(r.invitedAt).slice(0, 10) : '',
     r.acceptedAt ? String(r.acceptedAt).slice(0, 10) : '',
     r.lastLogin ? String(r.lastLogin).slice(0, 10) : '',
-    statusLabelOf(r.status), r.daysSinceInvite ?? '',
+    statusLabelOf(r.status), r.daysSinceInvite ?? '', r.invitedAt ? r.invitedTo || r.email : '',
   ]);
   if (generatedAt) {
     rows.push(Array(headers.length).fill(''));

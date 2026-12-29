@@ -894,7 +894,7 @@ export function ChangeEmailBtn({ currentEmail, style = {} }) {
         currentEmail && step === 'editing' && div({ style: { fontSize: 11, color: TEXT3, marginBottom: 12 } }, 'Current: ', currentEmail),
         step === 'sent'
           ? div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
-              h(OkBox, { msg: `✓ Check ${email.trim()} for a confirmation link. Your sign-in email won't change until you click it.` }),
+              h(OkBox, { msg: `✓ We emailed a link to ${email.trim()}${currentEmail ? ` and one to ${currentEmail}` : ''}. Open ${currentEmail ? 'both' : 'it'} to finish. Until then, keep signing in with your old email.` }),
               btn({
                 onClick: close,
                 style: { padding: '9px 0', background: BDR, color: TEXT, border: 'none', borderRadius: R, fontSize: 13, cursor: 'pointer' }
