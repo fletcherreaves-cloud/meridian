@@ -253,7 +253,8 @@ function renderNavTexts(permFn) {
 // with making it cross domain") -- 'compare' promoted kind:'optional' -> kind:'nav'/route:true,
 // so '⇄ Store Compare' now renders unconditionally in Analytics, in declaration order (ahead of
 // the other same-day promotions below it in panel-registry.js).
-const EXPECTED =['M','Meridian','Test','⌂','Home','⊞','District View','Time Off','Daily','🔴','Needs Attention','⚡','Daily Activity Feed','☀️','Daily Brief','🧭','Curated Home','🏪','My Store Today','📍','My Patch','📅','Daily Performance Scorecard','Notifications','🎯','Priority Actions','📧','Email Digests','Reports','🗂','Reports Hub','📄','Above-Store One-Pager','🛡️','Controls Summary','🧩','Custom Report Builder','🔗','Controls ↔ Food Cost Linkage','🌦️','Weather Impact','🎚️','Price Change Impact','📋','Location Dossier','🔥','Item Velocity','🔀','Channel Mix','⏱️','Labor Opportunity Cost','🧾','Cash Variance Pattern','📋','Projections Trend','🎯','Targets vs Actual','⏱️','DT OEPE w/o Parked','🕐','OEPE w/o Parked by Daypart','📋','Weekly Inventory Check','🍟','Conversion Efficiency Ratio','🛢️','Oil Efficiency','📄','Store One-Pager','📊','Org Summary','🏆','Leaderboards','🗓','Weekly Count Status','Planning','🎯','Planning','◷','Events','🚀','Launch Planner','Operations','🛵','3PO Delivery','📋','Graded Visits','📮','Customer Complaints','🗺️','Layout Planner','📋','Equipment Results','🎟️','Promo / Discount ROI','💬','Guest Voice','🛡️','Visit Readiness','Inventory & Food Cost','📦','Inventory Control','🥗','Food Cost','📦','On-Hand and Product Usage','Scheduling & Labor','🗓','Scheduling','People & HR','🗓','Crew Schedule','💰','Pay Rate History','📋','Performance Reviews','🔒','Security','Analytics','🔭','Performance Brief (AI)','⇄','Store Compare','🌐','District Lens','🚗','DT Speed of Service','📰','Local News','🗺','Market Intelligence (AI)','💰','Opportunity $','‼','Log Something','🧠','SAGE','📡','Intelligence Signals (AI)','⚡','Task Queue','📊','Performance Trends','📈','Trend Explorer','Analysis','🔬','What Happened?','Forecasting and Labor Projections','◎','DI Calibration','▦','Projections','◑','Proj vs Actuals','Forms','✅','Form Completions','🗂','Forms Library','🖨','Printable Forms','📝','Digital Checklists','Intelligence','🔍','Historical Sales Anomaly Scanner','Tools','👨‍💼','GM Letters','💲','Pricing Engine','Help','🧭','Workflow','?','Troubleshooting','🧭','What You Can Do','📜','Terms & Privacy','📖','Knowledge Base','👤','My Settings','⚗ TEST KITCHEN','🎯','Forecast Models','🎯','Forecast Reports','⚡','DI Compare','📐','Fcst Reference','🔬','Forecast Audit','🗒️','Store Assessments','⭐','Review Forms','🪪','Access Log','📅','YoY Trends','🧭','Daily Review','🍔','Food Safety Checklists','🧾','Delivery Reconciliation','🧮','Composite Indices','🚨','Forecast Exceptions','🏅','Bonus Scoreboard','Admin','ℹ️','About','🗄','Data Manager','🔍','Metric Lineage','🧩','Panel Manager','⚙','Organization Settings','📡','Stream Health','No data','v—'];
+// 2026-12-29: 'Access Log' promoted out of Test Kitchen (owner request) -- now in Admin.
+const EXPECTED =['M','Meridian','Test','⌂','Home','⊞','District View','Time Off','Daily','🔴','Needs Attention','⚡','Daily Activity Feed','☀️','Daily Brief','🧭','Curated Home','🏪','My Store Today','📍','My Patch','📅','Daily Performance Scorecard','Notifications','🎯','Priority Actions','📧','Email Digests','Reports','🗂','Reports Hub','📄','Above-Store One-Pager','🛡️','Controls Summary','🧩','Custom Report Builder','🔗','Controls ↔ Food Cost Linkage','🌦️','Weather Impact','🎚️','Price Change Impact','📋','Location Dossier','🔥','Item Velocity','🔀','Channel Mix','⏱️','Labor Opportunity Cost','🧾','Cash Variance Pattern','📋','Projections Trend','🎯','Targets vs Actual','⏱️','DT OEPE w/o Parked','🕐','OEPE w/o Parked by Daypart','📋','Weekly Inventory Check','🍟','Conversion Efficiency Ratio','🛢️','Oil Efficiency','📄','Store One-Pager','📊','Org Summary','🏆','Leaderboards','🗓','Weekly Count Status','Planning','🎯','Planning','◷','Events','🚀','Launch Planner','Operations','🛵','3PO Delivery','📋','Graded Visits','📮','Customer Complaints','🗺️','Layout Planner','📋','Equipment Results','🎟️','Promo / Discount ROI','💬','Guest Voice','🛡️','Visit Readiness','Inventory & Food Cost','📦','Inventory Control','🥗','Food Cost','📦','On-Hand and Product Usage','Scheduling & Labor','🗓','Scheduling','People & HR','🗓','Crew Schedule','💰','Pay Rate History','📋','Performance Reviews','🔒','Security','Analytics','🔭','Performance Brief (AI)','⇄','Store Compare','🌐','District Lens','🚗','DT Speed of Service','📰','Local News','🗺','Market Intelligence (AI)','💰','Opportunity $','‼','Log Something','🧠','SAGE','📡','Intelligence Signals (AI)','⚡','Task Queue','📊','Performance Trends','📈','Trend Explorer','Analysis','🔬','What Happened?','Forecasting and Labor Projections','◎','DI Calibration','▦','Projections','◑','Proj vs Actuals','Forms','✅','Form Completions','🗂','Forms Library','🖨','Printable Forms','📝','Digital Checklists','Intelligence','🔍','Historical Sales Anomaly Scanner','Tools','👨‍💼','GM Letters','💲','Pricing Engine','Help','🧭','Workflow','?','Troubleshooting','🧭','What You Can Do','📜','Terms & Privacy','📖','Knowledge Base','👤','My Settings','⚗ TEST KITCHEN','🎯','Forecast Models','🎯','Forecast Reports','⚡','DI Compare','📐','Fcst Reference','🔬','Forecast Audit','🗒️','Store Assessments','⭐','Review Forms','📅','YoY Trends','🧭','Daily Review','🍔','Food Safety Checklists','🧾','Delivery Reconciliation','🧮','Composite Indices','🚨','Forecast Exceptions','🏅','Bonus Scoreboard','Admin','ℹ️','About','🪪','Access Log','🗄','Data Manager','🔍','Metric Lineage','🧩','Panel Manager','⚙','Organization Settings','📡','Stream Health','No data','v—'];
 
 // Part A's verification bar (tighter than Job B's): the nav must be IDENTICAL to the pre-Part-A
 // baseline except for exactly one lost label and one gained label. Frozen here so the diff is
@@ -637,6 +638,20 @@ describe('Part A membership diff (superseded) -- neither the old nor the renamed
     }
   });
 
+  it('Access Log sits in Admin, shows even with Test Kitchen hidden, and only for someone allowed to open it (2026-12-29)', () => {
+    const texts = (betaMode, perm) => ReactDOMServer.renderToStaticMarkup(h(AppSidebar, {
+      view: 'command', setView: () => {}, selStore: 'X', stores: [], ds: {}, panelVis: {}, betaMode, perm,
+      settings: { districtName: 'Test', navStyle: 'classic' }, onOpenModal: () => {}, onLoadFiles: () => {},
+      onSaveSession: () => {}, onRestoreSession: () => {}, loadMsg: '',
+    })).replace(/<[^>]+>/g, '|').split('|').map(s => s.trim()).filter(Boolean);
+    for (const betaMode of [true, false]) {
+      const t = texts(betaMode, () => true);
+      expect(t.filter(x => x === 'Access Log')).toHaveLength(1);
+      expect(t.indexOf('Access Log')).toBeGreaterThan(t.indexOf('Admin'));
+      expect(texts(betaMode, k => k !== 'security.auditLog')).not.toContain('Access Log');
+    }
+  });
+
   it('⚗ TEST KITCHEN still exists and its panels still vanish under betaMode:true, exactly as before Part A', () => {
     const off = renderNavTexts();
     expect(off).toContain('⚗ TEST KITCHEN');
@@ -701,7 +716,7 @@ describe('Part A membership diff (superseded) -- neither the old nor the renamed
     // 2026-12-09: 'time-off' promoted OUT of Test Kitchen (kind:'test-kitchen' -> kind:'nav',
     // the usual one-field flip -- owner: going live to a lot of people soon) -- 16 - 1 = 15, a
     // deliberate shrink, not drift.
-    expect(testKitchenIds.length, 'ratchet: ids may change (proj/pvsa/dialedin promoted 2026-11-07; yoy-trends added 2026-11-10; daily-review added 2026-11-12; squadle-checklist added 2026-11-14; equipment-layout promoted 2026-11-17; delivery-reconciliation added 2026-12-03; composite-indices added 2026-12-04; forecast-exceptions added + opportunity-dollars + forms-completion promoted 2026-12-05; time-off added 2026-12-06 + promoted out 2026-12-09; trend-report promoted 2026-12-15; lfz-gap retired 2026-12-06), the CENSUS must not drift silently').toBe(15);
+    expect(testKitchenIds.length, 'ratchet: ids may change (proj/pvsa/dialedin promoted 2026-11-07; yoy-trends added 2026-11-10; daily-review added 2026-11-12; squadle-checklist added 2026-11-14; equipment-layout promoted 2026-11-17; delivery-reconciliation added 2026-12-03; composite-indices added 2026-12-04; forecast-exceptions added + opportunity-dollars + forms-completion promoted 2026-12-05; time-off added 2026-12-06 + promoted out 2026-12-09; trend-report promoted 2026-12-15; lfz-gap retired 2026-12-06; access-log promoted 2026-12-29), the CENSUS must not drift silently').toBe(14);
     for (const p of testKitchenIds) expect(off).toContain(p.label);
 
     const html = ReactDOMServer.renderToStaticMarkup(h(AppSidebar, {
@@ -792,7 +807,8 @@ describe('the promotion test (dispatch #55 Part A / CLAUDE.md "kind is lifecycle
     // panel in this file.
     // 16 -> 15: 2026-12-09 promoted 'time-off' OUT of Test Kitchen (kind:'test-kitchen' ->
     // kind:'nav', the usual one-field flip -- owner: going live to a lot of people soon).
-    expect(testKitchenPanels.length).toBe(15);
+    // 15 -> 14: 2026-12-29 promoted 'access-log' to the Admin section (owner request).
+    expect(testKitchenPanels.length).toBe(14);
   });
 
   it.each(testKitchenPanels.map(p => [p.id, p]))('promoting %s renders it under its own section header, exactly once, and no longer under Test Kitchen', (id, panel) => {
