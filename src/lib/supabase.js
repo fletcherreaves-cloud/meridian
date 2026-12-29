@@ -1,4 +1,5 @@
 // @ts-nocheck
+import './fresh-login.js'; // first: notes an emailed link's token before createClient() clears the address bar
 import { createClient } from '@supabase/supabase-js';
 import { adoptNullTenant } from './profile-tenant.js';
 import { onDeviceCacheClear } from './device-cache-registry.js';

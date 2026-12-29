@@ -1855,6 +1855,8 @@ function App() {
     const sp = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
     return sp.get('panel') === 'time-off' ? sp.get('req') : null;
   });
+  // act=approve|deny: the button tapped in an approver's email. It opens a confirm popup, never a decision by itself.
+  const [timeOffReqAct] = useState(() => (timeOffReqId ? new URLSearchParams(location.search).get('act') : null));
   // forecastReportsTab (dispatch #106 Phase B) — which of ForecastReportsPanel's two internal
   // tabs to open, same pattern as schedTab/planningTab above. The 'fcst-accuracy'/
   // 'lifelenz-bridge' hub-tab dispatch branches below set this before routing to
@@ -6134,7 +6136,7 @@ function App() {
     // Avatar opens the Time Off profile screen (owner, 2026-12-21): who approves you, notification settings, change
     // email, sign out. Tapping the avatar again, or Back on that screen, returns to Time Off.
     const _minimalShell = h(MinimalTimeOffShell, { perm, seesPanel, userName: viewAsActive ? '' : userName, onOpenModal: () => {}, onOpenProfile: () => setTimeOffProfileOpen(o => !o) },
-      h(TimeOffPanel, { onClose: () => {}, initialApprovalRequestId: timeOffReqId, viewAsRole, viewAsScope, profileOpen: timeOffProfileOpen, onCloseProfile: () => setTimeOffProfileOpen(false), compactHeader: true }),
+      h(TimeOffPanel, { onClose: () => {}, initialApprovalRequestId: timeOffReqId, initialApprovalAction: timeOffReqAct, viewAsRole, viewAsScope, profileOpen: timeOffProfileOpen, onCloseProfile: () => setTimeOffProfileOpen(false), compactHeader: true }),
     );
     // A previewer on the Time-Off-only shell still needs the Viewing as bar and its Exit (the real shell is not mounted here).
     return viewAsActive
@@ -6876,7 +6878,7 @@ function App() {
         subtitle:'Vacation & PTO',
         onBack:()=>goBack(),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(TimeOffPinGate, null, h(TimeOffPanel,{onClose:()=>goBack(),initialApprovalRequestId:timeOffReqId,viewAsRole,viewAsScope}))),
+      }, h(TimeOffPinGate, null, h(TimeOffPanel,{onClose:()=>goBack(),initialApprovalRequestId:timeOffReqId,initialApprovalAction:timeOffReqAct,viewAsRole,viewAsScope}))),
       // seesPanel(...)&& — synchronous belt-and-suspenders alongside the routePanel permission
       // guard effect above: the effect clears an unauthorized direct-URL route, but only AFTER
       // the first render, which would otherwise flash the real panel (refresh button included)

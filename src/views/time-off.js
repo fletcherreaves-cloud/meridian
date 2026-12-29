@@ -370,6 +370,27 @@ function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
   ));
 }
 
+// Opened by the Approve button in an approver's email, and by either button when there is nothing left to decide (owner,
+// 2026-12-29). Deny opens DenyReasonModal instead. `needsReview` = a blackout or a short balance: those keep their own
+// buttons and wording on the request card, so this popup sends the approver there rather than deciding.
+function EmailDecisionModal({ request, who, policies, notice, needsReview, busy, onClose, onApprove }) {
+  const b = (label, onClick, primary) => btn({ onClick, type: 'button', disabled: busy, ...(primary ? { 'data-email-approve': true } : {}),
+    style: { padding: '11px 18px', borderRadius: 8, border: primary ? 'none' : '.5px solid var(--bdr)', background: primary ? 'var(--good)' : 'transparent', color: primary ? '#fff' : 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 13.5, opacity: busy ? .55 : 1 } }, label);
+  const name = who?.name || who?.email || 'This person';
+  return h(ToModal, { title: notice ? 'Time off request' : 'Approve this request?', onClose },
+    div({ 'data-email-decision': '', style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
+      notice ? div({ style: { fontSize: 14 } }, notice) : [
+        div({ key: 'n', style: { fontSize: 15, fontWeight: 800 } }, name),
+        div({ key: 'd', style: { fontSize: 13.5, color: 'var(--text2)' } },
+          `${BUCKET_LABEL[request.bucket] || request.bucket} · ${fmtDate(request.startDate)}${request.startDate !== request.endDate ? ` – ${fmtDate(request.endDate)}` : ''} · ${fmtDaysCount(request.daysRequested, policies, request.bucket)}`),
+        request.note && div({ key: 'o', style: { fontSize: 12.5, color: 'var(--text3)' } }, request.note),
+        needsReview && div({ key: 'r' }, Banner({ tone: 'warn' }, needsReview)),
+      ],
+      div({ style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
+        notice ? b('Close', onClose) : needsReview ? b('Review the request', onClose) : [
+          h(React.Fragment, { key: 'c' }, b('Cancel', onClose)), h(React.Fragment, { key: 'a' }, b(busy ? 'Approving…' : 'Approve', onApprove, true))])));
+}
+
 // Owner ask, live, 2026-12-08: the vacation-lockdown contact-your-supervisor message is now
 // admin-editable (AdminGrantCarryoverTab's `policies.vacationLockedMessage`) -- this is the
 // fallback shown whenever that field is blank/never set, so clearing the field in settings never
@@ -910,6 +931,7 @@ export function ApprovalsTab({
   me, requests, profilesById, blackouts = [], onDecided, onOpenPerson,
   isAdmin = false, roster = [], balances = [], policies, accountStatus = [], dismissals = [], statusChanges, onGoToSync, onGoToReports,
   balanceChangeRequests = [], highlightRequestId = null, demoMode = false, routedOnly = false,
+  emailAction = null, onEmailAction = null,
 }) {
   const [busyId, setBusyId] = useState(null);
   const [balanceBusyId, setBalanceBusyId] = useState(null);
@@ -1035,6 +1057,7 @@ export function ApprovalsTab({
     setBusyId(null);
     if (res?.error) alert(res.error);
     onDecided(id, status);
+    return res;
   }
 
   // Vacation-in-lieu-of-PTO (owner ask, 2026-12-08: "be able to use vacation time in lieu of pto
@@ -1183,7 +1206,32 @@ export function ApprovalsTab({
     othersOpen && div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'These went to someone else first. You oversee these people, so you can approve or deny them too.'),
     othersOpen && others.map(requestCard));
 
+  // The button tapped in the approver's email: { act: 'approve'|'deny' } until decided, then { notice }. Held by
+  // TimeOffPanel, because reloading the requests after a decision remounts this tab.
+  const emailModal = (() => {
+    if (!emailAction || !onEmailAction || !highlightRequestId) return null;
+    const close = () => onEmailAction(null);
+    if (emailAction.notice) return h(EmailDecisionModal, { notice: emailAction.notice, onClose: close });
+    if (filterRouted && (!decidable || !overseen)) return null; // still asking the database what this viewer may decide
+    const r = [...pending, ...others].find(x => x.id === highlightRequestId);
+    if (!r) {
+      const seen = requests.find(x => x.id === highlightRequestId);
+      return h(EmailDecisionModal, { onClose: close, notice: seen && seen.status !== 'pending'
+        ? `This request was already ${seen.status}. There is nothing left to do.`
+        : 'This request is not waiting on you. It may already be decided or cancelled.' });
+    }
+    const who = profilesById[r.personId], name = who?.name || who?.email || 'The employee';
+    const finish = async (status, reason) => {
+      const res = await decide(r.id, status, reason);
+      onEmailAction(res?.error ? null : { notice: `${status === 'approved' ? 'Approved' : 'Denied'}. ${name} has been told.` });
+    };
+    if (emailAction.act === 'deny') return h(DenyReasonModal, { request: r, who, busy: busyId === r.id, onCancel: close, onConfirm: reason => finish('denied', reason) });
+    const needsReview = blackoutInfo(r) ? 'These dates fall inside a blackout window.' : vacationInLieuInfo(r) ? 'Their PTO balance does not cover this request.' : null;
+    return h(EmailDecisionModal, { request: r, who, policies, needsReview, busy: busyId === r.id, onClose: close, onApprove: () => finish('approved') });
+  })();
+
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    emailModal,
     landingSection,
     balanceChangesSection,
     kpiRow,
@@ -8942,6 +8990,16 @@ const HELP_CATEGORIES = [
 // screen which wil force gate it to approvers only, and other users will not see it at all and teh admin guide
 // should be the same way"). The approver guide opens from the Approvals tab (ApprovalsTab) and the admin guide
 // from the Admin guide button Time Off admins see at the top of Time Off, so each reaches only its audience.
+// 2026-12-29 (owner: "i do not see anything specifically for approvers in the help section"): approvers also get
+// their own section here, first in the list, with the full guide one tap away. Nobody else is shown it.
+const APPROVER_HELP_SECTION = { heading: 'For approvers', color: '#f97316', guide: 'timeoff_approving_guide', items: [
+  { q: 'How do I know a request is waiting on me?', a: 'It shows in the bell and on the Approvals tab, with a count of what is waiting. An email about a request has Approve and Deny buttons too. Email and phone alerts may not be on yet, so check Approvals each time you open Time Off.' },
+  { q: 'How do I approve or deny?', a: 'On the Approvals tab, tap the check to approve or the X to deny. A denial needs a short reason, which the employee sees. From an email, tap Approve or Deny, sign in if asked, then confirm.' },
+  { q: 'What should I check before I approve?', a: 'Each card shows the type, the dates, and the balance before and after. Team Calendar shows who else is off. A yellow banner means the dates fall in a blackout. If PTO is short but vacation can cover it, tap Approve w/ Vacation in lieu.' },
+  { q: 'What if I am away or do not get to it?', a: 'If you have not acted in time, the next approver is notified as well. Any approver on the request can decide at any point, and the first decision counts. If you will be out, ask the Time Off admin to set up someone to cover for you.' },
+  { q: 'Can I change my decision?', a: 'Not from your own screen. Ask the Time Off admin. If an approved request is cancelled, the time goes back on the balance.' },
+  { q: 'Who approves my own time off?', a: 'Never you. Your own requests go to the next approver, and they do not show on your Approvals tab.' },
+] };
 const TIME_OFF_HELP_SECTIONS = [
   { heading: 'Requesting time off', color: '#3b82f6', items: [
     { q: 'How do I request time off?', a: 'On the My Time Off tab, tap + Request Time Off, pick the type (vacation, PTO or holiday) and the dates, add a note if you want, and tap Submit request. If your store has an approver set up, the form shows who will review it before you send it. It stays Pending until an approver acts.' },
@@ -8962,15 +9020,16 @@ const TIME_OFF_HELP_SECTIONS = [
   ]},
 ];
 
-function TimeOffHelpTopics() {
+function TimeOffHelpTopics({ approver = false }) {
   const [q, setQ] = useState('');
+  const sections = React.useMemo(() => approver ? [APPROVER_HELP_SECTION, ...TIME_OFF_HELP_SECTIONS] : TIME_OFF_HELP_SECTIONS, [approver]);
   const filtered = React.useMemo(() => {
     const needle = q.trim().toLowerCase();
-    if (!needle) return TIME_OFF_HELP_SECTIONS;
-    return TIME_OFF_HELP_SECTIONS
+    if (!needle) return sections;
+    return sections
       .map(sec => ({ ...sec, items: sec.items.filter(it => (it.q + ' ' + it.a).toLowerCase().includes(needle)) }))
       .filter(sec => sec.items.length);
-  }, [q]);
+  }, [q, sections]);
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } },
     h('input', {
@@ -8991,6 +9050,8 @@ function TimeOffHelpTopics() {
               div({ style: { fontWeight: 700, fontSize: 11, color: 'var(--text)', marginBottom: 3 } }, it.q),
               div({ style: { color: 'var(--text2)', fontSize: 10, lineHeight: 1.6 } }, it.a),
             )),
+            sec.guide && div({ 'data-help-guide-link': sec.guide, style: { fontSize: 12 } },
+              h(InfoIcon, { articleKey: sec.guide, label: 'Open the full approver guide' })),
           ),
         )),
   );
@@ -9015,7 +9076,7 @@ export function helpRequestStamp(now = new Date()) {
   return ['--', `App version: ${version}`, `Device: ${device}`, `Sent: ${sent}`].join('\n');
 }
 
-export function TimeOffHelpModal({ me, onClose }) {
+export function TimeOffHelpModal({ me, approver = false, onClose }) {
   const [helpTab, setHelpTab] = useState('topics');
   const [cat, setCat] = useState('question');
   const [desc, setDesc] = useState('');
@@ -9048,7 +9109,7 @@ export function TimeOffHelpModal({ me, onClose }) {
       { id: 'contact', label: phLabel('envelope-simple', 'Contact Us') },
     ] }),
     div({ style: { marginTop: 14 } },
-      helpTab === 'topics' ? h(TimeOffHelpTopics)
+      helpTab === 'topics' ? h(TimeOffHelpTopics, { approver })
       : sent
       ? div({ style: { display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' } },
           div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--good)' } }, 'Sent -- thanks.'),
@@ -9515,7 +9576,8 @@ export function AdminAnnouncementsTab({ roster = [], stagedInvites = [] }) {
 // out) in place of the panel. The screen existed but was never mounted; the minimal shell's avatar now opens it.
 // `compactHeader` (owner, 2026-12-21): inside the Time Off only shell, whose top bar already says TIME OFF and holds the
 // bell and the profile initial, the panel drops its own TIME OFF title. Help, the admin controls and the version stay.
-export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsRole = null, viewAsScope = null, profileOpen = false, onCloseProfile = null, compactHeader = false }) {
+export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initialApprovalAction = null, viewAsRole = null, viewAsScope = null, profileOpen = false, onCloseProfile = null, compactHeader = false }) {
+  const [emailAction, setEmailAction] = useState(() => (initialApprovalRequestId && ['approve', 'deny'].includes(initialApprovalAction) ? { act: initialApprovalAction } : null));
   const [me, setMe] = useState(null);
   const [profiles, setProfiles] = useState([]);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -9959,6 +10021,11 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       effectiveAdmin && span({ 'data-timeoff-admin-guide': true, style: { display: 'inline-flex' } },
         h(InfoIcon, { articleKey: 'timeoff_onboarding_guide', label: phLabel('book-open', 'Admin guide'),
           labelStyle: { padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', textDecoration: 'none', whiteSpace: 'nowrap' } })),
+      // Approver guide (owner, 2026-12-29: "a separate button based on approver or not"): the same button for
+      // anyone who has the Approvals tab but is not in the admin view, which carries the Admin guide instead.
+      !effectiveAdmin && TABS.some(t => t.id === 'approvals') && span({ 'data-timeoff-approver-guide': true, style: { display: 'inline-flex' } },
+        h(InfoIcon, { articleKey: 'timeoff_approving_guide', label: phLabel('book-open', 'Approver guide'),
+          labelStyle: { padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', textDecoration: 'none', whiteSpace: 'nowrap' } })),
       // App version (owner, 2026-12-19: "add a small app version number to time off panel"), so
       // anyone reporting a problem can say which build they are on.
       // window.__MERIDIAN_VERSION__ is set by App.js from changelog-latest.js (the only module
@@ -9982,7 +10049,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'approvals' && h(ApprovalsTab, { me: meView, requests: simRequests, profilesById, blackouts, demoMode,
         onDecided: (id, status) => { if (demoMode) { applyDemoDecision(id, status); return; } return loadAll(); }, onOpenPerson: openPerson,
         isAdmin: effectiveAdmin, roster: simRoster, balances: simBalances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
-        balanceChangeRequests, highlightRequestId: initialApprovalRequestId, routedOnly: !effectiveAdmin && !demoMode && !simulating }),
+        balanceChangeRequests, highlightRequestId: initialApprovalRequestId, emailAction: simulating ? null : emailAction, onEmailAction: setEmailAction, routedOnly: !effectiveAdmin && !demoMode && !simulating }),
       tab === 'team-balances' && h(TeamBalancesTab, {
         me, directReports: myDirectReports, balances, policies,
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
@@ -10022,6 +10089,6 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         if (res?.error) alert(res.error);
       },
     }),
-    helpOpen && h(TimeOffHelpModal, { me, onClose: () => setHelpOpen(false) }),
+    helpOpen && h(TimeOffHelpModal, { me, approver: TABS.some(t => t.id === 'approvals'), onClose: () => setHelpOpen(false) }),
   );
 }

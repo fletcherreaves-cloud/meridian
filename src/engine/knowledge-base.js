@@ -79,6 +79,7 @@ const KB_ARTICLES = {
   timeoff_onboarding_guide: {
     title: 'Onboarding a new employee into Time Off',
     category: 'App Guide',
+    footer: 'Time Off',
     summary: 'For Time Off admins: how people go from staged to invited to signed in, how sign-in works, and the Users tools for go-live.',
     detail: [
       '**Who this is for:** the owner, the Time Off super admin and the backup Time Off admins. Everything below happens in Time Off, on the Users tab, unless it says otherwise.',
@@ -150,13 +151,15 @@ const KB_ARTICLES = {
   timeoff_approving_guide: {
     title: 'Approving time off',
     category: 'App Guide',
+    footer: 'Time Off',
     summary: 'For GMs and other approvers: how a request reaches you, how to approve or deny it, and what the employee sees.',
     detail: [
       '**Who this is for:** GMs, supervisors and anyone else a Time Off admin has set up to approve time off.',
       '',
       '### How a request reaches you',
       '- Each person or store has its approvers set in Time Off → Settings → Teams. The **Primary** approver is first, the **Secondary** is the backup, and some stores have a third.',
-      '- When someone sends a request, the Primary gets a notice in the app\'s **bell**.',
+      '- When someone sends a request, the Primary gets a notice in the app\'s **bell** and an email.',
+      '- The email has **Approve** and **Deny** buttons. Each opens that request in the app and asks you to confirm; a denial asks for the reason. You may need to sign in first.',
       '- If the Primary has not acted in time (48 hours unless an admin changed it), the next approver is notified, and then the one after that. Every approver on the list can approve or deny at any time, even before that.',
       '- Someone covering for an approver who is out takes over for the dates they cover.',
       '- A Time Off admin can always decide. If an admin has turned on **Leaders outside the chain can approve** (Settings → Teams), a GM, supervisor, OM, DO or VP can also approve or deny for anyone below them at their own stores. In **Approvals** those are under **Waiting on another approver**.',
