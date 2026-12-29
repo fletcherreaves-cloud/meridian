@@ -6,7 +6,7 @@
 // the panel shell, and loads THIS module on first click. Never import this file statically from the
 // startup path -- scripts/check-bundle-budget.mjs fails the build if its chunk becomes eager.
 import * as React from 'react';
-import { printKbArticle, exportKbArticlePdf } from '../utils/kb-article-export.js';
+import { printKbArticle, exportKbArticlePdf, parseGuidePicture } from '../utils/kb-article-export.js';
 
 const h    = React.createElement;
 const div  = (props, ...c) => h('div',    props, ...c);
@@ -137,6 +137,61 @@ const KB_ARTICLES = {
     ].join('\n'),
   },
 
+  // Employee guide (owner, 2026-12-29: "should we include screenshots of important parts of the processes in the user
+  // guides", then "easy to download full guides to attach to emails", with troubleshooting). Opens from Help for everyone,
+  // and downloads from the heads-up email box. Pictures are public/guide/*.jpg, made with invented people.
+  // Vacation wording follows policies.vacationSelfServiceLocked (time-off.js): while that is on, the form offers PTO and
+  // holidays only, so the guide never tells anyone to request vacation in the app.
+  timeoff_employee_guide: {
+    title: 'Using Time Off',
+    category: 'Employee Guide',
+    footer: 'Time Off',
+    summary: 'How to sign in, see your balances, ask for PTO or a holiday, and what to do if something goes wrong.',
+    detail: [
+      '### 1. Sign in the first time',
+      '1. Look for an email from **Time Off** with the subject **Your Time Off sign-in link**. It goes to the email address on file for you in LifeLenz.',
+      '2. Tap the button in that email. The link is good for 7 days and works once.',
+      '3. Choose a password of at least 8 characters, type it again, and tap **Set Password & Enter**.',
+      '4. After that, sign in with your email and that password.',
+      '![Choose your password](/guide/set-password.jpg)',
+      '',
+      '### 2. Put it on your phone like an app',
+      '- **iPhone (Safari):** tap the Share button (a square with an arrow pointing up). If you do not see it, tap the menu button next to the web address first. Tap **Add to Home Screen**, then **Add**.',
+      '- **Android (Chrome):** tap the three dots in the top corner, tap **Add to Home screen**, then **Install**.',
+      '',
+      '### 3. Ask for time off',
+      '1. On **My Time Off**, check your balances, then tap **+ Request Time Off**.',
+      '2. Pick **PTO** or **Holiday**, then pick your dates. The form shows what your balance would be if it is approved.',
+      '3. Add a note if you want, and tap **Submit request**. The form also shows who will review it.',
+      '![Tap + Request Time Off](/guide/home.jpg)',
+      '![Pick the type and dates, then submit](/guide/form.jpg)',
+      '- **Vacation** is planned ahead for the year. If the form says vacation is locked, ask your supervisor about any change.',
+      '- **Holidays** are one day each, used in the month of that holiday: May for Memorial Day, November for Thanksgiving, December for Christmas.',
+      '',
+      '### 4. See what happened',
+      '- Your request stays **Pending** until an approver decides. Then it shows **Approved** or **Denied**.',
+      '- The bell at the top of the app tells you when there is a decision. A denial comes with the reason.',
+      '- Changed your mind? Tap **Cancel** while it is still pending. Once it is approved, ask your manager.',
+      '![Your requests and where each one stands](/guide/status.jpg)',
+      '',
+      '### If something goes wrong',
+      '**I never got the email**',
+      '- Check your spam or junk folder first, and make sure you are looking in the email account LifeLenz has for you. Still nothing? Ask the person who told you about Time Off.',
+      '**The link says it expired or was already used**',
+      '- On the sign-in screen, tap **Sign in with an email code**, enter your email, and tap **Email me a code**. Type the 6-digit code we send you.',
+      '**I forgot my password**',
+      '- On the sign-in screen, tap **Forgot password?**, enter your email, type the 6-digit code we send you, and choose a new password.',
+      '**It asks me to sign in again**',
+      '- That is on purpose. It protects your account on shared phones and computers.',
+      '**It says I do not have enough balance, or no balance on file**',
+      '- Check that you picked the right type and dates. If the balance looks wrong, tell your manager.',
+      '**It says no approver is set up for my store**',
+      '- Send the request anyway. A Time Off admin will review it.',
+      '**My name, store or balance is wrong, or a screen is not working**',
+      '- Tap **Help** at the top, then **Contact Us**, and tell us what you see. If a screen looks stuck, close Time Off and open it again first.',
+    ].join('\n'),
+  },
+
   // Approver guide (owner ask 2026-12-20, Time Off go-live). Checked against: resolveApprovalChain /
   // isWaitingRoutingRow / planEscalations (src/engine/time-off.js); RequestTab.submit (bell to the
   // first approver only) and ApprovalsTab / DenyReasonModal / TeamCalendarTab / PersonDrilldownModal
@@ -160,6 +215,7 @@ const KB_ARTICLES = {
       '- Each person or store has its approvers set in Time Off → Settings → Teams. The **Primary** approver is first, the **Secondary** is the backup, and some stores have a third.',
       '- When someone sends a request, the Primary gets a notice in the app\'s **bell** and an email.',
       '- The email has **Approve** and **Deny** buttons. Each opens that request in the app and asks you to confirm; a denial asks for the reason. You may need to sign in first.',
+      '![The email, with Approve and Deny](/guide/email.jpg)',
       '- If the Primary has not acted in time (48 hours unless an admin changed it), the next approver is notified, and then the one after that. Every approver on the list can approve or deny at any time, even before that.',
       '- Someone covering for an approver who is out takes over for the dates they cover.',
       '- A Time Off admin can always decide. If an admin has turned on **Leaders outside the chain can approve** (Settings → Teams), a GM, supervisor, OM, DO or VP can also approve or deny for anyone below them at their own stores. In **Approvals** those are under **Waiting on another approver**.',
@@ -177,6 +233,8 @@ const KB_ARTICLES = {
       '3. A yellow banner means the dates fall in a blackout. **Override & Approve** shows only if your role is allowed to override that blackout.',
       '4. If PTO is short but vacation can cover it, **Approve w/ Vacation in lieu** uses vacation instead.',
       '5. An approval that would take someone below zero is refused. Ask the Time Off admin to check their balance.',
+      '![The X denies and the check approves](/guide/approvals.jpg)',
+      '![A denial needs a short reason](/guide/deny.jpg)',
       '',
       '### Two approvers at once',
       '- The first decision wins. If the other approver already acted, you get a message saying so and nothing changes.',
@@ -198,6 +256,18 @@ const KB_ARTICLES = {
       '',
       '### Notices',
       '- Count on the **bell** in the app. Email and phone alerts may not be on yet, so check Approvals each time you open Time Off.',
+      '',
+      '### If something goes wrong',
+      '**The email button asks me to sign in**',
+      '- That keeps anyone the email is forwarded to from deciding for you. On an iPhone the email opens in Safari, not in the Time Off icon on your home screen, so you may need to sign in there too.',
+      '**The email says a request is waiting, but I do not see it**',
+      '- Another approver may have already decided it, or the employee cancelled it.',
+      '**I cannot sign in**',
+      '- On the sign-in screen, tap **Forgot password?** or **Sign in with an email code**. Either one sends a 6-digit code to your email.',
+      '**I will be out**',
+      '- Ask the Time Off admin to set up someone to cover for you.',
+      '**Anything else**',
+      '- Tap **Help** at the top, then **Contact Us**.',
     ].join('\n'),
   },
 
@@ -1246,6 +1316,17 @@ function mdToNodes(text){
   };
   for(let i=0;i<lines.length;i++){
     const line=lines[i], trimmed=line.trim();
+    if(parseGuidePicture(trimmed)){
+      flushList();
+      const pics=[];
+      for(;i<lines.length;i++){const p=parseGuidePicture(lines[i].trim());if(!p)break;pics.push(p);}
+      i--;
+      nodes.push(div({key:'pic'+i,'data-guide-pictures':'',style:{display:'flex',flexWrap:'wrap',gap:10,margin:'8px 0 10px'}},
+        ...pics.map(p=>h('figure',{key:p.src,style:{margin:0,flex:'1 1 150px',maxWidth:240}},
+          h('img',{src:p.src,alt:p.caption,style:{display:'block',width:'100%',height:'auto',border:'.5px solid var(--bdr)',borderRadius:8}}),
+          h('figcaption',{style:{fontSize:'9px',color:'var(--text3)',marginTop:4,lineHeight:1.4}},p.caption)))));
+      continue;
+    }
     if(!trimmed){flushList();if(nodes.length)nodes.push(h('div',{key:'sp'+i,style:{height:4}}));continue;}
     if(/^#\s/.test(trimmed)){flushList();nodes.push(h('div',{key:i,style:{fontSize:'13px',fontWeight:800,color:'var(--amber)',marginBottom:6,marginTop:10,borderBottom:'.5px solid var(--bdr)',paddingBottom:4}},trimmed.replace(/^#+\s*/,'')));continue;}
     if(/^##\s/.test(trimmed)){flushList();nodes.push(h('div',{key:i,style:{fontSize:'11px',fontWeight:700,color:'var(--text)',marginBottom:4,marginTop:10}},trimmed.replace(/^#+\s*/,'')));continue;}
@@ -1399,7 +1480,8 @@ function InfoCard({article, onClose}) {
       div({style:{fontSize:'10px',color:'var(--text2)',fontWeight:500,padding:'6px 10px',
         background:'var(--surf2)',borderRadius:'var(--r)',marginBottom:12,lineHeight:1.5}},
         article.summary),
-      div({style:{lineHeight:1.7}}, ...mdToNodes(article.detail))
+      // The Time Off guides are read on phones by people who never see the rest of the app, so their text is larger.
+      div({style:{lineHeight:1.7,...(article.footer==='Time Off'?{zoom:1.25}:{})}}, ...mdToNodes(article.detail))
   );
 }
 

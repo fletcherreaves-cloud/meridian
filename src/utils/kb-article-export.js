@@ -28,14 +28,31 @@ export function kbArticleFilename(title, ext = 'pdf') {
   return `${base}.${ext}`;
 }
 
+// A picture in a guide is a line of its own: ![Caption](/guide/name.jpg). Only our own /guide/ files count, so article text
+// can never pull in anything from elsewhere. Pictures on consecutive lines sit side by side.
+const PICTURE_RE = /^!\[([^\]]*)\]\((\/guide\/[a-z0-9-]+\.jpg)\)$/;
+export function parseGuidePicture(line) {
+  const m = PICTURE_RE.exec(String(line || '').trim());
+  return m ? { caption: m[1], src: m[2] } : null;
+}
+
 /** Body markdown -> HTML string, same line rules as the card's mdToNodes. */
 export function kbDetailToHtml(text) {
   if (!text) return '';
   const out = [];
   let items = [], tag = 'ul';
   const flush = () => { if (items.length) { out.push(`<${tag}>${items.map(li => `<li>${inlineHtml(li)}</li>`).join('')}</${tag}>`); items = []; } };
+  let inPics = false;
   for (const line of String(text).split('\n')) {
     const t = line.trim();
+    const pic = parseGuidePicture(t);
+    if (pic) {
+      flush();
+      if (!inPics) { out.push('<div class="pics">'); inPics = true; }
+      out.push(`<figure><img src="${esc(pic.src)}" alt="${esc(pic.caption)}"><figcaption>${esc(pic.caption)}</figcaption></figure>`);
+      continue;
+    }
+    if (inPics) { out.push('</div>'); inPics = false; }
     if (!t) { flush(); continue; }
     if (/^#\s/.test(t)) { flush(); out.push(`<h2>${inlineHtml(t.replace(/^#+\s*/, ''))}</h2>`); continue; }
     if (/^##\s/.test(t)) { flush(); out.push(`<h3>${inlineHtml(t.replace(/^#+\s*/, ''))}</h3>`); continue; }
@@ -47,6 +64,7 @@ export function kbDetailToHtml(text) {
     flush();
     out.push(`<p>${inlineHtml(t)}</p>`);
   }
+  if (inPics) out.push('</div>');
   flush();
   return out.join('\n');
 }
@@ -70,6 +88,8 @@ export function kbArticlePrintHtml(article) {
   p{margin:0 0 6px} p.lead{font-weight:700;margin-top:10px}
   ul,ol{margin:4px 0 8px;padding-left:22px} li{margin-bottom:3px}
   hr{border:0;border-top:1px solid #ddd;margin:10px 0}
+  .pics{display:flex;flex-wrap:wrap;gap:16px;margin:10px 0 14px} figure{margin:0;width:230px;page-break-inside:avoid;break-inside:avoid}
+  figure img{display:block;width:100%;height:auto;border:1px solid #ccc;border-radius:8px} figcaption{font-size:11px;color:#555;margin-top:4px}
   .foot{margin-top:24px;font-size:10px;color:#777}
   h2,h3,h4{page-break-after:avoid} li,p{page-break-inside:avoid}
   @media print{body{margin:0 auto}}
@@ -104,10 +124,19 @@ export function pdfSafeText(s) {
 }
 const stripBold = (s) => String(s).replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*\*/g, '');
 
+async function loadPicture(src) {
+  const r = await fetch(src);
+  if (!r.ok || !/^image\//.test(r.headers.get('content-type') || '')) throw new Error(`Could not load ${src}`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
 /** Downloads the article as a text PDF, "<article title>.pdf". Resolves to the filename. */
 export async function exportKbArticlePdf(article) {
   const a = article || {};
   const { jsPDF } = await loadJsPDF();
+  // A guide missing its pictures should fail and say so, not quietly download without them.
+  const srcs = [...new Set(String(a.detail || '').split('\n').map(parseGuidePicture).filter(Boolean).map(p => p.src))];
+  const pictures = Object.fromEntries(await Promise.all(srcs.map(async s => [s, await loadPicture(s)])));
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'letter' });
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
   const M = 50, maxW = W - M * 2;
@@ -137,20 +166,48 @@ export async function exportKbArticlePdf(article) {
   write(a.title, { size: 18, style: 'bold', after: 6 });
   if (a.summary) write(a.summary, { size: 10, style: 'italic', color: [70, 70, 70], after: 10 });
 
-  let n = 0;
+  const PIC_W = 165, PIC_GAP = 24;
+  const drawPictures = (row) => {
+    const items = row.map(p => {
+      const d = doc.getImageProperties(pictures[p.src]);
+      return { ...p, h: PIC_W * d.height / d.width };
+    });
+    const rowH = Math.max(...items.map(p => p.h));
+    newPageIfNeeded(rowH + 26);
+    y += 4;
+    items.forEach((p, i) => {
+      const x = M + i * (PIC_W + PIC_GAP);
+      doc.addImage(pictures[p.src], 'JPEG', x, y, PIC_W, p.h);
+      doc.setDrawColor(200, 200, 200);
+      doc.rect(x, y, PIC_W, p.h);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(90, 90, 90);
+      doc.text(pdfSafeText(p.caption), x, y + p.h + 11, { maxWidth: PIC_W });
+    });
+    y += rowH + 24;
+  };
+
+  // A heading never sits alone at the bottom of a page.
+  const keepWithNext = () => newPageIfNeeded(64);
+
+  let n = 0, row = [];
   for (const line of String(a.detail || '').split('\n')) {
     const t = line.trim();
+    const pic = parseGuidePicture(t);
+    if (pic) { row.push(pic); if (row.length === 2) { drawPictures(row); row = []; } continue; }
+    if (row.length) { drawPictures(row); row = []; }
     if (!/^\d+\.\s/.test(t)) n = 0;
     if (!t) { y += 4; continue; }
-    if (/^#\s/.test(t)) { write(t.replace(/^#+\s*/, ''), { size: 15, style: 'bold', after: 2 }); rule(); continue; }
-    if (/^##\s/.test(t)) { y += 4; write(t.replace(/^#+\s*/, ''), { size: 13, style: 'bold', after: 3 }); continue; }
-    if (/^###\s/.test(t)) { y += 4; write(t.replace(/^#+\s*/, '').toUpperCase(), { size: 10, style: 'bold', color: [138, 106, 0], after: 3 }); continue; }
+    if (/^#\s/.test(t)) { keepWithNext(); write(t.replace(/^#+\s*/, ''), { size: 15, style: 'bold', after: 2 }); rule(); continue; }
+    if (/^##\s/.test(t)) { keepWithNext(); y += 4; write(t.replace(/^#+\s*/, ''), { size: 13, style: 'bold', after: 3 }); continue; }
+    if (/^###\s/.test(t)) { keepWithNext(); y += 4; write(t.replace(/^#+\s*/, '').toUpperCase(), { size: 10, style: 'bold', color: [138, 106, 0], after: 3 }); continue; }
     if (/^[-*]\s/.test(t)) { write(t.replace(/^[-*]\s/, ''), { indent: 16, marker: 'dot', after: 2 }); continue; }
     if (/^\d+\.\s/.test(t)) { n += 1; write(t.replace(/^\d+\.\s/, ''), { indent: 18, marker: `${n}.`, after: 2 }); continue; }
     if (/^---+$/.test(t)) { rule(); continue; }
-    if (/^\*\*.*\*\*:?$/.test(t)) { write(t, { style: 'bold', after: 2 }); continue; }
+    if (/^\*\*.*\*\*:?$/.test(t)) { keepWithNext(); write(t, { style: 'bold', after: 2 }); continue; }
     write(t);
   }
+
+  if (row.length) drawPictures(row);
 
   const pages = doc.getNumberOfPages();
   for (let i = 1; i <= pages; i++) {
