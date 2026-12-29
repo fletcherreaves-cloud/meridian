@@ -126,4 +126,46 @@ describe('AuthGate: first sign-in from an invite link', () => {
     await signIn('SIGNED_IN', session(['magiclink'], { password_set: true }));
     expect(container.textContent).toContain('APP-CONTENT');
   });
+
+  const fill = async (value) => {
+    const pw = container.querySelectorAll('input[type="password"]');
+    await act(async () => { setValue(pw[0], value); setValue(pw[1], value); });
+    await act(async () => { findBtn(container, 'Set Password & Enter').click(); });
+    for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
+  };
+
+  // Fletcher, 2026-12-29: a password that is set stays set unless the person or an admin changes it.
+  it('stops asking in this tab once the password was set in another one', async () => {
+    ({ container, root } = await mount());
+    await signIn('SIGNED_IN', session(['otp']));
+    expect(container.textContent).toContain('Set a password to continue');
+    await signIn('USER_UPDATED', session(['otp'], { password_set: true }));
+    expect(container.textContent).not.toContain('Set a password to continue');
+    expect(container.textContent).toContain('APP-CONTENT');
+  });
+
+  it('accepts the password the account already has', async () => {
+    ({ container, root } = await mount());
+    await signIn('SIGNED_IN', session(['otp']));
+    mockSupabase.auth.updateUser.mockResolvedValueOnce({ error: { code: 'same_password', message: 'New password should be different from the old password.' } });
+    await fill('correct-horse-9');
+    expect(container.textContent).not.toContain('Set a password to continue');
+    expect(mockSupabase.auth.updateUser).toHaveBeenLastCalledWith({ data: { password_set: true } });
+  });
+
+  it('still shows any other error and stays on the screen', async () => {
+    ({ container, root } = await mount());
+    await signIn('SIGNED_IN', session(['otp']));
+    mockSupabase.auth.updateUser.mockResolvedValueOnce({ error: { message: 'Password is too weak' } });
+    await fill('correct-horse-9');
+    expect(container.textContent).toContain('Set a password to continue');
+  });
+
+  it('asks the server first: an account whose password was set on another device is let in', async () => {
+    mockSupabase.auth.getUser = vi.fn(async () => ({ data: { user: { id: 'u1', user_metadata: { password_set: true } } } }));
+    ({ container, root } = await mount());
+    await signIn('INITIAL_SESSION', session(['otp']));
+    expect(container.textContent).toContain('APP-CONTENT');
+    delete mockSupabase.auth.getUser;
+  });
 });

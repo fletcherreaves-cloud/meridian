@@ -137,6 +137,16 @@ function escapeHtml(s) {
 // timeOffNoticeDetail) each get their own line.
 export const TIME_OFF_FROM_NAME = 'Time Off';
 export function emailFromName(row) { return row?.type === 'time_off' ? TIME_OFF_FROM_NAME : 'Meridian'; }
+// Approve and Deny buttons on an approver's email (owner, 2026-12-29). Only approver notices carry payload.requestId. A
+// button opens that request in the app with a confirm popup and decides nothing by itself: mail scanners open links on
+// their own, and the app's sign-in and approval rules still apply. Table cells, because Outlook ignores padding on links.
+export const TIME_OFF_EMAIL_ACTIONS = ['approve', 'deny'];
+function decisionButtonsHtml(url) {
+  const cell = (act, label, color) => `<td style="background:${color};border-radius:8px"><a href="${escapeHtml(`${url}&act=${act}`)}" style="display:inline-block;padding:12px 26px;color:#ffffff;font-weight:700;font-size:15px;text-decoration:none">${label}</a></td>`;
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 10px"><tr>${cell('approve', 'Approve', '#1a7f37')}<td style="width:12px"></td>${cell('deny', 'Deny', '#b3261e')}</tr></table>
+<p style="margin:0 0 14px;color:#777;font-size:12.5px;line-height:1.5">You confirm on the next screen. A denial asks for a reason, which the employee sees.</p>
+`;
+}
 export function buildEmailContent(row, appUrl) {
   const url = buildPushUrl(row, appUrl);
   const timeOff = row?.type === 'time_off';
@@ -152,7 +162,7 @@ export function buildEmailContent(row, appUrl) {
   const html = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:14px;color:#222;max-width:480px">
 <p style="margin:0 0 10px;font-weight:700;font-size:16px">${title}</p>
 ${body}
-<p style="margin:0"><a href="${url}" style="color:#0a66c2">${timeOff ? 'Open Time Off' : 'Open in Meridian'}</a></p>
+${timeOff && row?.payload?.requestId ? decisionButtonsHtml(url) : ''}<p style="margin:0"><a href="${url}" style="color:#0a66c2">${timeOff ? 'Open Time Off' : 'Open in Meridian'}</a></p>
 </div>`;
   // subject stays the raw (unescaped) title -- a mail header/JSON string field, not HTML, so
   // HTML-escaping it would literally show "&amp;" etc. in the subject line.

@@ -98,7 +98,17 @@ describe('timeoff_approving_guide -- wiring', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('How a request reaches you'));
   });
 
-  it('Time Off Help no longer lists or links either guide', async () => {
+  // Owner, 2026-12-29: "i do not see anything specifically for approvers in the help section".
+  it('an approver gets a For approvers section first in Help, with the full guide one tap away', async () => {
+    await mount(h(TimeOffHelpModal, { me: { id: 'gm1', name: 'Test GM' }, approver: true, onClose: () => {} }));
+    const t = document.body.textContent;
+    expect(t).toContain('For approvers');
+    expect(t.indexOf('For approvers')).toBeLessThan(t.indexOf('Requesting time off'));
+    expect(t).toContain('Open the full approver guide');
+    expect(document.querySelector('[data-help-guide-link="timeoff_approving_guide"]')).not.toBeNull();
+  });
+
+  it('Help shows nobody else an approver section or either guide', async () => {
     await mount(h(TimeOffHelpModal, { me: { id: 'emp1', name: 'Test Employee' }, onClose: () => {} }));
     expect(document.body.textContent).toContain('Requesting time off');
     expect(document.body.textContent).not.toContain('Step-by-step guides');

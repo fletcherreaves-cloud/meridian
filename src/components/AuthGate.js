@@ -11,8 +11,9 @@ import { setLeanTimeOffStartup, getLeanTimeOffStartup } from '../lib/lean-startu
 import { rememberSignInApp, signInSaysTimeOff } from '../lib/sign-in-app.js';
 import { nameHomeScreenAppTimeOff } from '../lib/home-screen-name.js';
 import { TimeOffOverlay } from './TimeOffOverlay.js';
+import { isLinkLanding, askOtherTabs, answerOtherTabs } from '../lib/fresh-login.js';
 
-const { useState, useEffect } = React;
+const { useState, useEffect, useRef } = React;
 const h = React.createElement;
 const div  = (p,...c) => h('div',  p, ...c);
 const span = (p,...c) => h('span', p, ...c);
@@ -170,7 +171,7 @@ export function hasFreshLoginProof(userId) {
 // (network, missing table/RPC on a pre-migration database) resolves to {mustReauth:false} so a
 // transient error never locks someone out of an app they already have a valid session for; the
 // two things this gates are both additive security tightening, not availability-critical reads.
-export async function resolveSessionSecurityGate(userId) {
+export async function resolveSessionSecurityGate(userId, { fresh = false } = {}) {
   if (!supabase || !userId) return { mustReauth: false };
   setLeanTimeOffStartup(userId, false);   // decided again below, only once the profile + overrides are read
   try {
@@ -204,6 +205,8 @@ export async function resolveSessionSecurityGate(userId) {
     setLeanTimeOffStartup(userId, _timeOffOnly);   // App skips every operational data stage for this user (lib/lean-startup.js)
     rememberSignInApp(_timeOffOnly);               // the screens around sign-in say Time Off or Meridian (lib/sign-in-app.js)
     if (_timeOffOnly && !hasFreshLoginProof(userId)) {
+      // Signed in properly in another open tab of this browser: this tab may use that sign-in.
+      if (!fresh && await askOtherTabs(userId)) { writeFreshLoginProof(userId); return { mustReauth: false }; }
       return { mustReauth: true, reason: 'timeoff_only' };
     }
     return { mustReauth: false };
@@ -254,6 +257,24 @@ export function mustSetPasswordAfterSignIn(session) {
   return methods.some(m => LINK_SIGN_IN_METHODS.has(m));
 }
 export const PASSWORD_SET_METADATA = { password_set: true };
+// This browser's copy of the account can be older than the account (password set in another tab or on
+// another device). Before demanding a password, ask the server whether there already is one.
+async function passwordAlreadySet(session) {
+  try {
+    const { data } = await supabase.auth.getUser(session.access_token);
+    return data?.user?.id === session.user.id && data.user.user_metadata?.password_set === true;
+  } catch { return false; }
+}
+// Typing the password the account already has is not an error: keep it and carry on. "Same password"
+// comes only from comparing against the stored one, so it also proves a password exists.
+export async function savePassword(password) {
+  const { error } = await supabase.auth.updateUser({ password, data: PASSWORD_SET_METADATA });
+  if (error?.code === 'same_password' || /should be different from the old password/i.test(error?.message || '')) {
+    await supabase.auth.updateUser({ data: PASSWORD_SET_METADATA }).catch(() => {});
+    return { error: null };
+  }
+  return { error: error || null };
+}
 
 // ── Screen A: Email + password login ───────────────────────────────────────────
 function LoginScreen({ onForgot, onCode }) {
@@ -379,7 +400,7 @@ function ForgotOTPScreen({ email, onVerified, onBack, codeWasSent = true }) {
 }
 
 // ── Screen B3: Set new password (shown after OTP verify, before app access) ────
-function SetPasswordScreen({ onDone, required = false }) {
+function SetPasswordScreen({ onDone, onSaving, required = false }) {
   const [pass,    setPass]    = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
@@ -390,9 +411,10 @@ function SetPasswordScreen({ onDone, required = false }) {
     if (pass.length < 8) { setError('Password must be at least 8 characters.'); return; }
     if (pass !== confirm) { setError('Passwords do not match.'); return; }
     setLoading(true); setError('');
-    const { error: err } = await supabase.auth.updateUser({ password: pass, data: PASSWORD_SET_METADATA });
+    onSaving?.(true);
+    const { error: err } = await savePassword(pass);
     setLoading(false);
-    if (err) setError(friendlyAuthError(err));
+    if (err) { onSaving?.(false); setError(friendlyAuthError(err)); }
     else     onDone(); // clear the interstitial — app loads
   };
 
@@ -573,9 +595,15 @@ export function AuthGate({ children }) {
   // own explanatory screen instead of silently bouncing back to a blank login form.
   const [mergedBlocked,     setMergedBlocked] = useState(false);
 
+  // Is THIS tab showing the forced set-password screen, and is it the one saving right now? A second
+  // open tab gets the same events; without this it kept demanding a password already set elsewhere.
+  const pwRequiredRef = useRef(false);
+  const pwSavingRef   = useRef(false);
+
   useEffect(() => {
     if (!supabase) { setLoading(false); return; }
     if (window.location.hostname === 'localhost') { setLoading(false); return; }
+    const stopAnswering = answerOtherTabs(hasFreshLoginProof);
 
     let cancelled = false;
     // Who this tab already has a live session for (usage-logging Phase 0, 2026-12-17). Supabase
@@ -595,13 +623,16 @@ export function AuthGate({ children }) {
     // the fresh sign-in the gate exists to require.
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
       // Decided synchronously, before any await, so ordering of concurrent events cannot matter.
-      const realLogin = isRealLogin(_event, s, authedUserId);
+      // An emailed link that just landed IS a fresh sign-in, even when reported as a restored session.
+      const linkLanding = _event === 'INITIAL_SESSION' && isLinkLanding(s);
+      const realLogin = isRealLogin(linkLanding ? 'SIGNED_IN' : _event, s, authedUserId);
       if (_event === 'SIGNED_OUT') { authedUserId = null; clearDeviceDataCache({ signOut: true }).catch(() => {}); } // shared device: the next person starts from nothing
       else if (s?.user?.id && (_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN' || _event === 'TOKEN_REFRESHED')) authedUserId = s.user.id;
       (async () => {
         // BEFORE anything mounts App (which seeds ds from the OPFS snapshot): a snapshot that belongs to someone else is discarded.
         if ((_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN') && s?.user?.id) await claimSnapshotOwner(s.user.id).catch(() => {});
         if (_event === 'INITIAL_SESSION' && s) {
+          if (linkLanding) writeFreshLoginProof(s.user.id);
           const gate = await resolveSessionSecurityGate(s.user.id);
           if (cancelled) return;
           if (gate.reason === 'merged') {
@@ -612,8 +643,9 @@ export function AuthGate({ children }) {
             setLoading(false);
             return;
           }
-          if (gate.mustReauth) {
-            await supabase.auth.signOut().catch(() => {});
+          if (gate.mustReauth && !linkLanding) {
+            // Time Off-only: end this browser's old session only. Their other devices stay signed in.
+            await supabase.auth.signOut(gate.reason === 'timeoff_only' ? { scope: 'local' } : undefined).catch(() => {});
             if (cancelled) return;
             setSession(null);
             setLoading(false);
@@ -626,7 +658,7 @@ export function AuthGate({ children }) {
           // for a one-shot "require a fresh login" nudge, wrong for a PERMANENT block). Checked
           // here, before onFreshSignIn's bookkeeping, so a merged account never gets a session at
           // all, not even a fleeting one.
-          const gate = await resolveSessionSecurityGate(s.user.id);
+          const gate = await resolveSessionSecurityGate(s.user.id, { fresh: true });
           if (cancelled) return;
           if (gate.reason === 'merged') {
             await supabase.auth.signOut().catch(() => {});
@@ -646,14 +678,20 @@ export function AuthGate({ children }) {
         }
         if (cancelled) return;
         // Signed in from an emailed link with no password yet: set one before entering the app.
-        if ((_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN') && mustSetPasswordAfterSignIn(s)) {
+        if ((_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN') && mustSetPasswordAfterSignIn(s) && !(await passwordAlreadySet(s))) {
+          if (cancelled) return;
+          pwRequiredRef.current = true;
           setPwRequired(true);
           setPendingPwSet(true);
+        } else if (pwRequiredRef.current && !pwSavingRef.current && s?.user?.user_metadata?.password_set === true) {
+          pwRequiredRef.current = false; // set in another tab: stop asking here
+          setPwRequired(false); setPendingPwSet(false);
         }
+        if (cancelled) return;
         setSession(s);
         setLoading(false);
         // If sign-out happens while pendingPwSet/pendingConsent, clear those too
-        if (!s) { setPendingPwSet(false); setPwRequired(false); setPendingConsent(false); setScreen('login'); }
+        if (!s) { pwRequiredRef.current = false; pwSavingRef.current = false; setPendingPwSet(false); setPwRequired(false); setPendingConsent(false); setScreen('login'); }
         // Owner request 2026-10-17 (app_access_log) — log only a REAL credential-based sign-in,
         // never INITIAL_SESSION (an already-persisted session restored on page load/refresh) or
         // TOKEN_REFRESHED (a silent background renewal). Best-effort, never blocks auth.
@@ -661,7 +699,7 @@ export function AuthGate({ children }) {
       })();
     });
 
-    return () => { cancelled = true; subscription.unsubscribe(); };
+    return () => { cancelled = true; stopAnswering(); subscription.unsubscribe(); };
   }, []);
 
   // Local-only mode / localhost bypass
@@ -696,7 +734,8 @@ export function AuthGate({ children }) {
     return h(LoginCard, { signedIn: true },
       h(SetPasswordScreen, {
         required: pwRequired,
-        onDone: () => { setPendingPwSet(false); setPwRequired(false); setPendingConsent(true); setScreen('login'); }
+        onSaving: on => { pwSavingRef.current = on; },
+        onDone: () => { pwRequiredRef.current = false; pwSavingRef.current = false; setPendingPwSet(false); setPwRequired(false); setPendingConsent(true); setScreen('login'); }
       })
     );
   }

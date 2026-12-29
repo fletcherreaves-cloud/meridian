@@ -51,6 +51,9 @@ export function kbDetailToHtml(text) {
   return out.join('\n');
 }
 
+// Time Off guides go to people who only know the app as Time Off (owner, 2026-12-29), so they set their own footer.
+const footerOf = (a) => a.footer || 'Meridian Knowledge Base';
+
 /** The standalone, light-background print document for one article. */
 export function kbArticlePrintHtml(article) {
   const a = article || {};
@@ -75,7 +78,7 @@ export function kbArticlePrintHtml(article) {
   <h1>${esc(a.title)}</h1>
   ${a.summary ? `<div class="sum">${inlineHtml(a.summary)}</div>` : ''}
   ${kbDetailToHtml(a.detail)}
-  <div class="foot">Meridian Knowledge Base</div>
+  <div class="foot">${esc(footerOf(a))}</div>
 </body></html>`;
 }
 
@@ -155,7 +158,7 @@ export async function exportKbArticlePdf(article) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(120, 120, 120);
-    doc.text(pdfSafeText(`${a.title || ''} - Meridian Knowledge Base`), M, H - 24);
+    doc.text(pdfSafeText(`${a.title || ''} - ${footerOf(a)}`), M, H - 24);
     doc.text(`Page ${i} of ${pages}`, W - M, H - 24, { align: 'right' });
   }
   const filename = kbArticleFilename(a.title);

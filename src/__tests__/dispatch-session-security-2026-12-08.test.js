@@ -59,6 +59,14 @@ vi.mock('../lib/supabase.js', () => ({
   writeTimeOffAuditLog: (...a) => writeTimeOffAuditLogMock(...a),
 }));
 
+// No other tab open and no emailed link landing, unless a test says so.
+const { landing, otherTabs } = vi.hoisted(() => ({ landing: { on: false }, otherTabs: { on: false } }));
+vi.mock('../lib/fresh-login.js', () => ({
+  isLinkLanding: () => landing.on,
+  askOtherTabs: async () => otherTabs.on,
+  answerOtherTabs: () => () => {},
+}));
+
 import {
   AuthGate, resolveSessionSecurityGate, onFreshSignIn, hasFreshLoginProof, writeFreshLoginProof,
   FRESH_LOGIN_KEY,
@@ -86,6 +94,7 @@ beforeEach(() => {
   clearForceReloginMock.mockReset().mockResolvedValue({ error: null, cleared: false });
   writeTimeOffAuditLogMock.mockReset().mockResolvedValue(undefined);
   signOutMock.mockReset().mockResolvedValue({ error: null });
+  landing.on = false; otherTabs.on = false;
   try { sessionStorage.clear(); } catch {}
 });
 
@@ -268,6 +277,42 @@ describe('AuthGate — session-security gate wired into INITIAL_SESSION/SIGNED_I
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(signOutMock).toHaveBeenCalledTimes(1);
     expect(c.querySelector('[data-testid="app"]')).toBeNull();
+  });
+
+  it('an emailed link that just landed is a fresh sign-in even when it is reported as a restored session', async () => {
+    mockProfileRow({ role: 'manager', force_relogin_at: null });
+    loadPanelAccessOverridesMock.mockResolvedValue(buildTimeOffOnlyOverrideRows('u1'));
+    landing.on = true;
+    const c = await mount();
+    await act(async () => { getAuthStateCallback()('INITIAL_SESSION', { user: { id: 'u1' } }); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(signOutMock).not.toHaveBeenCalled();
+    expect(c.querySelector('[data-testid="app"]')).not.toBeNull();
+    expect(hasFreshLoginProof('u1')).toBe(true);
+  });
+
+  it('a second tab uses the sign-in of a tab that is already open, and signs nobody out', async () => {
+    mockProfileRow({ role: 'manager', force_relogin_at: null });
+    loadPanelAccessOverridesMock.mockResolvedValue(buildTimeOffOnlyOverrideRows('u1'));
+    otherTabs.on = true;
+    const c = await mount();
+    await act(async () => { getAuthStateCallback()('INITIAL_SESSION', { user: { id: 'u1' } }); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(signOutMock).not.toHaveBeenCalled();
+    expect(c.querySelector('[data-testid="app"]')).not.toBeNull();
+  });
+
+  it('asking again on one device leaves the other devices signed in; an admin reset ends them all', async () => {
+    mockProfileRow({ role: 'manager', force_relogin_at: null });
+    loadPanelAccessOverridesMock.mockResolvedValue(buildTimeOffOnlyOverrideRows('u1'));
+    await mount();
+    await act(async () => { getAuthStateCallback()('INITIAL_SESSION', { user: { id: 'u1' } }); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(signOutMock).toHaveBeenLastCalledWith({ scope: 'local' });
+    mockProfileRow({ role: 'manager', force_relogin_at: '2026-12-08T10:00:00Z' });
+    await act(async () => { getAuthStateCallback()('INITIAL_SESSION', { user: { id: 'u1' } }); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(signOutMock).toHaveBeenLastCalledWith(undefined);
   });
 
   it('an ordinary full-access RESTORED session is let through with no sign-out', async () => {

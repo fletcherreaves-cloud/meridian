@@ -920,3 +920,17 @@ Owner: "what happens if user changes their email here", "let's wire to where we 
 - The invite row is never moved by a change, so it keeps the address the invite went to. `loadPendingInvites()` adds `profileId` from `email_log` (kind `invite`), which is what ties an invite to an account after a change. `originalInviteFor` / Invite Status `invitedTo` read it. (An admin's "Fix email", before first sign-in, does move the row: that is a new invite.)
 - Someone with an account is shown and reached at their account email (`accountEmail`), ahead of LifeLenz's.
 - Time Off job logs carry counts and roles only, never names or addresses.
+
+## Approve and Deny buttons in the approver's email (2026-12-29, v6.326)
+Owner: approvers should be able to approve or deny (with a reason) from the email.
+- `buildEmailContent` (`send-push/push-targets.js`, also used by the escalation job) adds the buttons only when `payload.requestId` is set, which only approver notices do. Link: `?panel=time-off&req=<id>&act=approve|deny`.
+- The link opens a confirm popup (`EmailDecisionModal`, or `DenyReasonModal` for a deny). It never decides on open: mail scanners follow links. The person signs in as usual and the normal decision path and database rules apply; there is no token in the link.
+- `send-push` must be redeployed when `push-targets.js` changes. An app without the new link handling just opens the request.
+
+## Sign-in fixes: link bounce, second tab, repeated password (2026-12-29, v6.326)
+Owner rule: a password that is set stays set unless the person changes it or an admin forces it.
+- supabase-js reports an emailed-link landing as both `INITIAL_SESSION` and `SIGNED_IN`, in either order. `src/lib/fresh-login.js` notes the link's token before `createClient()`, so AuthGate treats either event as a fresh sign-in.
+- The fresh sign-in proof is per tab, the session is per browser. A new tab asks open tabs (BroadcastChannel) before asking for a sign-in; once the browser is closed a Time Off-only person still signs in again (owner decision, 2026-12-08).
+- That re-ask ends only this browser's session (`scope: 'local'`). An admin-forced sign-in still ends all.
+- Every open tab gets the sign-in events, so a second tab used to keep its own set-password screen. It now clears when the password is set elsewhere, the server is asked before the screen is shown, and the current password is accepted.
+- 2026-12-29: Help topics open with a **For approvers** section (plus the full guide) for anyone who has the Approvals tab, and non-admin approvers get an **Approver guide** button in the header (admins keep Admin guide). Other users never see either, which keeps the 2026-12-20 rule.

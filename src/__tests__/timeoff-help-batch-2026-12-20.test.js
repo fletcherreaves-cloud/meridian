@@ -214,6 +214,36 @@ describe('(c) Admin guide button at the top of Time Off', () => {
     expect(document.body.querySelector('[data-kb-article="timeoff_onboarding_guide"]')).toBeNull();
   });
 
+  it('an approver who is not an admin gets an Approver guide button that opens the approver guide', async () => {
+    meRef.current = gm;
+    const c = await mount(h(TimeOffPanel, {}));
+    await settle();
+    const b = c.querySelector('[data-timeoff-approver-guide] button[data-kb-article="timeoff_approving_guide"]');
+    expect(b).toBeTruthy();
+    expect(b.textContent).toContain('Approver guide');
+    await click(b);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('How a request reaches you'));
+  });
+
+  it('someone who can only request gets neither guide button, and no approver section in Help', async () => {
+    meRef.current = { id: 'sm-1', name: 'Test Shift', email: 'sm@example.test', role: 'sm_am_dm', accessible_locs: ['3708'], person: null };
+    const c = await mount(h(TimeOffPanel, {}));
+    await settle();
+    expect(c.querySelector('[data-timeoff-approver-guide]')).toBeNull();
+    expect(c.querySelector('[data-timeoff-admin-guide]')).toBeNull();
+    await click(buttons(c).find(x => x.getAttribute('title') === 'Help & Support'));
+    expect(document.body.textContent).toContain('Help Topics');
+    expect(document.body.textContent).not.toContain('For approvers');
+  });
+
+  it('an admin sees the Admin guide button, not a second one', async () => {
+    meRef.current = admin;
+    const c = await mount(h(TimeOffPanel, {}));
+    await settle();
+    expect(guideBtn(c)).toBeTruthy();
+    expect(c.querySelector('[data-timeoff-approver-guide]')).toBeNull();
+  });
+
   it("an admin's Help window does not list the admin guide either (it lives on the Admin guide button)", async () => {
     meRef.current = admin;
     const c = await mount(h(TimeOffPanel, {}));
@@ -288,6 +318,21 @@ describe('(d) Print and Export on every help article card', () => {
     expect(text).toContain('Approvals and reports'.toUpperCase());
     expect(text).not.toContain('**');
     expect(text).not.toMatch(/[^\u0000-\u00ff]/);         // only what the PDF font can draw
+  });
+
+  it('both Time Off guides say Time Off in the footer, never Meridian, in Print and Export', async () => {
+    for (const key of ['timeoff_onboarding_guide', 'timeoff_approving_guide']) {
+      jspdfRef.docs = [];
+      const c = await openCard(key);
+      await click(buttons(c).find(b => b.textContent === 'Export'));
+      await vi.waitFor(() => expect(jspdfRef.docs[0]?.saved).toBeTruthy());
+      expect(jspdfRef.docs[0].texts).toContain(`${KB_ARTICLES[key].title} - Time Off`);
+      expect(jspdfRef.docs[0].texts.join(' ')).not.toMatch(/meridian/i);
+      const { kbArticlePrintHtml } = await import('../utils/kb-article-export.js');
+      const html = kbArticlePrintHtml(KB_ARTICLES[key]);
+      expect(html).toContain('<div class="foot">Time Off</div>');
+      expect(html).not.toMatch(/meridian/i);
+    }
   });
 
   it('works for a non-Time-Off article too', async () => {
