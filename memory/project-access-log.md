@@ -1,5 +1,10 @@
 # Access Log (app_access_log) — v5.577, 2026-10-17
 
+**Where it lives (2026-12-29, owner request): the Admin section, `kind:'nav'`.** It was in Test
+Kitchen, which hides per browser, so the owner could not find it. Who can open it is unchanged
+(`security.auditLog`, admin/owner only). The owner's own rows are hidden until "Real users only" is
+switched off, because that account is marked as developer.
+
 ## Trigger
 
 Owner: "Should we incorporate any usage logs/reports for auditing and so forth" — an open,
