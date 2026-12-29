@@ -13,6 +13,7 @@
 // the Shared toggle in the UI; RLS is the real enforcement, this is just not offering a control
 // that would fail anyway.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { ReportShell } from '../components/ReportShell.js';
 import { STORE_NAMES, INV_ORG_COORDS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { fP, f$, fN } from '../utils/fmt.js';
@@ -161,7 +162,7 @@ export function CustomReportBuilderPanel({ ds, stores, can, onClose }) {
       ...selectedKeys.map(k => btn({ key: k, onClick: () => toggleKey(k), className: 'btn btn-sm btn-a',
         style: { fontSize: '10px', fontWeight: 700 }, title: 'Remove' }, customReportMetricMeta(k).label + ' ✕')))
       : div({ style: { fontSize: '10px', color: 'var(--text3)', marginBottom: 10 } }, 'No metrics selected yet — pick from the categories below.'),
-    h('input', {
+    h(SearchInput, {
       type: 'text', value: metricQuery, onChange: e => setMetricQuery(e.target.value),
       placeholder: '🔎 Filter metrics…',
       style: {

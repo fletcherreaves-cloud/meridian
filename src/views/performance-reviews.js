@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import {
   DEFAULT_REVIEW_CONFIG, getReviewConfig, saveReviewConfig, resetReviewConfig,
   getReviews, upsertReview, deleteReview, blankReview, autoPopulateKPIs,
@@ -3162,7 +3163,7 @@ function ReviewList({reviews, cfg, stores, ds, shiftManagerRows, onOpen, onNew, 
         ...SCORE_BANDS.map(b=>opt({value:b.id,key:b.id},b.label))
       ),
       // Name search
-      inp({type:'text',value:search,onChange:e=>setSearch(e.target.value),
+      h(SearchInput, {type:'text',value:search,onChange:e=>setSearch(e.target.value),
         placeholder:'Search by name…',
         style:{padding:'4px 8px',background:'var(--surf)',border:`1px solid ${BDR}`,
           borderRadius:R,color:TEXT,fontSize:12,width:150}}),

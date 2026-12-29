@@ -21,6 +21,7 @@
 //   - Escalation timers firing automatically -- needs a scheduled job (not a UI concern).
 //   - A separate mobile layout -- this one is responsive instead of a second page.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import {
   supabase, loadTimeOffPolicies, saveTimeOffPolicies, loadTimeOffAdmins, grantTimeOffAdmin, revokeTimeOffAdmin,
   loadTimeOffBalances, saveTimeOffBalance, loadTimeOffRequests, loadTimeOffTeamDays, loadTimeOffTeamNames, submitTimeOffRequest, decideTimeOffRequest,
@@ -2196,7 +2197,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
             h('input', { type: 'checkbox', id: 'roster-super-admin', checked: superAdmin, onChange: e => setSuperAdmin(e.target.checked), style: { width: 16, height: 16, cursor: 'pointer' } }),
             lbl({ htmlFor: 'roster-super-admin', style: { fontSize: 11.5, color: 'var(--text2)', cursor: 'pointer' } }, 'Super Admin -- no restrictions within Time Off'))),
       ),
-      h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
+      h(SearchInput, { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
       !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } }, 'Nobody matches -- this list is manager-level and above only (hourly crew excluded for now).')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row => {
@@ -2310,7 +2311,7 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
     headerExtra: h(InfoDot, { title: 'For a name mismatch between LifeLenz and Meridian (most often a married/maiden-name change) -- links this LifeLenz identity to the existing person instead of treating them as new. Reversible from "Recently actioned" on Sync Exceptions. Logged to the Time Off audit log either way.' }),
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
-      h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
+      h(SearchInput, { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
       !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } },
           pickingPerson ? 'Nobody with an account matches.' : 'No unmatched LifeLenz-only candidates match.')
@@ -2487,7 +2488,7 @@ export function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClos
                     btn({ onClick: () => col.setPick(null), style: { background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 14, display: 'inline-flex' }, 'aria-label': 'Clear selection' }, h(Ph, { name: 'x', size: 'md' })))
                 : h(React.Fragment, null,
                     div({ style: { display: 'flex', gap: 6 } },
-                      h('input', { type: 'text', value: col.search, onChange: e => col.setSearch(e.target.value), placeholder: 'Search by name…', 'data-merge-search': col.side,
+                      h(SearchInput, { type: 'text', value: col.search, onChange: e => col.setSearch(e.target.value), placeholder: 'Search by name…', 'data-merge-search': col.side,
                         style: { flex: 1, minWidth: 0, padding: '7px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 } }),
                       _browseBtn(() => setBrowseSide(browseSide === col.side ? null : col.side), browseSide === col.side, { 'data-merge-browse': col.side })),
                     col.res.approximate && !!col.cands.length && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, 'No exact match. Close spellings:'),
@@ -3961,7 +3962,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         span({ style: { fontWeight: 700 } }, 'Possible duplicate accounts'), ` — ${duplicatePairs.length} pair${duplicatePairs.length === 1 ? '' : 's'} found`),
       btn({ onClick: () => setDupMergeOpen(true), style: { fontSize: 12, fontWeight: 700, color: 'var(--warn)', background: 'none', border: 'none', cursor: 'pointer' } }, phLabel('arrow-right', 'Review', { trailing: true }))),
     div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' } },
-      h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
+      h(SearchInput, { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { flex: '1 1 220px', padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
       h(LocationSelector, { stores: timeOffLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, collapsed: true, value: locValue, onChange: setLocValue }),
       div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
@@ -6647,7 +6648,7 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
       tier !== 'custom' && changing && div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
         // Search box (owner ask, 2026-12-06) -- only once a tier's own instance list is long
         // enough to actually need narrowing down; a tiny Organization/DO list doesn't.
-        changeOptions.length > 6 && h('input', {
+        changeOptions.length > 6 && h(SearchInput, {
           type: 'text', placeholder: `Search ${tier}…`, value: changeSearch, onChange: e => setChangeSearch(e.target.value),
           style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5, width: 160 },
         }),
@@ -8229,7 +8230,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
         },
       }, c.label)
     )),
-    h('input', {
+    h(SearchInput, {
       type: 'text', placeholder: 'Search by name or email…', value: search, onChange: e => setSearch(e.target.value),
       style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5, width: '100%', maxWidth: 320 },
     }),
@@ -8718,7 +8719,7 @@ function AdminAuditLogTab({ roster, nameOf, storeLabelOf, onOpenPerson }) {
           h('input', { type: 'date', value: dateTo, onChange: e => setDateTo(e.target.value),
             style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
         div({ style: { flex: '1 1 200px' } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Person (who did it, or who it was about)'),
-          h('input', { type: 'text', value: personSearch, onChange: e => setPersonSearch(e.target.value), placeholder: 'Search by name…',
+          h(SearchInput, { type: 'text', value: personSearch, onChange: e => setPersonSearch(e.target.value), placeholder: 'Search by name…',
             style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } })),
         anyFilterActive && btn({ onClick: clearFilters, type: 'button',
           style: { padding: '8px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' } },
@@ -9049,7 +9050,7 @@ function TimeOffHelpTopics({ approver = false }) {
   }, [q, sections]);
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-    h('input', {
+    h(SearchInput, {
       value: q, onChange: e => setQ(e.target.value), placeholder: 'Search help topics…',
       style: { width: '100%', boxSizing: 'border-box', fontSize: 11, padding: '7px 10px',
         background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 6,
@@ -9488,7 +9489,7 @@ function ComposeAnnouncementModal({ roster = [], stagedInvites = [], onClose, on
           !groupRoles.size && groupLocValue.level === 'all' && div({ style: { fontSize: 10.5, color: 'var(--warn)' } },
             'Neither axis is set -- this will match nobody. Pick at least a role or a store, or switch to "Everyone".')),
         audienceType === 'individual' && div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-          h('input', { type: 'text', value: individualSearch, onChange: e => setIndividualSearch(e.target.value), placeholder: 'Search by name…',
+          h(SearchInput, { type: 'text', value: individualSearch, onChange: e => setIndividualSearch(e.target.value), placeholder: 'Search by name…',
             style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 13 } }),
           div({ style: { maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 } },
             individualCandidates.map(r => {

@@ -44,6 +44,7 @@
 // for feature-request-type entries until a future dispatch flips it over post-migration.
 
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { loadTasks, saveTask, updateTask, loadSessionNotes, saveSessionNote, markNoteConsumed,
   loadFeatureRequests, saveFeatureRequest, updateFeatureRequest, voteFeatureRequest } from '../lib/supabase.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
@@ -899,7 +900,7 @@ export function TaskQueuePanel({ onClose, settings, initialType, userRole, isDev
           fontSize:12, fontWeight:filter===f.key?700:400, cursor:'pointer' }},
         f.label)
     )),
-    h('input', { value:searchText, onChange:e=>setSearchText(e.target.value),
+    h(SearchInput, { value:searchText, onChange:e=>setSearchText(e.target.value),
       placeholder:'Search…', style:{ marginLeft:'auto', fontSize:'11px', padding:'5px 10px',
         background:'var(--surf2)', border:'.5px solid var(--bdr)', borderRadius:99,
         color:'var(--text)', outline:'none', width:110, flexShrink:0 }})

@@ -12,6 +12,7 @@
 // browsing and searching the raw cases themselves (store, date, issue, status, the real
 // customer-submitted comment text), not a second copy of that KPI.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { DateRangeControl, DATE_RANGE_PRESETS, LocationSelector, buildLocationHierarchy, locationSelectorLocs, simpleSelectStyle } from '../components/PanelControls.js';
@@ -112,8 +113,8 @@ export function CustomerComplaintsPanel({ ds, stores, onClose }) {
             fontSize: 10, fontWeight: dateRange ? 400 : 700, cursor: 'pointer' },
         }, 'All'),
         h(DateRangeControl, { presets: DATE_RANGE_PRESETS, value: dateRange, onChange: setDateRange })),
-      h('input', {
-        type: 'search', placeholder: 'Search issue or comment…', value: q, onChange: e => setQ(e.target.value),
+      h(SearchInput, {
+        placeholder: 'Search issue or comment…', value: q, onChange: e => setQ(e.target.value),
         style: { padding: '4px 9px', borderRadius: 'var(--r)', border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 11, minWidth: 160 },
       }),
       btn({ onClick: exportCSV, disabled: !filtered.length, title: 'Download CSV', style: { padding: '3px 9px', borderRadius: 6, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text2)', fontSize: 11, fontWeight: 600, cursor: filtered.length ? 'pointer' : 'default' } }, '⬇ CSV')),

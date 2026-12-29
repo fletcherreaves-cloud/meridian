@@ -547,3 +547,9 @@ curated-home (multi-line call sites / bespoke layouts).
 `dispatch-viewas-scope-9-panels-2026-12-06.test.js` has the `openCollapsedPicker()` helper.
 
 **`collapsed` popover limits (reviewer note, same PR):** its z-index is `Z.modal + 50` (350), which sits BELOW `Z.nested` (400), `Z.alert`, and the drawer, so do not use `collapsed` inside a nested modal or the drawer until that is raised; and because it is a React portal, its events bubble to React ancestors (not DOM ancestors), which is only safe under `ModalShell`'s target-guarded backdrop. Keyboard: focus moves into the dialog on open, Tab is trapped inside it, Escape/Done return focus to the trigger.
+
+## Search boxes (2026-12-29, owner ask)
+
+Every search/filter text box uses `SearchInput` (`src/components/SearchInput.js`), never a bare `h('input')`: same props,
+plus a built-in x that clears it and keeps the cursor in the box. `search-input-clear-2026-12-29.test.js` fails on a plain
+input whose placeholder starts with Search, Filter or Find.

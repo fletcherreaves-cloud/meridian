@@ -31,6 +31,7 @@
 // dt-speedofservice.js/security-panel.js) -- never window.open()/document.write() (retired,
 // unreliable on iOS PWAs) and never a bare window.print() against a scrolled modal body.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { withAlpha } from './patch-heatmap.js';
 import { printHtml as printHtmlOverlay } from '../utils/print-html.js';
@@ -180,7 +181,7 @@ export function TroubleshootingPanel({ onClose, userRole, isDeveloper }) {
       seg('user', '👤 End User'),
       seg('dev', '🛠 Developer')),
     // Search
-    h('input', {
+    h(SearchInput, {
       value: q, onChange: e => setQ(e.target.value),
       placeholder: effectiveMode === 'user' ? 'Search end-user fixes…' : 'Search developer diagnostics…',
       style: { width: '100%', boxSizing: 'border-box', fontSize: 11, padding: '7px 10px',

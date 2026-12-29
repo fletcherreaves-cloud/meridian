@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { createPortal } from 'react-dom';
 import { sName, OPTIONAL_PANELS, activeStoreLocs } from '../constants.js';
 import { dataIncompleteMessage } from '../lib/data-source-names.js';
@@ -664,7 +665,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
     return true;
   };
   const navSearchBox = navCollapsed ? null : div({ ref: navSearchRef, style: { position: 'relative', padding: '8px 10px', borderBottom: '.5px solid var(--bdr)', flexShrink: 0 } },
-    inp({
+    h(SearchInput, {
       type: 'text', id: 'nav-search', name: 'nav-search', autoComplete: 'off',
       placeholder: '🔍 Search…', value: navQuery,
       onChange: e => { setNavQuery(e.target.value); setNavSearchOpen(true); },
@@ -706,7 +707,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
     div({style:{width:'100%',maxWidth:560,background:'var(--surf)',border:'.5px solid var(--bdr2)',
       borderRadius:'var(--r)',boxShadow:'0 20px 60px rgba(0,0,0,.4)',overflow:'hidden'},
       onClick:e=>e.stopPropagation()},
-      inp({ref:paletteInputRef,type:'text',autoComplete:'off',placeholder:'🔍 Search panels…',value:navQuery,
+      h(SearchInput, {ref:paletteInputRef,type:'text',autoComplete:'off',placeholder:'🔍 Search panels…',value:navQuery,
         onChange:e=>{setNavQuery(e.target.value);},
         onKeyDown:e=>{
           if(navResultKeyDown(e)) return;

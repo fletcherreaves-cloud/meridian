@@ -14,6 +14,7 @@
 // What decides who is due / what needs attention is src/engine/time-off-comms.js -- the same code the overnight reminder
 // job and the 8am summary run, so this tab and those emails can never disagree.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { supabase, changePendingInviteEmail, writeTimeOffAuditLog } from '../lib/supabase.js';
 import { sendStagedInvite } from '../lib/staged-invite-send.js';
 import {
@@ -216,7 +217,7 @@ function EmailLogView({ rows, resolve }) {
   const td = { padding: '7px 10px', fontSize: 12, color: 'var(--text)', verticalAlign: 'top' };
   return div({ 'data-comms-log': true, style: { display: 'flex', flexDirection: 'column', gap: 10 } },
     div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
-      h('input', { value: query, onChange: e => setQuery(e.target.value), placeholder: 'Search name, email or subject', 'aria-label': 'Search the email log',
+      h(SearchInput, { value: query, onChange: e => setQuery(e.target.value), placeholder: 'Search name, email or subject', 'aria-label': 'Search the email log',
         style: { ...sel, flex: '1 1 200px', minWidth: 0 } }),
       h('select', { value: kind, onChange: e => setKind(e.target.value), style: sel, 'aria-label': 'Kind' },
         h('option', { value: 'all' }, 'All kinds'), EMAIL_KINDS.map(k => h('option', { key: k, value: k }, KIND_LABELS[k]))),

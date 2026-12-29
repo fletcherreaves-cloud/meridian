@@ -6,6 +6,7 @@
 // data — reusable blanks). This panel lists them, previews on-screen (dark theme),
 // and prints a clean black-on-white sheet with checkboxes to mark by hand.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { normalizeForm, buildFormPrintHTML, sectionColor, CARD_COLOR, parseOptionBadge, formatOptionBadge } from '../engine/forms-model.js';
 import { printHtml } from '../utils/print-html.js';
 import { ModalShell } from '../components/ModalShell.js';
@@ -111,7 +112,7 @@ export function FormsPrintPanel({ onClose }) {
     onClose, maxWidth: 1000,
     bodyStyle: { padding: 0, display: 'flex', minHeight: 380, maxHeight: '64vh' },
     subHeader: div({ style: { padding: '8px 16px', borderBottom: '1px solid var(--bdr)', background: 'var(--surf)' } },
-      h('input', {
+      h(SearchInput, {
         value: query, onChange: e => setQuery(e.target.value), placeholder: '🔎 Search forms by title…',
         style: { width: '100%', maxWidth: 340, background: 'var(--bg)', border: '1px solid var(--bdr)', borderRadius: 6, color: 'var(--text)', fontSize: 12, padding: '5px 9px' },
       })),

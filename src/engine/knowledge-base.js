@@ -6,6 +6,7 @@
 // the panel shell, and loads THIS module on first click. Never import this file statically from the
 // startup path -- scripts/check-bundle-budget.mjs fails the build if its chunk becomes eager.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { printKbArticle, exportKbArticlePdf, parseGuidePicture } from '../utils/kb-article-export.js';
 
 const h    = React.createElement;
@@ -1386,7 +1387,7 @@ function KnowledgeBasePanel({onClose}) {
       ),
       div({style:{padding:'8px 14px',borderBottom:'.5px solid var(--bdr)',
         display:'flex',gap:6,alignItems:'center',flexShrink:0}},
-        h('input',{placeholder:'Search...',value:search,
+        h(SearchInput, {placeholder:'Search...',value:search,
           onChange:e=>setSearch(e.target.value),
           style:{flex:1,background:'var(--surf)',border:'.5px solid var(--bdr)',
             borderRadius:'var(--r)',padding:'4px 8px',fontSize:'10px',
