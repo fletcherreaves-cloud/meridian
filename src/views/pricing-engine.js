@@ -25,6 +25,7 @@
 // scope. Own local loading state, same idle/loading/loaded/error convention
 // src/views/security-panel.js already uses for a panel-local (non-ds) Supabase read.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
@@ -422,7 +423,7 @@ function LookupTab({ displayRows, wide }) {
 
   return div({ style: { flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' } },
     div({ style: { padding: '12px 14px', borderBottom: '.5px solid var(--bdr)' } },
-      h('input', {
+      h(SearchInput, {
         type: 'text', value: query, onChange: e => setQuery(e.target.value),
         placeholder: 'Search by item name or MI# (e.g. "Big Mac" or "5")…',
         style: { width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 },
@@ -555,7 +556,7 @@ function MenuPricesTab({ rows, state, wide }) {
 
   return div({ style: { flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' } },
     div({ style: { padding: '12px 14px', borderBottom: '.5px solid var(--bdr)' } },
-      h('input', {
+      h(SearchInput, {
         type: 'text', value: query, onChange: e => setQuery(e.target.value),
         placeholder: 'Search by item name or MI# (e.g. "Big Mac" or "5")…',
         style: { width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 },
@@ -667,7 +668,7 @@ function CrossStoreTab({ itemRows, crossStore, wide }) {
 
   return div({ style: { flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' } },
     div({ style: { padding: '12px 14px', borderBottom: '.5px solid var(--bdr)' } },
-      h('input', {
+      h(SearchInput, {
         type: 'text', value: query, onChange: e => setQuery(e.target.value),
         placeholder: 'Search by item name or MI# to add it to the comparison…',
         style: { width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 },
@@ -761,7 +762,7 @@ function PriceImpactTab({ itemRows, wide, rangeLabel }) {
 
   return div({ style: { flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' } },
     div({ style: { padding: '12px 14px', borderBottom: '.5px solid var(--bdr)' } },
-      h('input', {
+      h(SearchInput, {
         type: 'text', value: query, onChange: e => { setQuery(e.target.value); setSelected(null); },
         placeholder: 'Search by item name or MI# to model a price change…',
         style: { width: '100%', padding: '8px 10px', borderRadius: 7, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 },

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { DEF_SETTINGS, sNameC, STORE_NAMES, INV_ORG_COORDS, groupsAt, seedAssignmentsFromGroups, latestEffective, activeStoreLocs, lazyRoster } from '../constants.js';
 import { businessDate } from '../utils/date.js';
 import { logOrgAssignmentChange, logAppAccess, loadRuntimeErrorReports, loadCustomLocationGroups, saveCustomLocationGroups } from '../lib/supabase.js';
@@ -274,7 +275,7 @@ function CrashReportsCard() {
     sectionHead('Crash Reports'),
     div({style:{fontSize:10,color:'var(--text3)',marginBottom:8}},
       'One row per distinct bug (deduplicated), newest occurrence first. Click a row for the full stack.'),
-    inp({
+    h(SearchInput, {
       value: filter, onChange: e => setFilter(e.target.value),
       placeholder: 'Filter by message, panel, view, or user…',
       style: { width:'100%', boxSizing:'border-box', marginBottom:8, padding:'6px 10px',

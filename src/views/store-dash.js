@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { Chart } from 'chart.js/auto';
 import { addD, addDR, dKey, fmtDI, sodOf } from '../utils/date.js';
 import { businessDate } from '../engine/swing-feed.js';
@@ -2527,7 +2528,7 @@ function DistrictGrid({stores, ds, settings, userEvents, onSelectStore}) {
       span({style:{borderLeft:'.5px solid var(--bdr)',margin:'0 2px'}}),
       ['all','crit','watch'].map(f=>btn({key:f,className:'sbtn'+(filter===f?' on':''),onClick:()=>setFilter(f),style:{fontSize:'10px'}},
         {all:'All',crit:'⚠ Critical',watch:'Watch'}[f])),
-      inp({className:'srch',placeholder:'Search store…',value:search,onChange:e=>setSearch(e.target.value),style:{marginLeft:'auto',width:120}})
+      h(SearchInput, {className:'srch',placeholder:'Search store…',value:search,onChange:e=>setSearch(e.target.value),style:{marginLeft:'auto',width:120}})
     ),
 
     // Velocity spotlight (most improved / most declining)
@@ -4049,7 +4050,7 @@ function EventCalendar({userEvents, onUpdate, onClose, stores, viewToggle}) {
             color:dupesOnly?'var(--crit)':'var(--text2)',
             borderColor:dupesOnly?'rgba(244,63,94,.4)':'var(--bdr)'}},
           '⧉ Possible duplicates ('+dupeKeys.size+')'),
-        inp({type:'text',value:search,onChange:e=>setSearch(e.target.value),
+        h(SearchInput, {type:'text',value:search,onChange:e=>setSearch(e.target.value),
           placeholder:'Search location, type, note…',
           style:{background:'var(--surf3)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',
             color:'var(--text)',fontSize:'10px',padding:'4px 8px',minWidth:180,outline:'none'}}),

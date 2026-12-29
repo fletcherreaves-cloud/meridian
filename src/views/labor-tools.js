@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { STORE_NAMES, activeStoreCount, sName, sNameC, getKB, getKBEdits, saveKBEdits, INV_ORG_COORDS, DEFAULT_MODEL_ASSIGNMENTS, DEFAULT_TARGETS, MODEL_ASSIGNMENT_KEY, STORE_KB, supervisorGroups, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_COFFEE } from '../constants.js';
 import { tolMergedTarget } from '../engine/tolerance-status.js';
 import { forecastDay, getModelAssignment, saveModelOverride, _masgnInvalidate, InfoIcon } from '../engine/forecast.js';
@@ -956,7 +957,7 @@ function ModelAssignmentPanel({stores, ds, settings, userEvents, onClose}) {
           ))
         ),
         div({style:{marginLeft:'auto',display:'flex',gap:4,alignItems:'center'}},
-          h('input',{type:'text',placeholder:'Search…',value:search,onChange:e=>setSearch(e.target.value),
+          h(SearchInput, {type:'text',placeholder:'Search…',value:search,onChange:e=>setSearch(e.target.value),
             style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',
               color:'var(--text)',fontSize:'9px',padding:'2px 6px',width:140}}),
           ...['all','simple','ae','ewma','di','ly','dow','override'].map(f=>btn({key:f,className:'btn btn-sm',
@@ -1582,7 +1583,7 @@ function StoreKBEditor({onClose, ds, stores}) {
         // Left: store list
         div({style:{width:220,borderRight:'.5px solid var(--bdr)',display:'flex',flexDirection:'column',flexShrink:0}},
           div({style:{padding:'6px 8px',borderBottom:'.5px solid var(--bdr)'}},
-            h('input',{type:'text',placeholder:'Search stores…',value:search,
+            h(SearchInput, {type:'text',placeholder:'Search stores…',value:search,
               onChange:e=>setSearch(e.target.value),
               style:{width:'100%',background:'var(--surf)',border:'.5px solid var(--bdr)',
                 borderRadius:'var(--r)',color:'var(--text)',fontSize:'9.5px',padding:'4px 7px'}})

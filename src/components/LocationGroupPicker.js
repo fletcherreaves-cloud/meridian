@@ -6,6 +6,7 @@
 // selection + name and hands the result to onSave — src/engine/location-groups.js owns the
 // actual add/update/remove CRUD, src/lib/supabase.js owns persisting it.
 import * as React from 'react';
+import { SearchInput } from './SearchInput.js';
 import { ModalShell } from './ModalShell.js';
 import { buildLocationHierarchy } from './PanelControls.js';
 
@@ -79,7 +80,7 @@ export function LocationGroupPicker({ stores, invOrgCoords, storeNames, onSave, 
         btn({ style: _tabStyle(tab === 'patches'), onClick: () => setTab('patches') }, '🌀 Patches'),
       ),
       tab === 'locations' && div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-        inp({
+        h(SearchInput, {
           placeholder: 'Search…', value: search, onChange: (e) => setSearch(e.target.value),
           style: { background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: '11px', padding: '6px 10px' },
         }),

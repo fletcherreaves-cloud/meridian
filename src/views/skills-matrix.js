@@ -5,6 +5,7 @@
 // 1-5 rating in the cell (heat-mapped). The packed "SCHEDULE JOBS" string is
 // exploded by the parser; this renders it as "Skill Levels".
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, INV_ORG_COORDS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { loadEmployeeSkills } from '../lib/supabase.js';
 import { printHtml } from '../utils/print-html.js';
@@ -242,7 +243,7 @@ export function SkillsMatrixPanel({ ds, onClose, embedded }) {
           div({ style: { fontSize: 14, fontWeight: 800, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } }, 'Employee Skill Levels',
             covStats.crew ? span({ style: { fontSize: 9, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: 'rgba(245,188,0,.15)', color: 'var(--amber)' } }, covStats.crew.toLocaleString() + ' crew · ' + covStats.storeCount + ' stores' + (covStats.updated ? ' · ' + covStats.updated : '')) : null),
           div({ style: { fontSize: 9, color: 'var(--text3)' } }, 'LifeLenz People List → skills matrix. Each station rated 1–5 (red→green). Click a station header to sort; ≥3 = proficient.')),
-        h('input', { value: q, onChange: e => setQ(e.target.value), placeholder: 'Search name / title…', style: { ...selStyle, minWidth: 140 } }),
+        h(SearchInput, { value: q, onChange: e => setQ(e.target.value), placeholder: 'Search name / title…', style: { ...selStyle, minWidth: 140 } }),
         h(LocationSelector, {
           stores: stores.map(([loc]) => ({ loc })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
           mode: 'full', variant: 'checklist', multi: true,

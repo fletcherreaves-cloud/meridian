@@ -7,6 +7,7 @@
 // 100% transparency directive (Notes 33 / feedback-metric-provenance.md). Pure read —
 // no ds/Supabase coupling; the registry IS the source of truth.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { METRIC_PROVENANCE } from '../engine/metric-provenance.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -89,7 +90,7 @@ export function MetricLineagePanel({ onClose }) {
             h('button', { onClick: () => setTab('direct'),
               style: { ...btn, border: 'none', background: tab === 'direct' ? 'var(--accent,#f5bc00)' : 'transparent', color: tab === 'direct' ? '#111' : 'var(--text2)' } },
               `Direct / Source Data (${directCount})`)),
-          h('input', { value: q, onChange: e => setQ(e.target.value), placeholder: 'Search metric, formula, field, report…',
+          h(SearchInput, { value: q, onChange: e => setQ(e.target.value), placeholder: 'Search metric, formula, field, report…',
             style: { flex: 1, minWidth: 200, padding: '6px 10px', borderRadius: 7, border: '1px solid var(--bdr)', background: 'var(--bg)', color: 'var(--text)', fontSize: 12.5 } }))),
 
       // Table — column set differs by tab: Calculated shows Inputs+Formula (the math);

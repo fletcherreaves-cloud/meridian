@@ -3,6 +3,7 @@
 // Built on ReportShell exactly like Loss Prevention Summary (Phase 2). Data comes from
 // engine/item-velocity.js — one pass over ds.pmixRows, not the per-item Signal Lab resolver.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { ReportShell } from '../components/ReportShell.js';
 import { STORE_NAMES, INV_ORG_COORDS, sNameC, activeStoreLocs, lazyRoster } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
@@ -79,7 +80,7 @@ export function ItemVelocityPanel({ ds, stores, onClose }) {
       'half (each normalized to a per-day rate) — a big move either way is worth a look: a fast riser may be worth ',
       'featuring, a fast faller may be worth checking for a quality or availability issue.'),
     rows != null && rows.length ? div({ style: { marginBottom: 10 } },
-      h('input', {
+      h(SearchInput, {
         type: 'text', value: search, onChange: e => setSearch(e.target.value),
         placeholder: '🔎 Search item name…',
         style: {

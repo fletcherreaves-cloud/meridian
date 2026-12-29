@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { dKey, nDK } from '../utils/date.js';
 import { isHoliday, HOLIDAY_MAP } from '../utils/holidays.js';
 import { lookupMissEvent } from '../engine/why.js';
@@ -1620,7 +1621,7 @@ function EventRegistryModal({stores, userEvents, onTagEvent, onClose}){
         'rule filling the calendar.'),
       div({style:{padding:'8px 16px',borderBottom:'.5px solid var(--bdr)',flexShrink:0,
         display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',background:'var(--surf2)'}},
-        h('input',{type:'text',value:search,onChange:e=>setSearch(e.target.value),
+        h(SearchInput, {type:'text',value:search,onChange:e=>setSearch(e.target.value),
           placeholder:'Search location, event type, note…',
           style:{background:'var(--surf3)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',
             color:'var(--text)',fontSize:'10px',padding:'4px 8px',minWidth:200,outline:'none'}}),

@@ -68,6 +68,7 @@
 //     each tab keeps its own — see time-punches-panel.js's TimePunchesTab header for the same note
 //     from that side.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { DateRangeControl, LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { loadLifeLenzShiftAssignments } from '../lib/supabase.js';
@@ -308,7 +309,7 @@ export function CrewSchedulePanel({ onClose, stores, initialTab }) {
         !punchesHidden && h('button', { onClick: () => setTab('punches'), style: TAB_STYLE(tab === 'punches') }, '🕐 Punches', isHeldForViewer(holdCtx, 'time-punches') ? h(HoldPill, { inline: true }) : null),
       ),
       h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive' }),
-      inp({
+      h(SearchInput, {
         type: 'text', placeholder: 'Search employee name or #…', value: query,
         onChange: e => setQuery(e.target.value),
         style: { width: '100%', maxWidth: 420, padding: '6px 10px', borderRadius: 'var(--r)', border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12, boxSizing: 'border-box' },

@@ -13,6 +13,7 @@
 // notification prefs use (src/lib/blob-sync.js). Recents: this device only (localStorage), a
 // convenience the owner OK'd as device-local.
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { reportsCatalog, REPORT_GROUPS } from '../app/reports-catalog.js';
@@ -127,12 +128,11 @@ export function ReportsHub({ sees, can, onOpenPanel, onLaunchSubscription, onClo
     bodyStyle: { display: 'flex', flexDirection: 'column', gap: 16 },
   },
     tab !== 'my-reports' && div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
-      h('input', {
+      h(SearchInput, {
         type: 'text', value: query, onChange: e => setQuery(e.target.value),
         placeholder: '🔎 Search reports by name or keyword…',
         style: { flex: '1 1 260px', maxWidth: 360, background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: '11px', padding: '6px 10px' },
       }),
-      query && btn({ className: 'btn btn-sm', style: { fontSize: '10px' }, onClick: () => setQuery('') }, 'Clear'),
       query && span({ style: { fontSize: '10px', color: 'var(--text3)' } }, shownCount + ' match' + (shownCount === 1 ? '' : 'es'))),
 
     // group tab strip -- wraps on narrow screens rather than scrolling (panel-contract mobile rule)

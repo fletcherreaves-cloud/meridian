@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { computeInsights, normLoc } from '../engine/insights.js';
 import { METRIC_CATEGORIES, findMetric, computeCustomSignal, shouldRetire, getConditionLabel, scanAllPairs, SEEDED_SIGNALS, pmixItemsIndex, pmixItemKey, isPmixItemKey, classifyObviousPair, partitionByObviousness } from '../engine/signal-registry.js';
 import { scanCsatDrivers, CSAT_OUTCOME_KEYS, describeDriver, tierWord } from '../engine/csat-signals.js';
@@ -356,7 +357,7 @@ function ItemPicker({ ds, value, onChange, label }) {
           h('button', { onClick: () => { onChange(null); setQuery(''); }, title: 'Clear item', style: { background: 'none', border: 'none', color: muted, cursor: 'pointer', fontSize: 13, padding: '0 2px' } }, '×'),
         )
       : h('div', { style: { position: 'relative' } },
-          h('input', {
+          h(SearchInput, {
             type: 'text', value: query, placeholder: items.length ? `Search ${items.length} items…` : 'Loading product-mix items…',
             onChange: e => { setQuery(e.target.value); setOpen(true); },
             onFocus: () => setOpen(true),

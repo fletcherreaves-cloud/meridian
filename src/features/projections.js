@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { STORE_NAMES, sName, sNameC, DOW_BASE, DEFAULT_TARGETS, DEF_SETTINGS, activeStoreCount } from '../constants.js';
 import { dKey, sodOf, addD, eodOf, thisWeek, lastClosedBusinessDay } from '../utils/date.js';
 import { isHoliday } from '../utils/holidays.js';
@@ -216,7 +217,7 @@ function LockHistoryPanel({stores, onClose}) {
         btn({className:'btn btn-sm',style:{color:'var(--text3)'},onClick:onClose},'✕')
       ),
       div({style:{display:'flex',gap:6,padding:'7px 16px',borderBottom:'.5px solid var(--bdr)',flexShrink:0,alignItems:'center',flexWrap:'wrap'}},
-        h('input',{type:'text',placeholder:'Search store, notes, week…',value:search,onChange:e=>setSearch(e.target.value),
+        h(SearchInput, {type:'text',placeholder:'Search store, notes, week…',value:search,onChange:e=>setSearch(e.target.value),
           style:{background:'var(--surf2)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',
             color:'var(--text)',fontSize:'10px',padding:'4px 8px',width:220}}),
         span({style:{fontSize:'8px',color:'var(--text3)',marginLeft:4}},'Sort:'),

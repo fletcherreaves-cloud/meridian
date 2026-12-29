@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import { supabase, saveTask, saveFeatureRequest, loadSagePrompts, saveSagePrompt, deleteSagePrompt, updateSagePromptSchedule, setSagePromptShared, searchQsrKb } from '../lib/supabase.js';
@@ -398,7 +399,7 @@ function KbViewerModal({ onClose, onAskSage }) {
         h('div', { style: { fontSize: 14, fontWeight: 800, color: 'var(--text,#f1f5f9)', marginBottom: 2 } }, '📖 QSRSoft Help Center'),
         h('div', { style: { fontSize: 11, color: muted, marginBottom: 12 } }, 'Search the vendor\'s own docs — reports, eBOS, DAR, food cost, inventory, forms. Same corpus SAGE cites.'),
         h('div', { style: { display: 'flex', gap: 7, marginBottom: 12 } },
-          h('input', { value: q, autoFocus: true, placeholder: 'e.g. stat variance, OEPE, raw item report, red model…',
+          h(SearchInput, { value: q, autoFocus: true, placeholder: 'e.g. stat variance, OEPE, raw item report, red model…',
             onChange: e => setQ(e.target.value), onKeyDown: e => { if (e.key === 'Enter') run(); },
             style: { flex: 1, background: 'var(--surf2,#161a22)', border: '1px solid var(--bdr)', borderRadius: 7, padding: '8px 10px', color: 'var(--text,#f1f5f9)', fontSize: 13 } }),
           h('button', { onClick: () => run(), disabled: busy, style: { background: amber, color: '#000', border: 'none', borderRadius: 7, padding: '8px 16px', fontWeight: 800, fontSize: 12, cursor: busy ? 'default' : 'pointer' } }, busy ? '…' : 'Search')),

@@ -28,6 +28,7 @@
 // Deliberately NOT built here or in panel-effectiveness.js: correlating usage with store
 // performance (raised and declined by the owner directly — see memory/project-access-log.md).
 import * as React from 'react';
+import { SearchInput } from '../components/SearchInput.js';
 import { supabase, loadAppAccessLog, loadAppPanelSessions } from '../lib/supabase.js';
 import { filterRealUsage } from '../engine/panel-usage.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -129,7 +130,7 @@ function TimelineTab({ rows, actors }) {
       'Sign-ins and views of five restricted-tier panels (Pay Rate History, Security, User Management, Settings, Panel Manager) — the most recent 500 events, newest first. ',
       'This list is deliberately narrow; the other tabs cover every route:true panel’s view DURATION instead.'),
     rows != null && rows.length ? div({ style: { padding: '8px 14px 0', display: 'flex', alignItems: 'center', gap: 8 } },
-      h('input', {
+      h(SearchInput, {
         type: 'text', value: search, onChange: e => setSearch(e.target.value),
         placeholder: '🔎 Filter by who, event, panel, or date…',
         style: { flex: '1 1 260px', maxWidth: 320, background: 'var(--surf)', border: '.5px solid var(--bdr)',
