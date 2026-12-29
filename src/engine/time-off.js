@@ -18,7 +18,7 @@ import { currentHolderOfTarget, directTargetsOf, whoOversees, personOversees, pe
 import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
 import { tierForJobCode, JOB_TIER, resolveJobTitleByCode } from './lifelenz-shift-jobs.js';
 import { altitudeForRole, viewAsAllowedLocs } from './curated-home.js';
-import { HOLIDAY_MONTH_SET, holidayLabelForMonth, resolveJobTitleDisplay, GRANT_TABLE_BY_JOB_CODE, isBenefitEligibleJobCode, tierLabelForJobCode } from './time-off-grants.js';
+import { HOLIDAY_MONTH_SET, holidayLabelForMonth, resolveJobTitleDisplay, GRANT_TABLE_BY_JOB_CODE, isBenefitEligibleJobCode, tierLabelForJobCode, isExemptOwner } from './time-off-grants.js';
 import { classifyAndAverage } from './payroll-hours.js';
 import { addD, dKey } from '../utils/date.js';
 
@@ -682,6 +682,8 @@ export function isOmRow(row) {
 //   '__om__'      -- OM, by role or by name in the org map (isOmRow)
 //   '__tier_dm__' -- Dept. Mgr / Asst. Mgr, by LifeLenz job title tier (rosterTierOf)
 //   '__tier_sm__' -- Shift Mgr (Cert. Swing Mgr), same
+//   'owner'       -- business owners, by role or by the Position Tag "Owner"/"Operator" (isExemptOwner). An owner set up as Time
+//                    Off only holds the VP role, so they count here and not under VP (owner, 2026-12-29: the Owner filter "went away").
 //   anything else -- a plain profiles.role id
 export const ROLE_TIER_PILLS = [
   { id: '__tier_dm__', tier: JOB_TIER.DM, label: 'Dept. Mgr / Asst. Mgr' },
@@ -689,10 +691,11 @@ export const ROLE_TIER_PILLS = [
 ];
 const _ROLE_PILL_HEAD = ['gm', 'area_supervisor'];
 const _ROLE_PILL_TAIL = ['sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'do', 'vp', 'owner'];
+const _pillRoleOf = r => (isExemptOwner(r) ? 'owner' : r.role);
 // Role ids (plus '__om__') present in `rows`, in Users-tab order. Does not include 'office' or tiers.
 export function presentRolePillIds(rows) {
   const s = new Set();
-  for (const r of rows || []) if (r?.role) s.add(r.role);
+  for (const r of rows || []) if (r?.role) s.add(_pillRoleOf(r));
   const om = (rows || []).some(isOmRow) ? ['__om__'] : [];
   return [..._ROLE_PILL_HEAD.filter(id => s.has(id)), ...om, ..._ROLE_PILL_TAIL.filter(id => s.has(id))];
 }
@@ -717,7 +720,7 @@ export function rowMatchesRolePill(row, id) {
   if (id === '__om__') return isOmRow(row);
   const tp = ROLE_TIER_PILLS.find(t => t.id === id);
   if (tp) return rosterTierOf(row) === tp.tier;
-  return row.role === id;
+  return !!row.role && _pillRoleOf(row) === id;
 }
 
 export function isAboveStoreRow(row) {

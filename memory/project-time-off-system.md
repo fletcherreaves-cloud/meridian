@@ -946,3 +946,6 @@ Owner: the business owners get "Only Time Off", "should be able to do most funct
 - Checked live through real sign-ins with throwaway accounts (owner, GM approver, employee, Time Off admin): 43 of 43.
 - `schema-timeoff-balances-approver-read-2026-12-29.sql` (applied): an approver reads the balance of everyone whose time off they approve, including above-store people based at the Office (99999), which is not in anyone's store list. Read only. Checked through real sign-ins: 18 of 18.
 - The invite path was checked end to end for an owner: `invite-ensure-user` writes the Time Off only lock before any email goes out, and the role, tag, stores and pre-set approval steps carry over.
+
+- **Owner / Operator filter (2026-12-29, v6.331):** the role pills on Users and in the announcement Group picker count anyone who
+  is an owner by role or by Position Tag (`isExemptOwner`) under Owner / Operator, not VP, because Time Off only owners hold the VP role.

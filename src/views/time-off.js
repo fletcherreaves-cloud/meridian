@@ -1788,7 +1788,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
   // resolveJobTitleByCode call). Falls back to the job title instead of a dash; "No title on
   // file" only when neither is known.
   const jobTitle = resolveJobTitleByCode(person.jobTitleCode);
-  const titleText = person.role ? roleLabelOf(person.role) : (jobTitle || 'No title on file');
+  const titleText = person.role ? (isExemptOwner(person) && person.positionTag) || roleLabelOf(person.role) : (jobTitle || 'No title on file');
   // Reporting chain -- walks UP from this person's store through staff_assignments (the live org
   // graph every Approvals/oversight check already reads), same mechanism whoOversees() always
   // was, just never surfaced in this modal before. A cyclic or malformed graph throws
