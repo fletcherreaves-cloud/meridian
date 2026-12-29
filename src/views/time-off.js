@@ -48,7 +48,7 @@ import { InviteMessageField, CopyEmailsModal, useInviteMessage } from './time-of
 import { saveInviteMessage } from '../lib/time-off-comms-data.js';
 import { findDuplicateProfiles, describeDuplicateReason, validateMergePair } from '../engine/profile-dedup.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
-import { ChangeEmailBtn } from '../components/AuthGate.js';
+import { ChangeEmailBtn, ChangePasswordBtn } from '../components/AuthGate.js';
 import {
   buildEligibleRoster, detectSyncExceptions, suggestSyncMatch, exceptionDismissLoc, resolveApprovalChain, availableDays, balanceForRequest, blackoutConflicts,
   daysRequested, vacationDaysForRange, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
@@ -2850,6 +2850,8 @@ function ToggleSwitch({ on, onChange, label, disabled = false }) {
     span({ style: { position: 'absolute', top: 3, left: on ? 21 : 3, width: 18, height: 18, borderRadius: '50%', background: 'var(--surf)', transition: 'left .15s' } }));
 }
 
+const _acctBtn = { padding: '9px 14px', fontSize: 13, fontWeight: 700, borderRadius: 8, color: 'var(--text)', border: '.5px solid var(--bdr)' };
+
 export function TimeOffProfileScreen({ me, onBack }) {
   const [routing, setRouting] = useState([]);
   const [tempCoverage, setTempCoverage] = useState([]);
@@ -2948,7 +2950,10 @@ export function TimeOffProfileScreen({ me, onBack }) {
         // Shared with shell.js's app-wide ProfileMenu (owner ask, 2026-12-09) -- one real
         // implementation (src/components/AuthGate.js's ChangeEmailBtn), not two copies of the
         // same supabase.auth.updateUser({email}) + confirmation-link flow.
-        h(ChangeEmailBtn, { currentEmail: me?.email }),
+        // Same for the password (owner, 2026-12-29: "a way for users to change password in app").
+        div({ style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
+          h(ChangeEmailBtn, { currentEmail: me?.email, style: _acctBtn }),
+          h(ChangePasswordBtn, { style: _acctBtn })),
       )),
 
       btn({ onClick: doSignOut, type: 'button', style: {
@@ -9015,6 +9020,7 @@ const TIME_OFF_HELP_SECTIONS = [
   { heading: 'Signing in & getting help', color: '#10b981', items: [
     { q: 'How do I sign in the first time?', a: 'Tap the sign-in button in your invite email. The app then asks you to create a password (at least eight characters). From then on, sign in with your email and that password.' },
     { q: 'Why do I have to sign in again every time?', a: 'Time-Off-only accounts don\'t stay signed in on purpose -- it\'s a deliberate security choice for shared phones and computers, not a bug. Each time you open the app fresh, sign in with your email and password.' },
+    { q: 'How do I change my password or email?', a: 'Tap your initial in the top corner. Under Account, tap Change password or Change email. Changing your password asks for the one you use now. Forgot it? Sign out and tap Forgot password? on the sign-in screen.' },
     { q: 'I forgot my password, or my link says it expired', a: 'Tap Sign in with an email code on the sign-in screen, enter your email, tap Email me a code, and type the 6-digit code we send. Your password stays the same. Still have the code from your invite email? Tap I already have a code instead. Want a new password? Tap Forgot password?, enter your email, and type the 6-digit code from the email we send. Then set a new password.' },
     { q: 'Something looks wrong, or I have an idea for a change', a: 'Use the Contact Us tab right here in this Help window -- it goes straight into the same queue the team already triages, whether it\'s a bug, a question, an access issue, or a feature idea.' },
   ]},

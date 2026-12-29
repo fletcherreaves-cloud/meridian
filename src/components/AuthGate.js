@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { supabase, logAppAccess, setNotificationConsent, loadPanelAccessOverrides, clearForceRelogin, writeTimeOffAuditLog } from '../lib/supabase.js';
+import { supabase, checkCurrentPassword, logAppAccess, setNotificationConsent, loadPanelAccessOverrides, clearForceRelogin, writeTimeOffAuditLog } from '../lib/supabase.js';
 import { IOS_INSTALL_HINT, detectPushCapability, subscribeToPush } from '../lib/push-subscribe.js';
 import { TOUR_PENDING_FLAG_KEY } from './OnboardingTour.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -786,21 +786,43 @@ export function AuthGate({ children }) {
 export function ChangePasswordBtn({ style = {} }) {
   if (!supabase) return null;
   const [open,    setOpen]    = useState(false);
+  const [account, setAccount] = useState(null);   // { email, hasPassword } of the signed-in person
+  const [current, setCurrent] = useState('');
   const [pass,    setPass]    = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState('');
   const [success, setSuccess] = useState(false);
 
-  const reset = () => { setPass(''); setConfirm(''); setError(''); setSuccess(false); };
+  const reset = () => { setCurrent(''); setPass(''); setConfirm(''); setError(''); setSuccess(false); };
   const close = () => { setOpen(false); reset(); };
+
+  const openIt = async () => {
+    reset(); setAccount(null); setOpen(true);
+    const { data } = await supabase.auth.getSession().catch(() => ({ data: null }));
+    const u = data?.session?.user;
+    // An account that has never set a password has none to type (mustSetPasswordAfterSignIn's marker).
+    setAccount({ email: u?.email || '', hasPassword: u?.user_metadata?.password_set === true });
+  };
+  const askCurrent = !!account?.hasPassword;
 
   const submit = async e => {
     e.preventDefault();
-    if (pass.length < 6)  { setError('Password must be at least 6 characters.'); return; }
+    if (pass.length < 8)   { setError('Password must be at least 8 characters.'); return; }
     if (pass !== confirm)  { setError('Passwords do not match.'); return; }
+    if (askCurrent && pass === current) { setError('That is already your password. Choose a different one.'); return; }
     setLoading(true); setError('');
-    const { error: err } = await supabase.auth.updateUser({ password: pass, data: PASSWORD_SET_METADATA });
+    if (askCurrent) {
+      const chk = await checkCurrentPassword(account.email, current).catch(e2 => ({ ok: false, error: e2 }));
+      if (!chk.ok) {
+        setLoading(false);
+        const wrong = chk.error?.code === 'invalid_credentials' || /invalid login credentials/i.test(chk.error?.message || '');
+        setError(wrong ? 'Your current password is not right. Try again.' : friendlyAuthError(chk.error || {}));
+        return;
+      }
+    }
+    const { error: err } = await supabase.auth.updateUser({ password: pass, data: PASSWORD_SET_METADATA })
+      .catch(e2 => ({ error: e2 }));
     setLoading(false);
     if (err) setError(friendlyAuthError(err));
     else     setSuccess(true);
@@ -808,7 +830,7 @@ export function ChangePasswordBtn({ style = {} }) {
 
   return h(React.Fragment, null,
     btn({
-      onClick: () => { reset(); setOpen(true); },
+      onClick: openIt,
       style: {
         background: 'none', border: `1px solid ${BDR}`, color: TEXT3,
         borderRadius: R, padding: '4px 10px', fontSize: 11, cursor: 'pointer',
@@ -837,19 +859,24 @@ export function ChangePasswordBtn({ style = {} }) {
         ),
         success
           ? div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
-              h(OkBox, { msg: '✓ Password updated. Sign in with your new password next time.' }),
+              h(OkBox, { msg: 'Password changed. Use the new one the next time you sign in.' }),
               btn({
                 onClick: close,
                 style: { padding: '9px 0', background: BDR, color: TEXT, border: 'none', borderRadius: R, fontSize: 13, cursor: 'pointer' }
               }, 'Done')
             )
+          : !account ? null
           : h('form', { onSubmit: submit, style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+              askCurrent && h(TextInput, { label: 'Current Password', type: 'password', value: current, onChange: setCurrent,
+                placeholder: 'The one you use now', autoFocus: true, autoComplete: 'current-password' }),
               h(TextInput, { label: 'New Password', type: 'password', value: pass, onChange: setPass,
-                placeholder: 'Min. 6 characters', autoFocus: true, autoComplete: 'new-password' }),
+                placeholder: 'At least 8 characters', autoFocus: !askCurrent, autoComplete: 'new-password' }),
               h(TextInput, { label: 'Confirm Password', type: 'password', value: confirm, onChange: setConfirm,
                 placeholder: 'Re-enter password', autoComplete: 'new-password' }),
               h(ErrBox, { msg: error }),
-              h(PrimaryBtn, { loading, disabled: !pass || !confirm }, 'Set Password')
+              h(PrimaryBtn, { loading, disabled: !account || !pass || !confirm || (askCurrent && !current) }, 'Change Password'),
+              askCurrent && div({ style: { fontSize: 11.5, color: TEXT3, lineHeight: 1.5 } },
+                'Forgot your current one? Sign out, then tap Forgot password? on the sign-in screen.')
             )
       )
     ))
