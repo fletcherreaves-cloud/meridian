@@ -4,7 +4,7 @@ import { SearchInput } from '../components/SearchInput.js';
 import { STORE_NAMES, sName, sNameC, DOW_BASE, DEFAULT_TARGETS, DEF_SETTINGS, activeStoreCount } from '../constants.js';
 import { dKey, sodOf, addD, eodOf, thisWeek, lastClosedBusinessDay } from '../utils/date.js';
 import { isHoliday } from '../utils/holidays.js';
-import { forecastDay, fetchLY, getStoreOrg, fetchLYDate, gcCrossCheck } from '../engine/forecast.js';
+import { forecastDay, fetchLY, getStoreOrg, fetchLYDates, gcCrossCheck } from '../engine/forecast.js';
 import { metricRate, metricDaily } from '../engine/metric-source.js';
 import { matchedVsLY, autoFirstTotal } from '../engine/vs-ly.js';
 import { computeScheduleRollup } from '../engine/schedule-summary.js';
@@ -817,7 +817,7 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
     if(_r.lyAdj>0&&_r.lyAdj!==_r.forecast)return _r.lyAdj;
     // Trading-day-aligned LY (#55) — same weekday-exact/holiday-excluding resolver forecast.js
     // itself uses, not a raw calendar 365-day shift + fuzzy window.
-    return fetchLY(ds.laborIdx,ds.laborRows,loc,d)||0;
+    return fetchLY(ds.laborIdx,ds.laborRows,loc,d,userEvents)||0;
   };
 
   // As-originally-locked amount: the month-plan number for (loc,d), ignoring
@@ -2094,9 +2094,9 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
                                 // code masking the real bug, not a legitimate guard -- removed
                                 // rather than given a second (invented) variable to fall back to.
                                 const _rowLY=(r.lyAdj>0&&r.lyAdj!==r.forecast)?r.lyAdj:
-                                  (fetchLY(ds.laborIdx,ds.laborRows,r.loc,r.date)||0);
+                                  (fetchLY(ds.laborIdx,ds.laborRows,r.loc,r.date,userEvents)||0);
     const vsLY=_rowLY>0?((r.forecast-_rowLY)/_rowLY*100).toFixed(2):null;
-                                const gc=r.forecast>0&&ds?gcCrossCheck(deepStore,r.date,ds,settings,r.forecast):null;
+                                const gc=r.forecast>0&&ds?gcCrossCheck(deepStore,r.date,ds,{...settings,_userEvents:userEvents||{}},r.forecast):null;
                                 return tr({key:i,style:{borderBottom:'.5px solid var(--bdr)'}},
                                   td({style:{padding:'3px 6px',fontWeight:600}},r.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})),
                                   td({style:{padding:'3px 6px',color:'var(--text3)'}},[DOW[i]]),
@@ -2107,8 +2107,9 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
                                           div(null,f$(Math.round(r.lyAdj))),
                                           div({style:{fontSize:'7px',color:'var(--text3)',opacity:.7,marginTop:1}},
                                             (()=>{
-                                              const lyDt=fetchLYDate(ds.laborIdx,deepStore,r.date);
-                                              return lyDt?lyDt.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'2-digit'}):'';
+                                              const lyDts=fetchLYDates(ds.laborIdx,deepStore,r.date,userEvents)
+                                                .map(d=>d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'2-digit'}));
+                                              return lyDts.length>1?'avg '+lyDts.join(' + '):lyDts[0];
                                             })()
                                           )
                                         )

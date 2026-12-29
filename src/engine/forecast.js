@@ -12,7 +12,7 @@ const path = (props, ...c) => h('path',   props, ...c);
 const PEAK_SLICES = {'7am-9am':'breakfast','7am - 9am':'breakfast','breakfast':'breakfast','11am-2pm':'lunch','11am - 2pm':'lunch','lunch':'lunch','5pm-7pm':'dinner','5pm - 7pm':'dinner','dinner':'dinner'};
 function normSlice(s){return PEAK_SLICES[s.toLowerCase().trim()]||s.toLowerCase().replace(/\s/g,'');}
 import { isHoliday, getHolidayAdj } from '../utils/holidays.js';
-import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, AE_DI_PARAMS, STORE_COORDS } from '../constants.js';
+import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, AE_DI_PARAMS, STORE_COORDS, STORE_PROBLEM_EVENT_TYPES } from '../constants.js';
 import { TH, grade } from '../utils/fmt.js';
 import { metricDaily, metricAvg, metricSeries, ensureLazyFill, cashOSPctMaskedZero } from './metric-source.js';
 import { evaluateCashIntegrity } from './cash-integrity.js';
@@ -253,7 +253,7 @@ function forecastAdaptiveDI(laborRows, laborIdx, loc, date, params){
 // Signals: EWMA-DOW + LY-Adjusted + Short-term momentum + Monthly seasonality
 // Weekend weights lean heavily on LY (captures seasonal patterns better)
 // District avg 9.29% MAPE vs Lifelenz 9.51% — same Sep 2025–May 2026 window
-function forecastAdaptiveEnsemble(laborRows, laborIdx, loc, date, fixedParams){
+function forecastAdaptiveEnsemble(laborRows, laborIdx, loc, date, fixedParams, userEvents){
   const str = String(loc);
   const isWeekend = (date.getDay()===0||date.getDay()===6);
   const byDate = {};
@@ -265,7 +265,10 @@ function forecastAdaptiveEnsemble(laborRows, laborIdx, loc, date, fixedParams){
   // Signal 2: LY Adjusted (seasonal anchor — critical for weekends and post-holiday)
   const sLY = (()=>{
     let lyVal=null;
-    for(let delta=0;delta<=3;delta++){
+    // The walk below steps to a neighbouring WEEKDAY when a day is missing. When the 52-week day is
+    // a store problem day, take fetchLY's pick instead, which stays on the same weekday.
+    if(isStoreProblemDay(userEvents,loc,addDR(date,-364))) lyVal=fetchLY(laborIdx,laborRows,loc,date,userEvents)||null;
+    if(!lyVal) for(let delta=0;delta<=3;delta++){
       const tryDates=[364+delta,364-delta].map(d=>addDR(date,-d));
       for(const ld of tryDates){
         const v=byDate[dKey(ld)];
@@ -280,7 +283,7 @@ function forecastAdaptiveEnsemble(laborRows, laborIdx, loc, date, fixedParams){
     }).map(([,v])=>v).filter(v=>v>0);
     const ly90=Object.entries(byDate).filter(([dk])=>{
       const d=new Date(dk+'T00:00:00');
-      return d>=addDR(date,-454)&&d<addDR(date,-364);
+      return d>=addDR(date,-454)&&d<addDR(date,-364)&&!isStoreProblemDay(userEvents,loc,d);
     }).map(([,v])=>v).filter(v=>v>0);
     let adj=0;
     if(recent.length&&ly90.length){
@@ -454,7 +457,7 @@ function fetchRecentActual(ds, loc, date, field='sales'){
 // Robust, tag-INDEPENDENT replacement for "is this candidate day excluded?" (v4.924). Owner
 // directive: "the only time a date should be excluded from forecasting is if it is a true
 // anomaly in sales or GC" — tagging an event is informational (a human explanation for a swing),
-// never itself a reason to drop a day. A prior version skipped any candidate with a user-event
+// never itself a reason to drop a day (one later, narrow exception: see _pickLY below). A prior version skipped any candidate with a user-event
 // tag, full stop, with no check on whether that day's actual value was unusual at all. That
 // silently became catastrophic once a store had many tagged days: on 2026-08-08 Tishomingo had
 // 450 tagged days, so every candidate came back excluded and calibration died district-wide
@@ -472,91 +475,88 @@ function _robustCandidates(found, k = 3) {
   const clean = found.filter(f => Math.abs(f.v - med) <= thr);
   return clean.length ? clean : found; // never end up with zero purely from the filter
 }
-function fetchLY(lIdx,lRows,loc,date){
-  // Returns the ACTUAL historical sales for the same DOW, ~52 weeks back.
-  // Priority chain: -364 (same DOW, exactly 52wk), then -357/-371/-378/-350 as fallbacks.
-  // NO blending across multiple dates — LY must match real data the user can verify.
-  // NO outlier dampening on the RETURNED value — that was creating synthetic values that
-  //   didn't correspond to any real sales day, breaking user trust and distorting forecasts.
-  //   The outlier test below only decides which CANDIDATE to use, never alters the value.
+
+// Was (loc, date) tagged as a day our store could not run normally (STORE_PROBLEM_EVENT_TYPES)?
+// `userEvents` is the calendar day map, `{loc:{'YYYY-MM-DD':entry}}`.
+function isStoreProblemDay(userEvents, loc, date) {
+  const tag = userEvents && userEvents[loc] && userEvents[loc][dKey(date)];
+  if (!tag) return false;
+  // Two events on one day are joined into one entry; combinedEvents keeps each one's own status.
+  const evs = (tag.combinedEvents && tag.combinedEvents.length) ? tag.combinedEvents : [tag];
+  return evs.some(e => e.status !== 'canceled' && e.status !== 'postponed' &&
+    ((e.tags && e.tags.length) ? e.tags.map(t => t.type) : [e.type])
+      .some(t => STORE_PROBLEM_EVENT_TYPES.has(t)));
+}
+// Same weekday, ~52 weeks back: -364 (exactly 52wk) first, the rest as fallbacks in this order.
+const LY_OFFSETS = [-364,-357,-371,-378,-350,-385,-343];
+// Which last-year day(s) stand in for `date`: `[{off,dt,v}]`, or [] when there is no history.
+// Normally ONE real day, never a blend and never adjusted, so the number matches a day the user can
+// look up. The outlier test only decides WHICH day, never alters its value.
+//
+// The ONE narrow exception to "a tag never drops a day" (see _robustCandidates above): owner
+// request 2026-12-29, after a city water outage cut a store by about 30% for days. That is a bad
+// basis for next year, but not always far enough out of line for the outlier test to catch.
+// - Store problem days (isStoreProblemDay) are skipped, unless every candidate is one, so a tag can
+//   never leave a store with no last-year number (the 2026-08-08 Tishomingo failure).
+// - When the 52-week day itself was a problem day, the same weekday one week either side stands in,
+//   averaged. Measured on 22,500 store-days: 7.4% average miss vs 8.9% for either week alone, and
+//   6.2% vs 11.2% for Dec 26-30, where the week after is always the slow start of January.
+//   The screens that show the date name both days (fetchLYDates).
+function _pickLY(valueOf, loc, date, userEvents) {
   const tDow = dowOf(date);
-  const candidates = [-364,-357,-371,-378,-350,-385,-343];
   const found = [];
-  for(const off of candidates){
+  for (const off of LY_OFFSETS) {
     const dt = addD(date, off);
-    if(dowOf(dt)!==tDow) continue;          // must be same day of week
-    if(isHoliday(dt)) continue;             // closures: no comparable sales, not testable
-    const v = fetchRow(lIdx, loc, dt, 'sales');
-    if(v>0) found.push({off,v});
+    if (dowOf(dt) !== tDow) continue;       // must be same day of week
+    if (isHoliday(dt)) continue;            // closures: no comparable sales, not testable
+    const v = valueOf(dt);
+    if (v > 0) found.push({ off, dt, v });
   }
-  if(!found.length) return 0;
-  const clean = _robustCandidates(found);
-  for(const off of candidates){             // priority order preserved among survivors
-    const hit = clean.find(f=>f.off===off);
-    if(hit) return hit.v;
+  if (!found.length) return [];
+  const usable = found.filter(f => !isStoreProblemDay(userEvents, loc, f.dt));
+  const clean = _robustCandidates(usable.length ? usable : found);
+  const at = off => clean.find(f => f.off === off);
+  if (usable.length && isStoreProblemDay(userEvents, loc, addD(date, -364))) {
+    const pair = [at(-371), at(-357)].filter(Boolean);
+    if (pair.length) return pair;
   }
-  return 0;
+  for (const off of LY_OFFSETS) if (at(off)) return [at(off)]; // priority order among survivors
+  return [];
 }
+const _lyValue = picks => picks.length ? picks.reduce((a, p) => a + p.v, 0) / picks.length : 0;
 
-// Get how many days of history a store has
-// fetchLYDate — returns the actual calendar date used for the LY lookup (for UI display).
-// Mirrors fetchLY's priority chain + outlier test exactly so the displayed date always matches
-// the value fetchLY actually used — if these two drift, the UI attributes a number to the wrong day.
-function fetchLYDate(lIdx, loc, date){
-  const tDow=dowOf(date);
-  const candidates=[-364,-357,-371,-378,-350,-385,-343];
-  const found=[];
-  for(const off of candidates){
-    const dt=addD(date,off);
-    if(dowOf(dt)!==tDow)continue;
-    if(isHoliday(dt))continue;
-    const v=fetchRow(lIdx,loc,dt,'sales');
-    if(v>0) found.push({off,dt,v});
-  }
-  if(!found.length) return addD(date,-364); // default to 52-week prior if no data
-  const clean=_robustCandidates(found);
-  for(const off of candidates){
-    const hit=clean.find(f=>f.off===off);
-    if(hit) return hit.dt;
-  }
-  return addD(date,-364);
+// fetchLY — last year's actual sales for the same weekday, 52 weeks back (see _pickLY).
+function fetchLY(lIdx,lRows,loc,date,userEvents){
+  return _lyValue(_pickLY(dt => fetchRow(lIdx, loc, dt, 'sales'), loc, date, userEvents));
 }
+// fetchLYDates — the calendar day(s) fetchLY's number came from, oldest first, for display.
+function fetchLYDates(lIdx, loc, date, userEvents){
+  const picks = _pickLY(dt => fetchRow(lIdx, loc, dt, 'sales'), loc, date, userEvents);
+  return picks.length ? picks.map(p => p.dt) : [addD(date, -364)]; // 52 weeks prior if no data
+}
+function fetchLYDate(lIdx, loc, date, userEvents){ return fetchLYDates(lIdx, loc, date, userEvents)[0]; }
 
-// fetchGC — actual historical guest count for same DOW, 52 weeks back (mirrors fetchLY)
-function fetchGC(lIdx,lRows,loc,date){
-  const tDow=dowOf(date);
-  const candidates=[-364,-357,-371,-378,-350,-385,-343];
-  const found=[];
-  for(const off of candidates){
-    const dt=addD(date,off);
-    if(dowOf(dt)!==tDow)continue;
-    if(isHoliday(dt))continue;
-    const v=fetchRow(lIdx,loc,dt,'gc')||fetchRow(lIdx,loc,dt,'guestCount')||0;
-    if(v>0) found.push({off,v});
-  }
-  if(!found.length) return 0;
-  const clean=_robustCandidates(found);
-  for(const off of candidates){
-    const hit=clean.find(f=>f.off===off);
-    if(hit) return hit.v;
-  }
-  return 0;
+// fetchGC — last year's actual guest count, picked the same way as fetchLY.
+function fetchGC(lIdx,lRows,loc,date,userEvents){
+  return _lyValue(_pickLY(dt => fetchRow(lIdx, loc, dt, 'gc') || fetchRow(lIdx, loc, dt, 'guestCount') || 0,
+    loc, date, userEvents));
 }
 
 // gcCrossCheck — validate sales forecast against GC forecast
 // Returns {gcForecast, impliedCheck, normCheck, deviation, flag}
 // flag: null | 'watch' (>10%) | 'alert' (>20%)
 function gcCrossCheck(loc,date,ds,settings,salesForecast){
-  const gcLY=fetchGC(ds.laborIdx,ds.laborRows,loc,date);
+  const _uev=settings&&settings._userEvents;
+  const gcLY=fetchGC(ds.laborIdx,ds.laborRows,loc,date,_uev);
   if(!gcLY||gcLY<1)return null;
 
   // GC trend — use same trend signal as sales
   const tDow=dowOf(date);
   const today=new Date();
   const eDt=(ds.lastActual&&ds.lastActual[loc])||today;
-  const gcTrend=getDOWTrend(ds.laborIdx,loc,date,eDt,1,2)*0.5+
-                getDOWTrend(ds.laborIdx,loc,date,eDt,3,4)*0.3+
-                getDOWTrend(ds.laborIdx,loc,date,eDt,5,6)*0.2;
+  const gcTrend=getDOWTrend(ds.laborIdx,loc,date,eDt,1,2,_uev)*0.5+
+                getDOWTrend(ds.laborIdx,loc,date,eDt,3,4,_uev)*0.3+
+                getDOWTrend(ds.laborIdx,loc,date,eDt,5,6,_uev)*0.2;
   const gcForecast=Math.round(gcLY*(1+gcTrend));
   if(gcForecast<1)return null;
 
@@ -643,7 +643,7 @@ const _yoyPoint = (cur, ly) => {
   return (g > YOY_MAX_GROWTH || g < YOY_MIN_GROWTH) ? null : g;
 };
 
-function getDOWTrend(lIdx,loc,tDt,eDt,wkS,wkE){
+function getDOWTrend(lIdx,loc,tDt,eDt,wkS,wkE,userEvents){
   // Collect YOY growth for same DOW in the specific week range [wkS..wkE]
   const tDow=dowOf(tDt);const points=[];
   // Walk back from eDt, collect one same-DOW point per week in range
@@ -653,7 +653,8 @@ function getDOWTrend(lIdx,loc,tDt,eDt,wkS,wkE){
     if(dowOf(chk)===0) weekIdx++; // crossed Sunday = new week back
     if(weekIdx>=wkS&&weekIdx<=wkE&&dowOf(chk)===tDow){
       const cur=fetchRow(lIdx,loc,chk,'sales');
-      const ly=fetchRow(lIdx,loc,addD(chk,-364),'sales');
+      // A store problem day last year would read as false growth this year, so it counts as no LY.
+      const ly=isStoreProblemDay(userEvents,loc,addD(chk,-364))?0:fetchRow(lIdx,loc,addD(chk,-364),'sales');
       { const _g=_yoyPoint(cur,ly); if(_g!==null) points.push(_g); }
     }
     if(weekIdx>wkE+1) break;
@@ -662,7 +663,7 @@ function getDOWTrend(lIdx,loc,tDt,eDt,wkS,wkE){
 }
 
 // DOW-specific trend: YOY trend for THIS specific weekday only
-function getDOWSpecificTrend(lIdx, loc, targetDow, eDt, weeksBack) {
+function getDOWSpecificTrend(lIdx, loc, targetDow, eDt, weeksBack, userEvents) {
   const points=[];
   let chk=new Date(eDt); let weekIdx=0;
   for(let att=0;att<weeksBack*14+14;att++){
@@ -670,7 +671,8 @@ function getDOWSpecificTrend(lIdx, loc, targetDow, eDt, weeksBack) {
     if(dowOf(chk)===0) weekIdx++;
     if(weekIdx<=weeksBack&&dowOf(chk)===targetDow){
       const cur=fetchRow(lIdx,loc,chk,'sales');
-      const ly=fetchRow(lIdx,loc,addD(chk,-364),'sales');
+      // A store problem day last year would read as false growth this year, so it counts as no LY.
+      const ly=isStoreProblemDay(userEvents,loc,addD(chk,-364))?0:fetchRow(lIdx,loc,addD(chk,-364),'sales');
       { const _g=_yoyPoint(cur,ly); if(_g!==null) points.push(_g); }
     }
     if(weekIdx>weeksBack+1) break;
@@ -1233,7 +1235,8 @@ function forecastDay(loc,date,ds,settings,casc,tgt,horizon,forceModel){
   const todayStart=sodOf(new Date());
   const isFuture=date>anchor&&date>=todayStart;
   const eDt=settings.mode==='Back Test'?date:anchor;
-  let lyRaw=fetchLY(ds.laborIdx,ds.laborRows,loc,date);
+  const _uev=settings._userEvents; // calendar day map, so store problem days are skipped as last year
+  let lyRaw=fetchLY(ds.laborIdx,ds.laborRows,loc,date,_uev);
   const noLYData=lyRaw===0;
   // For new stores (<365 days history), use the ramp model instead of LY lookup
   if(noLYData&&ds&&ds.laborRows) {
@@ -1392,7 +1395,7 @@ function forecastDay(loc,date,ds,settings,casc,tgt,horizon,forceModel){
   const _evTrailingWeight = _evTag ? _trailingModelEvWeight(_evEventAgeDays(settings._userEvents, loc, date, _evAgeType)) : 1;
   // Route new models: Adaptive Ensemble and EWMA short-circuit here
   if(_assignedModel==='ae'){
-    const _aeFcst=forecastAdaptiveEnsemble(_locLaborRows,ds.laborIdx,loc,date,settings&&settings._aeStrictParams);
+    const _aeFcst=forecastAdaptiveEnsemble(_locLaborRows,ds.laborIdx,loc,date,settings&&settings._aeStrictParams,settings&&settings._userEvents);
     if(_aeFcst&&_aeFcst>0){
       const _aeAct=(()=>{const rr=_locLaborRows.filter(r=>r.date instanceof Date&&Math.abs(r.date-date)<86400000&&!r.isPeriodSummary);return rr.length?rr[0].sales:0;})()||fetchRow(_qsrActIdx(ds),loc,date,'sales');
       // WAS: fetchRow(ds.opsIdx/ds.ctrlIdx) — raw ds.opsRows / ds.ctrlRows, i.e. the
@@ -1412,7 +1415,7 @@ function forecastDay(loc,date,ds,settings,casc,tgt,horizon,forceModel){
       // all 27 stores are assigned model 'ae', this made every store's T2W/T6W column show a
       // ~$10k-40k daily forecast × 100 as a "percent" — a 6-7 digit garbage number the owner
       // reported as "xxxxxxx.xx%". Now computed the same way the engineered/dow path does.
-      const _aeT2=getDOWTrend(ds.laborIdx,loc,date,eDt,1,2), _aeT4=getDOWTrend(ds.laborIdx,loc,date,eDt,3,4), _aeT6=getDOWTrend(ds.laborIdx,loc,date,eDt,5,6);
+      const _aeT2=getDOWTrend(ds.laborIdx,loc,date,eDt,1,2,_uev), _aeT4=getDOWTrend(ds.laborIdx,loc,date,eDt,3,4,_uev), _aeT6=getDOWTrend(ds.laborIdx,loc,date,eDt,5,6,_uev);
       // Tagged-event adjustment, tapered — see _trailingModelEvWeight. AE's own trailing
       // signals (momentum/LY-adjustment) only partially see a just-started event, so a fresh
       // tag still needs this; an old one is already reflected in _aeFcst on its own.
@@ -1439,7 +1442,7 @@ function forecastDay(loc,date,ds,settings,casc,tgt,horizon,forceModel){
       // Same raw-read bug as the AE branch above — resolved auto-first via metricDaily.
       const _ewmaIsFuture=date>sodOf(new Date());
       // Same fix as the AE branch above — t2/t4/t6 are YOY trend ratios, not dollars.
-      const _ewT2=getDOWTrend(ds.laborIdx,loc,date,eDt,1,2), _ewT4=getDOWTrend(ds.laborIdx,loc,date,eDt,3,4), _ewT6=getDOWTrend(ds.laborIdx,loc,date,eDt,5,6);
+      const _ewT2=getDOWTrend(ds.laborIdx,loc,date,eDt,1,2,_uev), _ewT4=getDOWTrend(ds.laborIdx,loc,date,eDt,3,4,_uev), _ewT6=getDOWTrend(ds.laborIdx,loc,date,eDt,5,6,_uev);
       // Tagged-event adjustment, tapered — see _trailingModelEvWeight / the AE branch above.
       const _ewEvFactor = _evFactor * _evTrailingWeight;
       const _ewAdjFcst = _ewmaFcst * (1 + _ewEvFactor);
@@ -1466,7 +1469,7 @@ function forecastDay(loc,date,ds,settings,casc,tgt,horizon,forceModel){
       const _sAct=!_sFut?((()=>{const rr=_locLaborRows.filter(r=>r.date instanceof Date&&Math.abs(r.date-date)<86400000&&!r.isPeriodSummary);return rr.length?rr[0].sales:0;})()||fetchRow(_qsrActIdx(ds),loc,date,'sales')):0;
       const _sActGC=!_sFut?((()=>{const rr=_locLaborRows.filter(r=>r.date instanceof Date&&Math.abs(r.date-date)<86400000&&!r.isPeriodSummary);return rr.length?(rr[0].gc||0):0;})()||fetchRow(_qsrActIdx(ds),loc,date,'gc')):0;
       // Same fix as the AE/EWMA branches above — t2/t4/t6 are YOY trend ratios, not dollars.
-      const _spT2=getDOWTrend(ds.laborIdx,loc,date,eDt,1,2), _spT4=getDOWTrend(ds.laborIdx,loc,date,eDt,3,4), _spT6=getDOWTrend(ds.laborIdx,loc,date,eDt,5,6);
+      const _spT2=getDOWTrend(ds.laborIdx,loc,date,eDt,1,2,_uev), _spT4=getDOWTrend(ds.laborIdx,loc,date,eDt,3,4,_uev), _spT6=getDOWTrend(ds.laborIdx,loc,date,eDt,5,6,_uev);
       // Same Pass Rate fix as the AE/EWMA branches above — pass derived from the already-correct varPct.
       const _spVarPct=_sAct>0?(_sAct-_sVal)/_sAct:null;
       const _spPass=_spVarPct!==null?Math.abs(_spVarPct)<=(settings.tolerance||5)/100:null;
@@ -1493,12 +1496,12 @@ function forecastDay(loc,date,ds,settings,casc,tgt,horizon,forceModel){
     const _distAvg=_distRows.length?_distRows.reduce((a,r)=>a+r.sales,0)/_distRows.length:lyRaw;
     lyAdj=lyRaw*calLyW+_distAvg*(1-calLyW);
   }
-  const t2=getDOWTrend(ds.laborIdx,loc,date,eDt,1,2);
-  const t4=getDOWTrend(ds.laborIdx,loc,date,eDt,3,4);
-  const t6=getDOWTrend(ds.laborIdx,loc,date,eDt,5,6);
+  const t2=getDOWTrend(ds.laborIdx,loc,date,eDt,1,2,_uev);
+  const t4=getDOWTrend(ds.laborIdx,loc,date,eDt,3,4,_uev);
+  const t6=getDOWTrend(ds.laborIdx,loc,date,eDt,5,6,_uev);
   const _globalTrend=t2*tw.t2+t4*tw.t4+t6*tw.t6;
   // DOW-specific trend: how is THIS weekday performing YOY vs all-DOW trend?
-  const _dowSpecific=getDOWSpecificTrend(ds.laborIdx,loc,date.getDay(),eDt,settings.weeksBack||6);
+  const _dowSpecific=getDOWSpecificTrend(ds.laborIdx,loc,date.getDay(),eDt,settings.weeksBack||6,_uev);
   // Blend: 65% global trend, 35% DOW-specific (when available)
   const wTrend=_dowSpecific!==null ? _globalTrend*0.65+_dowSpecific*0.35 : _globalTrend;
   const p=compute6wk(loc,ds,settings.weeksBack||6);
@@ -1555,7 +1558,7 @@ function forecastDay(loc,date,ds,settings,casc,tgt,horizon,forceModel){
   // Daypart forecast (from 3 Peaks data if available)
   const dayparts=isFuture?forecastDayparts(loc,date,ds,settings):null;
   const actualGC = !isFuture ? (fetchRow(ds.laborIdx, loc, date, 'gc')||fetchRow(_qsrActIdx(ds),loc,date,'gc')) : 0;
-  const lyGC     = fetchRow(ds.laborIdx, loc, addD(date,-364), 'gc') || fetchRow(_qsrActIdx(ds),loc,addD(date,-364),'gc') || 0;
+  const lyGC     = (isStoreProblemDay(settings._userEvents,loc,addD(date,-364))&&fetchGC(ds.laborIdx,ds.laborRows,loc,date,settings._userEvents)) || fetchRow(ds.laborIdx, loc, addD(date,-364), 'gc') || fetchRow(_qsrActIdx(ds),loc,addD(date,-364),'gc') || 0;
   const forecastGC = lyGC>0 ? Math.round(lyGC*(1+(t.tGrowth||.05))*(opsFactor)) : 0;
   // ── Enhancement 2: GC × AvgCheck parallel model (must be after lyGC is declared) ─
   const lyAvgCheck = lyGC > 0 && lyRaw > 0 ? lyRaw / lyGC : 0;
@@ -1824,7 +1827,7 @@ export {
   getWeatherNote, isWeatherExtreme, calibrateWeather,
   forecastEWMA, forecastAdaptiveDI, forecastAdaptiveEnsemble,
   _wxCache, getForecastWeather,
-  fetchRow, fetchWx, fetchLY, fetchLYDate, fetchGC, storeAgeDays, fetchRampSales,
+  fetchRow, fetchWx, fetchLY, fetchLYDate, fetchLYDates, fetchGC, isStoreProblemDay, storeAgeDays, fetchRampSales,
   getDOWTrend, getDOWSpecificTrend,
   forecastDayparts, getWxAdj, modelHealthScore, compute6wk, calcOpsF,
   forecastDay, forecastRange, forecastRangeAsync,

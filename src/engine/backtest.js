@@ -526,14 +526,14 @@ async function calibrateStore(loc, ds, settings, onProgress) {
   // it once and reusing it preserves the original "precompute once, evaluate
   // cheaply many times" performance strategy.
   const precomputed=evalRows.map(row=>{
-    const lyRaw=fetchLY(ds.laborIdx,ds.laborRows,loc,row.date)||0;
+    const lyRaw=fetchLY(ds.laborIdx,ds.laborRows,loc,row.date,settings._userEvents)||0;
     if(lyRaw<=0)return null;
     const _dow=row.date.getDay();
     const _calOrg=getStoreOrg(loc);
     const _distRows=(ds.laborRows||[]).filter(r=>r.loc!==loc&&r.sales>0&&dowOf(r.date)===_dow&&Math.abs(r.date-addD(row.date,-364))<30*864e5&&getStoreOrg(r.loc)===_calOrg);
     const distDOWAvg=_distRows.length?_distRows.reduce((a,r)=>a+r.sales,0)/_distRows.length:lyRaw;
     // DOW-specific trend (was entirely missing from the old formula)
-    const dowSpecific=getDOWSpecificTrend(ds.laborIdx,loc,_dow,eDt,settings.weeksBack||6);
+    const dowSpecific=getDOWSpecificTrend(ds.laborIdx,loc,_dow,eDt,settings.weeksBack||6,settings._userEvents);
     // Holiday LY adjustment (was entirely missing)
     const holidayInfo=isHoliday(row.date);
     const _ly364=addD(row.date,-364);
@@ -559,9 +559,9 @@ async function calibrateStore(loc, ds, settings, onProgress) {
     })();
     return {
       actual:row.sales,lyRaw,distDOWAvg,dowSpecific,holidayLyAdj,evFactor,
-      t2v:getDOWTrend(ds.laborIdx,loc,row.date,eDt,1,2),
-      t4v:getDOWTrend(ds.laborIdx,loc,row.date,eDt,3,4),
-      t6v:getDOWTrend(ds.laborIdx,loc,row.date,eDt,5,6),
+      t2v:getDOWTrend(ds.laborIdx,loc,row.date,eDt,1,2,settings._userEvents),
+      t4v:getDOWTrend(ds.laborIdx,loc,row.date,eDt,3,4,settings._userEvents),
+      t6v:getDOWTrend(ds.laborIdx,loc,row.date,eDt,5,6,settings._userEvents),
       wAdj:1+(getWxAdj(ds.weatherIdx,loc,row.date,settings.weather,settings.empiricalWeather,ds)||0),
       opsF:baseOpsF,
     };
@@ -742,13 +742,13 @@ async function calibrateStore(loc, ds, settings, onProgress) {
     if(!periodRows.length||!bestParams) return null;
     const apes=[];
     for(const row of periodRows){
-      const lyRaw=fetchLY(ds.laborIdx,ds.laborRows,loc,row.date)||0;
+      const lyRaw=fetchLY(ds.laborIdx,ds.laborRows,loc,row.date,settings._userEvents)||0;
       if(lyRaw<=0) continue;
       const _dow=row.date.getDay();
       const _calOrg=getStoreOrg(loc);
       const _distRows=(ds.laborRows||[]).filter(r=>r.loc!==loc&&r.sales>0&&dowOf(r.date)===_dow&&Math.abs(r.date-addD(row.date,-364))<30*864e5&&getStoreOrg(r.loc)===_calOrg);
       const distDOWAvg=_distRows.length?_distRows.reduce((a,r)=>a+r.sales,0)/_distRows.length:lyRaw;
-      const dowSpecific=getDOWSpecificTrend(ds.laborIdx,loc,_dow,cutoff,settings.weeksBack||6);
+      const dowSpecific=getDOWSpecificTrend(ds.laborIdx,loc,_dow,cutoff,settings.weeksBack||6,settings._userEvents);
       const holidayInfo=isHoliday(row.date);
       const _ly364=addD(row.date,-364);
       const _ly364IsHoliday=!!isHoliday(_ly364);
@@ -771,9 +771,9 @@ async function calibrateStore(loc, ds, settings, onProgress) {
         return impacts.length?impacts.reduce((a,b)=>a+b,0)/impacts.length:0;
       })();
       const p={lyRaw,distDOWAvg,dowSpecific,holidayLyAdj,evFactor,
-        t2v:getDOWTrend(ds.laborIdx,loc,row.date,cutoff,1,2),
-        t4v:getDOWTrend(ds.laborIdx,loc,row.date,cutoff,3,4),
-        t6v:getDOWTrend(ds.laborIdx,loc,row.date,cutoff,5,6),
+        t2v:getDOWTrend(ds.laborIdx,loc,row.date,cutoff,1,2,settings._userEvents),
+        t4v:getDOWTrend(ds.laborIdx,loc,row.date,cutoff,3,4,settings._userEvents),
+        t6v:getDOWTrend(ds.laborIdx,loc,row.date,cutoff,5,6,settings._userEvents),
         wAdj:1+(getWxAdj(ds.weatherIdx,loc,row.date,settings.weather,settings.empiricalWeather,ds)||0),
         opsF:baseOpsF};
       const fc=evalForecast(p,bestParams.lyW,bestParams.opsMult,bestParams.t2,bestParams.t4,bestParams.t6);
@@ -799,7 +799,7 @@ async function calibrateStore(loc, ds, settings, onProgress) {
     const cut6=new Date(Date.now()-6*7*864e5);
     const inWin=_periodRowsAll.filter(r=>r.date>=cut6);
     let lyOk=0;
-    for(const row of inWin) if((fetchLY(ds.laborIdx,ds.laborRows,loc,row.date)||0)>0) lyOk++;
+    for(const row of inWin) if((fetchLY(ds.laborIdx,ds.laborRows,loc,row.date,settings._userEvents)||0)>0) lyOk++;
     return {
       seriesDays:Object.keys(_periodSeries).length,   // what metricSeries returned for 6 weeks
       inWindow:inWin.length,                          // after the window + event filters
