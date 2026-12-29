@@ -97,7 +97,11 @@ export function printHtml(html, opts = {}) {
   doc.write(html);
   doc.close();
 
-  if (autoPrint) setTimeout(doPrint, 300);
+  // Pictures (the Time Off guides have them) must arrive before the print sheet opens, or they print blank. Capped at 5s.
+  const waiting = [...(doc.images || [])].filter(i => !i.complete)
+    .map(i => new Promise(done => { i.onload = done; i.onerror = done; }));
+  if (autoPrint && !waiting.length) setTimeout(doPrint, 300);
+  else if (autoPrint) Promise.race([Promise.all(waiting), new Promise(done => setTimeout(done, 5000))]).then(() => setTimeout(doPrint, 300));
 
   return { close, print: doPrint };
 }

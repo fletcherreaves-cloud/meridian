@@ -112,7 +112,8 @@ describe('timeoff_approving_guide -- wiring', () => {
     await mount(h(TimeOffHelpModal, { me: { id: 'emp1', name: 'Test Employee' }, onClose: () => {} }));
     expect(document.body.textContent).toContain('Requesting time off');
     expect(document.body.textContent).not.toContain('Step-by-step guides');
-    expect(document.body.querySelector('[data-kb-article]')).toBeNull();
+    // The employee guide (2026-12-29) is for everyone; the approver and admin guides still are not.
+    expect([...document.body.querySelectorAll('[data-kb-article]')].map(e => e.dataset.kbArticle)).toEqual(['timeoff_employee_guide']);
     expect(document.body.textContent).not.toContain('Open the approver guide');
     expect(document.body.textContent).not.toContain('Open the admin guide');
   });

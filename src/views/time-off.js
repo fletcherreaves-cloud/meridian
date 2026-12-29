@@ -9007,7 +9007,7 @@ const APPROVER_HELP_SECTION = { heading: 'For approvers', color: '#f97316', guid
 ] };
 const TIME_OFF_HELP_SECTIONS = [
   { heading: 'Requesting time off', color: '#3b82f6', items: [
-    { q: 'How do I request time off?', a: 'On the My Time Off tab, tap + Request Time Off, pick the type (vacation, PTO or holiday) and the dates, add a note if you want, and tap Submit request. If your store has an approver set up, the form shows who will review it before you send it. It stays Pending until an approver acts.' },
+    { q: 'How do I request time off?', a: 'On the My Time Off tab, tap + Request Time Off, pick PTO or Holiday and the dates, add a note if you want, and tap Submit request. Vacation is planned ahead for the year, so if the form says it is locked, ask your supervisor about any change. If your store has an approver set up, the form shows who will review it before you send it. It stays Pending until an approver acts.' },
     { q: 'Can I cancel a request?', a: 'Yes, while it is still Pending: tap Cancel next to it under Your requests. Once a request is approved, ask your manager or a Time Off admin to change it.' },
     { q: 'How does my balance work?', a: 'Your available balance by type (vacation, PTO, holiday) is shown on the My Time Off tab. Pending requests show as pending approval; approved time comes off the balance. How unused days carry into the new year (use-it-or-lose-it, a capped carryover, or unlimited) is set org-wide by an admin -- the same tab shows which rule applies to you.' },
     { q: 'Can I request a date that falls in a blackout period?', a: 'Blackout dates are periods the org has restricted (often a seasonal high-volume stretch). The app will flag a request that overlaps one -- it may still go through with an approver override, but expect it to take longer or need a conversation with your approver first.' },
@@ -9044,6 +9044,8 @@ function TimeOffHelpTopics({ approver = false }) {
         background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 6,
         color: 'var(--text)', marginBottom: 10, fontFamily: 'inherit' },
     }),
+    div({ 'data-help-employee-guide': '', style: { fontSize: 12, marginBottom: 12 } },
+      h(InfoIcon, { articleKey: 'timeoff_employee_guide', label: 'Open the step-by-step guide, with pictures' })),
     filtered.length === 0
       ? div({ style: { color: 'var(--text3)', fontSize: 11, padding: '20px 0', textAlign: 'center' } }, 'No matches for "' + q + '".')
       : filtered.map((sec, si) => div({ key: si, style: { marginBottom: 16 } },
@@ -9108,6 +9110,7 @@ export function TimeOffHelpModal({ me, approver = false, onClose }) {
   }
 
   return h(ToModal, { title: 'Help & Support', subtitle: 'Browse help topics, or send a question straight to the team', onClose, maxWidth: 640 },
+    div({ style: { padding: 16 } },
     // Self-serve first (topics tab default) — a self-serve answer beats waiting on a reply,
     // and this is the ONE help surface a Time-Off-only locked-down account can ever reach.
     h(SegmentedPills, { fill: true, value: helpTab, onChange: setHelpTab, options: [
@@ -9132,7 +9135,7 @@ export function TimeOffHelpModal({ me, approver = false, onClose }) {
           btn({ onClick: submit, disabled: saving,
             style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
             saving ? 'Sending…' : 'Send'),
-        )));
+        ))));
 }
 
 // ── Time Off PIN step-up gate (owner ask, live, 2026-12-08) ─────────────────────────────────────

@@ -61,6 +61,7 @@ vi.mock('../utils/report-export.js', () => ({ exportReportCSV: vi.fn(), exportRe
 vi.mock('../lib/jspdf-lazy.js', () => ({
   loadJsPDF: async () => {
     class FakePDF {
+      rect() {} addImage() {} getImageProperties() { return { width: 780, height: 1000 }; }
       constructor() { this.texts = []; this.saved = null; this.pages = 1; this.page = 1; jspdfRef.docs.push(this);
         this.internal = { pageSize: { getWidth: () => 612, getHeight: () => 792 } }; }
       setFont() {} setFontSize() {} setTextColor() {} setDrawColor() {} line() {} circle() {}
@@ -321,6 +322,7 @@ describe('(d) Print and Export on every help article card', () => {
   });
 
   it('both Time Off guides say Time Off in the footer, never Meridian, in Print and Export', async () => {
+    vi.stubGlobal('fetch', async () => ({ ok: true, headers: { get: () => 'image/jpeg' }, arrayBuffer: async () => new ArrayBuffer(4) })); // the guide's pictures
     for (const key of ['timeoff_onboarding_guide', 'timeoff_approving_guide']) {
       jspdfRef.docs = [];
       const c = await openCard(key);
@@ -333,6 +335,7 @@ describe('(d) Print and Export on every help article card', () => {
       expect(html).toContain('<div class="foot">Time Off</div>');
       expect(html).not.toMatch(/meridian/i);
     }
+    vi.unstubAllGlobals();
   });
 
   it('works for a non-Time-Off article too', async () => {

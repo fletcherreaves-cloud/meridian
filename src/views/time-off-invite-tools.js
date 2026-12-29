@@ -60,7 +60,33 @@ export function HeadsUpEmail({ value, onChange, rows = 17 }) {
     h('textarea', { ref: box, value, rows, maxLength: MAX_HEADS_UP, 'aria-label': 'Heads-up email', onChange: e => { setNote(null); onChange(e.target.value); }, style: { ...fieldStyle, resize: 'vertical' } }),
     div({ style: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' } },
       btn({ onClick: () => copy(value, 'Message'), style: { ...plainBtn, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', padding: '9px 18px', fontSize: 12.5 } }, 'Copy message'),
-      note && div({ role: 'status', style: { fontSize: 12, fontWeight: 700, color: 'var(--text)' } }, note)));
+      note && div({ role: 'status', style: { fontSize: 12, fontWeight: 700, color: 'var(--text)' } }, note)),
+    h(GuideDownloads));
+}
+
+// The guides to attach to that email, as PDFs (owner, 2026-12-29: "easy to download full guides to attach to emails").
+// The guide text and the PDF code load on the first tap, so neither joins the startup bundle.
+const GUIDES_TO_ATTACH = [
+  { key: 'timeoff_employee_guide', label: 'Employee guide', who: 'for everyone' },
+  { key: 'timeoff_approving_guide', label: 'Approver guide', who: 'only for people who approve time off' },
+];
+export function GuideDownloads() {
+  const [busy, setBusy] = useState(null);
+  const [note, setNote] = useState(null);
+  async function download(g) {
+    setBusy(g.key); setNote(null);
+    try {
+      const [{ KB_ARTICLES }, { exportKbArticlePdf }] = await Promise.all([import('../engine/knowledge-base.js'), import('../utils/kb-article-export.js')]);
+      setNote(`Downloaded ${await exportKbArticlePdf(KB_ARTICLES[g.key])}.`);
+    } catch { setNote('That did not download. Check your connection and try again.'); }
+    setBusy(null);
+  }
+  return div({ 'data-guide-downloads': '', style: { display: 'flex', flexDirection: 'column', gap: 8, borderTop: '.5px solid var(--bdr)', paddingTop: 12, marginTop: 4 } },
+    div({ style: { fontSize: 12.5, fontWeight: 800, color: 'var(--text)' } }, 'Guides to attach (PDF)'),
+    ...GUIDES_TO_ATTACH.map(g => div({ key: g.key, style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12.5, color: 'var(--text)' } },
+      div({ style: { flex: '1 1 200px' } }, h('b', null, g.label), `, ${g.who}`),
+      btn({ onClick: () => download(g), disabled: !!busy, 'aria-label': `Download the ${g.label.toLowerCase()}`, style: { ...plainBtn, opacity: busy ? .6 : 1 } }, busy === g.key ? 'Downloading' : 'Download'))),
+    note && div({ role: 'status', style: { fontSize: 12, fontWeight: 700, color: 'var(--text)' } }, note));
 }
 
 // Communications > Settings: who people contact with questions, and the heads-up email. Saved on its own button.
