@@ -53,7 +53,7 @@ describe('wiring', () => {
   const view = readFileSync(resolve(__dirname, '..', 'views', 'time-off.js'), 'utf8');
   it('re-invite uses the same staged-invite sender as the Users panel and is admin-only', () => {
     expect(view).toContain("const { sendStagedInvites } = await import('../lib/staged-invite-send.js');");
-    expect(view).toContain('canReinvite: !scopeLock, pendingInvites');
+    expect(view).toContain('canReinvite: !scopeLock && !viewOnly, pendingInvites');
     // a re-invite never re-applies the staged admin grant (could undo a later promotion)
     expect(view).toContain('stagedName: i.stagedName, grantAdmin: false, superAdmin: false');
     expect(view).toContain("{ id: 'people', label: 'People' }, { id: 'store', label: 'By store' }, { id: 'patch', label: 'By patch' }");

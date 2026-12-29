@@ -102,7 +102,7 @@ const KB_ARTICLES = {
       '### Years, states and who gets time off',
       '- Time Off starts in **2027**. Users, balances and Reports show 2027 now. From January on they follow the calendar year.',
       '- Time Off runs in **Oklahoma only** for now. Florida stores stay out of every picker and list until Settings → Grant & Carryover → **Florida stores in Time Off** is turned on. Nothing is deleted either way.',
-      '- **Owners are exempt** and get no vacation, PTO or holiday. Admins still get theirs.',
+      '- **Owners are exempt** and get no vacation, PTO or holiday. Admins still get theirs. An owner who should see only Time Off is set up as VP with the Position Tag Owner or Operator, and is exempt too. They can run reports, see settings and approve requests, but not change anything unless you make them a Time Off admin.',
       '- Time off starts the calendar year after a hire or promotion date.',
       '- Each type can show in days or hours (Settings → Grant & Carryover). If PTO is set to hours, it shows in hours everywhere.',
       '',
