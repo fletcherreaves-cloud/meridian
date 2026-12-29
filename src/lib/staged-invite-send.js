@@ -15,6 +15,15 @@ import { markPendingInviteSent, savePanelAccessOverridesBatch, grantTimeOffAdmin
 import { buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { tenantNote } from './profile-tenant.js';
 
+// Time Off only cannot hold for the Admin and Owner roles: the app and the database never restrict them. Such an invite is
+// refused, so nobody expecting only Time Off opens the whole app (2026-12-28).
+export function timeOffOnlyRoleProblem({ role, accessType } = {}) {
+  if (accessType !== 'timeoff_only' || (role !== 'admin' && role !== 'owner')) return null;
+  return role === 'owner'
+    ? 'Not sent. The Owner role always opens the full app, so Time Off only would not hold. Change the role to VP and set the Position Tag to Owner, then send it.'
+    : 'Not sent. The Admin role always opens the full app, so Time Off only would not hold. Pick another role; you can still grant Time Off Admin.';
+}
+
 export function inviteRedirectTo() {
   if (typeof window === 'undefined') return undefined;
   return window.location.origin + (window.location.pathname.startsWith('/meridian') ? '/meridian/' : '/');
@@ -22,10 +31,12 @@ export function inviteRedirectTo() {
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-// invite: { email, accessType, stagedName?, grantAdmin?, superAdmin? }. Returns { ok, msg }.
+// invite: { email, role, accessType, stagedName?, grantAdmin?, superAdmin? }. Returns { ok, msg }.
 export async function sendStagedInvite(supabase, invite, { name, note = 'Invited from Time Off, Time Off only', pauseMs = 1500 } = {}) {
   const email = String(invite?.email || '').trim().toLowerCase();
   if (!email) return { ok: false, msg: 'No email on this invite.' };
+  const roleProblem = timeOffOnlyRoleProblem(invite);
+  if (roleProblem) return { ok: false, msg: roleProblem };
   const timeOffOnly = invite.accessType === 'timeoff_only';
   const { error } = await sendInviteLink(supabase, email, { redirectTo: inviteRedirectTo(), name: name || invite.stagedName || undefined, accessType: timeOffOnly ? 'timeoff_only' : undefined });
   if (error) return { ok: false, msg: 'Could not send: ' + error.message };

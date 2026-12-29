@@ -259,12 +259,12 @@ function CommSettingsView({ settings, superAdmin, admins, profiles, onSaved }) {
   // Summary candidates: admin / owner accounts and Time Off admins.
   const adminIds = new Set(admins.map(a => a.personId));
   const candidates = profiles.filter(p => p.role === 'admin' || p.role === 'owner' || adminIds.has(p.id))
-    .map(p => ({ id: p.id, name: p.name && !String(p.name).includes('@') ? p.name : p.email, email: p.email, role: p.role }))
+    .map(p => ({ id: p.id, name: p.name && !String(p.name).includes('@') ? p.name : p.email, email: p.email, role: p.role, positionTag: p.position_tag || null }))
     .sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const recip = new Set(draft.summaryRecipientIds || []);
   // Weekly coverage email: GMs and above get it by role, so only the other candidates need picking.
   const weekly = new Set(draft.coverageExtraRecipientIds || []);
-  const weeklyCandidates = candidates.filter(c => !receivesCoverageDigest(c.role));
+  const weeklyCandidates = candidates.filter(c => !receivesCoverageDigest(c.role, c.positionTag));
   const personLabel = c => span(null, span({ style: { fontWeight: 700 } }, c.name), c.email && c.name !== c.email ? span({ style: muted }, `  ${c.email}`) : null);
   async function save() {
     setSaving(true); setErr(null);

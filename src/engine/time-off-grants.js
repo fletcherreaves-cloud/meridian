@@ -296,11 +296,27 @@ function _yearOf(dateLike) {
 // grants ("admin, such as me, molly and zukarr still get time off grants"). Checked before the role
 // table and the org-wide default, so neither can hand an owner a grant.
 export const TIME_OFF_EXEMPT_ROLES = ['owner'];
+// The app never restricts the 'owner' role, so a business owner who should see only Time Off is set up as VP with the
+// Position Tag "Owner" or "Operator" (owner decision, 2026-12-28: the business owners get "Only Time Off"). The tag keeps
+// the exemption, so that setup gets no allotments either.
+export const TIME_OFF_EXEMPT_TITLES = ['owner', 'operator'];
+export function isExemptOwner({ role = null, positionTag = null } = {}) {
+  return TIME_OFF_EXEMPT_ROLES.includes(String(role || '').trim())
+    || TIME_OFF_EXEMPT_TITLES.includes(String(positionTag || '').trim().toLowerCase());
+}
 
-export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE, role = null, roleTable = null } = {}) {
+// An owner set up as Time Off only (VP + Position Tag Owner/Operator) can look and approve but not change anything (owner, 2026-12-28:
+// "they should be able to do most functions, such as reports and what-not, just not change anything at this time"): reports and settings are
+// view only, approving and denying still works. The database already refuses settings and balance changes from anyone who is not a Time Off
+// admin. Making them a Time Off admin lifts it.
+export function isViewOnlyOwner({ role = null, positionTag = null, isAdmin = false } = {}) {
+  return !isAdmin && String(role || '').trim() === 'vp' && isExemptOwner({ positionTag });
+}
+
+export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE, role = null, roleTable = null, positionTag = null } = {}) {
   const year = asOfYear == null ? new Date().getUTCFullYear() : asOfYear;
   const roleKey = role == null ? null : String(role).trim();
-  if (roleKey && TIME_OFF_EXEMPT_ROLES.includes(roleKey)) {
+  if (isExemptOwner({ role: roleKey, positionTag })) {
     return {
       matched: true, eligible: false, usedFallback: false, reason: 'exempt', yearsOfService: null,
       label: 'Owner (exempt)', jobTitleCode: null, matchedByRole: true,
@@ -386,7 +402,7 @@ export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear
   // LifeLenz hire date, jobTitleStartDate the date the current job title began (tracked since
   // 2026-12-07, so for most people it equals the hire date until their next title change).
   return {
-    ...computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback, jobCodeTable, role: row.role, roleTable }),
+    ...computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback, jobCodeTable, role: row.role, roleTable, positionTag: row.positionTag }),
     hireDate,
     orgStartDate: profDates?.hireDate || fallbackHireDate || null,
     jobTitleStartDate: profDates?.jobTitleStartedAt || null,

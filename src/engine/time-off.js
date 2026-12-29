@@ -256,6 +256,7 @@ export function buildEligibleRoster({
       personId: p.id, personKey: p.person || null, name: p.name || p.email || '(unnamed)',
       accountEmail: p.email || null, // what they sign in with and what Time Off emails go to (2026-12-28)
       email: matchedContact?.email || p.email || null, phone: matchedContact?.cellPhone || null,
+      positionTag: p.position_tag || null,
       role: p.role, // singleRealLoc: the ['__none__'] zero-store marker is not a store (unpadLoc('__none__') rendered "NaN").
       loc: singleRealLoc(p.accessible_locs) ? unpadLoc(singleRealLoc(p.accessible_locs)) : null,
       // Real stores only: the '__none__' zero-store marker and blanks are dropped, so a profile with
@@ -387,7 +388,7 @@ export function buildEligibleRoster({
       name: row.name, email: row.email || null, domainEmail, accountEmail: row.accountEmail || null,
       // Someone with an account is reached at the address they sign in with, even if LifeLenz has another one.
       preferredEmail: row.accountEmail || realLifelenzEmail || domainEmail || null,
-      phone: row.phone || null, role: row.role || null,
+      phone: row.phone || null, role: row.role || null, positionTag: row.positionTag || null,
       loc: row.loc ?? null, accessibleLocs: row.accessibleLocs ?? null, lifelenzStatus: row.lifelenzStatus || null,
       lifelenzPersonKey: row.lifelenzPersonKey || null, jobTitleCode: row.jobTitleCode || null,
       // Task 1 (2026-12-07): 'job_code' when this person's LifeLenz identity was resolved by job

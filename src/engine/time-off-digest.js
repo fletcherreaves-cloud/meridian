@@ -38,6 +38,7 @@ import {
 import { chicagoHour, normEmail, DAY_MS, HOUR_MS } from './time-off-comms.js';
 import { unpadLoc, OFFICE_LOC, INV_ORG_COORDS } from '../constants.js';
 import { realLocs } from './accessible-locs.js';
+import { isExemptOwner } from './time-off-grants.js';
 
 // "Low" = under this many days of PTO or of vacation left for the current Time Off year. The default; the live value is
 // time_off_comm_settings.low_balance_days (owner, 2026-12-22: "make it configurable in settings"). Only a bucket the person actually HAS (granted + carried + adjusted > 0)
@@ -68,7 +69,8 @@ const BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid', holid
 export const bucketLabel = (b) => BUCKET_LABEL[b] || b || 'Time off';
 
 // Does this role get a weekly coverage email on its own? (The profile screen shows the toggle only when it does.)
-export function receivesCoverageDigest(role) { return DIGEST_ROLES.includes(role); }
+// An owner set up as VP (Position Tag Owner or Operator) is left out, the same as the owner role.
+export function receivesCoverageDigest(role, positionTag = null) { return DIGEST_ROLES.includes(role) && !isExemptOwner({ role, positionTag }); }
 export function coverageEmailOn(prefs) { return !(prefs && prefs[COVERAGE_EMAIL_PREF] === false); }
 
 // ── Chicago calendar ────────────────────────────────────────────────────────────────────────────
@@ -135,7 +137,7 @@ export function storeInEnabledStates(loc, enabledStates = ['OK']) {
 // The stores a person's digest covers. allLocs = every store the app knows (Object.keys(INV_ORG_COORDS) by default).
 // extra = picked in Settings; allStores = a Time Off super admin, who already sees every store's requests in the app.
 export function digestStoresFor(profile, { enabledStates = ['OK'], extra = false, allStores = false, allLocs = Object.keys(INV_ORG_COORDS) } = {}) {
-  if (!profile || !(extra || receivesCoverageDigest(profile.role))) return [];
+  if (!profile || !(extra || receivesCoverageDigest(profile.role, profile.position_tag))) return [];
   const locs = extra && (allStores || (DIGEST_ADMIN_ROLES.includes(profile.role) && profile.accessible_locs == null))
     ? allLocs
     : (realLocs(profile.accessible_locs) || []); // null below admin/owner = no stores (public.my_locs())
@@ -236,7 +238,7 @@ export function planCoverageDigests({
   };
   const digests = [], skipped = [];
   for (const p of profiles) {
-    const byRole = receivesCoverageDigest(p.role), extra = !byRole && extraIds.has(p.id);
+    const byRole = receivesCoverageDigest(p.role, p.position_tag), extra = !byRole && extraIds.has(p.id);
     if (!isLive(p) || !(byRole || extra)) continue;
     if (!coverageEmailOn(prefsByUserId.get(p.id))) { skipped.push({ profileId: p.id, reason: 'opted_out' }); continue; }
     const locs = digestStoresFor(p, { enabledStates, extra, allStores: allStoreIds.has(p.id), ...(allLocs ? { allLocs } : {}) });

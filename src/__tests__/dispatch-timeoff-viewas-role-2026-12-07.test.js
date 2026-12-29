@@ -130,14 +130,14 @@ describe('ApprovalsTab under a simulated role (the real consequence this dispatc
     expect(container.textContent).not.toContain('Pending balance-change requests');
   });
 
-  it('"View as OM" (unscoped, isAdmin forced false) sees every pending request AND the balance-change decision section (OM authority, myLevel 4 <= 4)', async () => {
+  it('"View as OM" (unscoped, isAdmin forced false) sees every pending request but no balance-change section (Time Off admins only since 2026-12-28)', async () => {
     const meView = { id: 'admin1', role: 'om' };
     const { container } = await mount(h(ApprovalsTab, {
       me: meView, requests, profilesById, isAdmin: false, balanceChangeRequests,
     }));
     expect(container.textContent).toContain('Store Person');
     expect(container.textContent).toContain('Other Store Person');
-    expect(container.textContent).toContain('Pending balance-change requests');
+    expect(container.textContent).not.toContain('Pending balance-change requests');
   });
 
   it('sanity check: simulating the REAL admin role unchanged (no override) behaves as a real admin always has', async () => {

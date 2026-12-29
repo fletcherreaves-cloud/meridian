@@ -102,7 +102,7 @@ describe('visibleTimeOffTabs -- "My Team" (iManageDirectReports)', () => {
 });
 
 // ============================================================================
-describe('TeamBalancesTab -- GM+ proposes a balance change for a direct report', () => {
+describe('TeamBalancesTab -- a manager sees direct reports\' balances, read only', () => {
   const year = timeOffCurrentYear();
   const directReports = [
     { key: 'p2', personId: 'p2', name: 'Jordan Casey', role: 'sm_am_dm', loc: '3708' },
@@ -111,46 +111,24 @@ describe('TeamBalancesTab -- GM+ proposes a balance change for a direct report',
     { personId: 'p2', loc: '3708', bucket: 'vacation', year, grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 1, grantSource: 'manual' },
   ];
 
-  it('renders exactly the given direct reports, nothing wider, with a "Propose adjustment" action', async () => {
+  // Owner, 2026-12-28: "no balance changes except admin right now" -- managers see balances and are offered no change.
+  it('renders exactly the given direct reports with their balances and no way to change them', async () => {
     const { container } = await mount(React.createElement(TeamBalancesTab, { me: { id: 'p1', role: 'gm' }, directReports, balances, onChanged: () => {} }));
     expect(container.textContent).toContain('Jordan Casey');
     expect(container.textContent).toContain('My Team');
-    expect([...container.querySelectorAll('button')].some(b => b.textContent.includes('Propose adjustment'))).toBe(true);
+    expect(container.textContent).toContain('Only a Time Off admin can change a balance.');
+    expect([...container.querySelectorAll('button')].some(b => /propose|adjust/i.test(b.textContent))).toBe(false);
+    expect(proposeBalanceChange).not.toHaveBeenCalled();
   });
 
   it('an empty direct-reports list shows an honest empty state, not a blank pane', async () => {
     const { container } = await mount(React.createElement(TeamBalancesTab, { me: { id: 'p1', role: 'gm' }, directReports: [], balances: [], onChanged: () => {} }));
     expect(container.textContent).toContain('Nobody resolves as reporting to you yet.');
   });
-
-  it('proposing a changed vacation value calls proposeBalanceChange with the target person, bucket and year -- never writes the balance directly', async () => {
-    const onChanged = vi.fn();
-    const { container } = await mount(React.createElement(TeamBalancesTab, { me: { id: 'p1', role: 'gm' }, directReports, balances, onChanged }));
-    const proposeBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Propose adjustment'));
-    await act(async () => { proposeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.textContent).toContain('Propose a balance change for Jordan Casey');
-    const vacInput = container.querySelector('input[type="number"]');
-    await act(async () => { setNativeValue(vacInput, '8'); });
-    const submitBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Submit for approval'));
-    await act(async () => { submitBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(proposeBalanceChange).toHaveBeenCalledTimes(1);
-    expect(proposeBalanceChange.mock.calls[0][0]).toMatchObject({ targetPersonId: 'p2', bucket: 'vacation', year, proposedGrantedDays: 8 });
-    expect(onChanged).toHaveBeenCalled();
-  });
-
-  it('submitting with no change at all reports that honestly and calls proposeBalanceChange zero times', async () => {
-    const { container } = await mount(React.createElement(TeamBalancesTab, { me: { id: 'p1', role: 'gm' }, directReports, balances, onChanged: () => {} }));
-    const proposeBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Propose adjustment'));
-    await act(async () => { proposeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const submitBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Submit for approval'));
-    await act(async () => { submitBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(proposeBalanceChange).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('Nothing changed');
-  });
 });
 
 // ============================================================================
-describe('ApprovalsTab -- pending balance-change requests section (OM/DO or higher decides)', () => {
+describe('ApprovalsTab -- pending balance-change requests section (Time Off admins only)', () => {
   const pendingChange = {
     id: 'bcr1', proposerId: 'gm1', targetPersonId: 'sm1', loc: '3708', bucket: 'vacation', year: 2026,
     proposedGrantedDays: 8, proposedCarriedInDays: null, proposedAdjustedDays: null, reason: 'Promoted',
@@ -169,10 +147,17 @@ describe('ApprovalsTab -- pending balance-change requests section (OM/DO or high
     expect(container.textContent).not.toContain('Pending balance-change requests');
   });
 
-  it('IS shown to an OM, with the proposer and target names and an approve/deny action', async () => {
+  it.each(['om', 'do', 'vp'])('is NOT shown to a %s who is not a Time Off admin', async (role) => {
+    const { container } = await mount(React.createElement(ApprovalsTab, {
+      me: { id: 'v', role }, requests: [], profilesById, blackouts: [], onDecided: () => {}, onOpenPerson: () => {}, balanceChangeRequests: [pendingChange],
+    }));
+    expect(container.textContent).not.toContain('Pending balance-change requests');
+  });
+
+  it('IS shown to a Time Off admin, with the proposer and target names and an approve/deny action', async () => {
     const onDecided = vi.fn();
     const { container } = await mount(React.createElement(ApprovalsTab, {
-      me: { id: 'omviewer', role: 'om' }, requests: [], profilesById, blackouts: [], onDecided, onOpenPerson: () => {},
+      me: { id: 'omviewer', role: 'om' }, isAdmin: true, requests: [], profilesById, blackouts: [], onDecided, onOpenPerson: () => {},
       balanceChangeRequests: [pendingChange],
     }));
     expect(container.textContent).toContain('Pending balance-change requests');
@@ -185,7 +170,7 @@ describe('ApprovalsTab -- pending balance-change requests section (OM/DO or high
   it('clicking Approve calls decideBalanceChangeRequest with status:approved and refreshes', async () => {
     const onDecided = vi.fn();
     const { container } = await mount(React.createElement(ApprovalsTab, {
-      me: { id: 'doviewer', role: 'do' }, requests: [], profilesById, blackouts: [], onDecided, onOpenPerson: () => {},
+      me: { id: 'doviewer', role: 'do' }, isAdmin: true, requests: [], profilesById, blackouts: [], onDecided, onOpenPerson: () => {},
       balanceChangeRequests: [pendingChange],
     }));
     const approveBtn = [...container.querySelectorAll('button')].find(b => b.title === 'Approve');

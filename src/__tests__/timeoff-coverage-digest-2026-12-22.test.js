@@ -346,7 +346,7 @@ describe('wiring (would fail if a call site were reverted)', () => {
   });
   it('the profile screen saves the toggle under the key the script reads', () => {
     const src = read('src/views/time-off.js');
-    expect(src).toMatch(/receivesCoverageDigest\(me\?\.role\) && \{ key: COVERAGE_EMAIL_PREF, label: 'Weekly coverage email'/);
+    expect(src).toMatch(/receivesCoverageDigest\(me\?\.role, me\?\.position_tag\) && \{ key: COVERAGE_EMAIL_PREF, label: 'Weekly coverage email'/);
     expect(read('src/engine/time-off-digest.js')).toMatch(/export const COVERAGE_EMAIL_PREF = 'coverageEmail'/);
     expect(STALE_PENDING_HOURS).toBe(72);
   });

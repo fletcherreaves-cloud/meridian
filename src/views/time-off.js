@@ -68,7 +68,7 @@ import {
   buildStagedInviteRows, usersPanelRows, isAboveStoreRow, stagedInviteWave, TIME_OFF_FIRST_YEAR, timeOffCurrentYear, takenScheduledSplit, isApproverViewer, showsApprovals, balanceCarryoverNote, mayOfferDecision, foldName, nameMatches,} from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
-  GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
+  GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay, isExemptOwner, isViewOnlyOwner,
 } from '../engine/time-off-grants.js';
 import { benefitEligibilityChangeRows, indexEligibilityEvents, benefitEligibilityEvents, eligibilityEventsForRow, eligibilityNotesForRow, describeEligibilityEvent } from '../engine/time-off.js';
 import { avgHoursPerDayByGeid, classifyAndAverage } from '../engine/payroll-hours.js';
@@ -982,7 +982,7 @@ export function ApprovalsTab({
   // 2026-12-06.sql) is the real enforcement; this is only what decides whether the UI offers the
   // buttons at all, same "the trigger enforces, the UI just doesn't dangle an action nobody can
   // actually take" posture the blackout-override section below already has.
-  const canDecideBalanceChanges = isAdmin || (myLevel != null && myLevel <= 4);
+  const canDecideBalanceChanges = isAdmin || (BALANCE_PROPOSALS_ENABLED && myLevel != null && myLevel <= 4);
   const pendingBalanceChanges = canDecideBalanceChanges ? balanceChangeRequests.filter(r => r.status === 'pending') : [];
 
   async function decideBalance(id, status) {
@@ -1256,6 +1256,10 @@ export function ApprovalsTab({
 // balance (see src/lib/supabase.js's proposeBalanceChange / decideBalanceChangeRequest and
 // schema-time-off-balance-change-requests-2026-12-06.sql).
 // ============================================================================
+// Balance changes are for Time Off admins only (owner, 2026-12-28: "no balance changes except admin right now"). Managers no longer propose
+// them and OMs and above no longer decide them; the database enforces the same rule (schema-timeoff-balances-admin-only-2026-12-28.sql).
+// Turning proposals back on takes this flag AND that rule.
+export const BALANCE_PROPOSALS_ENABLED = false;
 function ProposeBalanceChangeModal({ person, year, balances, onClose, onSaved }) {
   const vac = balances.find(b => b.personId === person.personId && b.bucket === 'vacation' && b.year === year);
   const pto = balances.find(b => b.personId === person.personId && b.bucket === 'pto' && b.year === year);
@@ -1314,7 +1318,8 @@ export function TeamBalancesTab({ me, directReports = [], balances = [], myPropo
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div(null, h(Eyebrow, null, 'Your direct reports'), h(PageTitle, null, 'My Team')),
     div({ style: { fontSize: 12, color: 'var(--text3)' } },
-      'Propose a vacation/PTO balance adjustment for someone who reports to you. It needs OM/DO (or higher) approval before it takes effect.'),
+      BALANCE_PROPOSALS_ENABLED ? 'Propose a vacation/PTO balance adjustment for someone who reports to you. It needs OM/DO (or higher) approval before it takes effect.'
+        : 'Vacation and PTO left for the people who report to you. Only a Time Off admin can change a balance.'),
     !directReports.length
       ? card(div({ style: { padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Nobody resolves as reporting to you yet.'))
       : card(div(null, directReports.map((p, idx) => {
@@ -1332,7 +1337,7 @@ export function TeamBalancesTab({ me, directReports = [], balances = [], myPropo
                 div({ style: { fontSize: 11, color: 'var(--text3)' } },
                   `Vacation: ${vac ? fmtDaysAmount(availableDays(vac), policies, 'vacation') : '—'} · PTO: ${pto ? fmtDaysAmount(availableDays(pto), policies, 'pto') : '—'}`),
                 mine.length > 0 && div({ style: { fontSize: 11, color: 'var(--warn)', marginTop: 2 } }, `${mine.length} proposal${mine.length === 1 ? '' : 's'} awaiting approval`))),
-            p.personId && btn({ onClick: () => setProposing(p),
+            BALANCE_PROPOSALS_ENABLED && p.personId && btn({ onClick: () => setProposing(p),
               style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
               'Propose adjustment'));
         }))),
@@ -2714,7 +2719,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
           MANUAL_ROLE_OPTIONS.map(r => h('option', { key: r.id, value: r.id }, r.label))),
         access === 'timeoff_only' && (role === 'admin' || role === 'owner')
           ? div({ style: { fontSize: 10.5, color: '#ef4444', marginTop: 3, fontWeight: 600 } },
-              phLabel('warning', 'Admin/owner are unconditionally un-restrictable (dec-panel-override-admin-bypass-2026-12-05) -- the "Time Off only" lockdown below will NOT actually confine this person. If the goal is "sees only Time Off," pick a lower role instead; use admin/owner here only when the person genuinely needs full access.', { top: true }))
+              phLabel('warning', 'Admin/owner are unconditionally un-restrictable (dec-panel-override-admin-bypass-2026-12-05) -- the "Time Off only" lockdown below will NOT actually confine this person. The invite will not be sent like this. For a business owner who should see only Time Off, pick VP and set the Position Tag to Owner or Operator (they still get no allotments). Use admin/owner only when the person genuinely needs full access.', { top: true }))
           : access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Independent of "Time Off only" below -- any role below admin/owner can be combined with the lockdown.')),
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store / scope'),
         // multi: true -- a business owner/operator or patch-spanning hire often needs an arbitrary
@@ -2908,7 +2913,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
         div(null,
           div({ style: { fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em' } }, me?.name || me?.email || 'You'),
           div({ style: { fontSize: 13.5, color: 'var(--text2)', marginTop: 2 } },
-            `${roleLabelOf(me?.role)} · ${storeLabel}${me?.person ? ' · ID ' + me.person : ''}`)),
+            `${isExemptOwner({ positionTag: me?.position_tag }) ? me.position_tag : roleLabelOf(me?.role)} · ${storeLabel}${me?.person ? ' · ID ' + me.person : ''}`)),
       ),
 
       card(div({ style: { padding: 20, display: 'flex', flexDirection: 'column', gap: 12 } },
@@ -2934,7 +2939,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
         [
           { key: 'push', label: 'Push notifications on this device', sub: 'Request approved/denied, reminders to act, balance changes' },
           { key: 'email', label: 'Email reminders', sub: 'A backup channel if push is off or unreachable' },
-          receivesCoverageDigest(me?.role) && { key: COVERAGE_EMAIL_PREF, label: 'Weekly coverage email', sub: 'Monday 8am: requests waiting on you, who is off this week and next, overlaps and low balances for your stores' },
+          receivesCoverageDigest(me?.role, me?.position_tag) && { key: COVERAGE_EMAIL_PREF, label: 'Weekly coverage email', sub: 'Monday 8am: requests waiting on you, who is off this week and next, overlaps and low balances for your stores' },
         ].filter(Boolean).map(row => div({ key: row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14 } },
           div(null,
             div({ style: { fontSize: 14, fontWeight: 700 } }, row.label),
@@ -3513,7 +3518,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [copyEmails, setCopyEmails] = useState(null); // null | { initial }
   async function sendStagedRow(row) {
     setInviteBusy(row.key);
-    const res = await sendStagedInvite(supabase, { email: row.email, accessType: row.accessType, stagedName: row.name !== row.email ? row.name : null, grantAdmin: row.grantAdmin, superAdmin: row.superAdmin });
+    const res = await sendStagedInvite(supabase, { email: row.email, role: row.role, accessType: row.accessType, stagedName: row.name !== row.email ? row.name : null, grantAdmin: row.grantAdmin, superAdmin: row.superAdmin });
     setInviteMsg(m => ({ ...m, [row.key]: res.ok ? res.msg : res.msg }));
     setInviteBusy(null);
     if (res.ok) onChanged();
@@ -3524,7 +3529,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     const saved = await saveInviteMessage(rows.map(r => r.email), waveMessage.toSave);
     if (saved.error) { setWaveProgress(null); setWaveError(`Nothing was sent. The message could not be saved (${saved.error}).`); return; }
     setWaveConfirm(false); waveMessage.reset();
-    const { results } = await sendStagedInvites(supabase, rows.map(r => ({ email: r.email, accessType: r.accessType, stagedName: r.name !== r.email ? r.name : null, grantAdmin: r.grantAdmin, superAdmin: r.superAdmin })),
+    const { results } = await sendStagedInvites(supabase, rows.map(r => ({ email: r.email, role: r.role, accessType: r.accessType, stagedName: r.name !== r.email ? r.name : null, grantAdmin: r.grantAdmin, superAdmin: r.superAdmin })),
       { onProgress: p => setWaveProgress(p) });
     setInviteMsg(m => { const n = { ...m }; for (const r of rows) { const x = results[r.email]; if (x && !x.ok) n[r.key] = x.msg; } return n; });
     onChanged();
@@ -4635,7 +4640,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         h(SegmentedPills, { value: inviteAccess, onChange: setInviteAccess, options: TIME_OFF_INVITE_ACCESS_OPTIONS }),
         inviteAccess === 'timeoff_only' && (inviteRole === 'admin' || inviteRole === 'owner')
           ? div({ style: { fontSize: 10.5, color: '#ef4444', marginTop: 4, fontWeight: 600 } },
-              phLabel('warning', 'Role above is admin/owner -- unconditionally un-restrictable, so "Time Off only" will NOT actually confine this person.', { top: true }))
+              phLabel('warning', 'Role above is admin/owner -- unconditionally un-restrictable, so "Time Off only" will NOT actually confine this person. For a business owner, pick VP and set the Position Tag to Owner or Operator.', { top: true }))
           : inviteAccess === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
               'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- holds for any role below admin/owner.')),
       div(null,
@@ -6169,6 +6174,10 @@ const SCOPED_REPORT_ROLE_TIER = { area_supervisor: 'patch', om: 'om', do: 'do' }
 // named reports a supervisor asked for.
 export const SCOPED_REPORT_SECTION_IDS = new Set(['utilization', 'detail', 'coverage']);
 
+// A view-only owner (isViewOnlyOwner) gets every report that only reads. Left out: the ones that carry a change button (Eligibility, Denied
+// Requests, Sync Exceptions, Invite Status) and the ones built on the admin-only audit log.
+export const VIEW_ONLY_REPORT_SECTION_IDS = new Set(['snapshot', 'utilization', 'comprehensive', 'atrisk', 'detail', 'coverage', 'payroll']);
+
 // Resolves a scoped viewer's own locked tier+scope, or null if their role isn't one of the three
 // (full admin and every store-level role get null -- no scoped tab for them). Pure, independently
 // testable, no React. `id` can resolve to null when the viewer's own group hasn't been assigned
@@ -6276,7 +6285,8 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
 // unrestricted admin Reports tab. When set, this component starts ON that scope, hides the tier
 // picker/"change →" affordance entirely (nothing here ever widens past it), and shows only
 // SCOPED_REPORT_SECTION_IDS' three sections -- "nothing more," not just "defaults to less."
-export function AdminReportsTab({ balances, nextYearBalances = [], policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [], scopeLock = null, lifelenzRoster = [] }) {
+export function AdminReportsTab({ balances, nextYearBalances = [], policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [], scopeLock = null, viewOnly = false, lifelenzRoster = [] }) {
+  const allowedSections = scopeLock ? SCOPED_REPORT_SECTION_IDS : viewOnly ? VIEW_ONLY_REPORT_SECTION_IDS : null;
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -6287,7 +6297,7 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
   // insurance against a future admin-only jumpTo call site silently reaching a scoped section it
   // was never meant to.
   useEffect(() => {
-    if (jumpTo && jumpTo.section && (!scopeLock || SCOPED_REPORT_SECTION_IDS.has(jumpTo.section))) setSection(jumpTo.section);
+    if (jumpTo && jumpTo.section && (!allowedSections || allowedSections.has(jumpTo.section))) setSection(jumpTo.section);
   }, [jumpTo, scopeLock]);
   const [tier, setTier] = useState(scopeLock ? scopeLock.tier : 'organization');
   const customGroups = useCustomLocationGroups();
@@ -6413,13 +6423,13 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
   // Scoped (non-full-admin) viewer: only the three "nothing more" sections -- see
   // SCOPED_REPORT_SECTION_IDS' own header comment above for exactly why each excluded section
   // stays admin-only.
-  const REPORTS_SECTIONS = scopeLock ? REPORTS_SECTIONS_FULL.filter(s => SCOPED_REPORT_SECTION_IDS.has(s.id)) : REPORTS_SECTIONS_FULL;
+  const REPORTS_SECTIONS = allowedSections ? REPORTS_SECTIONS_FULL.filter(s => allowedSections.has(s.id)) : REPORTS_SECTIONS_FULL;
   // A scoped viewer could only land on a non-allowed section via a stale jumpTo (guarded above)
   // or this component re-rendering with a scopeLock it didn't have a moment ago (never happens in
   // practice -- scopeLock is derived from the signed-in viewer's own role, which doesn't change
   // mid-session) -- but falling back to the first allowed section rather than rendering nothing is
   // the safer failure mode either way.
-  useEffect(() => { if (scopeLock && !SCOPED_REPORT_SECTION_IDS.has(section)) setSection('utilization'); }, [scopeLock, section]);
+  useEffect(() => { if (allowedSections && !allowedSections.has(section)) setSection('utilization'); }, [allowedSections, section]);
 
   function pickTier(nextTier) {
     if (scopeLock) return; // locked -- a scoped viewer never widens past their own group
@@ -6617,6 +6627,7 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
     : card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Scope'),
       h(CapsuleToggle, { options: REPORT_TIERS, value: tier, onChange: pickTier }),
+      viewOnly && div({ 'data-reports-view-only': '', style: { fontSize: 11.5, color: 'var(--text3)' } }, 'View only. Reports cover the stores you oversee, and people appear once they have joined Time Off.'),
       div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12, color: 'var(--text3)' } },
         span(null, `Viewing: ${scopeLabel} · ${scopeCountLabel}`),
         tier !== 'custom' && !changing && btn({
@@ -6931,7 +6942,7 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
     }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson, profiles, pendingInvites, lifelenzRoster, benefitTiers }),
-    section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson, canRemove: ['admin', 'owner'].includes(me?.role), onChanged, canReinvite: !scopeLock, pendingInvites }),
+    section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson, canRemove: ['admin', 'owner'].includes(me?.role), onChanged, canReinvite: !scopeLock && !viewOnly, pendingInvites }),
     section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies, profileRosterDates, benefitTiers, roster }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
     section === 'adminactions' && h(AdminActionAuditTab, {
@@ -8139,7 +8150,7 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
       const { sendStagedInvites } = await import('../lib/staged-invite-send.js');
       // grantAdmin/superAdmin deliberately off: a re-invite only sends a fresh link. The staged admin grant was applied on
       // the first send; re-applying it could undo a later promotion (e.g. drop a super admin back to admin).
-      const { results, sent, failed } = await sendStagedInvites(supabase, list.map(i => ({ email: i.email, accessType: i.accessType, stagedName: i.stagedName, grantAdmin: false, superAdmin: false })),
+      const { results, sent, failed } = await sendStagedInvites(supabase, list.map(i => ({ email: i.email, role: i.role, accessType: i.accessType, stagedName: i.stagedName, grantAdmin: false, superAdmin: false })),
         { note: 'Re-invited from Invite Status', onProgress: ({ done, total }) => setReMsg({ ok: true, text: `Sending ${done} of ${total}…` }) });
       setSentEmails(prev => { const n = new Set(prev); for (const [e, r] of Object.entries(results)) if (r.ok) n.add(e); return n; });
       const firstErr = Object.values(results).find(r => !r.ok)?.msg;
@@ -9735,7 +9746,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
         const { data: userRes } = await supabase.auth.getUser();
         const uid = userRes?.user?.id || null;
         if (uid) {
-          const { data } = await supabase.from('profiles').select('id, name, email, role, accessible_locs, person').eq('id', uid).maybeSingle();
+          const { data } = await supabase.from('profiles').select('id, name, email, role, accessible_locs, person, position_tag').eq('id', uid).maybeSingle();
           // The address on their sign-in is the live one; the saved copy catches up within the hour after a change.
           myProfile = data ? { ...data, email: userRes.user.email || data.email } : null;
         }
@@ -9985,7 +9996,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
   // tab should paper over by just showing nothing.
   const myReportsScopeLock = scopedReportsLock(me);
   const scopedReportsAccess = !isAdmin && !!myReportsScopeLock && myReportsScopeLock.scopeValue.id != null;
-  const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: myDirectReports.length > 0, iManageHierarchy: myHierarchyRoster.length > 0, scopedReports: scopedReportsAccess });
+  // An owner on Time Off only looks and approves, and changes nothing: no My Team (proposes balances) or My People (signs people out).
+  const viewOnlyOwner = isViewOnlyOwner({ role: me?.role, positionTag: me?.position_tag, isAdmin });
+  const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: !viewOnlyOwner && myDirectReports.length > 0, iManageHierarchy: !viewOnlyOwner && myHierarchyRoster.length > 0, scopedReports: scopedReportsAccess || viewOnlyOwner });
   // The calendar tab can go away while it is open (View as, or the last waiting request was decided): show My Time Off.
   const shownTab = tab === 'calendar' && !TABS.some(t => t.id === 'calendar') ? 'request' : tab;
 
@@ -10075,7 +10088,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
       // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
       tab === 'record-vacation' && effectiveAdmin && h(AdminRecordTimeOffTab, { roster: eligibleRoster, pendingInvites, profiles, accountStatus, balances: balancesBothYears, requests, policies, me, admins, isTimeOffAdmin: effectiveAdmin, onChanged: loadAll, demoMode }),
-      tab === 'reports' && (effectiveAdmin || scopedReportsAccess) && h(AdminReportsTab, { balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock, lifelenzRoster }),
+      tab === 'reports' && (effectiveAdmin || scopedReportsAccess || viewOnlyOwner) && h(AdminReportsTab, { viewOnly: viewOnlyOwner, balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock, lifelenzRoster }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster, stagedInvites: pendingInvites }),
       tab === 'communications' && effectiveAdmin && h(React.Suspense, { fallback: div({ style: { padding: 24, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Loading…') },
         h(LazyCommunicationsTab, { me, admins, profiles, roster: eligibleRoster, pendingInvites, lastLogins, onChanged: loadAll })),
