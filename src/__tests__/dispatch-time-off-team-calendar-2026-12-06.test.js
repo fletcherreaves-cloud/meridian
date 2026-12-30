@@ -139,7 +139,7 @@ describe('TeamCalendarTab render', () => {
     const { container } = await mount(h(TeamCalendarTab, {
       me: { id: 'me' }, requests: [], blackouts, profilesById: {}, onOpenPerson: () => {}, onDecided: async () => {},
     }));
-    expect(container.textContent).toContain('is a blackout period');
+    expect(container.textContent).toContain('Blackout dates this month'); // now lists every window with its store (2026-12-30)
     expect(container.textContent).toContain('Owner test blackout');
     expect(container.textContent).toContain('How conflicts get resolved');
   });

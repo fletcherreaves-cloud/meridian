@@ -1464,6 +1464,7 @@ const HATCH_BG = 'repeating-linear-gradient(45deg, var(--bdr) 0, var(--bdr) 6px,
 // calendar this app doesn't otherwise have -- honest about being a text heuristic on real admin-
 // entered data, not a fabricated signal.
 const STORE_CLOSED_RE = /closed|holiday/i;
+const blackoutRange = b => b.startDate === b.endDate ? fmtDate(b.startDate) : `${fmtDate(b.startDate)} – ${fmtDate(b.endDate)}`;
 
 export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenPerson, onDecided, mayDecide = () => true }) {
   const today = new Date();
@@ -1572,6 +1573,8 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
           },
             div({ style: { fontSize: 12, fontWeight: 800, color: isToday ? 'var(--accent,#f5bc00)' : 'var(--text)' } }, cell.day),
             storeClosed && div({ style: { fontSize: 9.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Store closed'),
+            !storeClosed && cell.blackouts.slice(0, 2).map(b => div({ key: b.id, 'data-day-blackout': '', style: { fontSize: 9.5, fontWeight: 700, color: 'var(--crit)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+              b.loc && !singleRealLoc(me?.accessible_locs) ? sName(unpadLoc(b.loc)) : (b.reason || 'Blackout'))),
             div({ style: { display: 'flex', flexDirection: 'column', gap: 2 } },
               // Pending vs approved (owner ask, 2026-12-06) -- an approved request keeps the
               // original solid, filled pill; a pending one swaps to a dashed outline in the same
@@ -1601,15 +1604,16 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
       padding: '12px 16px', borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--warn)',
     } },
       span({ style: { fontSize: 12.5, color: 'var(--text)' } },
-        h(Ph, { name: 'warning', size: 'md', style: { color: 'var(--warn)' } }), ' ', h('b', null, `${fmtDate(monthBlackouts[0].startDate)}–${fmtDate(monthBlackouts[0].endDate)}`), ' is a blackout period',
-        monthBlackouts[0].reason ? ` (${monthBlackouts[0].reason})` : '',
-        monthBlackouts.length > 1 ? ` · +${monthBlackouts.length - 1} more this month` : '', '.'),
+        h(Ph, { name: 'warning', size: 'md', style: { color: 'var(--warn)' } }), ' ', h('b', null, 'Blackout dates this month'),
+        // Each window names its store (2026-12-30): store-specific dates are preloaded, so someone covering several stores has to see whose they are.
+        monthBlackouts.map(b => div({ key: b.id, 'data-month-blackout': '', style: { marginTop: 3 } },
+          `${blackoutRange(b)}: ${b.reason || 'Restricted period'} · ${b.loc ? sName(unpadLoc(b.loc)) : 'All stores'}`))),
       btn({ onClick: () => setConflictInfoOpen(true), type: 'button',
         style: { fontSize: 12.5, fontWeight: 700, color: 'var(--warn)', background: 'none', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap' } },
         phLabel('arrow-right', 'How conflicts get resolved', { trailing: true }))),
     conflictInfoOpen && h(ToModal, { title: 'How blackout conflicts get resolved', onClose: () => setConflictInfoOpen(false) },
       div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13, color: 'var(--text2)', lineHeight: 1.6 } },
-        div(null, 'Each blackout window names the minimum role level allowed to approve a request that falls inside it -- set in Admin > Policies.'),
+        div(null, 'Each blackout window names the minimum role level allowed to approve a request that falls inside it. Time Off admins set these in Settings > Blackout Dates.'),
         div(null, 'A request inside the window is flagged for its approver, who also sees who else is already off those same dates (never shown to the requester).'),
         div(null, 'If the approver is senior enough, they get an "Override & Approve" option; otherwise the window simply can\'t be overridden by them, and the request needs someone more senior.'),
       )),
@@ -5376,7 +5380,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
               borderBottom: idx < blackouts.length - 1 ? '.5px solid var(--bdr)' : 'none',
               background: idx % 2 ? 'var(--surf2)' : 'transparent',
             } },
-              span({ style: { fontSize: 12.5, fontWeight: 700 } }, `${fmtDate(b.startDate)} – ${fmtDate(b.endDate)}`),
+              span({ style: { fontSize: 12.5, fontWeight: 700 } }, blackoutRange(b)),
               span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sName(unpadLoc(b.loc)) : 'Org-wide'),
               span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.reason || '—'),
               b.requiresLevel != null
@@ -5478,7 +5482,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
           borderBottom: idx < blackouts.length - 1 ? '.5px solid var(--bdr)' : 'none',
           background: editingId === b.id ? 'rgba(245,188,0,.08)' : idx % 2 ? 'var(--surf2)' : 'transparent',
         } },
-          span({ style: { fontSize: 12.5, fontWeight: 700 } }, `${fmtDate(b.startDate)} – ${fmtDate(b.endDate)}`),
+          span({ style: { fontSize: 12.5, fontWeight: 700 } }, blackoutRange(b)),
           span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sName(unpadLoc(b.loc)) : 'Org-wide'),
           span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.reason || '—'),
           b.requiresLevel != null
