@@ -34,8 +34,10 @@ const GREEN  = '#34d399';
 function ErrBox({ msg }) {
   if (!msg) return null;
   return div({
-    style: { fontSize: 11, color: 'var(--crit)', padding: '6px 10px',
-      background: '#1c0a0a', borderRadius: R, border: '1px solid #7f1d1d' }
+    // Theme tokens, not a fixed dark red: on the light sign-in card the old box was dark red text on near-black.
+    role: 'alert',
+    style: { fontSize: 12.5, lineHeight: 1.5, fontWeight: 600, color: TEXT, padding: '8px 11px',
+      background: 'color-mix(in srgb, var(--crit) 9%, var(--surf,#10172a))', borderRadius: R, border: '1.5px solid var(--crit)' }
   }, msg);
 }
 
@@ -400,6 +402,13 @@ function ForgotOTPScreen({ email, onVerified, onBack, codeWasSent = true }) {
 }
 
 // ── Screen B3: Set new password (shown after OTP verify, before app access) ────
+// Commonly used and leaked passwords are refused by the sign-in service (its leaked-password check), which nothing on the screen said.
+// Measured 2026-12-30: a first-time user had five tries turned down in a row before one was accepted.
+function PasswordTip() {
+  return div({ 'data-testid': 'password-tip', style: { fontSize: 11.5, color: TEXT2, lineHeight: 1.55 } },
+    'Use at least 8 characters. Common passwords get turned down, like a name and a year or 12345678. Three unrelated words and a number work well.');
+}
+
 function SetPasswordScreen({ onDone, onSaving, required = false }) {
   const [pass,    setPass]    = useState('');
   const [confirm, setConfirm] = useState('');
@@ -423,6 +432,7 @@ function SetPasswordScreen({ onDone, onSaving, required = false }) {
       required
         ? 'Set a password to continue. From now on, sign in with your email and this password.'
         : 'Identity verified. Set a password now so you can sign in directly next time.'),
+    h(PasswordTip),
     h(TextInput, { label: 'New Password', type: 'password', value: pass, onChange: setPass,
       placeholder: 'Min. 8 characters', autoFocus: true, autoComplete: 'new-password' }),
     h(TextInput, { label: 'Confirm Password', type: 'password', value: confirm, onChange: setConfirm,
@@ -621,7 +631,15 @@ export function AuthGate({ children }) {
     // BEFORE it is ever exposed to `children`; 'SIGNED_IN' (a genuine fresh sign-in completing
     // this page load) runs onFreshSignIn's bookkeeping instead and is never itself gated — it IS
     // the fresh sign-in the gate exists to require.
+    //
+    // A saved session past its hour is renewed over the network BEFORE supabase-js reports it, so TOKEN_REFRESHED reaches this
+    // listener first and INITIAL_SESSION (which carries the same renewed session and is what the gate runs on) comes after. Letting the
+    // renewal open the app showed a Time Off-only person the full app, and started its data loads, until the gate signed them out
+    // (2026-12-30). So nothing but a sign-in or sign-out may open the app until the restored session has been decided.
+    let restoredDecided = false;
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
+      if (_event === 'SIGNED_IN' || _event === 'SIGNED_OUT') restoredDecided = true;
+      else if (_event !== 'INITIAL_SESSION' && !restoredDecided) return;
       // Decided synchronously, before any await, so ordering of concurrent events cannot matter.
       // An emailed link that just landed IS a fresh sign-in, even when reported as a restored session.
       const linkLanding = _event === 'INITIAL_SESSION' && isLinkLanding(s);
@@ -688,6 +706,7 @@ export function AuthGate({ children }) {
           setPwRequired(false); setPendingPwSet(false);
         }
         if (cancelled) return;
+        restoredDecided = true;
         setSession(s);
         setLoading(false);
         // If sign-out happens while pendingPwSet/pendingConsent, clear those too
@@ -871,6 +890,7 @@ export function ChangePasswordBtn({ style = {} }) {
                 placeholder: 'The one you use now', autoFocus: true, autoComplete: 'current-password' }),
               h(TextInput, { label: 'New Password', type: 'password', value: pass, onChange: setPass,
                 placeholder: 'At least 8 characters', autoFocus: !askCurrent, autoComplete: 'new-password' }),
+              h(PasswordTip),
               h(TextInput, { label: 'Confirm Password', type: 'password', value: confirm, onChange: setConfirm,
                 placeholder: 'Re-enter password', autoComplete: 'new-password' }),
               h(ErrBox, { msg: error }),

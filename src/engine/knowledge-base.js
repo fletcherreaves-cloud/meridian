@@ -152,7 +152,7 @@ const KB_ARTICLES = {
       '### 1. Sign in the first time',
       '1. Look for an email from **Time Off** with the subject **Your Time Off sign-in link**. It goes to the email address on file for you in LifeLenz.',
       '2. Tap the button in that email. The link is good for 7 days and works once.',
-      '3. Choose a password of at least 8 characters, type it again, and tap **Set Password & Enter**.',
+      '3. Choose a password of at least 8 characters, type it again, and tap **Set Password & Enter**. Common passwords get turned down, like a name and a year. Three unrelated words and a number work well.',
       '4. After that, sign in with your email and that password.',
       '![Choose your password](/guide/set-password.jpg)',
       '',
