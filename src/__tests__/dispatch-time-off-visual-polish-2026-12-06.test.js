@@ -92,25 +92,23 @@ describe('blackoutOverrideInfo', () => {
   const request = { id: 'req-1', loc: '3708', startDate: '2026-12-10', endDate: '2026-12-12' };
 
   it('returns null when the dates do not fall in any blackout window', () => {
-    const out = blackoutOverrideInfo({ request, blackouts: [{ loc: '3708', startDate: '2026-01-01', endDate: '2026-01-05', requiresLevel: null }], requests: [], profilesById: {}, myLevel: 1 });
+    const out = blackoutOverrideInfo({ request, blackouts: [{ loc: '3708', startDate: '2026-01-01', endDate: '2026-01-05', overridePersonIds: [] }], requests: [], profilesById: {}, myId: 'me' });
     expect(out).toBeNull();
   });
 
-  it('requiresLevel===null (no override allowed, period) never offers an override regardless of seniority', () => {
-    const out = blackoutOverrideInfo({ request, blackouts: [{ loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', requiresLevel: null }], requests: [], profilesById: {}, myLevel: 1 });
+  it('nobody picked: no override for anyone, whatever their role', () => {
+    const out = blackoutOverrideInfo({ request, blackouts: [{ loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', overridePersonIds: [] }], requests: [], profilesById: {}, myId: 'me' });
     expect(out.canOverride).toBe(false);
   });
 
-  it('a viewer senior enough (numerically at or below requiresLevel) CAN override', () => {
-    // requiresLevel 3 ('do' and above); myLevel 3 ('do' itself) qualifies.
-    const out = blackoutOverrideInfo({ request, blackouts: [{ loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', requiresLevel: 3, reason: 'holiday lock' }], requests: [], profilesById: {}, myLevel: 3 });
+  it('someone picked on the blackout CAN override', () => {
+    const out = blackoutOverrideInfo({ request, blackouts: [{ loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', overridePersonIds: ['me'], reason: 'holiday lock' }], requests: [], profilesById: {}, myId: 'me' });
     expect(out.canOverride).toBe(true);
     expect(out.conflicts[0].reason).toBe('holiday lock');
   });
 
-  it('a viewer NOT senior enough (numerically above requiresLevel) cannot override', () => {
-    // requiresLevel 3; myLevel 6 ('gm') is less senior (higher number) -- no override.
-    const out = blackoutOverrideInfo({ request, blackouts: [{ loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', requiresLevel: 3 }], requests: [], profilesById: {}, myLevel: 6 });
+  it('someone not picked cannot override', () => {
+    const out = blackoutOverrideInfo({ request, blackouts: [{ loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', overridePersonIds: ['someone'] }], requests: [], profilesById: {}, myId: 'me' });
     expect(out.canOverride).toBe(false);
   });
 
@@ -123,7 +121,7 @@ describe('blackoutOverrideInfo', () => {
       { id: 'req-5', personId: 'p5', loc: '3708', startDate: '2026-12-11', endDate: '2026-12-11', status: 'denied' }, // denied, excluded
     ];
     const profilesById = { p2: { name: 'Jordan Rivera' }, p3: { name: 'Should Not Appear' }, p4: { name: 'Also Should Not Appear' }, p5: { name: 'Denied Person' } };
-    const out = blackoutOverrideInfo({ request, blackouts: [{ loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', requiresLevel: null }], requests, profilesById, myLevel: 1 });
+    const out = blackoutOverrideInfo({ request, blackouts: [{ loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', overridePersonIds: [] }], requests, profilesById, myId: 'me' });
     expect(out.others).toEqual(['Jordan Rivera']);
   });
 });
@@ -147,12 +145,12 @@ describe('ApprovalsTab render -- KPI row and blackout treatment actually reach t
     expect(numbers).toContain('1');
   });
 
-  it('shows the blackout banner + "Override & Approve" for a senior-enough viewer, and the "also off" names', async () => {
+  it('shows the blackout banner + "Override & Approve" for someone picked on it, and the "also off" names', async () => {
     const requests = [
       { id: 'req-1', personId: 'p1', status: 'pending', loc: '3708', startDate: '2026-12-10', endDate: '2026-12-12', daysRequested: 3, bucket: 'vacation' },
       { id: 'req-2', personId: 'p2', status: 'approved', loc: '3708', startDate: '2026-12-11', endDate: '2026-12-11', daysRequested: 1, bucket: 'pto' },
     ];
-    const blackouts = [{ id: 'bo1', loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', requiresLevel: 3, reason: 'Christmas blackout' }];
+    const blackouts = [{ id: 'bo1', loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', overridePersonIds: ['me'], reason: 'Christmas blackout' }];
     const profilesById = { p1: { name: 'Requester One', role: 'gm' }, p2: { name: 'Teammate Two' } };
     const { container } = await mount(h(ApprovalsTab, { me: { id: 'me', role: 'do' }, requests, profilesById, blackouts, onDecided: () => {} }));
     expect(container.textContent).toContain('Christmas blackout');
@@ -160,12 +158,14 @@ describe('ApprovalsTab render -- KPI row and blackout treatment actually reach t
     expect(container.textContent).toContain('Override & Approve');
   });
 
-  it('shows "not senior enough" messaging instead of an override button for a junior viewer', async () => {
+  it('someone not picked gets no way to approve, and is told who can', async () => {
     const requests = [{ id: 'req-1', personId: 'p1', status: 'pending', loc: '3708', startDate: '2026-12-10', endDate: '2026-12-12', daysRequested: 3, bucket: 'vacation' }];
-    const blackouts = [{ id: 'bo1', loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', requiresLevel: 3 }];
-    const { container } = await mount(h(ApprovalsTab, { me: { id: 'me', role: 'gm' }, requests, profilesById: { p1: { name: 'Requester One' } }, blackouts, onDecided: () => {} }));
+    const blackouts = [{ id: 'bo1', loc: '3708', startDate: '2026-12-01', endDate: '2026-12-31', overridePersonIds: ['p9'] }];
+    const { container } = await mount(h(ApprovalsTab, { me: { id: 'me', role: 'admin' }, requests, profilesById: { p1: { name: 'Requester One' }, p9: { name: 'Picked Person' } }, blackouts, onDecided: () => {} }));
     expect(container.textContent).not.toContain('Override & Approve');
-    expect(container.textContent).toContain('isn’t senior enough');
+    expect(container.textContent).toContain('Only Picked Person can override it.');
+    expect(container.querySelector('button[title="Approve"]')).toBeNull();
+    expect(container.querySelector('button[title="Deny"]')).toBeTruthy();
   });
 });
 

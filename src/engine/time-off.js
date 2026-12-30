@@ -2685,7 +2685,7 @@ const _AUDIT_ACTION_LABEL = {
   'request.award': 'Time off awarded',
   'balance.adjust': 'Balance adjusted', 'balance.auto_grant': 'Balance auto-granted',
   'balance_change.propose': 'Balance change proposed', 'balance_change.approve': 'Balance change approved', 'balance_change.deny': 'Balance change denied',
-  'admin.grant': 'Admin access granted', 'admin.revoke': 'Admin access revoked', 'admin.force_relogin': 'Forced fresh sign-in',
+  'admin.grant': 'Admin access granted', 'admin.revoke': 'Admin access revoked', 'admin.force_relogin': 'Forced fresh sign-in', 'admin.require_new_password': 'New password required', 'profile.new_password_set': 'New password chosen',
   'account.mark_transfer': 'Marked as store transfer', 'account.deactivate': 'Account deactivated', 'account.reactivate': 'Account reactivated',
   'exception.dismiss': 'Sync exception dismissed', 'exception.dismiss_undo': 'Sync exception un-dismissed',
   'exception.recent_hide': 'Cleared from Recently actioned', 'exception.recent_unhide': 'Restored to Recently actioned',
@@ -2788,6 +2788,10 @@ export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf 
     // useless -- it didn't even say who. targetId IS the person, so this needs no payload at all.
     case 'admin.force_relogin':
       return `Required ${nameOf(targetId)} to sign in fresh on next load`;
+    case 'admin.require_new_password':
+      return `Asked ${nameOf(targetId)} to choose a new password`;
+    case 'profile.new_password_set':
+      return `${nameOf(targetId)} chose a new password`;
     case 'account.mark_transfer':
       return `Marked ${_fld(after, 'name') || nameOf(targetId)} as a store transfer`;
     case 'account.deactivate':
@@ -2814,7 +2818,8 @@ export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf 
     case 'blackout.edit': {
       if (_fld(after, 'deleted')) return 'Deleted a blackout date';
       const when = dateRange(_fld(after, 'start_date'), _fld(after, 'end_date'));
-      return `Set a blackout date${_fld(after, 'loc') ? ` for ${storeLabelOf(_fld(after, 'loc'))}` : ' (org-wide)'}` + (when ? ` (${when})` : '');
+      return `Set a blackout date${_fld(after, 'loc') ? ` for ${storeLabelOf(_fld(after, 'loc'))}` : ' (org-wide)'}` + (when ? ` (${when})` : '')
+        + (Array.isArray(_fld(after, 'override_person_ids')) ? (after.override_person_ids.length ? `. Can override: ${after.override_person_ids.map(nameOf).join(', ')}` : '. No overrides') : '');
     }
     case 'benefit_tier.edit':
       if (_fld(after, 'deleted')) return 'Deleted a benefit tier';
@@ -2849,6 +2854,7 @@ export function auditEntrySubjectPersonId(entry) {
   switch (action) {
     case 'request.draft_save': case 'request.draft_expired':
     case 'admin.grant': case 'admin.revoke': case 'account.mark_transfer':
+    case 'admin.force_relogin': case 'admin.require_new_password': case 'profile.new_password_set':
     case 'account.deactivate': case 'account.reactivate':
       return targetId || null;
     case 'balance.adjust': case 'balance.auto_grant':

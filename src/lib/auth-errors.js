@@ -14,6 +14,7 @@
 // never exercised there before): "already registered" (Supabase's real message when the new
 // address belongs to another account already) and "unable to validate email address" (Supabase's
 // real message for a malformed address the client-side regex didn't already catch).
+import { PASSWORD_RULE } from './password-rule.js';
 export function friendlyAuthError(err) {
   if (!err) return '';
   const m = (err.message || '').toLowerCase();
@@ -30,6 +31,9 @@ export function friendlyAuthError(err) {
   // Supabase's leaked-password check: "Password is known to be weak and easy to guess, please choose a different one."
   if (m.includes('easy to guess') || m.includes('known to be weak'))
     return 'That password is too common or has shown up in a data leak somewhere, so it can\'t be used. Try three unrelated words and a number.';
+  // The sign-in service's own wording for the letters-and-numbers rule lists every allowed character.
+  if (m.includes('password should contain') || m.includes('password should be at least'))
+    return PASSWORD_RULE;
   if (m.includes('same password'))
     return 'New password must be different from the current one.';
   if (m.includes('already registered') || m.includes('already been registered') || m.includes('already exists'))

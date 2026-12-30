@@ -43,13 +43,13 @@ async function mount(el) {
   return { container, root };
 }
 
-const ORG_ROW = { id: 'bo1', loc: null, startDate: '2026-12-20', endDate: '2026-12-27', reason: 'Christmas blackout', requiresLevel: 3 };
-const STORE_ROW = { id: 'bo2', loc: '0003708', startDate: '2026-11-01', endDate: '2026-11-05', reason: 'Remodel', requiresLevel: null };
+const ORG_ROW = { id: 'bo1', loc: null, startDate: '2026-12-20', endDate: '2026-12-27', reason: 'Christmas blackout', overridePersonIds: [] };
+const STORE_ROW = { id: 'bo2', loc: '0003708', startDate: '2026-11-01', endDate: '2026-11-05', reason: 'Remodel', overridePersonIds: [] };
 
 beforeEach(() => { saveTimeOffBlackoutDate.mockClear(); deleteTimeOffBlackoutDate.mockClear(); });
 
 describe('AdminBlackoutsTab -- edit', () => {
-  it('clicking Edit on an org-wide row loads its real dates/reason/override level into the form', async () => {
+  it('clicking Edit on an org-wide row loads its real dates and reason into the form', async () => {
     const { container } = await mount(h(AdminBlackoutsTab, { blackouts: [ORG_ROW], onChanged: vi.fn() }));
     const editBtns = [...container.querySelectorAll('button')].filter(b => b.textContent === 'Edit');
     expect(editBtns.length).toBe(1);

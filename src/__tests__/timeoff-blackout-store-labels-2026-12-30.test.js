@@ -14,9 +14,9 @@ import { TeamCalendarTab, AdminBlackoutsTab } from '../views/time-off.js';
 import { blackoutConflicts } from '../engine/time-off.js';
 
 const ROWS = [
-  { id: 'a', loc: '5183', startDate: '2027-01-20', endDate: '2027-01-27', reason: 'RGR visit', requiresLevel: null },
-  { id: 'b', loc: '33109', startDate: '2027-01-26', endDate: '2027-02-10', reason: 'RGR visit', requiresLevel: null },
-  { id: 'c', loc: null, startDate: '2027-01-29', endDate: '2027-01-29', reason: 'Company day', requiresLevel: null },
+  { id: 'a', loc: '5183', startDate: '2027-01-20', endDate: '2027-01-27', reason: 'RGR visit', overridePersonIds: [] },
+  { id: 'b', loc: '33109', startDate: '2027-01-26', endDate: '2027-02-10', reason: 'RGR visit', overridePersonIds: [] },
+  { id: 'c', loc: null, startDate: '2027-01-29', endDate: '2027-01-29', reason: 'Company day', overridePersonIds: [] },
 ];
 let root, box;
 const mount = async el => { box = document.createElement('div'); document.body.appendChild(box); root = createRoot(box); await act(async () => root.render(el)); };

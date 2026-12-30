@@ -10983,6 +10983,22 @@ export async function adminForceRelogin(targetUserId) {
   return { error: null };
 }
 
+// Ask someone to choose a new password at their next sign-in or app open (owner, 2026-12-30). Super admins only, checked in the
+// database (admin_require_new_password). AuthGate.js shows the screen and clears the flag once they have saved one.
+export async function adminRequireNewPassword(targetUserId) {
+  if (!supabase || !targetUserId) return { error: 'missing target user' };
+  const { error } = await supabase.rpc('admin_require_new_password', { target_user_id: targetUserId });
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'admin.require_new_password', targetType: 'profiles', targetId: targetUserId });
+  return { error: null };
+}
+export async function clearNewPasswordRequired() {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { error } = await supabase.rpc('clear_new_password_required');
+  if (!error) await writeTimeOffAuditLog({ action: 'profile.new_password_set', targetType: 'profiles', targetId: await _currentUid() });
+  return { error: error?.message || null };
+}
+
 // Self-clear -- called from AuthGate.js the moment a real fresh sign-in completes. Returns
 // {cleared} so the caller can log an audit entry only when a pending flag genuinely existed, not
 // on every ordinary login (every fresh sign-in calls this; most of the time there's nothing to
@@ -11821,14 +11837,14 @@ export async function decideTimeOffApprovalStep({ id, decision, comment }) {
 export async function loadTimeOffBlackoutDates() {
   if (!supabase) return [];
   const { data, error } = await supabase.from('time_off_blackout_dates')
-    .select('id, loc, start_date, end_date, reason, requires_level').order('start_date', { ascending: true });
+    .select('id, loc, start_date, end_date, reason, override_person_ids').order('start_date', { ascending: true });
   if (error) { console.warn('[time_off_blackout_dates] load error:', error.message); return []; }
-  return (data || []).map(r => ({ id: r.id, loc: r.loc, startDate: r.start_date, endDate: r.end_date, reason: r.reason, requiresLevel: r.requires_level }));
+  return (data || []).map(r => ({ id: r.id, loc: r.loc, startDate: r.start_date, endDate: r.end_date, reason: r.reason, overridePersonIds: r.override_person_ids || [] }));
 }
 
-export async function saveTimeOffBlackoutDate({ id, loc, startDate, endDate, reason, requiresLevel }) {
+export async function saveTimeOffBlackoutDate({ id, loc, startDate, endDate, reason, overridePersonIds = [] }) {
   if (!supabase) return { error: 'Supabase not configured' };
-  const row = { loc: loc || null, start_date: startDate, end_date: endDate, reason: reason || null, requires_level: requiresLevel ?? null };
+  const row = { loc: loc || null, start_date: startDate, end_date: endDate, reason: reason || null, override_person_ids: overridePersonIds };
   if (id) row.id = id;
   const { error } = await supabase.from('time_off_blackout_dates').upsert(row, { onConflict: 'id' });
   if (error) return { error: error.message };

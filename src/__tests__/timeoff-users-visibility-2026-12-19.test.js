@@ -11,7 +11,7 @@ import { isOmRow } from '../views/time-off.js';
 import { omGroups } from '../constants.js';
 
 // Columns signed-in users may SELECT on public.profiles (column-level grants, measured live 2026-12-19).
-const GRANTED = new Set(['accessible_locs', 'created_at', 'disabled_at', 'email', 'force_relogin_at', 'hire_date', 'id',
+const GRANTED = new Set(['accessible_locs', 'new_password_required_at', 'created_at', 'disabled_at', 'email', 'force_relogin_at', 'hire_date', 'id',
   'is_developer', 'job_title_code', 'job_title_started_at', 'merged_into', 'name', 'notification_consent',
   'notification_consent_at', 'org', 'person', 'phone', 'phone_source', 'phone_verified_at', 'position_tag', 'role',
   'tenant_id', 'is_test']);

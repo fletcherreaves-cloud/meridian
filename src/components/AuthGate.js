@@ -1,9 +1,10 @@
 // @ts-nocheck
 import * as React from 'react';
-import { supabase, checkCurrentPassword, logAppAccess, setNotificationConsent, loadPanelAccessOverrides, clearForceRelogin, writeTimeOffAuditLog } from '../lib/supabase.js';
+import { supabase, checkCurrentPassword, logAppAccess, setNotificationConsent, loadPanelAccessOverrides, clearForceRelogin, clearNewPasswordRequired, writeTimeOffAuditLog } from '../lib/supabase.js';
 import { IOS_INSTALL_HINT, detectPushCapability, subscribeToPush } from '../lib/push-subscribe.js';
 import { TOUR_PENDING_FLAG_KEY } from './OnboardingTour.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
+import { PASSWORD_RULE, passwordProblem } from '../lib/password-rule.js';
 import { clearDeviceDataCache, claimSnapshotOwner } from '../lib/device-cache.js';
 import { canSeePanel, getOrgRoles, getGloballyDisabledPanels } from '../engine/permissions.js';
 import { isRestrictedToTimeOffOnly } from '../app/panel-registry.js';
@@ -177,7 +178,7 @@ export async function resolveSessionSecurityGate(userId, { fresh = false } = {})
   if (!supabase || !userId) return { mustReauth: false };
   setLeanTimeOffStartup(userId, false);   // decided again below, only once the profile + overrides are read
   try {
-    const { data: prof } = await supabase.from('profiles').select('role, force_relogin_at, merged_into, disabled_at').eq('id', userId).maybeSingle();
+    const { data: prof } = await supabase.from('profiles').select('role, force_relogin_at, merged_into, disabled_at, new_password_required_at').eq('id', userId).maybeSingle();
     if (!prof) return { mustReauth: false };
 
     // #0 — profile merge/dedup (2026-12-12): this profile was the DUPLICATE side of a merge, or
@@ -193,7 +194,9 @@ export async function resolveSessionSecurityGate(userId, { fresh = false } = {})
     // #2 — one-shot admin flag always wins outright; it's cleared the instant a fresh sign-in
     // happens (onFreshSignIn below), so by definition reaching here with it still set means no
     // fresh sign-in has occurred since the admin requested one.
-    if (prof.force_relogin_at) return { mustReauth: true, reason: 'admin_force_relogin' };
+    // An admin asked for a new password: independent of the reasons below, so it rides along with every answer.
+    const pw = prof.new_password_required_at ? { newPassword: true } : {};
+    if (prof.force_relogin_at) return { mustReauth: true, reason: 'admin_force_relogin', ...pw };
 
     // #1 — Time-Off-only lockdown, same canSeePanel/panel_access_overrides pipeline App.js's
     // own timeOffOnlyRestricted uses (roles/overrides/globalList — see that pipeline's own
@@ -208,10 +211,10 @@ export async function resolveSessionSecurityGate(userId, { fresh = false } = {})
     rememberSignInApp(_timeOffOnly);               // the screens around sign-in say Time Off or Meridian (lib/sign-in-app.js)
     if (_timeOffOnly && !hasFreshLoginProof(userId)) {
       // Signed in properly in another open tab of this browser: this tab may use that sign-in.
-      if (!fresh && await askOtherTabs(userId)) { writeFreshLoginProof(userId); return { mustReauth: false }; }
-      return { mustReauth: true, reason: 'timeoff_only' };
+      if (!fresh && await askOtherTabs(userId)) { writeFreshLoginProof(userId); return { mustReauth: false, ...pw }; }
+      return { mustReauth: true, reason: 'timeoff_only', ...pw };
     }
-    return { mustReauth: false };
+    return { mustReauth: false, ...pw };
   } catch (e) {
     console.warn('[session-security] gate check failed, allowing through:', e?.message || e);
     return { mustReauth: false };
@@ -402,14 +405,11 @@ function ForgotOTPScreen({ email, onVerified, onBack, codeWasSent = true }) {
 }
 
 // ── Screen B3: Set new password (shown after OTP verify, before app access) ────
-// Commonly used and leaked passwords are refused by the sign-in service (its leaked-password check), which nothing on the screen said.
-// Measured 2026-12-30: a first-time user had five tries turned down in a row before one was accepted.
 function PasswordTip() {
-  return div({ 'data-testid': 'password-tip', style: { fontSize: 11.5, color: TEXT2, lineHeight: 1.55 } },
-    'Use at least 8 characters. Common passwords get turned down, like a name and a year or 12345678. Three unrelated words and a number work well.');
+  return div({ 'data-testid': 'password-tip', style: { fontSize: 11.5, color: TEXT2, lineHeight: 1.55 } }, PASSWORD_RULE);
 }
 
-function SetPasswordScreen({ onDone, onSaving, required = false }) {
+function SetPasswordScreen({ onDone, onSaving, required = false, asked = false }) {
   const [pass,    setPass]    = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
@@ -417,7 +417,8 @@ function SetPasswordScreen({ onDone, onSaving, required = false }) {
 
   const submit = async e => {
     e.preventDefault();
-    if (pass.length < 8) { setError('Password must be at least 8 characters.'); return; }
+    const bad = passwordProblem(pass);
+    if (bad) { setError(bad); return; }
     if (pass !== confirm) { setError('Passwords do not match.'); return; }
     setLoading(true); setError('');
     onSaving?.(true);
@@ -429,7 +430,8 @@ function SetPasswordScreen({ onDone, onSaving, required = false }) {
 
   return h('form', { onSubmit: submit, style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.6 } },
-      required
+      asked ? 'Please choose a password to continue. You will use it the next time you sign in.'
+      : required
         ? 'Set a password to continue. From now on, sign in with your email and this password.'
         : 'Identity verified. Set a password now so you can sign in directly next time.'),
     h(PasswordTip),
@@ -439,7 +441,7 @@ function SetPasswordScreen({ onDone, onSaving, required = false }) {
       placeholder: 'Re-enter password', autoComplete: 'new-password' }),
     h(ErrBox, { msg: error }),
     h(PrimaryBtn, { loading, disabled: !pass || !confirm }, 'Set Password & Enter'),
-    required ? null : div({ style: { textAlign: 'center', fontSize: 11, color: TEXT3 } },
+    required || asked ? null : div({ style: { textAlign: 'center', fontSize: 11, color: TEXT3 } },
       'You can also skip this and set a password later in Settings.')
   );
 }
@@ -608,6 +610,8 @@ export function AuthGate({ children }) {
   // Is THIS tab showing the forced set-password screen, and is it the one saving right now? A second
   // open tab gets the same events; without this it kept demanding a password already set elsewhere.
   const pwRequiredRef = useRef(false);
+  const [pwAsked, setPwAsked] = useState(false);   // an admin asked this person for a new password
+  const pwAskedRef    = useRef(false);
   const pwSavingRef   = useRef(false);
 
   useEffect(() => {
@@ -647,12 +651,14 @@ export function AuthGate({ children }) {
       if (_event === 'SIGNED_OUT') { authedUserId = null; clearDeviceDataCache({ signOut: true }).catch(() => {}); } // shared device: the next person starts from nothing
       else if (s?.user?.id && (_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN' || _event === 'TOKEN_REFRESHED')) authedUserId = s.user.id;
       (async () => {
+        let newPassword = false;
         // BEFORE anything mounts App (which seeds ds from the OPFS snapshot): a snapshot that belongs to someone else is discarded.
         if ((_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN') && s?.user?.id) await claimSnapshotOwner(s.user.id).catch(() => {});
         if (_event === 'INITIAL_SESSION' && s) {
           if (linkLanding) writeFreshLoginProof(s.user.id);
           const gate = await resolveSessionSecurityGate(s.user.id);
           if (cancelled) return;
+          newPassword = !!gate.newPassword;
           if (gate.reason === 'merged') {
             await supabase.auth.signOut().catch(() => {});
             if (cancelled) return;
@@ -678,6 +684,7 @@ export function AuthGate({ children }) {
           // all, not even a fleeting one.
           const gate = await resolveSessionSecurityGate(s.user.id, { fresh: true });
           if (cancelled) return;
+          newPassword = !!gate.newPassword;
           if (gate.reason === 'merged') {
             await supabase.auth.signOut().catch(() => {});
             if (cancelled) return;
@@ -695,13 +702,14 @@ export function AuthGate({ children }) {
           }
         }
         if (cancelled) return;
+        if (newPassword) { pwAskedRef.current = true; setPwAsked(true); setPendingPwSet(true); }
         // Signed in from an emailed link with no password yet: set one before entering the app.
         if ((_event === 'INITIAL_SESSION' || _event === 'SIGNED_IN') && mustSetPasswordAfterSignIn(s) && !(await passwordAlreadySet(s))) {
           if (cancelled) return;
           pwRequiredRef.current = true;
           setPwRequired(true);
           setPendingPwSet(true);
-        } else if (pwRequiredRef.current && !pwSavingRef.current && s?.user?.user_metadata?.password_set === true) {
+        } else if (pwRequiredRef.current && !pwAskedRef.current && !pwSavingRef.current && s?.user?.user_metadata?.password_set === true) {
           pwRequiredRef.current = false; // set in another tab: stop asking here
           setPwRequired(false); setPendingPwSet(false);
         }
@@ -710,7 +718,7 @@ export function AuthGate({ children }) {
         setSession(s);
         setLoading(false);
         // If sign-out happens while pendingPwSet/pendingConsent, clear those too
-        if (!s) { pwRequiredRef.current = false; pwSavingRef.current = false; setPendingPwSet(false); setPwRequired(false); setPendingConsent(false); setScreen('login'); }
+        if (!s) { pwAskedRef.current = false; setPwAsked(false); pwRequiredRef.current = false; pwSavingRef.current = false; setPendingPwSet(false); setPwRequired(false); setPendingConsent(false); setScreen('login'); }
         // Owner request 2026-10-17 (app_access_log) — log only a REAL credential-based sign-in,
         // never INITIAL_SESSION (an already-persisted session restored on page load/refresh) or
         // TOKEN_REFRESHED (a silent background renewal). Best-effort, never blocks auth.
@@ -752,9 +760,15 @@ export function AuthGate({ children }) {
   if (session && pendingPwSet) {
     return h(LoginCard, { signedIn: true },
       h(SetPasswordScreen, {
-        required: pwRequired,
+        required: pwRequired, asked: pwAsked,
         onSaving: on => { pwSavingRef.current = on; },
-        onDone: () => { pwRequiredRef.current = false; pwSavingRef.current = false; setPendingPwSet(false); setPwRequired(false); setPendingConsent(true); setScreen('login'); }
+        onDone: () => {
+          // Someone asked for a new password already has the app: no alerts question again. A failed clear just asks once more.
+          if (pwAskedRef.current) clearNewPasswordRequired().catch(() => {});
+          setPendingConsent(!pwAskedRef.current || pwRequiredRef.current);
+          pwRequiredRef.current = false; pwAskedRef.current = false; pwSavingRef.current = false;
+          setPendingPwSet(false); setPwRequired(false); setPwAsked(false); setScreen('login');
+        }
       })
     );
   }
@@ -827,9 +841,9 @@ export function ChangePasswordBtn({ style = {} }) {
 
   const submit = async e => {
     e.preventDefault();
-    if (pass.length < 8)   { setError('Password must be at least 8 characters.'); return; }
+    const bad = passwordProblem(pass);
+    if (bad) { setError(bad); return; }
     if (pass !== confirm)  { setError('Passwords do not match.'); return; }
-    if (askCurrent && pass === current) { setError('That is already your password. Choose a different one.'); return; }
     setLoading(true); setError('');
     if (askCurrent) {
       const chk = await checkCurrentPassword(account.email, current).catch(e2 => ({ ok: false, error: e2 }));
@@ -840,8 +854,7 @@ export function ChangePasswordBtn({ style = {} }) {
         return;
       }
     }
-    const { error: err } = await supabase.auth.updateUser({ password: pass, data: PASSWORD_SET_METADATA })
-      .catch(e2 => ({ error: e2 }));
+    const { error: err } = await savePassword(pass).catch(e2 => ({ error: e2 }));
     setLoading(false);
     if (err) setError(friendlyAuthError(err));
     else     setSuccess(true);
