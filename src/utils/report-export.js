@@ -61,6 +61,41 @@ export async function exportReportXLSX({ filename, sheetName, headers, rows }) {
 // fillColor takes [r,g,b], not a hex string.
 const _PDF_ACCENT_RGB = [245, 188, 0];
 
+// Column spacing (owner report, 2026-12-30: "Statu/s", "2026-12-3/0"). autoTable keeps words whole only while every column's
+// longest word fits; one long email address breaks that and it then shrinks EVERY column, splitting dates and headers.
+// So the widths are set here: every column gets its longest word (a word wider than _PDF_LONG_WORD may wrap, so one odd value
+// can't claim half the page), at the largest font where that fits, and the space left goes to columns whose text
+// still wraps.
+const _PDF_FONTS = [8, 7.5, 7];
+const _PDF_LONG_WORD = 46; // mm; about 34 characters at size 8
+/** `measure(text, fontSize, isHeader)` returns mm. Returns { fontSize, widths }, widths summing to at most `availWidth`. */
+export function pdfColumnPlan({ headers, rows, availWidth, padding, measure }) {
+  const pad = padding + 0.3; // rounding room: a word measured exactly to its column would still wrap
+  const widest = (texts, size, isHeader) => texts.reduce((m, t) => Math.max(m, measure(t, size, isHeader)), 0);
+  const words = v => String(v ?? '').split(/\s+/);
+  let fontSize, need;
+  for (fontSize of _PDF_FONTS) {
+    need = headers.map((hd, i) => pad + Math.min(_PDF_LONG_WORD, Math.max(widest(words(hd), fontSize, true), widest(rows.flatMap(r => words(r[i])), fontSize, false))));
+    if (need.reduce((a, b) => a + b, 0) <= availWidth) break;
+  }
+  const total = need.reduce((a, b) => a + b, 0);
+  if (total > availWidth) return { fontSize, widths: shareOut(need, availWidth) }; // smallest font, still too wide: only the widest columns are cut
+  // What each column still needs to hold its longest line whole. Small gaps are filled first ("Signed in" before a long store name).
+  const want = headers.map((hd, i) => Math.max(0, pad + Math.min(_PDF_LONG_WORD, Math.max(widest([String(hd ?? '')], fontSize, true), widest(rows.map(r => String(r[i] ?? '')), fontSize, false))) - need[i]));
+  const extra = shareOut(want, availWidth - total);
+  const over = (availWidth - total - extra.reduce((a, b) => a + b, 0)) / need.length; // everything fits: spread the rest so the table fills the page
+  return { fontSize, widths: need.map((w, i) => w + extra[i] + Math.max(0, over)) };
+}
+// Split `space` between the asks: small ones get all they ask for, the larger ones share what is left equally.
+function shareOut(asks, space) {
+  let left = space, count = asks.length, cap = Infinity;
+  for (const w of [...asks].sort((a, b) => a - b)) {
+    if (w > left / count) { cap = left / count; break; }
+    left -= w; count -= 1;
+  }
+  return asks.map(w => Math.min(w, cap));
+}
+
 /** Builds a real, generated PDF (jsPDF + autoTable, not browser print-to-PDF) and downloads it. */
 export async function exportReportPDF({ filename, title, subtitle, headers, rows }) {
   const { jsPDF, autoTable } = await loadJsPDF();
@@ -72,10 +107,17 @@ export async function exportReportPDF({ filename, title, subtitle, headers, rows
     doc.setTextColor(120);
     doc.text(subtitle, 14, 22);
   }
+  const margin = 14, cellPadding = 1.6;
+  const plan = pdfColumnPlan({
+    headers, rows, availWidth: doc.internal.pageSize.getWidth() - margin * 2, padding: cellPadding * 2,
+    measure: (text, size, isHeader) => { doc.setFont('helvetica', isHeader ? 'bold' : 'normal'); doc.setFontSize(size); return doc.getTextWidth(text); },
+  });
   autoTable(doc, {
     head: [headers], body: rows,
-    startY: subtitle ? 27 : 22,
-    styles: { fontSize: 8 },
+    startY: subtitle ? 27 : 22, margin: { left: margin, right: margin },
+    rowPageBreak: 'avoid', // a person's row stays on one page
+    styles: { fontSize: plan.fontSize, cellPadding },
+    columnStyles: Object.fromEntries(plan.widths.map((cellWidth, i) => [i, { cellWidth }])),
     headStyles: { fillColor: _PDF_ACCENT_RGB, textColor: [20, 20, 20] },
   });
   doc.save(_withExt(filename, 'pdf'));
