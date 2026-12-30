@@ -126,11 +126,11 @@ describe('ApprovalsTab -- a balance-floor refusal from decideTimeOffRequest must
     const blackoutRequests = [
       { id: 'r2', personId: 'p1', status: 'pending', bucket: 'pto', startDate: '2027-03-01', endDate: '2027-03-01', daysRequested: 1, loc: '3708' },
     ];
-    const blackouts = [{ id: 'b1', loc: '3708', startDate: '2027-03-01', endDate: '2027-03-01', reason: 'Spring Break', requiresLevel: 1 }];
+    const blackouts = [{ id: 'b1', loc: '3708', startDate: '2027-03-01', endDate: '2027-03-01', reason: 'Spring Break', overridePersonIds: ['approver'] }];
     const { container } = await mount(h(ApprovalsTab, {
       me: { id: 'approver', role: 'admin' }, requests: blackoutRequests, profilesById, blackouts, onDecided: vi.fn(),
     }));
-    expect(container.textContent).toContain('Falls inside a blackout window');
+    expect(container.textContent).toContain('These dates are blacked out (Spring Break)');
     const overrideBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Override & Approve');
     expect(overrideBtn).toBeTruthy();
     await act(async () => { overrideBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -143,7 +143,7 @@ describe('ApprovalsTab -- a balance-floor refusal from decideTimeOffRequest must
     const blackoutRequests = [
       { id: 'r3', personId: 'p1', status: 'pending', bucket: 'pto', startDate: '2027-03-01', endDate: '2027-03-01', daysRequested: 1, loc: '3708' },
     ];
-    const blackouts = [{ id: 'b1', loc: '3708', startDate: '2027-03-01', endDate: '2027-03-01', reason: 'Spring Break', requiresLevel: 1 }];
+    const blackouts = [{ id: 'b1', loc: '3708', startDate: '2027-03-01', endDate: '2027-03-01', reason: 'Spring Break', overridePersonIds: ['approver'] }];
     const { container } = await mount(h(ApprovalsTab, {
       me: { id: 'approver', role: 'admin' }, requests: blackoutRequests, profilesById, blackouts, onDecided: vi.fn(),
     }));

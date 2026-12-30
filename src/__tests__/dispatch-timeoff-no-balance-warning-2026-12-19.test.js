@@ -45,6 +45,6 @@ describe('request form wiring', () => {
     expect(src).toMatch(/const noBalanceOnFile = reqBal\.missing;/);
     expect(src).toMatch(/if \(noBalanceOnFile\) \{ setMsg\(noBalanceMsg\(bucket, reqBal\.year\)\); return; \}/);
     expect(src).toMatch(/noBalanceOnFile && Banner\(\{ tone: 'crit' \}, noBalanceMsg/);
-    expect(src).toMatch(/holidayBlocked \|\| noBalanceOnFile; return btn/);
+    expect(src).toMatch(/holidayBlocked \|\| noBalanceOnFile \|\| blackoutHard; return btn/);
   });
 });

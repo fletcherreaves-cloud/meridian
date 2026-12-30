@@ -66,7 +66,7 @@ describe('the popup', () => {
   });
   it('a blackout date sends them to the request, where the override rules are', async () => {
     await open('mine', 'approve', { blackouts: [{ id: 'b', loc: '3708', startDate: '2027-03-01', endDate: '2027-03-05', reason: 'Inventory' }] });
-    expect(popup().textContent).toContain('blackout'); expect(popup().querySelector('[data-email-approve]')).toBeNull();
+    expect(popup().textContent).toContain('blacked out (Inventory)'); expect(popup().querySelector('[data-email-approve]')).toBeNull();
   });
   it('a refused decision is not reported as done', async () => {
     const a = vi.fn(); vi.stubGlobal('alert', a); window.alert = a; H.decide.mockResolvedValueOnce({ error: 'no' });

@@ -10,12 +10,13 @@ import { buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const { state, signOutMock, updateUserMock, mockSupabase } = vi.hoisted(() => {
-  const state = { cb: null, overrides: [], role: 'gm', hold: null };
+const { state, clearPw, signOutMock, updateUserMock, mockSupabase } = vi.hoisted(() => {
+  const state = { cb: null, overrides: [], role: 'gm', hold: null, askPw: null };
+  const clearPw = vi.fn().mockResolvedValue({ error: null });
   const signOutMock = vi.fn().mockResolvedValue({ error: null });
   const updateUserMock = vi.fn().mockResolvedValue({ error: null });
   const mockSupabase = {
-    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => { if (state.hold) await state.hold; return { data: { role: state.role }, error: null }; } }) }) }),
+    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => { if (state.hold) await state.hold; return { data: { role: state.role, new_password_required_at: state.askPw }, error: null }; } }) }) }),
     auth: {
       signOut: (...a) => signOutMock(...a),
       updateUser: (...a) => updateUserMock(...a),
@@ -23,7 +24,7 @@ const { state, signOutMock, updateUserMock, mockSupabase } = vi.hoisted(() => {
       onAuthStateChange: cb => { state.cb = cb; return { data: { subscription: { unsubscribe() {} } } }; },
     },
   };
-  return { state, signOutMock, updateUserMock, mockSupabase };
+  return { state, clearPw, signOutMock, updateUserMock, mockSupabase };
 });
 vi.mock('../lib/supabase.js', () => ({
   supabase: mockSupabase,
@@ -31,6 +32,7 @@ vi.mock('../lib/supabase.js', () => ({
   setNotificationConsent: vi.fn().mockResolvedValue({ saved: true }),
   loadPanelAccessOverrides: async () => state.overrides,
   clearForceRelogin: vi.fn().mockResolvedValue({ error: null, cleared: false }),
+  clearNewPasswordRequired: () => clearPw(),
   writeTimeOffAuditLog: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../lib/fresh-login.js', () => ({ isLinkLanding: () => false, askOtherTabs: async () => false, answerOtherTabs: () => () => {} }));
@@ -46,7 +48,7 @@ const settle = () => act(async () => { for (let i = 0; i < 12; i++) await new Pr
 const fire = async (event, s) => { await act(async () => { state.cb(event, s); }); await settle(); };
 
 beforeEach(async () => {
-  appMounts = 0; state.overrides = []; state.role = 'gm'; state.hold = null; sessionStorage.clear(); signOutMock.mockClear();
+  appMounts = 0; state.overrides = []; state.role = 'gm'; state.hold = null; state.askPw = null; clearPw.mockClear(); updateUserMock.mockClear(); sessionStorage.clear(); signOutMock.mockClear();
   Object.defineProperty(window, 'location', { value: { ...window.location, hostname: 'meridianbi.vercel.app' }, writable: true });
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
   await act(async () => { root.render(React.createElement(AuthGate, null, React.createElement(App))); });
@@ -102,7 +104,7 @@ describe('password tips', () => {
     const jwt = 'h.' + btoa(JSON.stringify({ amr: [{ method: 'magiclink' }] })) + '.s';
     await fire('SIGNED_IN', { user: { id: 'u2', user_metadata: {} }, access_token: jwt });
     expect(container.textContent).toContain('Set Password & Enter');
-    expect(container.querySelector('[data-testid="password-tip"]').textContent).toMatch(/Common passwords get turned down/);
+    expect(container.querySelector('[data-testid="password-tip"]').textContent).toBe('Use at least 8 characters, with at least one letter and one number.');
     updateUserMock.mockResolvedValueOnce({ error: { message: RAW } });
     const set = (i, v) => { const el = container.querySelectorAll('input[type="password"]')[i]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
     await act(async () => { set(0, 'Summer2026'); set(1, 'Summer2026'); });
@@ -111,5 +113,26 @@ describe('password tips', () => {
     const box = container.querySelector('[role="alert"]');
     expect(box.textContent).toMatch(/too common/);
     expect(box.getAttribute('style')).not.toMatch(/1c0a0a|28, ?10, ?10/);   // readable on the light sign-in card
+  });
+});
+
+describe('an admin asked for a new password', () => {
+  const type = async v => { for (const i of [0, 1]) await act(async () => { const el = container.querySelectorAll('input[type="password"]')[i]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); }); };
+  const send = async () => { await act(async () => { container.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); }); await settle(); };
+  for (const event of ['INITIAL_SESSION', 'SIGNED_IN']) it(`${event}: asked before the app opens, then straight in once it is saved`, async () => {
+    state.role = 'owner'; state.askPw = '2026-12-30T00:00:00Z';
+    await fire(event, session);
+    expect(appMounts).toBe(0);
+    expect(container.textContent).toContain('Please choose a password to continue');
+    expect(container.textContent).not.toContain('skip');
+    await type('lettersonly'); await send();
+    expect(updateUserMock).not.toHaveBeenCalled(); expect(clearPw).not.toHaveBeenCalled();
+    await type('mcflurry1'); await send();
+    expect(updateUserMock).toHaveBeenCalledTimes(1); expect(clearPw).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('THE APP');
+  });
+  it('nobody asked: no password screen', async () => {
+    state.role = 'owner'; await fire('INITIAL_SESSION', session);
+    expect(container.textContent).toContain('THE APP'); expect(clearPw).not.toHaveBeenCalled();
   });
 });

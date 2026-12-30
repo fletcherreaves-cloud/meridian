@@ -39,7 +39,7 @@ import {
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
   saveFeatureRequest, stagePendingInvite, loadPendingInvites, deletePendingInvites, loadQsrPayPeriods, setTimeOffPersonActive,
   loadQsrGeidLinks, loadQsrPayPeriodHistoryForGeids,
-  hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
+  hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin, adminRequireNewPassword,
   loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
   mergeProfiles, updatePendingInviteStaging, changePendingInviteEmail,
 } from '../lib/supabase.js';
@@ -150,19 +150,6 @@ function roleColor(roleId) {
 function roleLabelOf(roleId) {
   return DEFAULT_ROLES.find(r => r.id === roleId)?.label || roleId || '—';
 }
-
-// Dedup DEFAULT_ROLES by level for the blackout "who can override" picker -- several role ids
-// share a level (admin/owner both 1, do/manager both 3), and the picker is choosing a LEVEL
-// (requires_level), not a specific role id, so showing every id at the same level would just be
-// confusing duplicate options for the same actual gate.
-const OVERRIDE_LEVELS = (() => {
-  const byLevel = new Map();
-  for (const r of DEFAULT_ROLES) {
-    if (!byLevel.has(r.level)) byLevel.set(r.level, []);
-    byLevel.get(r.level).push(r.label);
-  }
-  return [...byLevel.entries()].sort((a, b) => a[0] - b[0]).map(([level, labels]) => ({ level, label: labels.join(' / ') }));
-})();
 
 const { useState, useEffect, useCallback, useMemo, useRef } = React;
 const h = React.createElement;
@@ -438,7 +425,8 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
   const myRequests = useMemo(() => requests.filter(r => r.personId === me?.id)
     .slice().sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '') || b.startDate.localeCompare(a.startDate)), [requests, me?.id]);
   const nDays = daysRequested(startDate, endDate);
-  const conflicts = blackoutConflicts({ startDate, endDate, loc, blackoutRows: blackouts.map(b => ({ loc: b.loc, startDate: b.startDate, endDate: b.endDate })) });
+  const conflicts = blackoutConflicts({ startDate, endDate, loc, blackoutRows: blackouts });
+  const blackoutHard = conflicts.some(c => !(c.overridePersonIds || []).length); // nobody could approve it, so don't take it
 
   // Holiday bucket (owner ask, 2026-12-08) -- 1 day at a time, only in its own named month, one
   // per named holiday per year, never adjacent to a vacation/PTO request. All three checks mirror
@@ -736,7 +724,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
         ),
         overlapCount > 0 && Banner({ tone: 'warn' }, `${overlapCount} teammate${overlapCount === 1 ? '' : 's'} already off these dates. Who, specifically, is visible to your approver, not to you -- they'll weigh it when they decide.`),
         noBalanceOnFile && Banner({ tone: 'crit' }, noBalanceMsg(bucket, reqBal.year)),
-        conflicts.length > 0 && Banner({ tone: 'crit' }, `Falls inside a blackout window: ${conflicts.map(c => c.reason || 'restricted period').join('; ')}.`),
+        conflicts.length > 0 && Banner({ tone: blackoutHard ? 'crit' : 'warn' }, `These dates are blacked out (${blackoutReasons(conflicts)}). ` + (blackoutHard ? 'Time off can\'t be requested on them. Pick other dates, or talk to your manager.' : 'You can still ask, but only certain people can approve it, so don\'t count on it.')),
         holidayMonth && !holidayMonth.valid && Banner({ tone: 'crit' },
           `That date isn't in a holiday month -- holidays can only be used in May (Memorial Day), November (Thanksgiving), or December (Christmas).`),
         holidayAlreadyUsed && Banner({ tone: 'crit' },
@@ -763,11 +751,11 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
         ),
 
         msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
-        (() => { const overBalance = bucket !== 'unpaid' && afterApproval != null && afterApproval < 0; const disabled = saving || !startDate || !endDate || overBalance || holidayBlocked || noBalanceOnFile; return btn({
+        (() => { const overBalance = bucket !== 'unpaid' && afterApproval != null && afterApproval < 0; const disabled = saving || !startDate || !endDate || overBalance || holidayBlocked || noBalanceOnFile || blackoutHard; return btn({
           onClick: submit, disabled,
-          title: noBalanceOnFile ? noBalanceMsg(bucket, reqBal.year) : holidayBlocked ? 'This holiday request can’t be submitted as-is -- see the message above' : overBalance ? `Not enough ${BUCKET_LABEL[bucket] || bucket} balance for these dates` : undefined,
+          title: noBalanceOnFile ? noBalanceMsg(bucket, reqBal.year) : blackoutHard ? 'These dates are blacked out' : holidayBlocked ? 'This holiday request can’t be submitted as-is -- see the message above' : overBalance ? `Not enough ${BUCKET_LABEL[bucket] || bucket} balance for these dates` : undefined,
           style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? .6 : 1 } },
-          saving ? 'Submitting…' : noBalanceOnFile ? 'No balance on file' : holidayBlocked ? 'Can’t submit' : overBalance ? 'Not enough balance' : 'Submit request'); })(),
+          saving ? 'Submitting…' : noBalanceOnFile ? 'No balance on file' : blackoutHard ? 'Dates blacked out' : holidayBlocked ? 'Can’t submit' : overBalance ? 'Not enough balance' : 'Submit request'); })(),
       ]),
   );
 
@@ -870,17 +858,11 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
 }
 
 // ============================================================================
-// Approvals -- blackout-conflict handling (2026-12-06 visual-polish pass): a pending request
-// whose dates overlap an active blackout window gets a warn-tone treatment. Whether THIS viewer
-// is senior enough to override it is a plain comparison of roleLevel(me.role) against the
-// window's own requiresLevel (schema-time-off.sql's "N and above may override" rule, already
-// surfaced read-only in Admin > Policies' blackout list) -- no new engine function needed, the
-// data and roleLevel() both already exist. requiresLevel===null means "no override, ever," so
-// that case never gets a button regardless of seniority. The override path still calls the SAME
-// decideTimeOffRequest() a plain approve does (the DB enforces nothing about blackout windows
-// today, so there is no separate code path to bypass) and additionally writes an explicit
-// 'request.override_approve' audit entry so the override itself -- not just the approval -- is
-// on the record.
+// Approvals -- blackout conflicts (owner, 2026-12-30: "Blackouts should block, full stop", then "configurable ... a precise
+// selection of everyone allowed to override, per blackout period"). A blackout blocks everyone except the people picked on it
+// (`overridePersonIds`, Settings > Blackout Dates; empty = nobody). Overlapping blackouts must all allow the viewer. The
+// database enforces the same rule (time_off_block_blackout); this only decides what the screen offers. An override is its own
+// audit entry, 'request.override_approve', next to the approval.
 // ============================================================================
 // Pure (no hooks, no Supabase) so it's unit-testable on its own -- see
 // src/__tests__/dispatch-time-off-visual-polish-2026-12-06.test.js. Returns null when the
@@ -888,19 +870,27 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
 // `others` is read straight off the SAME `requests` + `profilesById` the approver's own queue
 // already loaded (the approver already sees full names on every request row, by design -- see
 // this file's own header), never a new query or a name the requester themselves could see.
-export function blackoutOverrideInfo({ request: r, blackouts = [], requests = [], profilesById = {}, myLevel = null }) {
+export function blackoutOverrideInfo({ request: r, blackouts = [], requests = [], profilesById = {}, myId = null }) {
   const conflicts = blackoutConflicts({ startDate: r.startDate, endDate: r.endDate, loc: r.loc, blackoutRows: blackouts });
   if (!conflicts.length) return null;
-  const levels = conflicts.map(c => c.requiresLevel).filter(l => l != null);
-  const neverOverridable = conflicts.some(c => c.requiresLevel == null);
-  const minLevel = levels.length ? Math.min(...levels) : null;
-  const canOverride = !neverOverridable && myLevel != null && minLevel != null && myLevel <= minLevel;
   const others = requests
     .filter(x => x.id !== r.id && x.loc && r.loc && unpadLoc(x.loc) === unpadLoc(r.loc)
       && (x.status === 'approved' || x.status === 'pending') && x.startDate <= r.endDate && x.endDate >= r.startDate)
     .map(x => profilesById[x.personId]?.name || profilesById[x.personId]?.email).filter(Boolean);
-  return { conflicts, canOverride, others };
+  const listOf = c => c.overridePersonIds || [];
+  // Who may approve: named on every overlapping blackout. Names only where this viewer can see them.
+  const allowed = listOf(conflicts[0]).filter(id => conflicts.every(c => listOf(c).includes(id)));
+  const overriders = allowed.map(id => profilesById[id]?.name).filter(Boolean);
+  return { conflicts, canOverride: !!myId && allowed.includes(myId), allowed, overriders, others };
 }
+const blackoutReasons = list => [...new Set(list.map(c => c.reason || 'restricted period'))].join('; ');
+const blackoutWho = bl => !bl.allowed.length ? 'No overrides are allowed.'
+  : bl.overriders.length === bl.allowed.length ? `Only ${bl.overriders.join(' or ')} can override it.` : 'Only the people picked for this blackout can override it.';
+const confirmBlackoutOverride = c => typeof window === 'undefined' || !window.confirm || window.confirm(`These dates are blacked out (${blackoutReasons(c)}). Override the blackout and approve?`);
+const logBlackoutOverride = (r, me) => writeTimeOffAuditLog({
+  action: 'request.override_approve', targetType: 'time_off_requests', targetId: r.id,
+  after: { loc: r.loc, startDate: r.startDate, endDate: r.endDate, overriddenBy: me?.id },
+});
 
 // Admin landing signals ("what's important and on deck" -- 2026-12-06 addition) -- pure
 // aggregation over state this panel already loads; NO new Supabase read. Deliberately leaves out
@@ -1040,7 +1030,7 @@ export function ApprovalsTab({
   const weekStartKey = dKey(week.s), weekEndKey = dKey(week.e);
   const offThisWeekCount = requests.filter(r => r.status === 'approved' && r.startDate <= weekEndKey && r.endDate >= weekStartKey).length;
 
-  const blackoutInfo = r => blackoutOverrideInfo({ request: r, blackouts, requests, profilesById, myLevel });
+  const blackoutInfo = r => blackoutOverrideInfo({ request: r, blackouts, requests, profilesById, myId: me?.id });
 
   // Owner's own balance-floor rule ("No, they can not [go negative]. The balance is the
   // balance.") is enforced by a DB trigger (enforce_time_off_balance(), schema-time-off.sql) that
@@ -1054,7 +1044,11 @@ export function ApprovalsTab({
   async function decide(id, status, comment, overrideBucket) {
     setBusyId(id);
     let res = { error: null };
-    if (!demoMode) res = await decideTimeOffRequest({ id, status, comment, overrideBucket });
+    if (!demoMode) {
+      res = await decideTimeOffRequest({ id, status, comment, overrideBucket });
+      const r = status === 'approved' && !res?.error && requests.find(x => x.id === id);
+      if (r && blackoutInfo(r)) await logBlackoutOverride(r, me);
+    }
     setBusyId(null);
     if (res?.error) alert(res.error);
     onDecided(id, status);
@@ -1081,23 +1075,6 @@ export function ApprovalsTab({
   // Deny-reason prompt state -- holds the request waiting on a reason, not just a boolean, so
   // the modal can show which request is about to be denied (see DenyReasonModal above).
   const [denyTarget, setDenyTarget] = useState(null);
-
-  async function overrideApprove(r) {
-    setBusyId(r.id);
-    if (!demoMode) {
-      const res = await decideTimeOffRequest({ id: r.id, status: 'approved' });
-      // Same silent-failure trap as decide() above -- the blackout override only bypasses the
-      // blackout check; the balance floor is still a DB trigger and can still legitimately
-      // reject this. Skip the audit entry (nothing was actually overridden) and surface it.
-      if (res?.error) { alert(res.error); setBusyId(null); onDecided(r.id, 'approved'); return; }
-      await writeTimeOffAuditLog({
-        action: 'request.override_approve', targetType: 'time_off_requests', targetId: r.id,
-        after: { loc: r.loc, startDate: r.startDate, endDate: r.endDate, overriddenBy: me?.id },
-      });
-    }
-    setBusyId(null);
-    onDecided(r.id, 'approved');
-  }
 
   const kpiRow = div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
     card(div({ style: { padding: 14 } },
@@ -1176,18 +1153,15 @@ export function ApprovalsTab({
           ),
           div({ style: { display: 'flex', gap: 10, flex: 'none', alignItems: 'center' } },
             h(ToIconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
-            h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
+            !bl && h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
           ),
         ),
         bl && Banner({ tone: 'warn' },
-          `Falls inside a blackout window: ${bl.conflicts.map(c => c.reason || 'restricted period').join('; ')}.` +
+          `These dates are blacked out (${blackoutReasons(bl.conflicts)}). ` + (bl.canOverride ? 'You are allowed to override it.' : `You can deny this request, not approve it. ${blackoutWho(bl)}`) +
           (bl.others.length ? ` Also off those dates: ${bl.others.join(', ')}.` : '')),
-        bl && div({ style: { display: 'flex', justifyContent: 'flex-end' } },
-          bl.canOverride
-            ? btn({ onClick: () => overrideApprove(r), disabled: busyId === r.id,
-                style: { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'var(--warn)', color: '#000', fontWeight: 700, cursor: 'pointer', fontSize: 12 } }, 'Override & Approve')
-            : div({ style: { fontSize: 11, color: 'var(--text3)' } },
-                bl.conflicts.some(c => c.requiresLevel == null) ? 'No override is allowed for this window.' : 'Your role isn’t senior enough to override this window.')),
+        bl?.canOverride && !(vil && vil.canCover) && div({ style: { display: 'flex', justifyContent: 'flex-end' } },
+          btn({ onClick: () => decide(r.id, 'approved'), disabled: busyId === r.id, 'data-blackout-override': r.id,
+            style: { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'var(--warn)', color: '#000', fontWeight: 700, cursor: 'pointer', fontSize: 12 } }, 'Override & Approve')),
         // ptoAvail/vacAvail are each a specific bucket's figure regardless of r.bucket (this is
         // the vacation-in-lieu cross-bucket check), so each passes its OWN literal bucket id,
         // not r.bucket -- using r.bucket for both would format the vacation figure as if it were
@@ -1195,7 +1169,7 @@ export function ApprovalsTab({
         vil && Banner({ tone: 'warn' },
           `PTO balance is insufficient: ${fmtDaysAmount(vil.ptoAvail, policies, 'pto')} available, ${fmtDaysCount(r.daysRequested, policies, r.bucket)} requested.` +
           (vil.canCover ? ` Vacation balance can cover it (${fmtDaysAmount(vil.vacAvail, policies, 'vacation')} available).` : ` Vacation balance can’t cover it either (${fmtDaysAmount(vil.vacAvail, policies, 'vacation')} available) -- approving will fail until a balance is adjusted.`)),
-        vil && vil.canCover && div({ style: { display: 'flex', justifyContent: 'flex-end' } },
+        vil && vil.canCover && (!bl || bl.canOverride) && div({ style: { display: 'flex', justifyContent: 'flex-end' } },
           btn({ onClick: () => decide(r.id, 'approved', null, 'vacation'), disabled: busyId === r.id,
               style: { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'var(--warn)', color: '#000', fontWeight: 700, cursor: 'pointer', fontSize: 12 } }, 'Approve w/ Vacation in lieu')),
       ), { key: r.id });
@@ -1227,7 +1201,8 @@ export function ApprovalsTab({
       onEmailAction(res?.error ? null : { notice: `${status === 'approved' ? 'Approved' : 'Denied'}. ${name} has been told.` });
     };
     if (emailAction.act === 'deny') return h(DenyReasonModal, { request: r, who, busy: busyId === r.id, onCancel: close, onConfirm: reason => finish('denied', reason) });
-    const needsReview = blackoutInfo(r) ? 'These dates fall inside a blackout window.' : vacationInLieuInfo(r) ? 'Their PTO balance does not cover this request.' : null;
+    const bl = blackoutInfo(r);
+    const needsReview = bl ? `These dates are blacked out (${blackoutReasons(bl.conflicts)}). ${bl.canOverride ? 'You are allowed to override it.' : blackoutWho(bl)}` : vacationInLieuInfo(r) ? 'Their PTO balance does not cover this request.' : null;
     return h(EmailDecisionModal, { request: r, who, policies, needsReview, busy: busyId === r.id, onClose: close, onApprove: () => finish('approved') });
   })();
 
@@ -1613,9 +1588,9 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
         phLabel('arrow-right', 'How conflicts get resolved', { trailing: true }))),
     conflictInfoOpen && h(ToModal, { title: 'How blackout conflicts get resolved', onClose: () => setConflictInfoOpen(false) },
       div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13, color: 'var(--text2)', lineHeight: 1.6 } },
-        div(null, 'Each blackout window names the minimum role level allowed to approve a request that falls inside it. Time Off admins set these in Settings > Blackout Dates.'),
-        div(null, 'A request inside the window is flagged for its approver, who also sees who else is already off those same dates (never shown to the requester).'),
-        div(null, 'If the approver is senior enough, they get an "Override & Approve" option; otherwise the window simply can\'t be overridden by them, and the request needs someone more senior.'),
+        div(null, 'Time off can\'t be requested, approved or recorded on a blackout date. Time Off admins set the dates in Settings > Blackout Dates.'),
+        div(null, 'Each blackout can allow overrides, for the exact people picked on it. Then a request can still be sent, and only those people can approve it. Any approver can deny it.'),
+        div(null, 'A request sent before a blackout was added stays on the approver\'s list with a note saying who can approve it.'),
       )),
     selectedCell && h(ToModal, {
       // Same UTC-vs-local-format bug as fmtDate() above, same fix -- timeZone:'UTC' pins the
@@ -1644,7 +1619,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
             div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
               h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
               canDecide && h(ToIconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
-              canDecide && h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
+              canDecide && (blackoutOverrideInfo({ request: r, blackouts, myId: me?.id })?.canOverride ?? true) && h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
             ),
           )));
         }),
@@ -1774,7 +1749,7 @@ export function TeammateCard({ person, requests = [], onClose }) {
           h(DateChip, { iso: r.startDate }), span({ style: { fontWeight: 700, fontSize: 12 } }, fmtSpan(r))))));
 }
 
-export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], roster = [], policies, onClose, onDecide, onPersonSaved, mayDecide = () => true, teamView = false, pendingInvites = [] }) {
+export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], roster = [], policies, onClose, onDecide, onPersonSaved, mayDecide = () => true, teamView = false, pendingInvites = [], blackouts = [] }) {
   const [busyId, setBusyId] = useState(null);
   if (!person) return null;
   if (teamView) return h(TeammateCard, { person, requests, onClose });
@@ -1864,7 +1839,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
               div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
                 h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
                 canDecide && h(ToIconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
-                canDecide && h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
+                canDecide && (blackoutOverrideInfo({ request: r, blackouts, myId: me?.id })?.canOverride ?? true) && h(ToIconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
               ));
           }))),
       // The "LifeLenz Roster Sync" section was removed from this card (owner, 2026-12-19: "hide the lifelenz roster sync
@@ -3110,7 +3085,7 @@ function _rvPlainError(err, bucket = 'vacation', policies = null) {
   if (/Holiday requests cannot be adjacent/i.test(s)) return 'A holiday can\u2019t be next to a vacation or PTO day.';
   return s;
 }
-export function AdminRecordTimeOffTab({ roster = [], pendingInvites = [], profiles = [], accountStatus = [], balances = [], requests = [], policies, me, admins = [], isTimeOffAdmin = false, onChanged, demoMode = false }) {
+export function AdminRecordTimeOffTab({ roster = [], pendingInvites = [], profiles = [], accountStatus = [], balances = [], requests = [], policies, me, admins = [], isTimeOffAdmin = false, blackouts = [], onChanged, demoMode = false }) {
   const yearOptions = [YEAR(), YEAR() + 1];
   const [year, setYear] = useState(YEAR());
   const [bucket, setBucket] = useState('vacation');
@@ -3181,6 +3156,7 @@ export function AdminRecordTimeOffTab({ roster = [], pendingInvites = [], profil
   const holidayMonth = isHoliday && start ? holidayMonthInfo(start) : null;
   const holidayUsed = isHoliday && start && person ? holidayMonthAlreadyUsed({ personId: person.personId, startDate: start, otherRequests: requests }) : null;
   const holidayNextTo = isHoliday && start && person ? holidayAdjacencyConflict({ personId: person.personId, startDate: start, otherRequests: requests }) : null;
+  const blacked = person && start && end ? blackoutOverrideInfo({ request: { startDate: start, endDate: end, loc: person.loc }, blackouts, myId: me?.id, profilesById: Object.fromEntries(profiles.map(p => [p.id, p])) }) : null;
   let problem = null;
   const ownBlocked = !!person && person.personId === me?.id && ownOk === false;
   if (ownBlocked) problem = 'You can\'t record your own time off. Send it from My Time Off and another approver will decide.';
@@ -3188,6 +3164,7 @@ export function AdminRecordTimeOffTab({ roster = [], pendingInvites = [], profil
   else if (start > end) problem = 'First day must be on or before Last day.';
   else if (start < yMin || end > yMax) problem = isHoliday ? `The day must be in ${year}.` : `Both days must be in ${year}.`;
   else if (!backdateOK && start < today) problem = 'Only a Time Off admin can record days before today. Pick today or a later day, or ask a Time Off admin to record it.';
+  else if (blacked && !blacked.canOverride) problem = `These dates are blacked out (${blackoutReasons(blacked.conflicts)}). ${blackoutWho(blacked)}`;
   else if (isHoliday && !holidayMonth.valid) problem = 'That day is not in a holiday month. Holidays can only be used in May (Memorial Day), November (Thanksgiving) or December (Christmas).';
   else if (holidayUsed) problem = `${person.name} already has their ${holidayMonth?.label || 'holiday'} day on record (${fmtDate(holidayUsed.startDate)}, ${holidayUsed.status}). Only one per named holiday per year.`;
   else if (holidayNextTo) problem = `A holiday can't be next to a vacation or PTO day, and ${person.name} has one on ${fmtDate(holidayNextTo.startDate)}.`;
@@ -3233,6 +3210,7 @@ export function AdminRecordTimeOffTab({ roster = [], pendingInvites = [], profil
       setMsg({ tone: 'crit', text: `The entry was created but NOT approved, so nothing was taken off ${who}'s balance. ${_rvPlainError(dec.error, bucket, policies)} It is listed below as Pending: remove it, or fix their balance on the Users tab and approve it in Approvals.` });
       return;
     }
+    if (blacked) await logBlackoutOverride({ id, loc: person.loc, startDate: start, endDate: end }, me);
     if (onChanged) await onChanged();
     setSaving(false);
     clearForm();
@@ -3382,6 +3360,7 @@ export function AdminRecordTimeOffTab({ roster = [], pendingInvites = [], profil
       div({ style: { marginTop: 10 } }, lbl({ style: _rvLabel, htmlFor: 'rv-note' }, 'Note (optional)'),
         h('input', { id: 'rv-note', 'data-rv-note': true, type: 'text', value: note, maxLength: 500, placeholder: `Recorded by ${me?.name || me?.email || 'admin'}`, onChange: e => setNote(e.target.value), style: _rvInput })),
       (start || end || ownBlocked) && problem && div({ 'data-rv-problem': true, style: { marginTop: 10, fontSize: 12.5, color: 'var(--crit)', fontWeight: 600 } }, problem),
+      blacked?.canOverride && div({ 'data-rv-blackout': true, style: { marginTop: 10 } }, Banner({ tone: 'warn' }, `These dates are blacked out (${blackoutReasons(blacked.conflicts)}). Recording this overrides it for ${person.name}.`)),
       overlaps.length > 0 && div({ 'data-rv-overlap': true, style: { marginTop: 10 } }, Banner({ tone: 'warn' },
         `Heads up: ${person.name} already has time off on record for ${overlaps.map(r => `${_rvRange(r.startDate, r.endDate)} (${BUCKET_LABEL[r.bucket] || r.bucket}, ${r.status})`).join(', ')}, which overlaps these dates. Check you are not recording the same days twice.`)),
       over && div({ 'data-rv-over': true, style: { marginTop: 10, padding: '10px 14px', borderRadius: 10, border: '1px solid var(--crit)', background: 'var(--surf2)', color: 'var(--crit)', fontSize: 12.5, fontWeight: 700, lineHeight: 1.5 } },
@@ -3574,6 +3553,14 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     const { error } = await adminForceRelogin(row.personId);
     setForceReloginBusy(null);
     setForceReloginMsg(m => ({ ...m, [row.key]: error ? `Could not force: ${error}` : 'Will require fresh sign-in on next load.' }));
+  }
+  // "we can force it too" (owner, 2026-12-30): they choose a password the next time they open the app. Shares the row message above.
+  async function requireNewPassword(row) {
+    if (!window.confirm(`Ask ${row.name} to choose a new password? They will be asked the next time they open the app, after signing in with their current password or an emailed code.`)) return;
+    setForceReloginBusy(row.key); setForceReloginMsg(m => ({ ...m, [row.key]: '' }));
+    const { error } = await adminRequireNewPassword(row.personId);
+    setForceReloginBusy(null);
+    setForceReloginMsg(m => ({ ...m, [row.key]: error ? `Could not ask for a new password: ${error}` : 'They will be asked to choose a new password the next time they open the app.' }));
   }
   // Same grant year as the Eligibility Worksheet: next year during December, when the coming
   // year's allotments are being set up (owner, 2026-12-19: adjustments "not saving on her screen" --
@@ -4135,7 +4122,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   row.personId && (mySuperAdmin || iOverseeRow(row)) && btn({ onClick: () => forceRelogin(row), disabled: forceReloginBusy === row.key,
                     title: 'Reject their current session and require a fresh sign-in next time the app loads -- a one-time nudge, not an ongoing restriction',
                     style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap', opacity: forceReloginBusy === row.key ? .6 : 1 } },
-                    forceReloginBusy === row.key ? 'Forcing…' : 'Force fresh login'),
+                    forceReloginBusy === row.key ? 'Working…' : 'Force fresh login'),
+                  row.personId && mySuperAdmin && btn({ onClick: () => requireNewPassword(row), disabled: forceReloginBusy === row.key, 'data-require-password': row.key,
+                    title: 'Have them choose a new password the next time they open the app',
+                    style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap', opacity: forceReloginBusy === row.key ? .6 : 1 } },
+                    'Require new password'),
                   // Task 2 (2026-12-07): "move to user" -- spotting the mismatch from THIS
                   // person's own row rather than from the Sync Exceptions candidate list.
                   row.personId && btn({ onClick: () => setLinkFromPerson(row), title: 'Pick a LifeLenz-only candidate that is actually this person',
@@ -5333,12 +5324,7 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
 }
 
 // ============================================================================
-// Admin > Policies' blackout-dates section -- was read-only text (saveTimeOffBlackoutDate/
-// deleteTimeOffBlackoutDate already existed in src/lib/supabase.js, same gap shape Routing had
-// before this pass). `requiresLevel` null = "no override allowed, period" (schema-time-off.sql's
-// own wording); a chosen level lets anyone at or above that seniority override the window for an
-// approval -- the picker shows role LABELS but stores the LEVEL int, since several roles share a
-// level and the gate is level-based, not role-id-based (src/engine/permissions.js's own ladder).
+// Settings > Blackout Dates: add, edit and remove the dates. Every blackout blocks (see blackoutOverrideInfo).
 // ============================================================================
 // `readOnly` (added 2026-12-08, approver settings-visibility dispatch -- see
 // memory/finding-approver-settings-visibility-2026-12-08.md) -- a non-admin approver
@@ -5349,13 +5335,26 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
 // return renders a plain list-only view and skips the add/edit form and row actions entirely --
 // byte-identical admin behavior when `readOnly` is omitted/false, since nothing below this point
 // changes for that path.
-export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
+// "Allow overrides" (owner, 2026-12-30): off by default. On, it needs the exact people, picked from everyone who can approve
+// time off and has an account (one exists as soon as their invite is sent).
+export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false, profiles = [], admins = [], routing = [] }) {
+  const [allowOverride, setAllowOverride] = useState(false);
+  const [picked, setPicked] = useState([]);
+  const [pickSearch, setPickSearch] = useState('');
+  const canPick = useMemo(() => {
+    const extra = new Set([...admins.map(a => a.personId), ...routing.map(x => x.approverPersonId)].filter(Boolean));
+    return profiles.filter(p => !p.disabled_at && !p.merged_into && (extra.has(p.id) || picked.includes(p.id) || (roleLevel(p.role) != null && roleLevel(p.role) <= 6 && p.role !== 'manager')))
+      .sort((a, b) => (a.name || a.email || '').localeCompare(b.name || b.email || ''));
+  }, [profiles, admins, routing, picked]);
+  const nameOfId = id => { const p = profiles.find(x => x.id === id); return p?.name || p?.email || 'Someone outside your stores'; };
+  const overrideCell = b => (b.overridePersonIds || []).length
+    ? span({ style: { fontSize: 12, color: 'var(--text2)' }, 'data-blackout-overriders': b.id }, readOnly ? `${b.overridePersonIds.length} ${b.overridePersonIds.length === 1 ? 'person' : 'people'}` : b.overridePersonIds.map(nameOfId).join(', '))
+    : h(StatusPill, { label: 'No overrides', tone: 'crit' });
   const [scope, setScope] = useState('org');
   const [loc, setLoc] = useState(storeOptions()[0] || '');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
-  const [requiresLevel, setRequiresLevel] = useState('');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
   // Editing (owner ask, 2026-12-06) -- saveTimeOffBlackoutDate already upserts by `id` (it was
@@ -5374,7 +5373,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
           : div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
             div({ style: { display: 'grid', gridTemplateColumns: ROC, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
               fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', minWidth: 520 } },
-              span(null, 'Dates'), span(null, 'Scope'), span(null, 'Reason'), span(null, 'Requires')),
+              span(null, 'Dates'), span(null, 'Scope'), span(null, 'Reason'), span(null, 'Can override')),
             blackouts.map((b, idx) => div({ key: b.id, style: {
               display: 'grid', gridTemplateColumns: ROC, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 520,
               borderBottom: idx < blackouts.length - 1 ? '.5px solid var(--bdr)' : 'none',
@@ -5383,9 +5382,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
               span({ style: { fontSize: 12.5, fontWeight: 700 } }, blackoutRange(b)),
               span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sName(unpadLoc(b.loc)) : 'Org-wide'),
               span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.reason || '—'),
-              b.requiresLevel != null
-                ? h(StatusPill, { label: `${(OVERRIDE_LEVELS.find(o => o.level === b.requiresLevel)?.label) || 'level ' + b.requiresLevel} +`, tone: 'warn' })
-                : h(StatusPill, { label: 'No override', tone: 'crit' }),
+              overrideCell(b),
             )),
           ),
       )),
@@ -5394,7 +5391,8 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
 
   function resetForm() {
     setEditingId(null); setScope('org'); setLoc(storeOptions()[0] || '');
-    setStartDate(''); setEndDate(''); setReason(''); setRequiresLevel('');
+    setStartDate(''); setEndDate(''); setReason('');
+    setAllowOverride(false); setPicked([]); setPickSearch('');
   }
 
   function startEdit(b) {
@@ -5402,18 +5400,20 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
     setScope(b.loc ? 'store' : 'org');
     setLoc(b.loc ? unpadLoc(b.loc) : (storeOptions()[0] || ''));
     setStartDate(b.startDate); setEndDate(b.endDate);
-    setReason(b.reason || ''); setRequiresLevel(b.requiresLevel == null ? '' : String(b.requiresLevel));
+    setReason(b.reason || '');
+    setPicked(b.overridePersonIds || []); setAllowOverride((b.overridePersonIds || []).length > 0); setPickSearch('');
     setMsg('');
   }
 
   async function saveRow() {
     if (!startDate || !endDate) { setMsg('Pick a start and end date first.'); return; }
+    if (allowOverride && !picked.length) { setMsg('Could not save: pick at least one person who can override, or choose No.'); return; }
     setSaving(true); setMsg('');
     const { error } = await saveTimeOffBlackoutDate({
       id: editingId || undefined,
       loc: scope === 'store' ? loc : null,
       startDate, endDate, reason: reason || null,
-      requiresLevel: requiresLevel === '' ? null : Number(requiresLevel),
+      overridePersonIds: allowOverride ? picked : [],
     });
     setSaving(false);
     if (error) { setMsg('Could not save: ' + error); return; }
@@ -5459,11 +5459,23 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
     div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Reason (optional)'),
       h('input', { type: 'text', value: reason, onChange: e => setReason(e.target.value), placeholder: 'e.g. Christmas blackout',
         style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
-    div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Who can override this window'),
-      h('select', { value: requiresLevel, onChange: e => setRequiresLevel(e.target.value),
-        style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
-        h('option', { value: '' }, 'No override allowed, period'),
-        OVERRIDE_LEVELS.map(({ level, label }) => h('option', { key: level, value: level }, label + ' and above')))),
+    div({ 'data-blackout-allow': allowOverride ? 'yes' : 'no' }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Allow overrides'),
+      h(SegmentedPills, { value: allowOverride ? 'yes' : 'no', onChange: v => setAllowOverride(v === 'yes'), options: [{ id: 'no', label: 'No' }, { id: 'yes', label: 'Yes' }] }),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 6 } }, allowOverride
+        ? 'People can still ask for these dates, and only the people you pick can approve it.'
+        : 'Nobody can request, approve or record time off on these dates.')),
+    allowOverride && div({ 'data-blackout-people': '' },
+      lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, `Who can override (${picked.length} picked)`),
+      h(SearchInput, { type: 'text', value: pickSearch, onChange: e => setPickSearch(e.target.value), placeholder: 'Search by name…',
+        style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+      div({ style: { marginTop: 6, maxHeight: 220, overflowY: 'auto', border: '.5px solid var(--bdr)', borderRadius: 8 } },
+        canPick.filter(p => `${p.name || ''} ${p.email || ''}`.toLowerCase().includes(pickSearch.trim().toLowerCase())).map((p, i) =>
+          lbl({ key: p.id, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', cursor: 'pointer', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
+            h('input', { type: 'checkbox', checked: picked.includes(p.id), 'data-pick-overrider': p.id, style: { width: 16, height: 16 },
+              onChange: e => setPicked(list => e.target.checked ? [...list, p.id] : list.filter(x => x !== p.id)) }),
+            span({ style: { fontSize: 13, fontWeight: 700 } }, p.name || p.email),
+            span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, roleLabelOf(p.role))))),
+      div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 6 } }, 'Shows admins and people who approve time off. Someone new appears here once their invite is sent. They still have to be an approver for the person asking.')),
     msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
     div({ style: { display: 'flex', gap: 8 } },
       btn({ onClick: saveRow, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
@@ -5476,7 +5488,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
       : div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
         div({ style: { display: 'grid', gridTemplateColumns: BLACKOUT_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
           fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', minWidth: 620 } },
-          span(null, 'Dates'), span(null, 'Scope'), span(null, 'Reason'), span(null, 'Requires'), span(null, '')),
+          span(null, 'Dates'), span(null, 'Scope'), span(null, 'Reason'), span(null, 'Can override'), span(null, '')),
         blackouts.map((b, idx) => div({ key: b.id, style: {
           display: 'grid', gridTemplateColumns: BLACKOUT_COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 620,
           borderBottom: idx < blackouts.length - 1 ? '.5px solid var(--bdr)' : 'none',
@@ -5485,9 +5497,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
           span({ style: { fontSize: 12.5, fontWeight: 700 } }, blackoutRange(b)),
           span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sName(unpadLoc(b.loc)) : 'Org-wide'),
           span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.reason || '—'),
-          b.requiresLevel != null
-            ? h(StatusPill, { label: `${(OVERRIDE_LEVELS.find(o => o.level === b.requiresLevel)?.label) || 'level ' + b.requiresLevel} +`, tone: 'warn' })
-            : h(StatusPill, { label: 'No override', tone: 'crit' }),
+          overrideCell(b),
           h(BlackoutRowActions, { b }),
         )),
       ),
@@ -6003,7 +6013,7 @@ function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, adm
       'Read-only -- shown so you can check policy before deciding a request. Only a Time Off Admin can make changes here.'),
     h(UnderlineTabs, { tabs: sections, value: activeSection, onChange: setSection }),
     activeSection === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers, readOnly }),
-    activeSection === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged, readOnly }),
+    activeSection === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged, readOnly, profiles, admins, routing }),
     !readOnly && section === 'admins' && h(AdminAdminsListTab, { admins, roster, profiles, onChanged }),
     !readOnly && TEAMS_SETTINGS_ENABLED && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill, pendingInvites, policies }),
   );
@@ -9016,7 +9026,7 @@ const HELP_CATEGORIES = [
 const APPROVER_HELP_SECTION = { heading: 'For approvers', color: '#f97316', guide: 'timeoff_approving_guide', items: [
   { q: 'How do I know a request is waiting on me?', a: 'It shows in the bell and on the Approvals tab, with a count of what is waiting. An email about a request has Approve and Deny buttons too. Email and phone alerts may not be on yet, so check Approvals each time you open Time Off.' },
   { q: 'How do I approve or deny?', a: 'On the Approvals tab, tap the check to approve or the X to deny. A denial needs a short reason, which the employee sees. From an email, tap Approve or Deny, sign in if asked, then confirm.' },
-  { q: 'What should I check before I approve?', a: 'Each card shows the type, the dates, and the balance before and after. Team Calendar shows who else is off. A yellow banner means the dates fall in a blackout. If PTO is short but vacation can cover it, tap Approve w/ Vacation in lieu.' },
+  { q: 'What should I check before I approve?', a: 'Each card shows the type, the dates, and the balance before and after. Team Calendar shows who else is off. A yellow banner means the dates are blacked out, and says who, if anyone, can override it. If PTO is short but vacation can cover it, tap Approve w/ Vacation in lieu.' },
   { q: 'What if I am away or do not get to it?', a: 'If you have not acted in time, the next approver is notified as well. Any approver on the request can decide at any point, and the first decision counts. If you will be out, ask the Time Off admin to set up someone to cover for you.' },
   { q: 'Can I change my decision?', a: 'Not from your own screen. Ask the Time Off admin. If an approved request is cancelled, the time goes back on the balance.' },
   { q: 'Who approves my own time off?', a: 'Never you. Your own requests go to the next approver, and they do not show on your Approvals tab.' },
@@ -9026,7 +9036,7 @@ const TIME_OFF_HELP_SECTIONS = [
     { q: 'How do I request time off?', a: 'On the My Time Off tab, tap + Request Time Off, pick PTO or Holiday and the dates, add a note if you want, and tap Submit request. Vacation is planned ahead for the year, so if the form says it is locked, ask your supervisor about any change. If your store has an approver set up, the form shows who will review it before you send it. It stays Pending until an approver acts.' },
     { q: 'Can I cancel a request?', a: 'Yes, while it is still Pending: tap Cancel next to it under Your requests. Once a request is approved, ask your manager or a Time Off admin to change it.' },
     { q: 'How does my balance work?', a: 'Your available balance by type (vacation, PTO, holiday) is shown on the My Time Off tab. Pending requests show as pending approval; approved time comes off the balance. How unused days carry into the new year (use-it-or-lose-it, a capped carryover, or unlimited) is set org-wide by an admin -- the same tab shows which rule applies to you.' },
-    { q: 'Can I request a date that falls in a blackout period?', a: 'Blackout dates are periods the org has restricted (often a seasonal high-volume stretch). The app will flag a request that overlaps one -- it may still go through with an approver override, but expect it to take longer or need a conversation with your approver first.' },
+    { q: 'Can I request a date that falls in a blackout period?', a: 'Blackout dates are periods the org has restricted (often a seasonal high-volume stretch). Most can\'t be requested at all. If the form lets you send one, only certain people can approve it. Pick other dates if you can, or talk to your manager.' },
   ]},
   { heading: 'Approvals & what happens next', color: '#f59e0b', items: [
     { q: 'Who approves my request, and how long does it take?', a: 'Usually your manager first, with a backup. When your store has an approver set up, the request form shows who will review it. If a wait time is set and the first approver has not acted, it moves to the backup. If no approver is set up for your store, a Time Off admin approves it.' },
@@ -9034,7 +9044,7 @@ const TIME_OFF_HELP_SECTIONS = [
     { q: 'Will I be notified when something changes?', a: 'Yes -- approvals and denials show in the bell in the app. Email and phone alerts may not be on yet, so check the bell or your requests on My Time Off.' },
   ]},
   { heading: 'Signing in & getting help', color: '#10b981', items: [
-    { q: 'How do I sign in the first time?', a: 'Tap the sign-in button in your invite email. The app then asks you to create a password (at least eight characters). From then on, sign in with your email and that password.' },
+    { q: 'How do I sign in the first time?', a: 'Tap the sign-in button in your invite email. The app then asks you to create a password (at least 8 characters, with a letter and a number). From then on, sign in with your email and that password.' },
     { q: 'Why do I have to sign in again every time?', a: 'Time-Off-only accounts don\'t stay signed in on purpose -- it\'s a deliberate security choice for shared phones and computers, not a bug. Each time you open the app fresh, sign in with your email and password.' },
     { q: 'How do I change my password or email?', a: 'Tap your initial in the top corner. Under Account, tap Change password or Change email. Changing your password asks for the one you use now. Forgot it? Sign out and tap Forgot password? on the sign-in screen.' },
     { q: 'I forgot my password, or my link says it expired', a: 'Tap Sign in with an email code on the sign-in screen, enter your email, tap Email me a code, and type the 6-digit code we send. Your password stays the same. Still have the code from your invite email? Tap I already have a code instead. Want a new password? Tap Forgot password?, enter your email, and type the 6-digit code from the email we send. Then set a new password.' },
@@ -9980,6 +9990,18 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
   // Employee/Admin toggle produces -- "View as GM" must never leave the real Time Off admin
   // surface (Users & Balances, Reports, Settings) reachable.
   const effectiveAdmin = isAdmin && !viewingAsEmployee && !simulating;
+  // Approve / Deny from Team Calendar and from a person's card.
+  async function decideFromCard(id, status, comment) {
+    if (demoMode) { applyDemoDecision(id, status); return; }
+    const r = requests.find(x => x.id === id);
+    const bl = status === 'approved' && r ? blackoutOverrideInfo({ request: r, blackouts, myId: me?.id }) : null;
+    if (bl?.canOverride && !confirmBlackoutOverride(bl.conflicts)) return;
+    const res = await decideTimeOffRequest({ id, status, comment });
+    if (bl && !res?.error) await logBlackoutOverride(r, me);
+    await loadAll();
+    // A refusal from the database (balance, blackout, already decided) must be shown, never pass as a quiet no-op.
+    if (res?.error) alert(res.error);
+  }
   // "My Team" eligibility (owner ask, 2026-12-06) -- this viewer's OWN roster row (by personId,
   // not by role) and whatever buildDirectReports() resolved for it (directReportsMap, computed
   // above with the other hooks -- see rules-of-hooks note there for why it can't live here,
@@ -10066,13 +10088,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: shownTab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
       shownTab === 'request' && h(RequestTab, { me, balances, nextYearBalances, policies, requests: shownRequests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
-      shownTab === 'calendar' && h(TeamCalendarTab, { me: meView, mayDecide, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => {
-        if (demoMode) { applyDemoDecision(id, status); return; }
-        // Same silent-failure trap as ApprovalsTab's decide() (that function's own comment has
-        // the full why) -- a balance-floor trigger rejection must not pass as a quiet no-op here.
-        const res = await decideTimeOffRequest({ id, status, comment }); await loadAll();
-        if (res?.error) alert(res.error);
-      } }),
+      shownTab === 'calendar' && h(TeamCalendarTab, { me: meView, mayDecide, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: decideFromCard }),
       tab === 'approvals' && h(ApprovalsTab, { me: meView, requests: simRequests, profilesById, blackouts, demoMode,
         onDecided: (id, status) => { if (demoMode) { applyDemoDecision(id, status); return; } return loadAll(); }, onOpenPerson: openPerson,
         isAdmin: effectiveAdmin, roster: simRoster, balances: simBalances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
@@ -10092,7 +10108,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
       // `scopeLock` is null for a real admin (full, unrestricted Reports, unchanged) and the
       // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
-      tab === 'record-vacation' && effectiveAdmin && h(AdminRecordTimeOffTab, { roster: eligibleRoster, pendingInvites, profiles, accountStatus, balances: balancesBothYears, requests, policies, me, admins, isTimeOffAdmin: effectiveAdmin, onChanged: loadAll, demoMode }),
+      tab === 'record-vacation' && effectiveAdmin && h(AdminRecordTimeOffTab, { roster: eligibleRoster, pendingInvites, profiles, accountStatus, balances: balancesBothYears, requests, policies, me, admins, isTimeOffAdmin: effectiveAdmin, blackouts, onChanged: loadAll, demoMode }),
       tab === 'reports' && (effectiveAdmin || scopedReportsAccess || viewOnlyOwner) && h(AdminReportsTab, { viewOnly: viewOnlyOwner, balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock, lifelenzRoster }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster, stagedInvites: pendingInvites }),
       tab === 'communications' && effectiveAdmin && h(React.Suspense, { fallback: div({ style: { padding: 24, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Loading…') },
@@ -10108,13 +10124,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
       person: personModal, me: meView, isAdmin: effectiveAdmin, balances: balancesBothYears, requests: shownRequests, accountStatus, statusChanges, staffAssignments, roster: eligibleRoster, policies,
       teamView: teamView && personModal.personId !== me?.id && !shownRequests.some(r => r.personId === personModal.personId && !r.limited),
       onClose: () => setPersonModal(null), onPersonSaved: loadAll, mayDecide, pendingInvites,
-      onDecide: async (id, status, comment) => {
-        if (demoMode) { applyDemoDecision(id, status); return; }
-        // Same silent-failure trap as ApprovalsTab's decide() (that function's own comment has
-        // the full why) -- a balance-floor trigger rejection must not pass as a quiet no-op here.
-        const res = await decideTimeOffRequest({ id, status, comment }); await loadAll();
-        if (res?.error) alert(res.error);
-      },
+      onDecide: decideFromCard, blackouts,
     }),
     helpOpen && h(TimeOffHelpModal, { me, approver: TABS.some(t => t.id === 'approvals'), onClose: () => setHelpOpen(false) }),
   );

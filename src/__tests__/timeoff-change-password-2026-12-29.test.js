@@ -29,38 +29,46 @@ describe('Change password', () => {
   it('checks the current password, then saves the new one', async () => {
     await open();
     expect(inputs().length).toBe(3);
-    await type(inputs()[0], 'old-password'); await type(inputs()[1], 'new-password'); await type(inputs()[2], 'new-password');
+    await type(inputs()[0], 'old-password'); await type(inputs()[1], 'new-passw0rd'); await type(inputs()[2], 'new-passw0rd');
     await send();
     expect(checkCurrentPassword).toHaveBeenCalledWith('emp@example.test', 'old-password');
-    expect(updateUser).toHaveBeenCalledWith({ password: 'new-password', data: { password_set: true } });
+    expect(updateUser).toHaveBeenCalledWith({ password: 'new-passw0rd', data: { password_set: true } });
     expect(document.body.textContent).toContain('Password changed');
   });
 
   it('changes nothing when the current password is wrong', async () => {
     checkCurrentPassword.mockResolvedValue({ ok: false, error: { code: 'invalid_credentials', message: 'Invalid login credentials' } });
     await open();
-    await type(inputs()[0], 'nope-nope'); await type(inputs()[1], 'new-password'); await type(inputs()[2], 'new-password');
+    await type(inputs()[0], 'nope-nope'); await type(inputs()[1], 'new-passw0rd'); await type(inputs()[2], 'new-passw0rd');
     await send();
     expect(updateUser).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('Your current password is not right');
   });
 
-  it('says so when the new password is too short, does not match, or is the current one', async () => {
+  it('says so when the new password breaks the rule or does not match', async () => {
     await open();
-    for (const [a, b, msg] of [['short', 'short', 'at least 8'], ['new-password', 'new-passwerd', 'do not match'], ['old-password', 'old-password', 'already your password']]) {
+    for (const [a, b, msg] of [['sh0rt', 'sh0rt', 'at least 8'], ['lettersonly', 'lettersonly', 'one number'], ['1234567890', '1234567890', 'one letter'], ['new-passw0rd', 'new-passw1rd', 'do not match']]) {
       await type(inputs()[0], 'old-password'); await type(inputs()[1], a); await type(inputs()[2], b);
       await send();
-      expect(document.body.textContent).toContain(msg);
+      expect(document.body.querySelector('[role="alert"]').textContent).toContain(msg);
     }
     expect(checkCurrentPassword).not.toHaveBeenCalled();
     expect(updateUser).not.toHaveBeenCalled();
+  });
+
+  it('allows the same password again, even if the sign-in service calls it a repeat', async () => {
+    updateUser.mockResolvedValueOnce({ error: { code: 'same_password', message: 'New password should be different from the old password.' } });
+    await open();
+    for (const i of [0, 1, 2]) await type(inputs()[i], 'mcflurry1');
+    await send();
+    expect(document.body.textContent).toContain('Password changed');
   });
 
   it('does not ask for a current password on an account that never set one', async () => {
     signedIn(false);
     await open();
     expect(inputs().length).toBe(2);
-    await type(inputs()[0], 'new-password'); await type(inputs()[1], 'new-password');
+    await type(inputs()[0], 'new-passw0rd'); await type(inputs()[1], 'new-passw0rd');
     await send();
     expect(checkCurrentPassword).not.toHaveBeenCalled();
     expect(updateUser).toHaveBeenCalledTimes(1);

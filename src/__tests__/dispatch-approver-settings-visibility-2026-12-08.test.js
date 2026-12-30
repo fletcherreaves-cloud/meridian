@@ -158,14 +158,16 @@ describe('visibleTimeOffTabs -- settings now visible to a non-admin overseer (pu
 // ============================================================================
 describe('AdminBlackoutsTab readOnly', () => {
   const blackouts = [
-    { id: 'b1', loc: null, startDate: '2026-12-20', endDate: '2027-01-02', reason: 'Christmas blackout', requiresLevel: 2 },
-    { id: 'b2', loc: '0003708', startDate: '2026-07-01', endDate: '2026-07-07', reason: null, requiresLevel: null },
+    { id: 'b1', loc: null, startDate: '2026-12-20', endDate: '2027-01-02', reason: 'Christmas blackout', overridePersonIds: ['x', 'y'] },
+    { id: 'b2', loc: '0003708', startDate: '2026-07-01', endDate: '2026-07-07', reason: null, overridePersonIds: [] },
   ];
 
   it('readOnly=true shows the list but no add/edit form and no row actions', async () => {
     const { container } = await mount(h(AdminBlackoutsTab, { blackouts, onChanged: () => {}, readOnly: true }));
     expect(container.textContent).toContain('Christmas blackout');
     expect(container.textContent).toContain('Org-wide');
+    expect(container.textContent).toContain('2 people');       // an approver may not be able to see every name
+    expect(container.textContent).toContain('No overrides');
     expect([...container.querySelectorAll('button')].some(b => b.textContent.includes('Add Blackout Date'))).toBe(false);
     expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Edit')).toBe(false);
     expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Remove')).toBe(false);
@@ -227,7 +229,7 @@ describe('TimeOffPanel under View As Role -- the owner\'s own verification path'
   it('"View as GM" (scoped to a store with a pending request from someone else) sees a read-only Settings tab with the real policy content', async () => {
     meRef.current = realAdmin;
     policiesRef.current = { vacationSelfServiceLocked: true, vacationLockedMessage: 'See your GM for vacation changes.', carryoverRule: 'use_it_or_lose_it' };
-    blackoutsRef.current = [{ id: 'bo1', loc: null, startDate: '2026-12-24', endDate: '2026-12-26', reason: 'Christmas', requiresLevel: null }];
+    blackoutsRef.current = [{ id: 'bo1', loc: null, startDate: '2026-12-24', endDate: '2026-12-26', reason: 'Christmas', overridePersonIds: [] }];
     requestsRef.current = [{ id: 'r1', personId: 'crew-1', loc: '0003708', bucket: 'vacation', status: 'pending', startDate: '2026-12-15', endDate: '2026-12-16', createdAt: '2026-12-01' }];
 
     const { container } = await mount(h(TimeOffPanel, { viewAsRole: 'gm', viewAsScope: '3708' }));
