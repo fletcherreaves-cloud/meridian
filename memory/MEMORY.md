@@ -4839,3 +4839,4 @@ this, don't trust the habit of "I added it."*
 - [handoff-2026-12-23-top-10.md](handoff-2026-12-23-top-10.md) -- CURRENT top 10 and go-live status (night of Dec 22); two weekly owner emails had never sent, fixed; session timers vanish on restart
 - [finding-timeoff-approval-chain-2026-12-22.md](finding-timeoff-approval-chain-2026-12-22.md) -- every approval step may decide any time (owner); 48h escalation by bell + email; Change button; chain steps now numbered 1..n
 - [feature-timeoff-blackout-overrides-and-password-rule-2026-12-30.md](feature-timeoff-blackout-overrides-and-password-rule-2026-12-30.md) -- blackouts block for everyone except the people picked on each one (database-enforced); password rule is 8+ characters with a letter and a number; super admins can require a new password
+- [Time Off supervisor overrides + pinned header](feature-timeoff-supervisor-overrides-and-pinned-head-2026-12-30.md) - opaque staged ids, `PinnedHead`, v6.338

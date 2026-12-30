@@ -11197,7 +11197,7 @@ export async function stagePendingInvite({ email, role, accessibleLocs, position
 export async function loadPendingInvites() {
   if (!supabase) return [];
   const { data, error } = await supabase.from('pending_invites')
-    .select('email, role, accessible_locs, position_tag, access_type, grant_admin, super_admin, created_by, created_at, consumed_at, invited_at, last_reminder_at, staged_name, staged_loc, staged_grant_year, staged_vacation_days, staged_pto_days, staged_holiday_days, staged_job_code')
+    .select('email, role, accessible_locs, position_tag, access_type, grant_admin, super_admin, created_by, created_at, consumed_at, invited_at, last_reminder_at, staged_name, staged_loc, staged_grant_year, staged_vacation_days, staged_pto_days, staged_holiday_days, staged_job_code, staged_id')
     .order('created_at', { ascending: false });
   if (error) { console.warn('[pending_invites] load error:', error.message); return []; }
   // Which account each sent invite became, from the email log (2026-12-28): the invite row is keyed by the address it went to, so once
@@ -11215,7 +11215,7 @@ export async function loadPendingInvites() {
     createdBy: r.created_by, createdAt: r.created_at, consumedAt: r.consumed_at, invitedAt: r.invited_at, lastReminderAt: r.last_reminder_at || null,
     stagedName: r.staged_name || null, stagedLoc: r.staged_loc || null, stagedGrantYear: r.staged_grant_year ?? null,
     stagedVacationDays: r.staged_vacation_days ?? null, stagedPtoDays: r.staged_pto_days ?? null, stagedHolidayDays: r.staged_holiday_days ?? null,
-    stagedJobCode: r.staged_job_code || null,
+    stagedJobCode: r.staged_job_code || null, stagedId: r.staged_id || null,
   }));
 }
 
