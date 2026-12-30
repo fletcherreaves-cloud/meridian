@@ -41,7 +41,7 @@ describe('formatDiagnosisReport — Cash Controls section (isolated)', () => {
     expect(out).toMatch(/Cash Over\/Short \*\*-\$37\*\*/);
     expect(out).toMatch(/POS Overrides \*\*\$22\*\*/);
     expect(out).toMatch(/Refunds \*\*\$64\*\*/);
-    expect(out).toMatch(/T-Reds \*\*5 before\*\* \(2\.10%\) → \*\*1 after\*\* \(0\.40%\)/);
+    expect(out).toMatch(/T-Reds \*\*1 before total\*\* \(0\.40%\) · \*\*5 after total\*\* \(2\.10%\)/);   // tRedB = before, tRedA = after (labels were swapped until 2026-12-30)
     expect(out).toMatch(/Register Audit/);
     expect(out).toMatch(/floor-level cash-control management/);
     // Store-level, generalized -- never a register number or a person's name.

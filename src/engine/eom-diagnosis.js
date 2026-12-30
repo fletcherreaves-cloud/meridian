@@ -998,7 +998,8 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
     if (controls.refundAmt >= 1) rows.push(`Refunds **${money(controls.refundAmt)}**`);
     if (controls.tRedACnt >= 1 || controls.tRedBCnt >= 1) {
       const pctStr = p => p != null ? `${(p * 100).toFixed(2)}%` : '—';
-      rows.push(`T-Reds **${controls.tRedACnt} before** (${pctStr(controls.tRedAPct)}) → **${controls.tRedBCnt} after** (${pctStr(controls.tRedBPct)})`);
+      // tRedB* = BEFORE total, tRedA* = AFTER total (checked against the API's treds_before_qty / treds_after_qty, 10 of 10 days).
+      rows.push(`T-Reds **${controls.tRedBCnt} before total** (${pctStr(controls.tRedBPct)}) · **${controls.tRedACnt} after total** (${pctStr(controls.tRedAPct)})`);
     }
     if (rows.length) {
       L.push('## 💵 Cash Controls this period', '');

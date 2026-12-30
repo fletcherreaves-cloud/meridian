@@ -42,6 +42,7 @@ import {
   buildIncompleteCountMessage, diagnoseIncompleteCount, fobSnapshotByStore, normClass, recommendationForItem,
   scoreboardRowFields, mergeManualGapFill,
 } from '../engine/eom-inventory.js';
+import { currentFobRows } from '../engine/fob-current.js';
 import { runDiagnosis, formatDiagnosisReport, applyChecksConfig, checksConfig, fobComponentDeltas } from '../engine/eom-diagnosis.js';
 import { metricSeries, metricSumRatio } from '../engine/metric-source.js';
 import { streamByKey, severityColor } from '../engine/stream-freshness.js';
@@ -634,7 +635,7 @@ function FobStrip({ fob, loc, monthlyOverride }) {
   }
   const tg = { ...(DEFAULT_TARGETS[unpad(loc)] || {}), ...(monthlyOverride || {}) };
   const fobTgt = tg.tFOBTarget;
-  const $ = v => `$${Math.round(v || 0).toLocaleString()}`;
+  const $ = v => { const n = Math.round(v || 0); return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString()}`; };
   const box = { padding: '3px 9px', background: 'var(--surf3)', border: '1px solid var(--bdr)', borderRadius: '6px', display: 'flex', flexDirection: 'column', gap: '1px' };
   const lab = { fontSize: '8px', color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', whiteSpace: 'nowrap' };
   const big = c => ({ fontSize: '12px', fontWeight: 700, color: c || 'var(--text)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' });
@@ -1796,6 +1797,9 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     return () => { live = false; };
   }, [dsFob]);
   const fobRows    = (dsFob && dsFob.length) ? dsFob : (fobFallback || []);
+  // The rows every FOB % on this panel reads: sales base filled in, newest Operations Report snapshot added (fob-current.js). The day-by-day
+  // trace and recount analysis keep the raw rows, since they difference consecutive days.
+  const fobNow     = useMemo(() => currentFobRows(ds, fobRows), [ds, fobRows]);
   const fobPending = !(dsFob && dsFob.length) && fobFallback === null;
   const [statusMap, setStatusMap] = useState({}); // loc -> saved eom_count_status
   const [saving, setSaving] = useState('');
@@ -2223,13 +2227,13 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     // else blank) that's easy to miss since nm() already self-corrects the padded loc to the
     // right store NAME. Remap fob's keys through unpad() so the Set union below never doubles
     // a store just because its FOB row happened to carry padding.
-    const fobRaw = fobByStore(fobRows, period);
+    const fobRaw = fobByStore(fobNow, period);
     const fob = {}; for (const k in fobRaw) fob[unpad(k)] = fobRaw[k];
     // Owner feedback: a store with zero qsr_fob rows THIS period (count not complete, or the
     // pull simply hasn't landed yet) still has whatever its last snapshot was — show that
     // instead of blanking, clearly marked `stalePeriod` so the renderer captions it rather than
     // presenting it as current. Last resort only: never overrides a real current-period row.
-    const fobFallback = fobByStore(fobRows, null);
+    const fobFallback = fobByStore(fobNow, null);
     for (const k in fobFallback) {
       const uk = unpad(k);
       if (!fob[uk]) fob[uk] = { ...fobFallback[k], stalePeriod: true };
@@ -2280,7 +2284,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     // counted first within a bucket, then name. Surfaces the stores actively in play.
     out.sort((a, b) => (SB_ORDER[sbBucket(a)] - SB_ORDER[sbBucket(b)]) || (a.prog.pctCounted - b.prog.pctCounted) || a.name.localeCompare(b.name));
     return out;
-  }, [byLoc, varByLoc, wasteByLoc, xferByLoc, fobRows, statusMap, period, hasDiagData, exceptions, operatorOfLoc]);
+  }, [byLoc, varByLoc, wasteByLoc, xferByLoc, fobNow, statusMap, period, hasDiagData, exceptions, operatorOfLoc]);
 
   // Freshest business date across the EOM streams feeding this view (As-of stamp).
   const dataAsOf = useMemo(() => {
@@ -2344,7 +2348,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     // the same qsr_fob data through a path that does remap) showed real numbers (#192, 2026-08-11).
     const fobByMonth = {};
     for (const mo of months) {
-      const raw = fobByStore(fobRows, mo);
+      const raw = fobByStore(fobNow, mo);
       const m = {}; for (const k in raw) m[unpad(k)] = raw[k];
       fobByMonth[mo] = m;
     }
@@ -2382,7 +2386,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
       };
     };
     return { ...buildFobReport({ stores: rows, get }), reportPeriod };
-  }, [rows, fobRows, varByLoc, prevVarByLoc, period, patchOfLoc, monthlyOverrideFor]);
+  }, [rows, fobNow, varByLoc, prevVarByLoc, period, patchOfLoc, monthlyOverrideFor]);
 
   // dispatch #215 Task 2/4 — client-side roll-up digest input, built from data ALREADY loaded in
   // this panel (rows/fobReport) — no new fetch. classStatusesFromProgress() (src/engine/
