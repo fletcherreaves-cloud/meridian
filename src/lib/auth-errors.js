@@ -27,6 +27,9 @@ export function friendlyAuthError(err) {
     return 'No account found for that email address.';
   if (m.includes('token') && (m.includes('invalid') || m.includes('expired')))
     return 'Code is invalid or expired — request a new one.';
+  // Supabase's leaked-password check: "Password is known to be weak and easy to guess, please choose a different one."
+  if (m.includes('easy to guess') || m.includes('known to be weak'))
+    return 'That password is too common or has shown up in a data leak somewhere, so it can\'t be used. Try three unrelated words and a number.';
   if (m.includes('same password'))
     return 'New password must be different from the current one.';
   if (m.includes('already registered') || m.includes('already been registered') || m.includes('already exists'))
