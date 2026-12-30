@@ -9,10 +9,9 @@ name: Time Off Weekly Coverage Digest
 # the script keeps only the run that lands in the 8 o'clock Chicago window (13:11 in summer, 14:11 in winter) and never
 # sends anyone two digests within 6 days, so daylight saving needs no cron edit.
 #
-# Who it goes to: until the owner says "start emails", every digest goes ONLY to the owner, labelled with who it was
-# meant for. That gate is read from the repository variables below (Settings > Secrets and variables > Actions >
-# Variables), a separate store from the Edge Function secret TIMEOFF_EMAIL_MODE: both must be set to 'recipient' to go
-# live. Unset = owner_only (fail safe).
+# Who it goes to: each manager, at their work address when one is saved. The owner turned emails on 2026-12-30. To send
+# everything to the owner again, set the repository variable TIMEOFF_EMAIL_MODE to owner_only (Settings > Secrets and
+# variables > Actions > Variables) and the Edge Function secret of the same name: they are separate stores.
 on:
   schedule:
     - cron: '11 13 * * 1'
@@ -55,7 +54,7 @@ jobs:
           VITE_SUPABASE_URL:              ${{ secrets.VITE_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY:      ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           RESEND_API_KEY:                 ${{ secrets.RESEND_API_KEY }}
-          TIMEOFF_EMAIL_MODE:             ${{ vars.TIMEOFF_EMAIL_MODE }}
+          TIMEOFF_EMAIL_MODE:             ${{ vars.TIMEOFF_EMAIL_MODE || 'recipient' }}
           TIMEOFF_EMAIL_OWNER:            ${{ vars.TIMEOFF_EMAIL_OWNER }}
           TIMEOFF_EMAIL_ALLOWLIST:        ${{ vars.TIMEOFF_EMAIL_ALLOWLIST }}
           TIMEOFF_DIGEST_SEND_ALL_CLEAR:  ${{ vars.TIMEOFF_DIGEST_SEND_ALL_CLEAR }}

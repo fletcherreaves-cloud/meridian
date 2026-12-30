@@ -81,6 +81,7 @@ create table if not exists public.profiles (
   timeoff_pin_locked_until  timestamptz,
   force_relogin_at          timestamptz,
   new_password_required_at  timestamptz,  -- an admin asked for a new password (schema-timeoff-blackout-block-and-password-2026-12-30.sql)
+  work_email       text check (work_email is null or work_email ~ '^[^[:space:]@<>",;]+@[^[:space:]@<>",;]+\.[^[:space:]@<>",;]+$'),  -- where approval emails go; null = email (schema-timeoff-work-email-2026-12-30.sql)
   -- merged_into/disabled_at: owner ask 2026-12-12 (profile merge/dedup -- a manually-invited
   -- account and a LifeLenz-roster/bulk-onboarding-created account both real-logging-in for the
   -- same human, "bound to happen"). The real ALTER TABLEs live in

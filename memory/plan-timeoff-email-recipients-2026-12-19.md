@@ -1,6 +1,6 @@
 # Time Off email recipients: setting + one-recipient test plan (2026-12-19)
 
-STATUS: code in repo, NOT DEPLOYED. Live send-push is v8 (owner-only hardcode). Deploying needs the owner's explicit go.
+STATUS: LIVE since 2026-12-30 (real recipients on). See feature-timeoff-work-email-2026-12-30.md. The text below is the original plan.
 
 ## The setting (Edge Function secrets, read on every request)
 | secret | values | default |

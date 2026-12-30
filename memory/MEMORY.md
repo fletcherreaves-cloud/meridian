@@ -4840,3 +4840,4 @@ this, don't trust the habit of "I added it."*
 - [finding-timeoff-approval-chain-2026-12-22.md](finding-timeoff-approval-chain-2026-12-22.md) -- every approval step may decide any time (owner); 48h escalation by bell + email; Change button; chain steps now numbered 1..n
 - [feature-timeoff-blackout-overrides-and-password-rule-2026-12-30.md](feature-timeoff-blackout-overrides-and-password-rule-2026-12-30.md) -- blackouts block for everyone except the people picked on each one (database-enforced); password rule is 8+ characters with a letter and a number; super admins can require a new password
 - [Time Off supervisor overrides + pinned header](feature-timeoff-supervisor-overrides-and-pinned-head-2026-12-30.md) - opaque staged ids, `PinnedHead`, v6.338
+- [Time Off approval emails to work address](feature-timeoff-work-email-2026-12-30.md) — profiles.work_email, real recipients on, how to switch off

@@ -340,7 +340,7 @@ describe('wiring (would fail if a call site were reverted)', () => {
     expect(PULL_CATALOG.find(s => s.workflowFile === 'time-off-coverage-digest.yml')).toBeTruthy();
     expect(wf).toContain("cron: '11 13 * * 1'");
     expect(wf).toContain("cron: '11 14 * * 1'");
-    expect(wf).toMatch(/TIMEOFF_EMAIL_MODE:\s+\$\{\{ vars\.TIMEOFF_EMAIL_MODE \}\}/);
+    expect(wf).toMatch(/TIMEOFF_EMAIL_MODE:\s+\$\{\{ vars\.TIMEOFF_EMAIL_MODE \|\| 'recipient' \}\}/);
     expect(wf).toMatch(/dry_run:/);
     expect(wf).toMatch(/force:/);
   });
