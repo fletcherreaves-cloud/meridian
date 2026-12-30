@@ -51,7 +51,7 @@ import { findDuplicateProfiles, describeDuplicateReason, validateMergePair } fro
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { ChangeEmailBtn, ChangePasswordBtn } from '../components/AuthGate.js';
 import {
-  buildEligibleRoster, detectSyncExceptions, suggestSyncMatch, exceptionDismissLoc, resolveApprovalChain, availableDays, balanceForRequest, blackoutConflicts,
+  buildEligibleRoster, detectSyncExceptions, suggestSyncMatch, exceptionDismissLoc, resolveApprovalChain, availableDays, balanceForRequest, blackoutConflicts, blackoutExempt,
   daysRequested, vacationDaysForRange, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
@@ -425,7 +425,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
   const myRequests = useMemo(() => requests.filter(r => r.personId === me?.id)
     .slice().sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '') || b.startDate.localeCompare(a.startDate)), [requests, me?.id]);
   const nDays = daysRequested(startDate, endDate);
-  const conflicts = blackoutConflicts({ startDate, endDate, loc, blackoutRows: blackouts });
+  const conflicts = blackoutExempt({ role: me?.role, loc }) ? [] : blackoutConflicts({ startDate, endDate, loc, blackoutRows: blackouts });
   const blackoutHard = conflicts.some(c => !(c.overridePersonIds || []).length); // nobody could approve it, so don't take it
 
   // Holiday bucket (owner ask, 2026-12-08) -- 1 day at a time, only in its own named month, one
@@ -478,7 +478,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
       if (seen.has(r.personId)) continue;
       seen.add(r.personId);
       const who = profilesById[r.personId];
-      rows.push({ id: r.id, personId: r.personId, name: who?.name || who?.email || r.personId, role: who?.role, bucket: r.bucket, startDate: r.startDate, endDate: r.endDate });
+      rows.push({ id: r.id, personId: r.personId, name: who?.name || who?.email || NO_NAME, role: who?.role, bucket: r.bucket, startDate: r.startDate, endDate: r.endDate });
     }
     return rows;
   }, [requests, me?.id, loc, weekStartKey, weekEndKey, profilesById]);
@@ -871,6 +871,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
 // already loaded (the approver already sees full names on every request row, by design -- see
 // this file's own header), never a new query or a name the requester themselves could see.
 export function blackoutOverrideInfo({ request: r, blackouts = [], requests = [], profilesById = {}, myId = null }) {
+  if (blackoutExempt({ role: r.role || profilesById[r.personId]?.role, loc: r.loc })) return null;
   const conflicts = blackoutConflicts({ startDate: r.startDate, endDate: r.endDate, loc: r.loc, blackoutRows: blackouts });
   if (!conflicts.length) return null;
   const others = requests
@@ -883,6 +884,8 @@ export function blackoutOverrideInfo({ request: r, blackouts = [], requests = []
   const overriders = allowed.map(id => profilesById[id]?.name).filter(Boolean);
   return { conflicts, canOverride: !!myId && allowed.includes(myId), allowed, overriders, others };
 }
+// Never a raw account id where a name belongs.
+const NO_NAME = 'Name not available';
 const blackoutReasons = list => [...new Set(list.map(c => c.reason || 'restricted period'))].join('; ');
 const blackoutWho = bl => !bl.allowed.length ? 'No overrides are allowed.'
   : bl.overriders.length === bl.allowed.length ? `Only ${bl.overriders.join(' or ')} can override it.` : 'Only the people picked for this blackout can override it.';
@@ -917,6 +920,9 @@ export function adminLandingSignals({
     atRiskCount: report.atRiskCount, carryoverRule: report.carryoverRule,
   };
 }
+
+// What a change in the request list looks like: one added, decided, moved or removed.
+export const requestsSignature = rows => (rows || []).map(r => [r.id, r.status, r.bucket, r.startDate, r.endDate].join('|')).sort().join(',');
 
 export function ApprovalsTab({
   me, requests, profilesById, blackouts = [], onDecided, onOpenPerson,
@@ -1002,7 +1008,7 @@ export function ApprovalsTab({
               } },
                 h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role), size: 26 }),
                 div({ style: { flex: 1, minWidth: 0, fontSize: 12.5 } },
-                  span({ style: { fontWeight: 700 } }, who?.name || who?.email || r.personId),
+                  span({ style: { fontWeight: 700 } }, who?.name || who?.email || NO_NAME),
                   span({ style: { color: 'var(--text2)' } }, ` · ${BUCKET_LABEL[r.bucket] || r.bucket} · waiting since ${fmtDate(String(r.createdAt || r.startDate).slice(0, 10))}`)),
                 idx === 0 && h(StatusPill, { label: 'Oldest', tone: 'warn' }));
             }),
@@ -1015,7 +1021,7 @@ export function ApprovalsTab({
       div({ style: { fontSize: 12.5, color: 'var(--text2)' } }, `${landing.upcomingCount} request${landing.upcomingCount === 1 ? '' : 's'} start within the next 14 days`),
       landing.upcoming.map(r => {
         const who = profilesById[r.personId];
-        return div({ key: r.id, style: { fontSize: 12, color: 'var(--text3)' } }, `${who?.name || who?.email || r.personId} · ${fmtDate(r.startDate)} · ${BUCKET_LABEL[r.bucket] || r.bucket}`);
+        return div({ key: r.id, style: { fontSize: 12, color: 'var(--text3)' } }, `${who?.name || who?.email || NO_NAME} · ${fmtDate(r.startDate)} · ${BUCKET_LABEL[r.bucket] || r.bucket}`);
       }),
       landing.atRiskCount > 0 && btn({ onClick: onGoToReports, type: 'button',
         style: { textAlign: 'left', background: 'none', border: 'none', padding: '4px 8px 0', fontSize: 12.5, fontWeight: 700, color: 'var(--warn)', cursor: onGoToReports ? 'pointer' : 'default' } },
@@ -1145,7 +1151,7 @@ export function ApprovalsTab({
           },
             h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role) }),
             div(null,
-              div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || r.personId) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
+              div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || NO_NAME) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
               div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${fmtDaysCount(r.daysRequested, policies, r.bucket)}`),
               prevBefore != null && div({ style: { marginTop: 3 } }, h(BalancePreview, { before: prevBefore, after: prevBefore - (Number(r.daysRequested) || 0), days: r.daysRequested, bucket: r.bucket, policies, label: 'If approved', compact: true })),
               r.note && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 4 } }, r.note),
@@ -1613,7 +1619,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
             },
               h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role) }),
               div(null,
-                div({ style: { fontWeight: 700, fontSize: 12.5 } }, who?.name || who?.email || r.personId),
+                div({ style: { fontWeight: 700, fontSize: 12.5 } }, who?.name || who?.email || NO_NAME),
                 div({ style: { fontSize: 11, color: 'var(--text3)' } }, r.bucket ? `${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}` : fmtSpan(r))),
             ),
             div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
@@ -3156,7 +3162,7 @@ export function AdminRecordTimeOffTab({ roster = [], pendingInvites = [], profil
   const holidayMonth = isHoliday && start ? holidayMonthInfo(start) : null;
   const holidayUsed = isHoliday && start && person ? holidayMonthAlreadyUsed({ personId: person.personId, startDate: start, otherRequests: requests }) : null;
   const holidayNextTo = isHoliday && start && person ? holidayAdjacencyConflict({ personId: person.personId, startDate: start, otherRequests: requests }) : null;
-  const blacked = person && start && end ? blackoutOverrideInfo({ request: { startDate: start, endDate: end, loc: person.loc }, blackouts, myId: me?.id, profilesById: Object.fromEntries(profiles.map(p => [p.id, p])) }) : null;
+  const blacked = person && start && end ? blackoutOverrideInfo({ request: { startDate: start, endDate: end, loc: person.loc, role: person.role }, blackouts, myId: me?.id, profilesById: Object.fromEntries(profiles.map(p => [p.id, p])) }) : null;
   let problem = null;
   const ownBlocked = !!person && person.personId === me?.id && ownOk === false;
   if (ownBlocked) problem = 'You can\'t record your own time off. Send it from My Time Off and another approver will decide.';
@@ -9826,6 +9832,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
       setBalances(bal);
       setNextYearBalances(balNext || []);
       setRequests(reqs);
+      seenRequests.current = requestsSignature(reqRows);
       setRouting(activeRoutingRows(route || [], profRows || []));
       setAllRouting(route || []);
       setTempCoverage(tempCov);
@@ -9860,6 +9867,31 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
   }, []);
 
   useEffect(() => { loadAll(); }, [loadAll]);
+
+  // New requests appear without reloading the page (owner, 2026-12-30: "i cannot see the request in my account"). Checked when
+  // Approvals or Team Calendar opens, when the viewer comes back to the page, and each minute one of them is showing. One small read;
+  // the full reload runs only when something changed, never while someone is typing.
+  const seenRequests = useRef(null);
+  useEffect(() => {
+    if (loading || demoMode || !supabase || (tab !== 'approvals' && tab !== 'calendar')) return undefined;
+    let live = true, busy = false;
+    const typing = () => /^(input|textarea|select)$/i.test(document.activeElement?.tagName || '');
+    const check = async () => {
+      if (busy || document.hidden || typing()) return;
+      busy = true;
+      try {
+        const rows = await loadTimeOffRequests({});
+        const sig = requestsSignature(rows);
+        // An empty answer can also be a failed read, so it never clears what is on screen.
+        if (live && rows.length && sig !== seenRequests.current && !typing()) await loadAll();
+      } finally { busy = false; }
+    };
+    check();
+    const timer = setInterval(check, 60000);
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', check); window.removeEventListener('focus', check); };
+  }, [tab, loading, demoMode, loadAll]);
 
   const profilesById = useMemo(() => {
     const m = {};
@@ -10030,7 +10062,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
   async function decideFromCard(id, status, comment) {
     if (demoMode) { applyDemoDecision(id, status); return; }
     const r = requests.find(x => x.id === id);
-    const bl = status === 'approved' && r ? blackoutOverrideInfo({ request: r, blackouts, myId: me?.id }) : null;
+    const bl = status === 'approved' && r ? blackoutOverrideInfo({ request: r, blackouts, profilesById, myId: me?.id }) : null;
     if (bl?.canOverride && !confirmBlackoutOverride(bl.conflicts)) return;
     const res = await decideTimeOffRequest({ id, status, comment });
     if (bl && !res?.error) await logBlackoutOverride(r, me);
