@@ -151,7 +151,7 @@ function roleLabelOf(roleId) {
   return DEFAULT_ROLES.find(r => r.id === roleId)?.label || roleId || '—';
 }
 
-const { useState, useEffect, useCallback, useMemo, useRef } = React;
+const { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } = React;
 const h = React.createElement;
 // Phosphor (owner decision 2026-12-17) -- the Time Off icon set rides this panel's lazy chunk; core icons
 // (calendar, bell) are already eager via src/components/Ph.js. One weight (Regular), sizes sm/md/lg.
@@ -5336,20 +5336,28 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
 // byte-identical admin behavior when `readOnly` is omitted/false, since nothing below this point
 // changes for that path.
 // "Allow overrides" (owner, 2026-12-30): off by default. On, it needs the exact people, picked from everyone who can approve
-// time off and has an account (one exists as soon as their invite is sent).
-export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false, profiles = [], admins = [], routing = [] }) {
+// time off and has an account (one exists as soon as their invite is sent), plus every supervisor still waiting for theirs: those are
+// held by `stagedId`, which the database swaps for their real id (schema-timeoff-blackout-staged-overriders-2026-12-30.sql).
+const SUPERVISOR_ROLES = ['area_supervisor', 'om', 'do'];
+export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false, profiles = [], admins = [], routing = [], pendingInvites = [] }) {
   const [allowOverride, setAllowOverride] = useState(false);
   const [picked, setPicked] = useState([]);
   const [pickSearch, setPickSearch] = useState('');
+  const waiting = useMemo(() => {
+    const have = new Set(profiles.map(p => String(p.email || '').toLowerCase()).filter(Boolean));
+    return pendingInvites.filter(i => i.stagedId && !i.consumedAt && !have.has(String(i.email || '').toLowerCase()))
+      .map(i => ({ id: i.stagedId, name: i.stagedName, email: i.email, role: i.role, waiting: true }));
+  }, [pendingInvites, profiles]);
   const canPick = useMemo(() => {
     const extra = new Set([...admins.map(a => a.personId), ...routing.map(x => x.approverPersonId)].filter(Boolean));
     return profiles.filter(p => !p.disabled_at && !p.merged_into && (extra.has(p.id) || picked.includes(p.id) || (roleLevel(p.role) != null && roleLevel(p.role) <= 6 && p.role !== 'manager')))
+      .concat(waiting.filter(p => SUPERVISOR_ROLES.includes(p.role) || picked.includes(p.id)))
       .sort((a, b) => (a.name || a.email || '').localeCompare(b.name || b.email || ''));
-  }, [profiles, admins, routing, picked]);
-  const nameOfId = id => { const p = profiles.find(x => x.id === id); return p?.name || p?.email || 'Someone outside your stores'; };
+  }, [profiles, admins, routing, picked, waiting]);
+  const nameOfId = id => { const p = profiles.find(x => x.id === id) || waiting.find(x => x.id === id); return p?.name || p?.email || 'Someone outside your stores'; };
   const overrideCell = b => (b.overridePersonIds || []).length
     ? span({ style: { fontSize: 12, color: 'var(--text2)' }, 'data-blackout-overriders': b.id }, readOnly ? `${b.overridePersonIds.length} ${b.overridePersonIds.length === 1 ? 'person' : 'people'}` : b.overridePersonIds.map(nameOfId).join(', '))
-    : h(StatusPill, { label: 'No overrides', tone: 'crit' });
+    : span({ style: { justifySelf: 'start' } }, h(StatusPill, { label: 'No overrides', tone: 'crit' }));
   const [scope, setScope] = useState('org');
   const [loc, setLoc] = useState(storeOptions()[0] || '');
   const [startDate, setStartDate] = useState('');
@@ -5429,7 +5437,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false, prof
     onChanged();
   }
 
-  const BLACKOUT_COLS = '1.8fr 1.1fr 1.6fr 1.6fr auto';
+  const BLACKOUT_COLS = '1.8fr 1.1fr 1.6fr 1.6fr 126px'; // a fixed last column keeps the headings over their columns
 
   function BlackoutRowActions({ b }) {
     return div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
@@ -5474,8 +5482,8 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false, prof
             h('input', { type: 'checkbox', checked: picked.includes(p.id), 'data-pick-overrider': p.id, style: { width: 16, height: 16 },
               onChange: e => setPicked(list => e.target.checked ? [...list, p.id] : list.filter(x => x !== p.id)) }),
             span({ style: { fontSize: 13, fontWeight: 700 } }, p.name || p.email),
-            span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, roleLabelOf(p.role))))),
-      div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 6 } }, 'Shows admins and people who approve time off. Someone new appears here once their invite is sent. They still have to be an approver for the person asking.')),
+            span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, roleLabelOf(p.role) + (p.waiting ? ' · invite not sent yet' : ''))))),
+      div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 6 } }, 'Shows admins, supervisors and people who approve time off. Supervisors are here before their invite goes out; anyone else appears once theirs is sent. They still have to be an approver for the person asking.')),
     msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
     div({ style: { display: 'flex', gap: 8 } },
       btn({ onClick: saveRow, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
@@ -6001,6 +6009,33 @@ const APPROVER_SETTINGS_SECTIONS = SETTINGS_SECTIONS.filter(s => s.id === 'grant
 // hidden from the tab bar here but never rendered at all for this viewer, even if `section` state
 // somehow held one of those ids (defensive -- the sub-nav itself never offers them). Admin
 // behavior (readOnly omitted/false) is unchanged: same sections, same editable tabs as before.
+// The top of the page stays put while the rest scrolls (owner, 2026-12-30). Two levels: the panel's own header and tabs, then the
+// Settings and Reports title and tabs under it. On a phone `lead` (the first row) scrolls away and only the tabs stay, so there is
+// room left for the page. --to-pinned is how much of the first level is showing. Pinned to the page's own scroller, whichever
+// layout it is in, so nothing between here and that scroller may set a scrolling overflow.
+export function PinnedHead({ lead, children, sub = false, style }) {
+  const box = useRef(null), top = useRef(null);
+  useLayoutEffect(() => {
+    const el = box.current; if (!el || typeof window === 'undefined') return undefined;
+    const place = () => {
+      // The scroller's own top padding counts: sticky stops at the inside of it, which would leave a gap the page shows through.
+      const scroller = el.closest('.mf-main-content');
+      const pad = sub || !scroller ? 0 : parseFloat(getComputedStyle(scroller).paddingTop) || 0;
+      const off = pad + (window.innerWidth < 700 && top.current ? top.current.offsetHeight + (sub ? parseFloat(getComputedStyle(el).paddingTop) || 0 : 0) : 0);
+      el.style.top = sub ? `calc(var(--to-pinned, 0px) - ${off}px)` : `${-off}px`;
+      if (!sub && el.parentElement) el.parentElement.style.setProperty('--to-pinned', `${el.offsetHeight - off}px`);
+    };
+    place();
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
+    if (ro) { ro.observe(el); if (top.current) ro.observe(top.current); }
+    window.addEventListener('resize', place);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', place); };
+  }, [sub]);
+  return div({ ref: box, 'data-to-pinned': sub ? 'sub' : 'main', style: { position: 'sticky', zIndex: sub ? 10 : 20, background: 'var(--bg)', ...style } },
+    div({ ref: top }, lead), children);
+}
+const SUB_HEAD = { margin: '-16px -16px 0', padding: '16px 16px 0' };
+
 function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, admins, roster, profiles = [], onChanged, staffAssignments, prefill, benefitTiers = [], readOnly = false, pendingInvites = [] }) {
   const [section, setSection] = useState('grant');
   useEffect(() => { if (prefill && !readOnly && TEAMS_SETTINGS_ENABLED) setSection('routing'); }, [prefill, readOnly]);
@@ -6008,12 +6043,12 @@ function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, adm
   const activeSection = readOnly && section !== 'grant' && section !== 'blackouts' ? 'grant' : section;
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
-    div(null, h(Eyebrow, null, readOnly ? 'Approver · View only' : 'Admin'), h(PageTitle, null, 'Settings')),
+    h(PinnedHead, { sub: true, style: SUB_HEAD, lead: div({ style: { paddingBottom: 10 } }, h(Eyebrow, null, readOnly ? 'Approver · View only' : 'Admin'), h(PageTitle, null, 'Settings')) },
+      h(UnderlineTabs, { tabs: sections, value: activeSection, onChange: setSection })),
     readOnly && Banner({ tone: 'info' },
       'Read-only -- shown so you can check policy before deciding a request. Only a Time Off Admin can make changes here.'),
-    h(UnderlineTabs, { tabs: sections, value: activeSection, onChange: setSection }),
     activeSection === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers, readOnly }),
-    activeSection === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged, readOnly, profiles, admins, routing }),
+    activeSection === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged, readOnly, profiles, admins, routing, pendingInvites }),
     !readOnly && section === 'admins' && h(AdminAdminsListTab, { admins, roster, profiles, onChanged }),
     !readOnly && TEAMS_SETTINGS_ENABLED && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill, pendingInvites, policies }),
   );
@@ -6699,8 +6734,8 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
   const BAL_DETAIL_COLS = '1.5fr 1.1fr .65fr .65fr .75fr .65fr .75fr .8fr';
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
-    div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Reports')),
-    h(UnderlineTabs, { tabs: REPORTS_SECTIONS, value: section, onChange: setSection }),
+    h(PinnedHead, { sub: true, style: SUB_HEAD, lead: div({ style: { paddingBottom: 10 } }, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Reports')) },
+      h(UnderlineTabs, { tabs: REPORTS_SECTIONS, value: section, onChange: setSection })),
     (section === 'utilization' || section === 'comprehensive' || section === 'atrisk') && div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
       h('label', { htmlFor: 'timeoff-report-year', style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Year'),
       h('select', { id: 'timeoff-report-year', 'data-report-year': true, value: year, onChange: e => setYear(Number(e.target.value)),
@@ -10029,9 +10064,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
   // The calendar tab can go away while it is open (View as, or the last waiting request was decided): show My Time Off.
   const shownTab = tab === 'calendar' && !TABS.some(t => t.id === 'calendar') ? 'request' : tab;
 
-  return div({ ..._toRoot, style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, background: 'var(--bg)' } },
+  return div({ ..._toRoot, style: { display: 'flex', flexDirection: 'column', minHeight: '100%', background: 'var(--bg)' } },
     error && div({ style: { padding: '8px 14px', color: 'var(--crit)', fontSize: 12 } }, error),
-    div({ 'data-timeoff-header': true, style: { display: 'flex', alignItems: 'center', justifyContent: compactHeader ? 'flex-end' : 'space-between', gap: 10, flexWrap: 'wrap', padding: compactHeader ? '4px 14px 0' : '14px 14px 0' } },
+    h(PinnedHead, { lead: div({ 'data-timeoff-header': true, style: { display: 'flex', alignItems: 'center', justifyContent: compactHeader ? 'flex-end' : 'space-between', gap: 10, flexWrap: 'wrap', padding: compactHeader ? '4px 14px 0' : '14px 14px 0' } },
       !compactHeader && h(TimeOffBrandMark),
       // Simulation label (owner ask, 2026-12-07) -- the shell-level "View As" banner already
       // shows above this whole panel, but this file forces its own fixed light palette
@@ -10082,11 +10117,11 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
       typeof window !== 'undefined' && window.__MERIDIAN_VERSION__ && span({ 'data-timeoff-version': true, title: `Meridian version ${window.__MERIDIAN_VERSION__}`,
         style: { fontSize: 10.5, color: 'var(--text3)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' } },
         `v${window.__MERIDIAN_VERSION__}`),
-    ),
+    ) },
+      div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: shownTab, onChange: setTab }))),
     demoMode && Banner({ tone: 'warn' }, div(null,
       phLabel('flask', 'Showing invented demo data -- not real employees or balances. Browsing every tab is safe; an action button (Approve/Deny/etc.) still calls the real backend and will fail harmlessly against these fake ids, so prefer looking over clicking during a demo.', { top: true }))),
-    div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: shownTab, onChange: setTab })),
-    div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
+    div({ style: { flex: 1, minWidth: 0, padding: 16 } },
       shownTab === 'request' && h(RequestTab, { me, balances, nextYearBalances, policies, requests: shownRequests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
       shownTab === 'calendar' && h(TeamCalendarTab, { me: meView, mayDecide, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: decideFromCard }),
       tab === 'approvals' && h(ApprovalsTab, { me: meView, requests: simRequests, profilesById, blackouts, demoMode,

@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 
 const save = vi.hoisted(() => vi.fn());
 vi.mock('../lib/supabase.js', async orig => ({ ...(await orig()), saveTimeOffBlackoutDate: save }));
-import { blackoutOverrideInfo, AdminBlackoutsTab, AdminRecordTimeOffTab, TeamCalendarTab, PersonDrilldownModal, RequestTab } from '../views/time-off.js';
+import { blackoutOverrideInfo, PinnedHead, AdminBlackoutsTab, AdminRecordTimeOffTab, TeamCalendarTab, PersonDrilldownModal, RequestTab } from '../views/time-off.js';
 import { timeOffCurrentYear, timeOffAuditEntrySummary, auditActionLabel } from '../engine/time-off.js';
 import { passwordProblem } from '../lib/password-rule.js';
 
@@ -58,6 +58,16 @@ describe('Settings > Blackout Dates', () => {
     await click(btn('Add Blackout Date'));
     expect(save.mock.calls[1][0].overridePersonIds).toEqual(['a1']);
   });
+  it('a supervisor can be picked before their account exists; other waiting people cannot', async () => {
+    const pendingInvites = [{ email: 's@x.test', role: 'area_supervisor', stagedName: 'Drew Super', stagedId: 'st1' }, { email: 'c@x.test', role: 'sm_am_dm', stagedName: 'Quinn Crew', stagedId: 'st2' },
+      { email: 'd@x.test', role: 'area_supervisor', stagedName: 'Has Account', stagedId: 'st3', consumedAt: 'x' }];
+    await show(h(AdminBlackoutsTab, { ...props, blackouts: [bo(['st1'])], pendingInvites }));
+    expect(document.querySelector('[data-blackout-overriders]').textContent).toBe('Drew Super');
+    await click(btn('Edit'));
+    expect(picks()).toEqual(['st1', 'g1', 'a1']); expect(document.body.textContent).toContain('invite not sent yet');
+    await click(btn('Save Changes'));
+    expect(save.mock.calls[0][0].overridePersonIds).toEqual(['st1']);   // an opaque id, never the email: everyone signed in can read it
+  });
   it('the list names them, and editing keeps or clears them', async () => {
     await show(h(AdminBlackoutsTab, props));
     expect(document.querySelector('[data-blackout-overriders]').textContent).toBe('Gm One');
@@ -66,6 +76,17 @@ describe('Settings > Blackout Dates', () => {
     await click([...document.querySelectorAll('[data-blackout-allow] button')].find(b => b.textContent === 'No'));
     await click(btn('Save Changes'));
     expect(save.mock.calls[0][0]).toMatchObject({ id: 'b', overridePersonIds: [] });
+  });
+});
+
+describe('the top of the page stays put', () => {
+  it('the panel head and the Settings and Reports heads are pinned, and nothing between them and the scroller scrolls', async () => {
+    await show(h(PinnedHead, { lead: 'Title' }, 'Tabs'));
+    expect(document.querySelector('[data-to-pinned="main"]').style.position).toBe('sticky');
+    const src = readFileSync('src/views/time-off.js', 'utf8');
+    expect(src.match(/h\(PinnedHead, \{ sub: true/g)).toHaveLength(2);
+    expect(src).toContain("h(PinnedHead, { lead: div({ 'data-timeoff-header': true");
+    expect(src).toMatch(/div\(\{ style: \{ flex: 1, minWidth: 0, padding: 16 \} \},\n\s+shownTab === 'request'/);
   });
 });
 
