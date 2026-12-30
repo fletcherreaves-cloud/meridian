@@ -143,7 +143,8 @@ export function fobSnapshotByStore(fobRows, period) {
     const emp = r.empMgrMealsAmt || 0, statv = r.statVarianceAmt || 0, unex = r.unexplainedAmt || 0;
     const discCoup = r.discountCouponsAmt || 0;
     const sales = r.prodSalesAmt || 0;
-    const fob = comp + raw + cond + emp + statv + unex;
+    // fobAmt: an Operations Report snapshot's own FOB total (fob-current.js); its legs are rebuilt from rounded percents.
+    const fob = r.fobAmt != null ? r.fobAmt : comp + raw + cond + emp + statv + unex;
     const { pLFoodCost, pLFoodPct } = pLFoodCostFromRow(r, sales);
     const { pLPaperCost, pLPaperPct } = pLPaperCostFromRow(r, sales);
     // totalBaseFood is its own reported qsr_fob column, NOT the 6-component `fob` sum above —

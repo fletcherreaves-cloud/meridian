@@ -19,6 +19,7 @@ import {
 } from '../lib/supabase.js';
 import { buildStoreFobReport } from '../engine/fob-report.js';
 import { fobSnapshotByStore } from '../engine/eom-inventory.js';
+import { currentFobRows } from '../engine/fob-current.js';
 import { fobDailyTrace, biggestJumpDay, classTrace, FOB_CLASS_KEYS } from '../engine/variance-trace.js';
 import { sessionsFromLog } from '../engine/count-cycle.js';
 import { computeStoreDataDiscipline } from '../engine/waste-discipline.js';
@@ -176,7 +177,8 @@ export function useFobRowsWithFallback(ds) {
     loadQsrFob().then(r => { if (live) setFobFallback(r || []); }).catch(() => { if (live) setFobFallback([]); });
     return () => { live = false; };
   }, [dsFob]);
-  const fobRows = (dsFob && dsFob.length) ? dsFob : (fobFallback || []);
+  const raw = (dsFob && dsFob.length) ? dsFob : (fobFallback || []);
+  const fobRows = useMemo(() => currentFobRows(ds, raw), [ds, raw]);   // sales base filled in, newest Operations Report snapshot added
   const pending = !(dsFob && dsFob.length) && fobFallback === null;
   return { fobRows, pending };
 }
