@@ -162,6 +162,7 @@ const ToModal = (props) => h(TimeOffOverlay, null, h(ModalShell, { closeIcon: h(
 const ToIconButton = (props) => h(IconButton, { ...props, glyph: h(Ph, { name: props.kind, size: 'md' }) });
 // Communications tab (2026-12-22) is its own lazy chunk: only Time Off admins ever open it.
 const LazyCommunicationsTab = React.lazy(() => import('./time-off-comms.js'));
+const LazyApprovalFlow = React.lazy(() => import('./time-off-approval-flow.js'));
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
@@ -6342,7 +6343,9 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
 // unrestricted admin Reports tab. When set, this component starts ON that scope, hides the tier
 // picker/"change →" affordance entirely (nothing here ever widens past it), and shows only
 // SCOPED_REPORT_SECTION_IDS' three sections -- "nothing more," not just "defaults to less."
-export function AdminReportsTab({ balances, nextYearBalances = [], policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [], scopeLock = null, viewOnly = false, lifelenzRoster = [] }) {
+export function AdminReportsTab({ balances, nextYearBalances = [], policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [], scopeLock = null, viewOnly = false, lifelenzRoster = [], routing = [], staffAssignments = [], tempCoverage = [], admins = [] }) {
+  const superAdminIds = useMemo(() => admins.filter(a => a.superAdmin).map(a => a.personId), [admins]);
+  const approverNames = useMemo(() => approverNamesFromRouting(routing), [routing]);
   const allowedSections = scopeLock ? SCOPED_REPORT_SECTION_IDS : viewOnly ? VIEW_ONLY_REPORT_SECTION_IDS : null;
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
@@ -6461,6 +6464,8 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
     // "flag 2+ people out at one store/day" version; see overlappingAbsencesReport()'s own header
     // comment in engine/time-off.js for why it's named this and not "Coverage Gaps").
     { id: 'coverage', label: 'Overlapping Absences' },
+    // Approval Flow (owner ask, 2026-12-30) -- who approves each person's requests, by group. Admins only.
+    { id: 'approvalflow', label: 'Approval Flow' },
     { id: 'denials', label: deniedCount ? `Denied Requests · ${deniedCount}` : 'Denied Requests' },
     { id: 'sync', label: exceptionCount ? `Sync Exceptions · ${exceptionCount}` : 'Sync Exceptions' },
     // Invite Status (owner ask, 2026-12-07, built 2026-12-12) -- who's been invited, who's
@@ -6748,8 +6753,8 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
       h('select', { id: 'timeoff-report-year', 'data-report-year': true, value: year, onChange: e => setYear(Number(e.target.value)),
         style: { fontSize: 12, padding: '5px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
         yearOptions.map(y => h('option', { key: y, value: y }, String(y))))),
-    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage') && scopeCard,
-    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage') && scopeStructureCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage' || section === 'approvalflow') && scopeCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage' || section === 'approvalflow') && scopeStructureCard,
     section === 'snapshot' && h(AdminSnapshotTab, {
       requests, balances: allBalances, policies, roster,
       scopeLocs: individualPersonId ? null : balanceScopeLocs, scopePersonId: individualPersonId || null,
@@ -6773,6 +6778,11 @@ export function AdminReportsTab({ balances, nextYearBalances = [], policies, ros
       jobTitleCodeByPersonId: jtJobTitleCodeByPersonId, jobCodeTable: jtJobCodeTable, roleByPersonId: jtRoleByPersonId,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null, scopeLabel,
     }),
+    section === 'approvalflow' && h(React.Suspense, { fallback: div({ style: { padding: 24, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Loading…') },
+      h(LazyApprovalFlow, {
+        profiles, routing, staffAssignments, tempCoverage, patchByLoc: _patchByLoc, approverNames, leftOffIds: superAdminIds,
+        scopeLocs: individualPersonId ? null : balanceScopeLocs, scopePersonId: individualPersonId || null, scopeLabel, onOpenPerson,
+      })),
     section === 'coverage' && h(AdminCoverageRiskTab, {
       requests, nameOf, storeLabelOf,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null, scopeLabel,
@@ -10177,7 +10187,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
       // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
       // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
       tab === 'record-vacation' && effectiveAdmin && h(AdminRecordTimeOffTab, { roster: eligibleRoster, pendingInvites, profiles, accountStatus, balances: balancesBothYears, requests, policies, me, admins, isTimeOffAdmin: effectiveAdmin, blackouts, onChanged: loadAll, demoMode }),
-      tab === 'reports' && (effectiveAdmin || scopedReportsAccess || viewOnlyOwner) && h(AdminReportsTab, { viewOnly: viewOnlyOwner, balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock, lifelenzRoster }),
+      tab === 'reports' && (effectiveAdmin || scopedReportsAccess || viewOnlyOwner) && h(AdminReportsTab, { viewOnly: viewOnlyOwner, balances, nextYearBalances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock, lifelenzRoster, routing, staffAssignments, tempCoverage, admins }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster, stagedInvites: pendingInvites }),
       tab === 'communications' && effectiveAdmin && h(React.Suspense, { fallback: div({ style: { padding: 24, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Loading…') },
         h(LazyCommunicationsTab, { me, admins, profiles, roster: eligibleRoster, pendingInvites, lastLogins, onChanged: loadAll })),
