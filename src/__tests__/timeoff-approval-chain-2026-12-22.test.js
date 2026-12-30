@@ -72,7 +72,7 @@ describe('scripts/time-off-escalate.mjs against an in-memory database', () => {
   it('the workflow passes the email key and the same go-live switch', () => {
     const wf = readFileSync('.github/workflows/time-off-escalate.yml', 'utf8');
     expect(wf).toMatch(/RESEND_API_KEY:\s+\$\{\{ secrets\.RESEND_API_KEY \}\}/);
-    expect(wf).toMatch(/TIMEOFF_EMAIL_MODE:\s+\$\{\{ vars\.TIMEOFF_EMAIL_MODE \}\}/);
+    expect(wf).toMatch(/TIMEOFF_EMAIL_MODE:\s+\$\{\{ vars\.TIMEOFF_EMAIL_MODE \|\| 'recipient' \}\}/);
   });
 });
 

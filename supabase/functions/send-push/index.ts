@@ -52,9 +52,8 @@
 // 'recipient' (each eligible person's own profiles.email), with TIMEOFF_EMAIL_ALLOWLIST to confine
 // a test to throwaway addresses and TIMEOFF_EMAIL_APPROVER=off to keep approver events in-app only.
 // The per-user opt-out check (usesPersonalEmailPrefs/filterByPersonalEmailPrefs) runs in both modes.
-// DEPLOYED as v9 on 2026-12-21 with the owner's go (for the Time Off sender name and line breaks). No
-// TIMEOFF_EMAIL_MODE secret is set, so it runs owner_only: every Time Off email still goes to the owner only.
-// Switching to 'recipient' is the separate "start emails" decision. See memory/plan-timeoff-email-recipients-2026-12-19.md.
+// The owner turned real recipients on, 2026-12-30: approver emails go to profiles.work_email when set, everything else to
+// the address the person signs in with. See memory/plan-timeoff-email-recipients-2026-12-19.md.
 //
 // ⚠️ NOT independently deploy-verified this session (no `supabase` CLI access in this sandbox,
 // same limitation every other edge-function dispatch in this repo's memory/ notes records) —
@@ -65,7 +64,7 @@ import webpush from 'npm:web-push@3.6.7';
 import {
   resolveTargetUserIds, filterSubscriptionsByUserIds, usesPersonalPushPrefs,
   filterByPersonalPushPrefs, usesPersonalEmailPrefs, filterByPersonalEmailPrefs,
-  buildPushPayload, buildEmailContent, emailFromName, readTimeOffEmailConfig, planTimeOffEmails, emailLogKindFor,
+  buildPushPayload, buildEmailContent, emailFromName, readTimeOffEmailConfig, planTimeOffEmails, timeOffAddressBook, emailLogKindFor,
 } from './push-targets.js';
 // Email log (Time Off communication console, 2026-12-22) -- one email_log row per email, with Resend's message id.
 // logEmail never throws and is time-boxed, so it can't block or fail a send.
@@ -207,10 +206,10 @@ Deno.serve(async (req: Request) => {
   let emailPlan: { to: string[]; skipped: Record<string, number>; mode: string } = { to: [], skipped: {}, mode: 'owner_only' };
   if (row.notify_email && emailRecipientIds.size) {
     const cfg = readTimeOffEmailConfig(Deno.env);
-    const emailByUserId = new Map<string, string>();
+    let emailByUserId = new Map<string, string>();
     if (cfg.mode === 'recipient') {
-      const { data: profs } = await svc.from('profiles').select('id,email').in('id', [...emailRecipientIds]);
-      for (const p of profs || []) if (p.email) emailByUserId.set(p.id, p.email);
+      const { data: profs } = await svc.from('profiles').select('id,email,work_email').in('id', [...emailRecipientIds]);
+      emailByUserId = timeOffAddressBook(row, profs || []); // approver emails go to the work address
     }
     emailPlan = planTimeOffEmails({ row, recipientIds: emailRecipientIds, emailByUserId, config: cfg });
     if (!RESEND_API_KEY) {

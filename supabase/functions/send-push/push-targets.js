@@ -93,8 +93,19 @@ export function timeOffEmailAudience(row) {
   return row?.payload?.requestId ? 'approver' : 'person';
 }
 
+// Which address each person's email goes to. Approver emails go to the work address when one is saved (owner, 2026-12-30:
+// "make the approval emails go to everyones work email"); everything about someone's OWN time off stays with the address
+// they sign in with, and so does an approver with no work address. people: profiles rows (id, email, work_email).
+export function timeOffAddressFor(person, audience) {
+  return audience === 'approver' && _emailOk(person?.work_email) ? _norm(person.work_email) : (person?.email || '');
+}
+export function timeOffAddressBook(row, people) {
+  const audience = timeOffEmailAudience(row);
+  return new Map((people || []).map(p => [p.id, timeOffAddressFor(p, audience)]).filter(([, addr]) => addr));
+}
+
 // recipientIds: user ids that already passed the per-user email opt-out (filterByPersonalEmailPrefs).
-// emailByUserId: Map<userId, profiles.email>. Returns { to: string[], skipped: {...counts only} }.
+// emailByUserId: Map<userId, address>, from timeOffAddressBook. Returns { to: string[], skipped: {...counts only} }.
 //   owner_only: [owner] once per event when anyone is eligible -- byte-for-byte today's behaviour.
 //   recipient : each eligible recipient's own address, de-duplicated, one message each (never a
 //               shared To line), minus anyone not on the allowlist (when one is set) or with no

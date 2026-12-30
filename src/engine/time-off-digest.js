@@ -249,7 +249,7 @@ export function planCoverageDigests({
     const waitingOnYou = stores.flatMap(s => s.pending.filter(x => x.onYou).map(x => ({ ...x, loc: s.loc })))
       .sort((a, b) => (b.waitingHours ?? -1) - (a.waitingHours ?? -1));
     digests.push({
-      recipient: { id: p.id, name: nameOf(p.id), email: normEmail(p.email), role: p.role, extra },
+      recipient: { id: p.id, name: nameOf(p.id), email: normEmail(p.work_email) || normEmail(p.email), role: p.role, extra }, // work address first: this is a manager email
       lowBalanceDays,
       kind: locs.length === 1 ? 'store' : 'rollup', stores, waitingOnYou, hasNews,
       totals: {

@@ -33,7 +33,7 @@ export async function loadTimeOffSuperAdminIds(db) {
 }
 
 export async function loadDigestProfiles(db) {
-  return pageAll(() => db.from('profiles').select('id, name, email, role, position_tag, accessible_locs, merged_into, disabled_at, is_test'));
+  return pageAll(() => db.from('profiles').select('id, name, email, work_email, role, position_tag, accessible_locs, merged_into, disabled_at, is_test'));
 }
 
 const mapRequest = r => ({

@@ -38,7 +38,7 @@ import { loadNotifPrefs } from './lib/timeoff-digest-io.mjs';
 import { loadSuppressions, activeSuppressedSet } from './lib/timeoff-comms-io.mjs';
 import { logEmail } from '../supabase/functions/_shared/email-log.js';
 import {
-  readTimeOffEmailConfig, planTimeOffEmails, filterByPersonalEmailPrefs, buildEmailContent, TIME_OFF_FROM_NAME,
+  readTimeOffEmailConfig, planTimeOffEmails, timeOffAddressBook, filterByPersonalEmailPrefs, buildEmailContent, TIME_OFF_FROM_NAME,
 } from '../supabase/functions/send-push/push-targets.js';
 import { sNameC } from '../src/constants.js';
 
@@ -124,7 +124,7 @@ async function notifyEscalation(db, a, steps, requests, { env, send, appUrl }) {
   try {
     const r = requests.find(x => x.id === a.requestId) || {};
     const prior = steps.find(s => s.requestId === a.requestId && s.stepOrder === a.fromStep)?.approverPersonId;
-    const { data: people } = await db.from('profiles').select('id, name, email').in('id', [r.personId, prior, to].filter(Boolean));
+    const { data: people } = await db.from('profiles').select('id, name, email, work_email').in('id', [r.personId, prior, to].filter(Boolean));
     const nameOf = id => { const n = (people || []).find(p => p.id === id)?.name; return n && !String(n).includes('@') ? n : null; };
     const what = timeOffNoticeDetail({ mode: 'request', who: nameOf(r.personId) || 'Someone', storeLabel: r.loc ? sNameC(r.loc) : null,
       bucket: r.bucket, startDate: r.startDate, endDate: r.endDate, days: r.daysRequested });
@@ -140,7 +140,7 @@ async function notifyEscalation(db, a, steps, requests, { env, send, appUrl }) {
     if (error) console.warn(`  ⚠ escalation notification insert failed for request ${a.requestId}: ${error.message}`);
     if (!send) return;
     const eligible = filterByPersonalEmailPrefs([to], await loadNotifPrefs(db, [to]));
-    const plan = planTimeOffEmails({ row, recipientIds: eligible, emailByUserId: new Map((people || []).map(p => [p.id, p.email])), config: readTimeOffEmailConfig(env) });
+    const plan = planTimeOffEmails({ row, recipientIds: eligible, emailByUserId: timeOffAddressBook(row, people), config: readTimeOffEmailConfig(env) });
     const flagged = plan.to.length ? activeSuppressedSet(await loadSuppressions(db)) : new Set();
     const { subject, html } = buildEmailContent(row, appUrl);
     for (const addr of plan.to.filter(x => !flagged.has(x))) {
