@@ -533,7 +533,7 @@ function ForecastRow({r, di, wi, tgt, ds, loc, settings, userEvents}) {
   const wxSuggest = wxR&&wxR.rain>1.0?'weather':wxR&&(wxR.tmax>100||wxR.tmax<28&&wxR.tmax>0)?'weather':null;
   // Guest Count cross-validation (future days only)
   const gcCheck = (r.isFuture&&r.forecast>0&&ds)
-    ? gcCrossCheck(loc,r.date,ds,settings,r.forecast) : null;
+    ? gcCrossCheck(loc,r.date,ds,{...settings,_userEvents:userEvents||{}},r.forecast) : null;
   const hasWxData = wxR&&(wxR.tmax>0||wxR.rain>0||wxR.wmax>0);
   const gc  = v => v>=0?'#4ade80':'var(--crit)';
   const laborCol = (()=>{const _lt=resolveLaborTarget(tgt);if(!r.labor||!_lt)return{color:'#94a3b8',arrow:'',label:'—'};const d=r.labor-_lt;const a=Math.abs(d);const grn=(settings?.laborGreenPct??0.5)/100;const yel=(settings?.laborYellowPct??1.5)/100;const arrow=d>0.001?' ▲':d<-0.001?' ▼':'';if(a<=grn)return{color:'#10b981',arrow,label:'On Target'};if(a<=yel)return{color:'#f59e0b',arrow,label:d>0?'Slightly High':'Slightly Low'};return{color:'#ef4444',arrow,label:d>0?'Over Target':'Under Target'};})();
@@ -4039,9 +4039,9 @@ function EventCalendar({userEvents, onUpdate, onClose, stores, viewToggle}) {
         color:'#60a5fa',lineHeight:1.5}},
         'ℹ️ ',
         locCounts.filter(([,n])=>n>=HEAVY_TAGS).map(([l,n])=>(STORE_NAMES[l]||l)+' ('+n+')').join(', '),
-        ' — over a year of tagged days. Tagging is informational and no longer affects last-year ',
-        'comparison (a day is excluded from LY matching only if its own sales/GC is a statistical ',
-        'outlier, regardless of tags).'),
+        ' — over a year of tagged days. Tagging does not affect last-year comparison, with one ',
+        'exception: store problem days (utilities, power, outage, own store closed, winter storm) are skipped when ',
+        'other comparable days exist. Any other day is skipped only if its own sales are far out of line.'),
       div({style:{padding:'8px 18px',borderBottom:'.5px solid var(--bdr)',display:'flex',gap:8,
         alignItems:'center',flexWrap:'wrap',background:'var(--surf2)'}},
         btn({className:'btn btn-sm',onClick:()=>setDupesOnly(v=>!v),
