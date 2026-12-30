@@ -3,6 +3,7 @@
 // The engine (src/engine/time-off-digest.js) is tested directly; the script (scripts/timeoff-coverage-digest.mjs) is
 // driven end to end against the in-memory database the communication console tests already use, so its real reads,
 // the owner_only gate, the opt-out, the once-a-week guard and the email_log writes all run. Fake names and addresses only.
+import { timeOffEmailShell, emailButton } from '../../supabase/functions/_shared/invite-email.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -195,6 +196,27 @@ describe('the email', () => {
     expect(e.html).toContain('https://app.example.com/?panel=time-off&amp;tab=calendar');
     expect(e.text).toContain('turn off Weekly coverage email');
     expect(e.html).not.toContain('Preview:');
+  });
+
+  it('wears the Time Off look, with the one thing to do as a button', () => {
+    const opts = { now: MONDAY_8, appUrl: 'https://app.example.com', storeName: l => `Store ${l}` };
+    const g = buildCoverageDigestEmail(gm, opts).html, m = buildCoverageDigestEmail(as, opts).html;
+    const shell = timeOffEmailShell('').split('</div>')[0]; // the invite's own heading and frame
+    for (const html of [g, m]) { expect(html.startsWith(shell)).toBe(true); expect(html).not.toMatch(/#0a66c2|<ul|undefined|\[object/); }
+    expect(g).toContain(emailButton('https://app.example.com/?panel=time-off&amp;tab=approvals', 'Open Approvals'));
+    expect(g).toContain('<strong>Casey Crew</strong><br><span style="color:#555555">Vacation Jan 18-20 · waiting 4 days (over 3 days)</span>');
+    expect(g).toContain('<strong>Wed Jan 6</strong><br>');
+    const none = buildCoverageDigestEmail({ ...as, waitingOnYou: [], stores: as.stores.map(s => ({ ...s, pending: [] })) }, opts).html;
+    expect(none).toContain(emailButton('https://app.example.com/?panel=time-off&amp;tab=calendar', 'Open Team Calendar'));
+    expect(none).not.toContain('Open Approvals');
+  });
+
+  it('does not promise to come every Monday, because it skips a week with nothing to show', () => {
+    for (const d of [gm, as]) {
+      const e = buildCoverageDigestEmail(d, { now: MONDAY_8 });
+      for (const t of [e.text, e.html]) { expect(t).toContain('only in weeks with something to show'); expect(t).not.toContain('every Monday'); }
+    }
+    expect(buildCoverageDigestEmail({ ...gm, hasNews: false }, { now: MONDAY_8 }).text).toContain('You get this every Monday at 8am'); // the all-clear option
   });
 
   it('roll-up email: store blocks worst first, all-clear stores named once', () => {

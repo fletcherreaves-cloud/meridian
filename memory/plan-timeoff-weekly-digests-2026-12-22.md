@@ -97,3 +97,10 @@ Rollback: disable the workflow (or pause it in Settings > Data Pulls). Nothing e
 - "This week" in a forced mid-week run still means Monday-Sunday of that week.
 - The two-store-of-mode-setting problem (Edge secret vs repo variable) is documented, not solved: a single
   database-held switch would fix it, but that is a schema change and a product call.
+
+## 2026-12-30: the email's look (v6.340)
+Owner approved the content from a sample and asked for the Time Off design. `buildCoverageDigestEmail` now wraps its body in
+`timeOffEmailShell` and uses `emailButton`, both from `supabase/functions/_shared/invite-email.js`, so the invite and this email
+share one heading, frame and button. The footer says it only comes in weeks with something to show (the default skip); the
+"every Monday" wording is kept only for the all-clear option. The approval and decision emails (`buildEmailContent` in
+send-push) are still plain.

@@ -38,6 +38,7 @@ import {
 import { chicagoHour, normEmail, DAY_MS, HOUR_MS } from './time-off-comms.js';
 import { unpadLoc, OFFICE_LOC, INV_ORG_COORDS } from '../constants.js';
 import { realLocs } from './accessible-locs.js';
+import { timeOffEmailShell, emailButton } from '../../supabase/functions/_shared/invite-email.js';
 import { isExemptOwner } from './time-off-grants.js';
 
 // "Low" = under this many days of PTO or of vacation left for the current Time Off year. The default; the live value is
@@ -346,12 +347,17 @@ export function buildCoverageDigestEmail(digest, { now, appUrl, storeName = (l) 
   const intendedFor = preview ? `${preview.name}${roleLabel ? ', ' + roleLabel : ''}` : null;
   const subject = digestSubject(digest, { weeks, storeName, intendedFor });
   const headline = digestHeadline(digest, { storeName });
-  const a = (href, label) => `<a href="${esc(href)}" style="color:#0a66c2">${esc(label)}</a>`;
-  const H = (txt) => `<p style="margin:14px 0 6px;font-weight:700">${esc(txt)}</p>`;
-  const muted = (txt) => `<p style="margin:0 0 10px;color:#666">${esc(txt)}</p>`;
-  const ul = (items, render) => items.length
-    ? `<ul style="margin:0 0 10px;padding-left:18px">${items.slice(0, maxRows).map(i => `<li style="margin:0 0 4px">${render(i)}</li>`).join('')}</ul>` +
-      (items.length > maxRows ? muted(`…and ${items.length - maxRows} more in Time Off.`) : '')
+  const a = (href, label) => `<a href="${esc(href)}" style="color:#1a1a1a">${esc(label)}</a>`;
+  const H = (txt) => `<p style="font-size:15px;font-weight:700;margin:24px 0 4px">${esc(txt)}</p>`;
+  const muted = (txt) => `<p style="font-size:14px;line-height:1.6;margin:0 0 10px;color:#666666">${esc(txt)}</p>`;
+  // One line per person or day: the first part (the name, or the date) bold, the rest quieter beneath it.
+  const row = (line) => {
+    const m = /^(.*?)( · |: )(.*)$/.exec(line);
+    return `<div style="padding:9px 0;border-bottom:1px solid #ececec;font-size:14px;line-height:1.5">` +
+      (m ? `<strong>${esc(m[1])}</strong><br><span style="color:#555555">${esc(m[3])}</span>` : esc(line)) + '</div>';
+  };
+  const list = (items, render) => items.length
+    ? items.slice(0, maxRows).map(i => row(render(i))).join('') + (items.length > maxRows ? muted(`…and ${items.length - maxRows} more in Time Off.`) : '')
     : '';
   const text = [];
   const tList = (title, items, render) => { if (!items.length) return; text.push('', title); for (const i of items.slice(0, maxRows)) text.push('- ' + render(i)); if (items.length > maxRows) text.push(`- …and ${items.length - maxRows} more in Time Off.`); };
@@ -363,8 +369,11 @@ export function buildCoverageDigestEmail(digest, { now, appUrl, storeName = (l) 
   }
   const title = digest.kind === 'store' ? `Weekly coverage, ${storeName(digest.stores[0].loc)}` : `Weekly coverage, your ${digest.stores.length} stores`;
   const span = `This week ${shortRange(weeks.thisWeek.from, weeks.thisWeek.to)} and next week ${shortRange(weeks.nextWeek.from, weeks.nextWeek.to)}.`;
-  body += `<p style="margin:0 0 2px;font-weight:700;font-size:16px">${esc(title)}</p>${muted(span)}`;
-  body += `<p style="margin:0 0 12px;font-size:15px"><strong>${esc(headline)}</strong></p>`;
+  // The one thing to do sits in the box with its button; everything under it is the detail.
+  const askApprovals = digest.kind === 'store' ? digest.stores[0].pending.length > 0 : digest.waitingOnYou.length > 0;
+  body += `<p style="font-size:17px;font-weight:700;line-height:1.4;margin:0 0 2px">${esc(title)}</p>${muted(span)}`;
+  body += `<div style="background:#f6f6f6;border-radius:8px;padding:16px 18px 0;margin:14px 0 0;overflow:hidden"><p style="font-size:15px;font-weight:700;line-height:1.5;margin:0 0 14px">${esc(headline)}</p>` +
+    `${askApprovals ? emailButton(esc(links.approvals), 'Open Approvals') : emailButton(esc(links.calendar), 'Open Team Calendar')}</div>`;
   text.push(title, span, '', headline);
 
   const fmtLow = (b) => lowLine(b, policies);
@@ -372,19 +381,18 @@ export function buildCoverageDigestEmail(digest, { now, appUrl, storeName = (l) 
   if (digest.kind === 'store') {
     const s = digest.stores[0];
     const mine = s.pending.filter(p => p.onYou), others = s.pending.filter(p => !p.onYou);
-    if (mine.length) { body += H(`Waiting on you (${mine.length})`) + ul(mine, p => esc(pendingLine(p))); tList(`Waiting on you (${mine.length}):`, mine, p => pendingLine(p)); }
-    if (others.length) { body += H(`Also pending at your store (${others.length})`) + ul(others, p => esc(pendingLine(p))); tList(`Also pending (${others.length}):`, others, p => pendingLine(p)); }
-    if (s.pending.length) body += `<p style="margin:0 0 10px">${a(links.approvals, 'Open Approvals')}</p>`;
-    if (s.overlaps.length) { body += H(`Overlaps: more than one person off (${s.overlaps.length})`) + ul(s.overlaps, o => esc(overlapLine(o))); tList('Overlaps:', s.overlaps, overlapLine); }
-    body += H(`Off this week (${s.offThisWeek.length})`) + (ul(s.offThisWeek, o => esc(offLine(o))) || muted('Nobody.'));
-    body += H(`Off next week (${s.offNextWeek.length})`) + (ul(s.offNextWeek, o => esc(offLine(o))) || muted('Nobody.'));
+    if (mine.length) { body += H(`Waiting on you (${mine.length})`) + list(mine, p => pendingLine(p)); tList(`Waiting on you (${mine.length}):`, mine, p => pendingLine(p)); }
+    if (others.length) { body += H(`Also pending at your store (${others.length})`) + list(others, p => pendingLine(p)); tList(`Also pending (${others.length}):`, others, p => pendingLine(p)); }
+    if (s.overlaps.length) { body += H(`Overlaps: more than one person off (${s.overlaps.length})`) + list(s.overlaps, overlapLine); tList('Overlaps:', s.overlaps, overlapLine); }
+    body += H(`Off this week (${s.offThisWeek.length})`) + (list(s.offThisWeek, offLine) || muted('Nobody.'));
+    body += H(`Off next week (${s.offNextWeek.length})`) + (list(s.offNextWeek, offLine) || muted('Nobody.'));
     tList(`Off this week (${s.offThisWeek.length}):`, s.offThisWeek, offLine);
     tList(`Off next week (${s.offNextWeek.length}):`, s.offNextWeek, offLine);
-    if (s.lowBalances.length) { body += H(lowTitle(s.lowBalances.length)) + ul(s.lowBalances, b => esc(fmtLow(b))); tList(lowTitle(s.lowBalances.length) + ':', s.lowBalances, fmtLow); }
+    if (s.lowBalances.length) { body += H(lowTitle(s.lowBalances.length)) + list(s.lowBalances, fmtLow); tList(lowTitle(s.lowBalances.length) + ':', s.lowBalances, fmtLow); }
   } else {
     if (digest.waitingOnYou.length) {
       const render = p => pendingLine(p, { withStore: p.loc, storeName });
-      body += H(`Waiting on you (${digest.waitingOnYou.length})`) + ul(digest.waitingOnYou, p => esc(render(p))) + `<p style="margin:0 0 10px">${a(links.approvals, 'Open Approvals')}</p>`;
+      body += H(`Waiting on you (${digest.waitingOnYou.length})`) + list(digest.waitingOnYou, render);
       tList(`Waiting on you (${digest.waitingOnYou.length}):`, digest.waitingOnYou, render);
     }
     const busy = digest.stores.filter(s => s.hasNews || s.lowBalances.length);
@@ -397,31 +405,33 @@ export function buildCoverageDigestEmail(digest, { now, appUrl, storeName = (l) 
         `${s.offThisWeek.length} off this week`, `${s.offNextWeek.length} next week`,
         s.lowBalances.length && plural(s.lowBalances.length, 'low balance'),
       ].filter(Boolean).join(' · ');
-      body += `<p style="margin:10px 0 2px"><strong>${esc(storeName(s.loc))}</strong>: ${esc(facts)}</p>`;
       text.push(`* ${storeName(s.loc)}: ${facts}`);
       const notMine = s.pending.filter(p => !p.onYou);
       const lines = [...s.overlaps.map(o => overlapLine(o)), ...notMine.slice(0, 5).map(p => pendingLine(p))];
       if (notMine.length > 5) lines.push(`…and ${notMine.length - 5} more pending`);
-      if (lines.length) body += `<ul style="margin:0 0 6px;padding-left:18px">${lines.map(x => `<li style="margin:0 0 3px">${esc(x)}</li>`).join('')}</ul>`;
+      body += `<div style="border:1px solid #e2e2e2;border-radius:8px;padding:12px 16px;margin:8px 0 0"><p style="font-size:15px;font-weight:700;margin:0">${esc(storeName(s.loc))}</p>` +
+        `<p style="font-size:14px;color:#555555;margin:2px 0 0">${esc(facts)}</p>${lines.map(x => `<p style="font-size:14px;line-height:1.5;margin:8px 0 0">${esc(x)}</p>`).join('')}</div>`;
       for (const x of lines) text.push('  - ' + x);
     }
-    if (clear.length) { const names = clear.map(s => storeName(s.loc)).join(', '); body += muted(`All clear: ${names}.`); text.push('', `All clear: ${names}.`); }
+    if (clear.length) { const names = clear.map(s => storeName(s.loc)).join(', '); body += `<div style="margin:12px 0 0">${muted(`All clear: ${names}.`)}</div>`; text.push('', `All clear: ${names}.`); }
     const lows = digest.stores.flatMap(s => s.lowBalances.map(b => ({ ...b, loc: s.loc })));
     if (lows.length) {
       const render = b => `${fmtLow(b)} · ${storeName(b.loc)}`;
-      body += H(lowTitle(lows.length)) + ul(lows, b => esc(render(b)));
+      body += H(lowTitle(lows.length)) + list(lows, render);
       tList(lowTitle(lows.length) + ':', lows, render);
     }
   }
-  body += `<p style="margin:16px 0 0">${a(links.calendar, 'Open Team Calendar')} · ${a(links.timeOff, 'Open Time Off')}</p>`;
+  body += `<p style="font-size:14px;margin:24px 0 0">${askApprovals ? a(links.calendar, 'Open Team Calendar') + ' · ' : ''}${a(links.timeOff, 'Open Time Off')}</p>`;
   const why = digest.kind === 'store' ? `you manage time off at ${storeName(digest.stores[0].loc)}` : 'you oversee these stores';
+  // It skips a week with nothing to show (see the header), so it must not promise to come every Monday.
+  const when = digest.hasNews ? 'This comes Mondays at 8am, only in weeks with something to show. You get it' : 'You get this every Monday at 8am';
   const foot = digest.recipient.extra
-    ? 'You get this every Monday at 8am because you were added in Time Off > Communications > Settings. To stop it, take your name off the Weekly coverage email list there.'
-    : `You get this every Monday at 8am because ${why}. To stop it: Time Off, tap your name, Notifications, turn off Weekly coverage email.`;
-  body += `<p style="margin:12px 0 0;color:#888;font-size:12px">${esc(foot)}</p>`;
+    ? `${when} because you were added in Time Off > Communications > Settings. To stop it, take your name off the Weekly coverage email list there.`
+    : `${when} because ${why}. To stop it: Time Off, tap your name, Notifications, turn off Weekly coverage email.`;
+  body += `<p style="font-size:13px;color:#666666;line-height:1.6;margin:20px 0 0">${esc(foot)}</p>`;
   text.push('', `Approvals: ${links.approvals}`, `Team Calendar: ${links.calendar}`, '', foot);
 
-  const html = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:14px;color:#222;max-width:560px;line-height:1.45">${body}</div>`;
+  const html = timeOffEmailShell(body);
   return { subject, html, text: text.join('\n') };
 }
 
