@@ -3658,7 +3658,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // `roster` here is this tab's own eligibleRoster rows -- rows with no personId yet ARE the
   // "unlinked LifeLenz candidate" pool the corroborating signal reads; no second fetch needed.
   const duplicatePairs = useMemo(() => canMergeProfiles
-    ? findDuplicateProfiles({ profiles, candidates: roster.filter(r => !r.personId) })
+    ? findDuplicateProfiles({ profiles, candidates: roster.filter(r => !r.personId),
+      lifelenzKeyById: new Map(roster.filter(r => r.personId && r.lifelenzPersonKey).map(r => [r.personId, r.lifelenzPersonKey])) })
     : [], [canMergeProfiles, profiles, roster]);
 
   // Direct reports + routing suggestions are derived over the WHOLE roster (a GM's reports are

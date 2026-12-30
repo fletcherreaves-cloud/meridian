@@ -36,6 +36,10 @@ ${brandLine}
 const WRAP_CLOSE = `</div>`;
 const BUTTON = (url, label) =>
   `<p style="margin:0 0 28px;"><a href="${url}" style="display:inline-block;background-color:#f5bc00;color:#000000;font-weight:700;font-size:14px;text-decoration:none;padding:12px 26px;border-radius:6px;">${label}</a></p>`;
+// The Time Off look for an email that is not a sign-in email (the Monday coverage email, 2026-12-30): same heading, type and
+// button as the invite, from the same pieces, so the two cannot drift apart.
+export const timeOffEmailShell = (inner) => WRAP_OPEN(BRAND(true)) + inner + WRAP_CLOSE;
+export const emailButton = (url, label) => BUTTON(url, label);
 // Who to contact with questions (owner, 2026-12-28): a name and address saved in Communications > Settings, so neither is in
 // this file. Without a usable address the line falls back to "whoever sent you this invite".
 export function cleanInviteContact(v) {

@@ -74,6 +74,22 @@ function sharedRosterHits(nameA, nameB, candidates) {
   return hits;
 }
 
+// Relatives at one store (owner report, 2026-12-30): two people who share a long last name score over FUZZY_THRESHOLD on
+// the whole name even when their first names are nothing alike, and the screen then offers to disable one of their logins.
+// Two checks, because either alone misses a case:
+//   1. The first names must resemble each other on their own. 0.6 keeps the typos this list exists for (Jon/John 0.75,
+//      Sara/Sarah 0.8) and drops different names (0.5 for the reported pair). Needs nothing but the names, so it also
+//      protects a viewer who cannot read the LifeLenz roster.
+//   2. Each has their own LifeLenz record: two records, two employees. Covers relatives whose first names are close too.
+// An exact name match skips both. Merging any two people by hand is unaffected.
+export const FIRST_NAME_THRESHOLD = 0.6;
+const firstNameOf = (name) => normalizePersonName(name).split(' ')[0] || '';
+function differentPeople(a, b, lifelenzKeyById) {
+  if (nameSimilarity(firstNameOf(a.name), firstNameOf(b.name)) < FIRST_NAME_THRESHOLD) return true;
+  const ka = lifelenzKeyById?.get(a.id), kb = lifelenzKeyById?.get(b.id);
+  return !!ka && !!kb && String(ka).toLowerCase() !== String(kb).toLowerCase();
+}
+
 // `profiles`: plain profiles rows ({id, name, email, role, accessible_locs, ...}) — the same
 // shape loadTimeOffEligibleProfiles()/the main Admin app's Users tab already load; no re-shaping
 // needed. Rows missing an id or a name are skipped (can't be compared), and a profile already
@@ -86,6 +102,9 @@ function sharedRosterHits(nameA, nameB, candidates) {
 // loader needed, this is the same roster the Users & Balances / Sync Exceptions tabs already
 // hold in memory.
 //
+// `lifelenzKeyById` (optional): Map of profile id -> that person's own LifeLenz person_key (buildEligibleRoster's
+// lifelenzPersonKey). Two different keys = two employees, never suggested.
+//
 // Returns candidate pairs, sorted best-first (exact name > fuzzy name; within a tier, higher
 // score first, then corroborated pairs first). Each pair:
 //   { key, a, b, reason: 'exact_name'|'fuzzy_name', score,
@@ -94,7 +113,7 @@ function sharedRosterHits(nameA, nameB, candidates) {
 // pair that already cleared the name-similarity bar, but it is never, on its own, enough to
 // flag two people with dissimilar names as the same person (that would be a much higher false-
 // positive rate for a much weaker signal — see sameStore()'s own comment).
-export function findDuplicateProfiles({ profiles = [], candidates = [] } = {}) {
+export function findDuplicateProfiles({ profiles = [], candidates = [], lifelenzKeyById = null } = {}) {
   const live = (profiles || []).filter(p => p && p.id && p.name && !p.merged_into && !p.disabled_at);
   const pairs = [];
   for (let i = 0; i < live.length; i++) {
@@ -103,6 +122,7 @@ export function findDuplicateProfiles({ profiles = [], candidates = [] } = {}) {
       const score = nameSimilarity(a.name, b.name);
       if (score < FUZZY_THRESHOLD) continue;
       const reason = score === 1 ? 'exact_name' : 'fuzzy_name';
+      if (reason === 'fuzzy_name' && differentPeople(a, b, lifelenzKeyById)) continue;
       const rosterHits = sharedRosterHits(a.name, b.name, candidates);
       pairs.push({
         key: pairKey(a.id, b.id),
@@ -129,7 +149,7 @@ export function describeDuplicateReason(pair) {
   let base = pair.reason === 'exact_name' ? 'Exact name match' : `Fuzzy name match (${pct}% similar)`;
   const extras = [];
   if (pair.corroboration?.sameStore) extras.push('same store');
-  if (pair.corroboration?.rosterHits?.length) extras.push('same LifeLenz identity');
+  if (pair.corroboration?.rosterHits?.length) extras.push('one LifeLenz record that looks like both');
   if (extras.length) base += ` — corroborated by ${extras.join(' + ')}`;
   return base;
 }

@@ -124,7 +124,7 @@ describe('describeDuplicateReason() — always says WHY, never a bare score', ()
   it('lists multiple corroboration signals together', () => {
     const d = describeDuplicateReason({ reason: 'fuzzy_name', score: 0.9, corroboration: { sameStore: true, rosterHits: [{ personKey: 'x' }] } });
     expect(d).toContain('same store');
-    expect(d).toContain('same LifeLenz identity');
+    expect(d).toContain('one LifeLenz record that looks like both');
   });
 });
 
