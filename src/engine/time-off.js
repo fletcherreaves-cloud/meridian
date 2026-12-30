@@ -1527,9 +1527,18 @@ export function balanceForRequest({ balances = [], personId, bucket, startDate, 
 export function blackoutConflicts({ startDate, endDate, loc, blackoutRows = [] }) {
   if (!startDate || !endDate) return [];
   return blackoutRows.filter(b => {
-    if (b.loc && loc && unpadLoc(b.loc) !== unpadLoc(loc)) return false;
+    // A store's blackout is for that store only: someone with no home store matches company-wide dates, not every store's.
+    if (b.loc && (!loc || unpadLoc(b.loc) !== unpadLoc(loc))) return false;
     return b.startDate <= endDate && b.endDate >= startDate;
   });
+}
+
+// Blackout dates do not apply to people above store (owner, 2026-12-30: "create a rule for them as well to not be affected
+// by blackouts"); their approver still decides. By role when it is known, else by a request with no store on it. The
+// database applies the same rule from the person's own role (time_off_is_above_store).
+export function blackoutExempt({ role, loc } = {}) {
+  if (role) return ABOVE_STORE_ROLES.has(String(role));
+  return !loc || unpadLoc(loc) === OFFICE_LOC;
 }
 
 export function daysRequested(startDate, endDate) {

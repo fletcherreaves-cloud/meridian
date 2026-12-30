@@ -381,16 +381,12 @@ describe('adversarial edge cases', () => {
     expect((await balanceOf(as.id, 'vacation')).usedDays).toBe(used0 + 1);
   });
 
-  it('FINDING: a district requester\'s blackout check treats EVERY store\'s store-scoped blackout as theirs', () => {
-    // blackoutConflicts() only filters store-scoped rows when the REQUEST has a loc; a district
-    // person (loc null) therefore collides with a remodel blackout at any one store in the org.
-    // Possibly intended (they cover those stores) but it also blocks e.g. a Florida AS on an
-    // Oklahoma store's remodel week. Product call -- flagged, not changed.
+  it('FIXED 2026-12-30: one store\'s blackout never reaches someone with no home store', () => {
     const remodel = fx.blackouts.find(b => b.loc);
-    const hits = blackoutConflicts({ startDate: remodel.startDate, endDate: remodel.startDate, loc: null, blackoutRows: fx.blackouts });
-    expect(hits.map(b => b.id)).toContain(remodel.id);
-    const flStore = fx.org.stores.find(s => s.state === 'FL').loc;
-    expect(blackoutConflicts({ startDate: remodel.startDate, endDate: remodel.startDate, loc: flStore, blackoutRows: fx.blackouts })).toHaveLength(0);
+    const on = loc => blackoutConflicts({ startDate: remodel.startDate, endDate: remodel.startDate, loc, blackoutRows: fx.blackouts }).map(b => b.id);
+    expect(on(null)).not.toContain(remodel.id);
+    expect(on(remodel.loc)).toContain(remodel.id);
+    expect(on(fx.org.stores.find(s => s.state === 'FL').loc)).toHaveLength(0);
   });
 
   it('FIXED 2026-12-19: a requester named on their own store chain skips their own step (no self-approval)', async () => {
