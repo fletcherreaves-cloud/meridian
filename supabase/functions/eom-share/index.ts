@@ -10,6 +10,7 @@
 // Deploy: supabase functions deploy eom-share --no-verify-jwt   (public, so no JWT)
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { periodRange, wasteEntryRows, transferRows, rawItemRows, reportFobRows, reportSalesRows } from './live-rows.js';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -89,8 +90,9 @@ Deno.serve(async (req) => {
       // querying, matching the same `String(loc).padStart(7,'0')` convention already used in
       // src/lib/supabase.js (e.g. loadEomIntegrityFlags, loadOpsRows).
       const padLoc = String(loc).padStart(7, '0');
-      const mStart = `${period}-01`, mEnd = `${period}-31`;
-      const [fobR, ohR, varR, rawR, wasteR, xferR, excR] = await Promise.all([
+      const { start: mStart, end: mEnd } = periodRange(period);
+      const rawLoc = String(parseInt(loc, 10));   // fob_rows / ops_sales_daily / store_vlh_config store it unpadded
+      const [fobR, ohR, varR, rawR, wasteR, xferR, excR, wasteUpR, xferUpR, rawUpR, repFobR, repSalesR, vlhR] = await Promise.all([
         sb.from('qsr_fob').select('*').eq('loc', padLoc).gte('date', mStart).lte('date', mEnd),
         sb.from('qsr_onhand').select('*').eq('loc', padLoc).eq('period', period),
         sb.from('qsr_variance_stat').select('*').eq('loc', padLoc).eq('period', period),
@@ -98,10 +100,30 @@ Deno.serve(async (req) => {
         sb.from('qsr_waste').select('*').eq('loc', padLoc).eq('period', period),
         sb.from('qsr_transfers').select('*').eq('loc', padLoc).eq('period', period),
         sb.from('eom_count_exceptions').select('*').eq('loc', padLoc).eq('period', period).maybeSingle(),
+        // The files the owner uploads each month (the three pulls above froze in November 2026). Largest store-month measured
+        // 2026-12-31: 300 waste entries, 43 transfer lines, so one page each is enough.
+        sb.from('qsr_waste_entries_manual').select('loc,entered_at,wtype,submitted_by,source,busn_dt,amount,period_start,period_end').eq('loc', padLoc).gte('busn_dt', mStart).lte('busn_dt', mEnd),
+        sb.from('qsr_transfers_manual').select('*').eq('loc', padLoc).eq('period', period),
+        sb.from('qsr_raw_item_detail_manual').select('*').eq('loc', padLoc).eq('period', period),
+        sb.from('fob_rows').select('*').eq('loc', rawLoc).gte('date', mStart),
+        sb.from('ops_sales_daily').select('loc,date,product_sales').eq('loc', rawLoc).gte('date', mStart).lte('date', mEnd),
+        sb.from('store_vlh_config').select('loc,in_store').in('loc', [rawLoc, padLoc]).limit(1),
       ]);
+      // The other side of each transfer, read only to tell whether it was logged. Never returned (see transferRows).
+      const mine = (xferUpR.data || []) as Record<string, unknown>[];
+      const sisters = [...new Set(mine.map(r => String(r.counterparty)).filter(c => /^\d+$/.test(c)))].map(c => c.padStart(7, '0')).filter(c => c !== padLoc);
+      // All of a sister's lines, not only the ones naming this store: a sister that logged transfers but not this one is the case to catch.
+      const sisterRows: Record<string, unknown>[] = [];
+      for (let from = 0; sisters.length && from < 5000; from += 1000) {
+        const { data } = await sb.from('qsr_transfers_manual').select('*').in('loc', sisters).eq('period', period)
+          .order('loc').order('entered_at').order('line_seq').order('wrin').order('dir').range(from, from + 999);
+        sisterRows.push(...((data || []) as Record<string, unknown>[]));
+        if (!data || data.length < 1000) break;
+      }
+      const uploadedTransfers = transferRows(loc, [...mine, ...sisterRows]);
       const R = (x: { data: unknown[] | null }) => (x?.data || []) as Record<string, unknown>[];
       // Map to the SAME shapes the client loaders produce so the shared builder reads them identically.
-      const fob = R(fobR).map(r => ({ loc: r.loc, date: r.date, prodSalesAmt: r.prod_sales_amt, compWasteAmt: r.comp_waste_amt, rawWasteAmt: r.raw_waste_amt, condimentsAmt: r.condiments_amt, empMgrMealsAmt: r.emp_mgr_meals_amt, statVarianceAmt: r.stat_variance_amt, unexplainedAmt: r.unexplained_amt }));
+      const fob = R(fobR).map(r => ({ loc: r.loc, date: r.date, prodSalesAmt: r.prod_sales_amt, compWasteAmt: r.comp_waste_amt, rawWasteAmt: r.raw_waste_amt, condimentsAmt: r.condiments_amt, empMgrMealsAmt: r.emp_mgr_meals_amt, statVarianceAmt: r.stat_variance_amt, unexplainedAmt: r.unexplained_amt, totalBaseFood: r.total_base_food, updatedAt: r.updated_at }));
       // active + updatedAt (2026-08-31, dispatch: Ada's Fried Apple Pie [00076-126] reconciliation) --
       // this mapper was dropping both fields, the SAME bug v5.283 fixed in
       // scripts/qsrsoft-onhand-pull.mjs's toEngineRows() for the emailed-digest/notification-resend
@@ -115,14 +137,22 @@ Deno.serve(async (req) => {
       const variance = R(varR).map(r => ({ loc: r.loc, period: r.period, wrin: r.wrin, cls: r.cls, descr: r.descr, rawWaste: r.raw_waste, compWaste: r.comp_waste, expUsage: r.exp_usage, actUsage: r.act_usage, variance: r.variance, dolDiff: r.dol_diff, yield: r.yield_val, yieldLo: r.yield_lo, yieldHi: r.yield_hi, pctOfSales: r.pct_sales, rawItemId: r.raw_item_id }));
       const rawItems = R(rawR).map(r => ({ wrin: r.wrin, descr: r.descr, cls: r.item_class, history: Array.isArray(r.history) ? r.history : [] }));
       const waste = R(wasteR).map(r => ({ loc: r.loc, period: r.period, eventId: r.event_id, dt: r.busn_dt, tm: r.busn_tm, type: r.wtype, amount: r.amount, manager: r.manager, source: r.wsource, edited: r.edited, reason: r.reason }));
-      const transfers = R(xferR).map(r => ({ loc: r.loc, period: r.period, transferId: r.transfer_id, wrin: r.wrin, dir: r.dir, amount: r.amount, qty: r.qty }));
+      // Same fields loadQsrTransfers() emits. This used to read r.amount / r.qty, which are not columns of qsr_transfers.
+      const transfers = R(xferR).map(r => ({ loc: r.loc, period: r.period, transferId: r.transfer_id, wrin: r.wrin, dir: r.dir, counterpartyNsn: r.counterparty, dt: r.busn_dt, status: r.status, lineAmt: r.line_amt, transferTotal: r.transfer_amt, manager: r.manager, descr: r.descr, cls: r.cls, units: r.units }));
       const ex = excR?.data as Record<string, unknown> | null;
       const exception = ex ? { acceptedDate: ex.accepted_date, approvedBy: ex.approved_by, note: ex.note, kind: ex.kind } : null;
-      const dates = [...fob.map(r => r.date), ...onHand.map(r => r.lastCounted)].filter(Boolean).map(String).map(s => s.slice(0, 10)).sort();
+      const wasteEntries = wasteEntryRows(wasteUpR.data);
+      const reportFob = reportFobRows(repFobR.data);
+      const dates = [...fob.map(r => r.date), ...onHand.map(r => r.lastCounted), ...reportFob.map(r => r.asOfDate).filter(d => d && d <= mEnd)].filter(Boolean).map(String).map(s => s.slice(0, 10)).sort();
       const monthlyOverride = await fetchMonthlyTargetOverride(sb, loc, period);
       return json({
         loc, period, storeName: link.store_name,
-        live: { fob, onHand, variance, rawItems, waste, transfers, exception },
+        live: {
+          fob, onHand, variance, rawItems, waste, transfers, exception,
+          wasteEntries, transfersUploaded: uploadedTransfers.lines, unmatchedTransfers: uploadedTransfers.unmatched,
+          rawItemsUploaded: rawItemRows(rawUpR.data), reportFob, opsSales: reportSalesRows(repSalesR.data),
+          selfServeTower: (vlhR.data || [])[0]?.in_store === 'self_serve',
+        },
         syncedAsOf: dates.length ? dates[dates.length - 1] : null,
         monthlyOverride,
       });

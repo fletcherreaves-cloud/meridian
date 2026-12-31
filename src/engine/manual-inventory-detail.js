@@ -127,6 +127,10 @@ export function summarizeWasteEntries(entries) {
   };
 }
 
+// The exports name people as "Name - ab123456". A shared link needs no login, so the employee id is dropped from anything it carries (rows or
+// report text). The letters are required: a report line can hold " - 00005-086", which is an item number.
+export const dropEmployeeIds = (s) => (s == null ? s : String(s).replace(/\s+-\s+[A-Za-z]{1,3}\d{5,}\b/g, ''));
+
 // Rows for the District Waste Scan (scanWaste, eom-waste-scan.js) and its drill-in, from the two event-level sources:
 //   * `entries`  = qsr_waste_entries_manual (loadQsrWasteEntries shape; the owner's manual Waste export, by time) -- WINS;
 //   * `frozen`   = qsr_waste (loadQsrWaste shape; the retired pull, frozen at 2026-11-14) -- kept ONLY for a store-day the entries do not cover.

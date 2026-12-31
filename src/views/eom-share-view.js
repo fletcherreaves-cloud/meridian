@@ -6,37 +6,12 @@
 import * as React from 'react';
 import { fetchSharedEom, refreshSharedEom, acknowledgeSharedEom } from '../lib/supabase.js';
 import { mdToHtml } from '../utils/markdown.js';
-import { buildEomReport } from '../engine/eom-report-build.js';
-import { fobSnapshotByStore } from '../engine/eom-inventory.js';
 import { fobComponentDeltas } from '../engine/eom-diagnosis.js';
 import { DEFAULT_TARGETS } from '../constants.js';
 
 const { useState, useEffect, useCallback } = React;
 const unpad = (l) => String(l || '').replace(/^0+/, '') || String(l || '');
 
-// Rebuild the report from LIVE scoped rows (same engine the dashboard uses) → { recapMd, fullMd, fob }.
-// Returns null if there's nothing to build from, so the caller keeps the frozen snapshot.
-function buildFromLive(resp) {
-  const live = resp && resp.live; if (!live) return null;
-  const loc = resp.loc, period = resp.period;
-  // fobSnapshotByStore's keys inherit qsr_fob.loc's zero-padded 7-char NSN convention — a
-  // plain String(loc) lookup misses whenever `loc` arrives unpadded (the app's dominant
-  // convention), silently falling back to "the first store in Object.values" instead of the
-  // RIGHT store — happened to look correct only because live.fob is already single-store-
-  // scoped server-side (2026-08-06, found auditing qsr_fob loc-padding across consumers).
-  const snap = fobSnapshotByStore(live.fob || [], period);
-  const components = snap[unpad(loc)] || snap[String(loc)] || Object.values(snap)[0] || null;
-  const hasData = components || (live.onHand || []).length || (live.variance || []).length;
-  if (!hasData) return null;
-  const targets = DEFAULT_TARGETS[unpad(loc)] || DEFAULT_TARGETS[String(loc)] || {};
-  const built = buildEomReport({
-    loc, name: resp.storeName || '', period,
-    components, onHand: live.onHand || [], variance: live.variance || [],
-    waste: live.waste || [], transfers: live.transfers || [], rawItems: live.rawItems || [],
-    targets, exception: live.exception || null,
-  });
-  return { recapMd: built.recapMd, fullMd: built.fullMd, fob: components || null, syncedAsOf: resp.syncedAsOf || null, monthlyOverride: resp.monthlyOverride || null };
-}
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
@@ -53,7 +28,7 @@ const pct2 = v => (v == null || isNaN(v)) ? '—' : (v * 100).toFixed(2) + '%';
 // Dashboard's own store-message draft, `FobStrip` in eom-dashboard.js) — percent as the primary,
 // bold focus for every component, dollar amount secondary, and the vs-target delta shown
 // alongside — rather than this view's own smaller, dollar-primary cells. Reuses
-// fobComponentDeltas() (eom-diagnosis.js, already in this file's bundle via buildEomReport()) for
+// fobComponentDeltas() (eom-diagnosis.js, already in this file's bundle) for
 // the same actual-%/target-%/delta-pp math the dashboard's own diagnosis report uses — never a
 // second copy of that formula. `loc` looks up DEFAULT_TARGETS; a store with no seeded target just
 // shows the percent/dollar with no target line, same graceful-degradation the dashboard's own
@@ -114,7 +89,7 @@ export function EomShareView({ token }) {
     setRefreshing(true);
     try {
       const r = await refreshSharedEom(token);
-      const built = r && !r.error ? buildFromLive(r) : null;
+      const built = r && !r.error ? (await import('../engine/eom-share-live.js')).buildSharedReport(r) : null;
       if (built) { setLive(built); setRefreshedAt(new Date()); }
     } catch { /* keep frozen */ }
     setRefreshing(false);
@@ -182,7 +157,7 @@ export function EomShareView({ token }) {
             live
               ? `Live${syncedAsOf ? ` · synced through ${syncedAsOf}` : ''}${refreshedAt ? ` · refreshed ${refreshedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`
               : 'As-sent snapshot — tap Refresh for the latest'),
-          (live && (live.syncedAsOf || refreshedAt)) ? span({ style: { fontSize: '10px', color: '#78839a' } }, '· re-syncs from QSRSoft every ~30 min, 8a–10p CT during EOM close — a recount usually shows up within that window; tap Refresh to check') : null)
+          (live && (live.syncedAsOf || refreshedAt)) ? span({ style: { fontSize: '10px', color: '#78839a' } }, '· a recount shows here once the store\'s new count reports are uploaded; tap Refresh to check') : null)
       : div({ style: { fontSize: '10.5px', color: '#78839a', marginBottom: '10px' } }, 'Static snapshot — as of when this link was created.'),
 
     ((src.fullMd && src.fullMd !== src.recapMd))
