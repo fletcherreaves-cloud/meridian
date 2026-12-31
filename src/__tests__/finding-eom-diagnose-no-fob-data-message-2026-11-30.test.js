@@ -44,7 +44,7 @@ vi.mock('../lib/supabase.js', () => ({
   loadQsrVarianceHistory: async () => [],
   loadQsrVarianceHistoryAll: async () => [],
   loadQsrWaste: async () => [],
-  loadQsrWastePeriods: async () => [], loadQsrWasteEntries: async () => [],
+  loadQsrWastePeriods: async () => [], loadQsrWasteEntries: async () => [], loadVarianceFiles: async () => [],
   loadQsrTransfers: async () => [],
   loadQsrRawItemDetail: async () => [],
   loadQsrRawItemInfo: async () => [],

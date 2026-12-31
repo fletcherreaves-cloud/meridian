@@ -103,3 +103,17 @@ file, and the old pull's own top-50 rule shows the long tail has little dollar v
 - Transfer Report: per store, once a week, and at month-end (the whole month).
 - Raw / Completed Waste: per store (two files), weekly while the month runs and once at month-end for the full-month total. A later, wider range replaces the earlier one.
 - Raw Item: only for items under investigation, one item per file, any time; later exports merge into the stored history.
+
+## 2026-12-30: the Food-Cost Diagnosis now reads the by-time Waste export
+
+`buildDiagResult` took `wasteByLoc` from the frozen `qsr_waste` alone, so the three waste checks (patterns, inflation, session)
+showed "awaiting data" for every December store although `qsr_waste_entries_manual` held all 27 (measured, service role). Only the
+Waste scan used `mergeWasteForScan`. `wasteByLoc` is now built from that same merge, so popup, recap drafts and scan agree.
+On live December rows the three checks return 58 findings across 27 stores.
+
+`diagnosisSources` + `DiagSourceNote`: the popup names the Variance Stat file (end date from its filename in `pending_reports`) and
+the Waste file behind it. The FOB strip and the item list come from different exports; the owner holds a store's Variance Stat until
+its count is complete, so an older item list is normal and the note is worded as a next step, not an error.
+
+Still "awaiting data" by design: the five Raw Item checks (that export is one item at a time) and Purchases.
+Not done: the shared store link (`supabase/functions/eom-share`) and `scripts/eom-diagnose.mjs` still read the frozen waste and transfer tables only.

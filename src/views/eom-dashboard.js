@@ -17,7 +17,7 @@ import { EOMDataRefreshButton } from '../components/EOMDataRefreshButton.js';
 import { LocationSelector, ActionMenus, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import {
   loadQsrOnHand, loadQsrFob, loadEomCountStatus, saveEomCountStatus, loadEomPeriods,
-  loadQsrVarianceStat, loadQsrVarianceHistory, loadQsrVarianceHistoryAll, loadQsrWaste, loadQsrWastePeriods, loadQsrWasteEntries, loadQsrTransfers, loadQsrRawItemDetail, loadQsrRawItemInfo, loadPmixSalesByItems,
+  loadQsrVarianceStat, loadQsrVarianceHistory, loadQsrVarianceHistoryAll, loadQsrWaste, loadQsrWastePeriods, loadQsrWasteEntries, loadVarianceFiles, loadQsrTransfers, loadQsrRawItemDetail, loadQsrRawItemInfo, loadPmixSalesByItems,
   loadEomDiagConfig, saveEomDiagConfig, triggerSync,
   loadEomDigestConfig, saveEomDigestConfig,
   saveEomItemDisposition, loadEomItemDisposition, loadSelfServeTowerLocs,
@@ -34,7 +34,7 @@ import { buildFobReport } from '../engine/fob-report.js';
 import { fountainShortTotal, fountainBaseline } from '../engine/fountain-yield.js';
 import { latestVarianceByWrin } from '../engine/eom-variance-raw.js';
 import { scanWaste } from '../engine/eom-waste-scan.js';
-import { WASTE_PERIOD_CHECK, mergeWasteForScan } from '../engine/manual-inventory-detail.js';
+import { WASTE_PERIOD_CHECK, mergeWasteForScan, diagnosisSources } from '../engine/manual-inventory-detail.js';
 import { WasteEntriesCard } from './waste-entries-card.js';
 import { classifyItemPattern, buildItemSeries, scanChronicOffenders, scanCountReliability, scanRubberBand, PATTERN_META } from '../engine/eom-item-pattern.js';
 import {
@@ -662,6 +662,21 @@ function FobStrip({ fob, loc, monthlyOverride }) {
       comp('Emp Meals', f.emp, tg.tEmpFood), comp('Stat Var', f.statv, tg.tStatLoss), comp('Unexplained', f.unex, tg.tUnex),
       f.sales ? simple('Prod Sales', $(f.sales)) : null),
     f.asOf ? div({ style: { fontSize: '9px', color: 'var(--text3)', marginTop: '3px' } }, `FOB as of ${f.asOf} · MTD, dollar-weighted · % = component ÷ prod sales, ± = pp vs target`) : null);
+}
+
+// Says which files are behind the item list and the waste checks. An older item list is normal mid-close (the owner holds a store's
+// Variance Stat until its count is done), so this states the gap and the next step without reading as an error.
+export function DiagSourceNote({ itemsThrough, itemsLoadedAt, waiting, wasteThrough, daysBehind }) {
+  const md = { month: 'short', day: 'numeric' };
+  const dt = iso => new Date(String(iso).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', md);
+  const behind = daysBehind >= 2;
+  const items = itemsThrough ? `Item list: Variance Stat file through ${dt(itemsThrough)}` : itemsLoadedAt ? `Item list: loaded ${new Date(itemsLoadedAt).toLocaleDateString('en-US', md)}` : 'Item list: no Variance Stat file this month';
+  const waste = wasteThrough ? `Waste: file through ${dt(wasteThrough)}` : 'Waste: no file this month';
+  return div({ style: { fontSize: '11px', color: 'var(--text2)', marginBottom: '12px', padding: '6px 10px', background: 'var(--surf3)', border: '1px solid var(--bdr)', borderRadius: '6px' } },
+    div(null, `${items} · ${waste}`),
+    behind ? div({ style: { fontWeight: 600, color: 'var(--text)', marginTop: '2px' } },
+      waiting ? `A newer Variance Stat file through ${dt(waiting)} is loading. The item list updates when it lands.`
+        : `The item list is from ${daysBehind} days before the FOB numbers above. Load this store's new Variance Stat once its count is done.`) : null);
 }
 
 function ProgressBar({ value }) {
@@ -2108,7 +2123,11 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   };
   const varByLoc = useMemo(() => groupByLoc(variance), [variance]);
   const prevVarByLoc = useMemo(() => groupByLoc(prevVariance), [prevVariance]);
-  const wasteByLoc = useMemo(() => groupByLoc(waste), [waste]);
+  // Waste events for the diagnosis AND the Waste scan: the manual by-time export wins, the frozen qsr_waste (stopped 2026-11-14)
+  // only fills store-days it does not cover. The diagnosis used to read the frozen table alone, so its waste checks sat at
+  // "awaiting data" for December even with the store's waste file loaded.
+  const scanWasteRows = useMemo(() => mergeWasteForScan(wasteEntries, waste), [wasteEntries, waste]);
+  const wasteByLoc = useMemo(() => groupByLoc(scanWasteRows), [scanWasteRows]);
   const wastePeriodsByLoc = useMemo(() => groupByLoc(wastePeriods), [wastePeriods]);
   const xferByLoc = useMemo(() => groupByLoc(transfers), [transfers]);
   // Unmatched-transfer set (integrity #47) — computed district-wide over ALL loaded transfers (the
@@ -3163,8 +3182,6 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   }, [refreshLinks]);
 
   // Waste analysis (Notes 40 #2): run the Second-Look waste rules across the current scope on demand.
-  // Event rows for the scan + drill-in: the manual by-time export wins, the frozen qsr_waste only fills store-days it does not cover.
-  const scanWasteRows = useMemo(() => mergeWasteForScan(wasteEntries, waste), [wasteEntries, waste]);
   const runWasteScan = useCallback(() => {
     const scoped = new Set(rows.map(r => unpad(r.loc)));
     const w = scanWasteRows.filter(x => scoped.has(unpad(x.loc)));
@@ -3240,7 +3257,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     // Report opts (count-integrity never/early/stale, case sizes, self-serve, FOB one-liner inputs).
     const opts = diagOptsFor(loc, components);
     const { incomplete, caseSzByWrin } = opts;
-    setDiag({ loc, name, result, report: formatDiagnosisReport(result, opts), history: null, caseSzByWrin, incomplete, fob: components || {} });
+    setDiag({ loc, name, result, report: formatDiagnosisReport(result, opts), history: null, caseSzByWrin, incomplete, fob: components || {}, files: null });
+    loadVarianceFiles({ loc }).then(files => setDiag(prev => (prev && prev.loc === loc) ? { ...prev, files } : prev)).catch(() => {});
     // #38: load any saved verify-&-clear dispositions for this store/period so the panel shows state.
     setDispByWrin({});
     loadEomItemDisposition({ period, loc }).then(rows => {
@@ -4385,6 +4403,9 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         // FOB snapshot strip (owner req) — current period FOB $/% + all 6 components, low-profile,
         // right where the diagnosis works. FOB% vs the store's target: red = over (worse food cost).
         h(FobStrip, { fob: diag.fob, loc: diag.loc, monthlyOverride: monthlyOverrideFor(diag.loc, period) }),
+
+        diag.files && h(DiagSourceNote, diagnosisSources({ period, files: diag.files, variance: varByLoc[unpad(diag.loc)] || varByLoc[diag.loc],
+          wasteEntries: wasteEntries.filter(e => unpad(e.loc) === unpad(diag.loc)), fobAsOf: diag.fob?.asOf })),
 
         // FOB ANALYSIS report FIRST (owner reversed the order — this is where they work from).
         // Rendered markdown (tables, tiers, chips). Copy/Print use the raw text.

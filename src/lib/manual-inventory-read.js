@@ -66,3 +66,14 @@ export async function readWasteEntries(supabase, fetchAll, { period } = {}) {
     }));
   } catch (e) { console.warn('[qsr_waste_entries_manual] read failed:', e && e.message); return []; }
 }
+
+// Names and upload times of one store's recent Variance Stat files (watched folder or Data Manager), newest first.
+export async function readVarianceFiles(supabase, { loc } = {}) {
+  try {
+    const n = String(parseInt(loc, 10));
+    const { data, error } = await supabase.from('pending_reports').select('filename,uploaded_at')
+      .eq('report_type', 'variance').ilike('filename', `%${n}%`).order('uploaded_at', { ascending: false }).limit(12);
+    if (error) throw error;
+    return (data || []).filter(r => String(parseInt(r.filename, 10)) === n).map(r => ({ filename: r.filename, uploadedAt: r.uploaded_at }));
+  } catch (e) { console.warn('[variance files] read failed:', e && e.message); return []; }
+}
