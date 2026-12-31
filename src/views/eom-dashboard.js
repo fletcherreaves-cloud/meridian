@@ -6,6 +6,7 @@
 // qsr_onhand stream (last_counted/last_submitted inside the last-3-days window);
 // FOB comes from the qsr_fob stream (dollar-weighted, MTD). Diagnosis + comms state
 // persist to eom_count_status so the owner can track who was told what.
+import { confirmAction } from '../components/ConfirmDialog.js';
 import { realLocs } from '../engine/accessible-locs.js';
 import * as React from 'react';
 import { STORE_NAMES, getStoreOrg, supervisorGroups, operatorGroups, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
@@ -3174,6 +3175,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   }, [period]);
   const openLinks = useCallback(() => { setLinksOpen(true); setLinksMsg(''); refreshLinks(); }, [refreshLinks]);
   const doRevoke = useCallback(async (token, storeName) => {
+    if (!(await confirmAction({ title: `Turn off ${storeName}'s link?`, body: 'It stops working right away for anyone who has it. To share again you would create a new link.', confirmLabel: 'Turn off link' }))) return;
     setLinksMsg(`Revoking — ${storeName}…`);
     const { error } = await revokeEomShareLink(token, true);
     if (error) { setLinksMsg(`Revoke failed: ${error}`); return; }

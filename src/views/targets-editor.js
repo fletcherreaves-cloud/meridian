@@ -18,6 +18,7 @@
 // page chrome (RoutePanelShell) and the Customize sub-tab bar. Kept in its own file per the
 // dispatch's own "your call on file organization" — the logic is independent of
 // performance-reviews.js and easiest to keep separately testable/greppable there.
+import { confirmAction } from '../components/ConfirmDialog.js';
 import * as React from 'react';
 import { LocationSelector } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs } from '../constants.js';
@@ -111,6 +112,7 @@ export function TargetsEditorSection({ ds, canEditTargets = false }) {
   };
 
   const remove = async (id) => {
+    if (!(await confirmAction({ title: 'Remove this target override?', body: 'The stores it covers go back to the target they would otherwise use.' }))) return;
     setBusy(true);
     const r = await deleteTargetOverride(id, actor);
     setBusy(false);

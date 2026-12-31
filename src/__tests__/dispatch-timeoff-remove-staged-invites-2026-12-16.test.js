@@ -3,6 +3,7 @@
 // Owner 2026-12-16: "In Time Off, add a way for me to remove staged invites individually and all at once."
 // Rendered through AdminReportsTab > Invite Status (the real call site), with deletePendingInvites mocked at the lib boundary,
 // plus a direct test of deletePendingInvites's own query shape (only un-consumed rows, never a consumed one).
+import { answerConfirm } from './helpers/confirm.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -46,11 +47,11 @@ describe('Time Off > Invite Status: remove staged invites', () => {
     ]);
   });
 
-  it('removes one invite after an inline confirm, then refreshes the list', async () => {
+  it('removes one invite after the confirm popup, then refreshes the list', async () => {
     const { container, onChanged } = await mount({ id: 'u', role: 'owner' });
     await click(container, b => b.getAttribute('aria-label') === 'Remove staged invite for a@example.com');
     expect(deletePendingInvites).not.toHaveBeenCalled(); // first click only asks
-    await click(container, b => b.getAttribute('aria-label') === 'Confirm remove staged invite for a@example.com');
+    await answerConfirm(true);
     expect(deletePendingInvites).toHaveBeenCalledTimes(1);
     expect(deletePendingInvites).toHaveBeenCalledWith(['a@example.com']);
     expect(onChanged).toHaveBeenCalled();
@@ -60,7 +61,7 @@ describe('Time Off > Invite Status: remove staged invites', () => {
   it('Keep backs out of a single removal without deleting anything', async () => {
     const { container } = await mount({ id: 'u', role: 'admin' });
     await click(container, b => b.getAttribute('aria-label') === 'Remove staged invite for b@example.com');
-    await click(container, b => b.textContent.trim() === 'Keep');
+    await answerConfirm(false);
     expect(deletePendingInvites).not.toHaveBeenCalled();
     expect(container.querySelector('[aria-label="Remove staged invite for b@example.com"]')).toBeTruthy();
   });
@@ -70,8 +71,10 @@ describe('Time Off > Invite Status: remove staged invites', () => {
     const { container } = await mount({ id: 'u', role: 'admin' });
     await click(container, b => b.textContent.includes('Remove all staged, not sent (2)'));
     expect(deletePendingInvites).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('Nobody has been emailed');
-    await click(container, b => b.textContent.includes('Yes, remove 2'));
+    expect(document.querySelector('[data-confirm-dialog]').textContent).toContain('Nobody has been emailed');
+    expect(document.querySelectorAll('[data-confirm-dialog] li')).toHaveLength(2); // names who goes
+    expect(document.querySelector('[data-confirm-yes]').textContent).toBe('Yes, remove 2');
+    await answerConfirm(true);
     expect(deletePendingInvites).toHaveBeenCalledWith(['a@example.com', 'b@example.com']); // c (already emailed) and d (accepted) are left alone
     expect(container.textContent).toContain('Removed 2 staged invites.');
   });
@@ -80,7 +83,7 @@ describe('Time Off > Invite Status: remove staged invites', () => {
     deletePendingInvites.mockResolvedValue({ removed: 0, error: 'permission denied' });
     const { container } = await mount({ id: 'u', role: 'admin' });
     await click(container, b => b.getAttribute('aria-label') === 'Remove staged invite for a@example.com');
-    await click(container, b => b.getAttribute('aria-label') === 'Confirm remove staged invite for a@example.com');
+    await answerConfirm(true);
     expect(container.textContent).toContain('Could not remove a@example.com: permission denied');
   });
 

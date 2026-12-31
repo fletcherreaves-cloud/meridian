@@ -15,6 +15,7 @@
 //      from there landed as a fully vanilla, un-locked-down profile, with no way to apply "Time
 //      Off only" at invite time the way AddUserManuallyModal already could. Ported the same real
 //      mechanism (buildTimeOffOnlyOverrideRows/savePanelAccessOverridesBatch) here.
+import { answerConfirm } from './helpers/confirm.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
@@ -134,6 +135,7 @@ describe('AdminAdminsListTab: promote/demote Super Admin', () => {
   it('clicking "Remove super admin" demotes by re-upserting with superAdmin:false', async () => {
     const { container } = await mount(React.createElement(AdminAdminsListTab, { admins, roster, onChanged: vi.fn() }));
     await act(async () => { findButton(container, 'Remove super admin').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await answerConfirm(true);
     expect(grantTimeOffAdmin).toHaveBeenCalledWith({ personId: 'p2', superAdmin: false });
   });
 });

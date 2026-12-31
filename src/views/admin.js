@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { confirmAction } from '../components/ConfirmDialog.js';
 import * as React from 'react';
 import { sendInviteLink } from '../lib/invite-send.js';
 import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact, loadOrgEmailDirectory, loadAllAnnouncements, saveAnnouncement, setAnnouncementActive, deleteAnnouncement } from '../lib/supabase.js';
@@ -1670,7 +1671,9 @@ function OwnersTab({ onAction, zone = 'projections' } = {}) {
     load();
   };
 
-  const removeGrant = async (grantId) => {
+  const removeGrant = async (g) => {
+    const grantId = g.id;
+    if (!(await confirmAction({ title: `Revoke ${g.user_label || 'this person'}'s access?`, body: 'They stop being in charge of this area right away. You can grant it again here.', confirmLabel: 'Revoke' }))) return;
     setBusy(true);
     const res = await revokePanelOwnership(grantId);
     setBusy(false);
@@ -1684,7 +1687,7 @@ function OwnersTab({ onAction, zone = 'projections' } = {}) {
   const grantRows = grants.map(g => div({ key: g.id, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', background: S2, border: `1px solid ${BDR}`, borderRadius: R } },
     div({ style: { flex: 1, fontSize: 12, color: TEXT } }, g.user_label || g.user_id),
     div({ style: { fontSize: 10, color: TEXT3 } }, 'granted ' + new Date(g.granted_at).toLocaleDateString()),
-    btn({ className: 'btn btn-sm', style: { color: '#ef4444' }, onClick: () => removeGrant(g.id), disabled: busy }, 'Revoke')));
+    btn({ className: 'btn btn-sm', style: { color: '#ef4444' }, onClick: () => removeGrant(g), disabled: busy }, 'Revoke')));
 
   const grantList = !grants.length
     ? div({ style: { fontSize: 12, color: TEXT3 } }, isTargetsZone ? 'No one is in charge of targets yet — nobody can change official targets until you name someone.' : 'No named grants — only the Admin/Owner/VP/DO role baseline currently applies.')

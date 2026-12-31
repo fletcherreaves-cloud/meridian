@@ -8,6 +8,7 @@
 // Renders the REAL EOMDashboardPanel and drives the actual Reports-dropdown click path (this
 // repo's "would this verification still pass if reverted?" standing rule) rather than calling
 // loadEomShareLinks/revokeEomShareLink directly.
+import { answerConfirm } from './helpers/confirm.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -134,6 +135,8 @@ describe('EOM Dashboard — Manage Share Links', () => {
       revokeBtn.click();
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
     });
+    expect(revokeLinkMock).not.toHaveBeenCalled(); // the first tap only asks
+    await answerConfirm(true);
     expect(revokeLinkMock).toHaveBeenCalledWith('tok-active', true);
     // refreshLinks() re-calls loadEomShareLinks after a successful revoke.
     expect(loadLinksMock.mock.calls.length).toBeGreaterThanOrEqual(2);

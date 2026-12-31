@@ -10,6 +10,7 @@
 // path end to end; this file covers the NEW DB-backed path without duplicating that), and the
 // new CRUD UI (AdminGrantCarryoverTab, src/views/time-off.js) -- add, edit, remove, and the
 // read-only-fallback-vs-DB-backed source switch.
+import { answerConfirm } from './helpers/confirm.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -230,6 +231,8 @@ describe('AdminGrantCarryoverTab: remove a category', () => {
     const { container } = await mount(React.createElement(AdminGrantCarryoverTab, { policies: {}, onChanged, benefitTiers: dbTiers }));
     const removeBtns = [...container.querySelectorAll('button')].filter(b => b.textContent.trim() === 'Remove');
     await act(async () => { removeBtns[0].dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(deleteTimeOffBenefitTier).not.toHaveBeenCalled(); // the first tap only asks
+    await answerConfirm(true);
     expect(deleteTimeOffBenefitTier).toHaveBeenCalledWith('tier-1');
     expect(onChanged).toHaveBeenCalled();
   });
