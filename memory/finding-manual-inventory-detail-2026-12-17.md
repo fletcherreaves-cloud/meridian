@@ -116,4 +116,11 @@ the Waste file behind it. The FOB strip and the item list come from different ex
 its count is complete, so an older item list is normal and the note is worded as a next step, not an error.
 
 Still "awaiting data" by design: the five Raw Item checks (that export is one item at a time) and Purchases.
-Not done: the shared store link (`supabase/functions/eom-share`) and `scripts/eom-diagnose.mjs` still read the frozen waste and transfer tables only.
+Still reads the frozen waste/transfer tables: `scripts/eom-diagnose.mjs`.
+
+## Store Share link reads the uploaded files (2026-12-31, v6.347)
+- `eom-share`'s `refresh` answer now carries the uploaded waste entries, transfer lines, raw item history, the Operations Report FOB rows and daily product sales for the one linked store (`supabase/functions/eom-share/live-rows.js`, pure, tested). `src/engine/eom-share-live.js` (`buildSharedReport`) rebuilds the report on the page with the same readers the dashboard uses, loaded on demand so it stays out of the entry chunk.
+- Also fixed there: the FOB percent (no `qsr_fob` row since 2026-11-29 has product sales), this month's targets missing from the report text, the frozen `qsr_transfers` mapping reading columns that do not exist, and `period-31` being refused by Postgres in shorter months.
+- Employee ids are dropped (`dropEmployeeIds`) from rows and from the saved copy. No store has two people with the same exported name, so grouping by person is unaffected (measured 2026-12-31).
+- The full report prints "Transfers to check" only for transfers not posted or with no matching side (2 in December); large posted ones stay in the popup's list.
+- Measured with service role on December data: link text equals the in-app text for 27 of 27 stores.

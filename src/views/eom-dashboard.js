@@ -34,7 +34,7 @@ import { buildFobReport } from '../engine/fob-report.js';
 import { fountainShortTotal, fountainBaseline } from '../engine/fountain-yield.js';
 import { latestVarianceByWrin } from '../engine/eom-variance-raw.js';
 import { scanWaste } from '../engine/eom-waste-scan.js';
-import { WASTE_PERIOD_CHECK, mergeWasteForScan, diagnosisSources } from '../engine/manual-inventory-detail.js';
+import { WASTE_PERIOD_CHECK, mergeWasteForScan, diagnosisSources, dropEmployeeIds } from '../engine/manual-inventory-detail.js';
 import { WasteEntriesCard } from './waste-entries-card.js';
 import { classifyItemPattern, buildItemSeries, scanChronicOffenders, scanCountReliability, scanRubberBand, PATTERN_META } from '../engine/eom-item-pattern.js';
 import {
@@ -3140,8 +3140,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     try {
       const result = buildDiagResult(loc, name, components);
       const opts = diagOptsFor(loc, components);
-      const recapMd = formatDiagnosisReport(result, { ...opts, mode: 'recap' });
-      const fullMd = formatDiagnosisReport(result, { ...opts, mode: 'full' });
+      const recapMd = dropEmployeeIds(formatDiagnosisReport(result, { ...opts, mode: 'recap' }));
+      const fullMd = dropEmployeeIds(formatDiagnosisReport(result, { ...opts, mode: 'full' }));
       const { token, error } = await createEomShareLink({ loc, period, storeName: name, title: `EOM FOB ${period}`, fob: components || {}, recapMd, fullMd });
       if (error || !token) { setShareMsg(`Share failed: ${error || 'no token'}`); return; }
       const url = `${location.origin}${import.meta.env.BASE_URL || '/'}`.replace(/\/+$/, '/') + `?share=${token}`;

@@ -1380,6 +1380,15 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
     }
   }
 
+  // Transfers that still need someone: not posted, or the sister store never logged its side. Large-but-fine transfers stay out of the text.
+  const xferFix = (result.findings || []).filter(f => f.checkId === 'transfers' && (f.data?.status !== 'approved' || f.data?.unmatched));
+  if (xferFix.length) {
+    L.push('## Transfers to check', '');
+    xferFix.slice(0, 12).forEach(f => L.push(`- **${f.title}** — ${f.detail}`));
+    if (xferFix.length > 12) L.push(`- _+${xferFix.length - 12} more_`);
+    L.push('');
+  }
+
   if (!V.length) { L.push('_No items exceed the threshold — count looks clean._'); return L.join('\n'); }
 
   // ── FOCUS NOW (loud) — the short list a manager acts on this count ──
