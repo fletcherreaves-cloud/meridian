@@ -187,3 +187,20 @@ everything, always keep manual upload as fallback" and "auto/emailed-first, fres
   same field names the automated pull's CSV uses plus a few plausible alternates. If the real
   file's headers differ further, the affected field(s) will simply read as not-found (null),
   never grab the wrong column — but worth a quick real-file check once this ships.
+
+## 2026-12-30: the LifeLenz home store now decides, shifts are the fallback
+
+The open question above is settled. Since 2026-12-16 the parser uses the report's "Home Store NSN" to keep a person out of
+other stores' rosters. The cleanup still judged by the latest shift only, so the two steps disagreed: a person whose home
+store changed but who had no (or fewer recent) shifts at the new store had the new row saved and then deleted on every run,
+leaving the old store's row in place. Signature: the same person logged as `first_seen` at the same store every day
+(measured with a service-role read: 3 people, 15 times each in 14 days).
+
+Fix: `parseEmployeeRosterCSV` marks a row `homeConfirmed` when the report named the store, `noteConfirmedHomes` collects them
+for the run after a successful save, and `reconcileRosterLocDuplicates(locs, { homeByKey })` passes them to
+`resolveCurrentLocForDuplicates`, where exactly one confirmed home beats shift dates. A blank home store or two confirmed
+homes falls back to the shift rule. No exclusion list for above-store people: they have one home store like everyone else.
+Tests: `src/__tests__/lifelenz-roster-store-transfer-2026-12-30.test.js` (real parse to cleanup path).
+
+Not done: `computeJobTitleChanges` compares within one store, so a job code that changes at the same time as a store move is
+only visible as the new store's `first_seen` row, not as a `job_title_change`.

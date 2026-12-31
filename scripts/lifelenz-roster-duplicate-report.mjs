@@ -50,7 +50,7 @@ async function main() {
     console.log('[duplicate-report] no cross-loc duplicates found.');
     return;
   }
-  console.log(`[duplicate-report] ${affected.length} person_key(s) affected:`);
+  console.log(`[duplicate-report] ${affected.length} person_key(s) affected (judged by shift dates only; the daily pull lets the LifeLenz home store win):`);
   for (const a of affected) {
     console.log(`  ${a.personKey}: current=${a.currentLoc}, stale=[${a.staleLocs.join(', ')}]`);
   }

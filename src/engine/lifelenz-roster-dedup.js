@@ -46,14 +46,21 @@
 // guesses; a duplicate with no shift evidence either way is left alone for a human to look at,
 // not silently resolved in either direction.
 //
+// `confirmedHomeLocs` (optional, 2026-12-30): the store(s) whose LifeLenz roster report named itself as this person's home
+// store on THIS run. One confirmed home beats shift dates. A manager can move stores and have no shifts at the new one yet,
+// and going by shifts alone kept the old store's row and deleted the new one after every sync. With no confirmed home, or
+// more than one, the shift rule below decides as before.
+//
 // 'name:<x>' synthetic keys (resolveRosterPersonKeys()'s fallback in scripts/lifelenz-pull.mjs,
 // for an unresolved employment id) are the caller's job to skip BEFORE calling this — two
 // DIFFERENT people who both lack a resolvable id can share the same normalized name at two
 // different stores by coincidence, and this function has no way to tell that apart from a real
 // duplicate, so it is never given one of those keys to resolve in the first place.
-export function resolveCurrentLocForDuplicates(rowsForPerson, latestShiftDateByLoc) {
+export function resolveCurrentLocForDuplicates(rowsForPerson, latestShiftDateByLoc, confirmedHomeLocs = null) {
   const locs = [...new Set((rowsForPerson || []).map(r => r.loc))];
   if (locs.length < 2) return { currentLoc: locs[0] || null, staleLocs: [] };
+  const homes = locs.filter(l => confirmedHomeLocs && confirmedHomeLocs.has(l));
+  if (homes.length === 1) return { currentLoc: homes[0], staleLocs: locs.filter(l => l !== homes[0]) };
   let bestLoc = null, bestDate = null;
   for (const loc of locs) {
     const d = latestShiftDateByLoc && latestShiftDateByLoc[loc];

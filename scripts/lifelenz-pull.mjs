@@ -1382,6 +1382,7 @@ function parseEmployeeRosterCSV(text) {
     const payRateRaw = I.payRate >= 0 ? r[I.payRate] : '';
     rows.push({
       loc,
+      homeConfirmed: !!homeRaw, // the report itself named this store as home (read by the cross-store cleanup, never saved)
       firstName: firstName || '', lastName: lastName || '',
       fullName: `${firstName || ''} ${lastName || ''}`.trim(),
       hireDate: I.hireDate >= 0 ? parseDate(r[I.hireDate]) : null,
@@ -1702,7 +1703,10 @@ async function _selectAllPaged(table, selectCols, locs) {
 
 // dryRun:true skips the delete and just returns what WOULD be removed (used by the report script
 // above so it never mutates production on its own).
-async function reconcileRosterLocDuplicates(locs, { dryRun = false } = {}) {
+//
+// homeByKey: person_key -> Set of stores that confirmed they are this person's home store in this run's roster reports. It
+// outranks shift dates (see resolveCurrentLocForDuplicates). Without it, as in the read-only report, only shift dates decide.
+async function reconcileRosterLocDuplicates(locs, { dryRun = false, homeByKey = new Map() } = {}) {
   if (!locs || !locs.length) return { cleaned: 0, affected: [] };
   const { data: current, error } = await _selectAllPaged('lifelenz_employee_roster', 'person_key,loc,status', locs);
   if (error) { console.warn('[employee-roster] reconcile read failed:', error.message); return { cleaned: 0, affected: [] }; }
@@ -1732,7 +1736,7 @@ async function reconcileRosterLocDuplicates(locs, { dryRun = false } = {}) {
       .order('date', { ascending: false }).limit(1);
     if (shiftErr) { console.warn(`[employee-roster] reconcile shift-date read failed for ${personKey}:`, shiftErr.message); continue; }
     const latestShiftDateByLoc = shifts && shifts.length ? { [shifts[0].loc]: shifts[0].date } : {};
-    const { currentLoc, staleLocs } = resolveCurrentLocForDuplicates(rowsForPerson, latestShiftDateByLoc);
+    const { currentLoc, staleLocs } = resolveCurrentLocForDuplicates(rowsForPerson, latestShiftDateByLoc, homeByKey.get(personKey));
     if (!staleLocs.length) continue;
     affected.push({ personKey, currentLoc, staleLocs });
     if (dryRun) continue;
@@ -1852,6 +1856,16 @@ async function backfillProfilesFromRoster(rows, locs) {
   return updated;
 }
 
+// Remembers which store each person's own roster row named as home this run, for the cross-store cleanup.
+function noteConfirmedHomes(homeByKey, rows) {
+  for (const r of rows) {
+    if (!r.homeConfirmed || !r.personKey) continue;
+    if (!homeByKey.has(r.personKey)) homeByKey.set(r.personKey, new Set());
+    homeByKey.get(r.personKey).add(r.loc);
+  }
+  return homeByKey;
+}
+
 // Pulls crew pay-rate ground truth for every store schedule. Best-effort, additive, never
 // fatal -- same posture as pullJobHours/pullShiftAssignments/pullPunchEditAudit: a failure here
 // can never cost anything that already committed earlier in main(). Looks back 60 days for the
@@ -1862,6 +1876,7 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
   console.log(`[employee-roster] pulling crew pay-rate ground truth for ${schedules.length} store(s)…`);
   let totalRows = 0, totalSaved = 0, totalChanges = 0, totalStatusChanges = 0, totalJobTitleChanges = 0, totalProfilesBackfilled = 0, totalAmbiguous = 0, totalUnresolved = 0, totalJobCodeMatched = 0, totalJobCodeAmbiguous = 0, fetchFailed = false;
   const touchedLocs = [];
+  const homeByKey = new Map();
   for (const schedule of schedules) {
     const scheduleId = schedule.id || schedule.scheduleId;
     const loc = locFromName(schedule.name || schedule.scheduleName || scheduleId);
@@ -1889,6 +1904,8 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
     const { payRate: changes, status: statusChanges, jobTitle: jobTitleChanges } = await detectAndRecordLifelenzRosterChanges(rows);
     const saved = await upsertEmployeeRoster(rows);
     const contactSaved = await upsertEmployeeContact(rows);
+    // Only after a successful save, so the cleanup can never keep a store whose row was not written.
+    if (saved) noteConfirmedHomes(homeByKey, rows);
     // Backfill profiles AFTER the status/job-title change logs above have been written for this
     // batch -- resolveJobTitleStartDates() reads lifelenz_roster_status_changes, so a title
     // change detected THIS run is already reflected in job_title_started_at, not one run stale.
@@ -1911,7 +1928,7 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
   // been upserted, so a person's brand-new row at their current store always exists before this
   // decides which of their OTHER rows is now stale.
   try {
-    await reconcileRosterLocDuplicates(touchedLocs);
+    await reconcileRosterLocDuplicates(touchedLocs, { homeByKey });
   } catch (e) {
     console.warn('[employee-roster] reconcile threw (non-fatal):', e.message);
   }
@@ -2137,5 +2154,5 @@ export {
   buildLeadTimeCaptures, getLatestDate, parsePunchEditCSV, parsePunchDateTime,
   parseEmployeeRosterCSV, resolveRosterPersonKeys, normalizeRosterName,
   parseCSV, reconcileRosterLocDuplicates, upsertEmployeeRoster, ROSTER_ALLOWED_HEADERS,
-  mergeEmploymentEdges,
+  mergeEmploymentEdges, noteConfirmedHomes,
 };
