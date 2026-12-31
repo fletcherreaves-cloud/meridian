@@ -53,6 +53,28 @@ describe('Sync Exceptions lists a person once', () => {
   });
 });
 
+describe('role changes never repeat a person', () => {
+  const move = (id, personKey, employeeName, loc, date, priorJobTitle, jobTitle) => ({ ...seen(id, personKey, employeeName, loc, date, jobTitle), changeType: 'job_title_change', priorJobTitle });
+  it('the same promotion under an old store number, a new one and a switch back and forth shows once, latest date', () => {
+    const r = buildEligibleRoster({ lifelenzRoster: [LL('E7', 'Bram Sloe', '0044689')] });
+    const rows = benefitEligibilityChangeRows({ roster: r, statusChanges: [seen(1, 'E7', 'Bram Sloe', '0018213', '2026-12-16'),
+      move(2, 'E7', 'Bram Sloe', '0044689', '2026-12-16', '00648', '00647'), move(3, 'E7', 'Bram Sloe', '0044689', '2026-12-29', '00648', '00647')] });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].events.map(e => [e.source, e.date])).toEqual([['job_title_change', '2026-12-29']]);
+  });
+  it('two different moves both show, on one row', () => {
+    const r = buildEligibleRoster({ lifelenzRoster: [LL('E8', 'Cleo Vane', '0010422', '00641')] });
+    const rows = benefitEligibilityChangeRows({ roster: r, statusChanges: [move(1, 'E8', 'Cleo Vane', '0010422', '2026-12-10', '00650', '00647'), move(2, 'E8', 'Cleo Vane', '0010422', '2026-12-18', '00647', '00641')] });
+    expect(rows.map(x => x.events.map(e => e.toCode))).toEqual([['00641', '00647']]);
+  });
+  it('a supervisor listed by name and by LifeLenz record is one row; a different id with the same name is not merged', () => {
+    const row = (key, loc, id) => ({ key, personId: null, personKey: key, lifelenzPersonKey: id, name: 'Dov Lark', loc, lifelenzStatus: 'Active', provenance: 'lifelenz' });
+    const changes = [seen(1, 'E9', 'Dov Lark', '0006178', '2026-12-16'), seen(2, 'E10', 'Dov Lark', '0005183', '2026-12-16')];
+    const rows = benefitEligibilityChangeRows({ roster: [row('Dov Lark', null, 'E9'), row('E9', '6178', 'E9'), row('E10', '5183', 'E10')], statusChanges: changes });
+    expect(rows.map(x => x.row.loc).sort()).toEqual(['5183', '6178']);
+  });
+});
+
 describe('Sync Exceptions print and export', () => {
   beforeEach(() => { vi.clearAllMocks(); });
   async function mount(props) {
@@ -70,6 +92,8 @@ describe('Sync Exceptions print and export', () => {
     expect(t.rows.every(r => r.length === t.headers.length)).toBe(true);
     expect(t.rows.filter(r => r[0] === 'New, no login').map(r => r[1])).toEqual(['Wren Holt', 'Ivo Marsh']);
     expect(t.rows.filter(r => r[1] === 'Tarn Oakes')).toEqual([['Role change (information only)', 'Tarn Oakes', 'District/patch', expect.stringContaining('Became eligible Dec 16'), '', 'Yes']]);
+    const names = t.rows.filter(r => r[0] !== 'Note').map(r => `${r[1]} ${r[2]}`);
+    expect(new Set(names).size).toBe(names.length); // nobody is printed twice
     expect(print.mock.calls[0][0].rows).toEqual(t.rows);
     expect(pdf.mock.calls[0][0].rows).toEqual(t.rows);
     expect(JSON.stringify(t.rows)).not.toContain('→'); // the PDF font cannot draw it

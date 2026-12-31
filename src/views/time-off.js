@@ -4463,7 +4463,11 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   // hardcoded benefit guide). Read-only: no button here grants or writes anything.
   const eligJobCodeTable = useMemo(() => benefitTiers.length ? jobCodeTableFromTiers(benefitTiers) : GRANT_TABLE_BY_JOB_CODE, [benefitTiers]);
   const eligIndex = useMemo(() => indexEligibilityEvents(benefitEligibilityEvents(statusChanges, { jobCodeTable: eligJobCodeTable })), [statusChanges, eligJobCodeTable]);
-  const eligChangeRows = useMemo(() => benefitEligibilityChangeRows({ roster, statusChanges, jobCodeTable: eligJobCodeTable }), [roster, statusChanges, eligJobCodeTable]);
+  // Someone in the two review sections above already shows their role change there, so they aren't repeated here.
+  const eligChangeRows = useMemo(() => {
+    const listed = new Set([...newOrEligible, ...flaggedInactive].map(r => r.key));
+    return benefitEligibilityChangeRows({ roster, statusChanges, jobCodeTable: eligJobCodeTable }).filter(({ row }) => !listed.has(row.key));
+  }, [roster, statusChanges, eligJobCodeTable, newOrEligible, flaggedInactive]);
   const [eligFilter, setEligFilter] = useState('all');
   const eligCounts = useMemo(() => ({
     became: eligChangeRows.filter(r => r.events.some(e => e.kind === 'became_eligible')).length,

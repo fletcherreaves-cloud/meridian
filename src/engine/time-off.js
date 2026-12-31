@@ -1106,21 +1106,18 @@ export function eligibilityEventsForRow(row, index) {
   if (!hits.length && row.loc && row.name) add(index.byLocName.get(`${_matchStore(row.loc)}|${_normName(row.name)}`));
   return _uniqueEligibilityEvents(hits);
 }
-// The change log can hold the same change more than once (once per store a person is listed at, and, until the
-// 2026-12-30 sync fix, once per day for a few people). Same change on the same day shows once, and a person is
-// only "new to LifeLenz" once: the first time.
+// One line per title a person moved into (2026-12-31). The change log can hold the same move several times: once per
+// store number (Lindsay has an old and a new one), once per day until the 2026-12-30 sync fix, or when a title was
+// switched back and forth. The latest real title change wins; "new to LifeLenz" shows only when it is the one thing
+// known about that title, with the first date it was seen.
 function _uniqueEligibilityEvents(events) {
-  const seen = new Set(), out = [];
+  const byTitle = new Map();
+  for (const e of [...events].sort(_eligEvSort)) if (e.source !== 'first_seen' && !byTitle.has(e.toCode)) byTitle.set(e.toCode, e);
   const firstSeen = events.filter(e => e.source === 'first_seen').sort(_eligEvSort);
   const dated = firstSeen.filter(e => e.date);
-  const keep = (dated.length ? dated : firstSeen).at(-1);
-  for (const e of [...events].sort(_eligEvSort)) {
-    if (e.source === 'first_seen') { if (e === keep) out.push(e); continue; }
-    const k = [e.kind, e.fromCode, e.toCode, e.date].join('|');
-    if (seen.has(k)) continue;
-    seen.add(k); out.push(e);
-  }
-  return out;
+  const first = (dated.length ? dated : firstSeen).at(-1);
+  if (first && !byTitle.has(first.toCode)) byTitle.set(first.toCode, first);
+  return [...byTitle.values()].sort(_eligEvSort);
 }
 
 // Everyone on the (already scoped) Time Off roster with at least one event, newest event first.
@@ -1130,11 +1127,19 @@ export function benefitEligibilityChangeRows({ roster = [], statusChanges = null
   const index = indexEligibilityEvents(benefitEligibilityEvents(statusChanges, { jobCodeTable }));
   const logins = indexRosterLogins(roster);
   const byRow = new Map(); // one entry per person: a LifeLenz record folds into that person's login row
+  const byId = new Map(); // same LifeLenz id = same person (an org-structure row and a LifeLenz row for one supervisor)
+  for (const r of roster || []) {
+    const id = r && _matchLifelenzKey(r.lifelenzPersonKey);
+    if (!id) continue;
+    const cur = byId.get(id);
+    if (!cur || (!cur.personId && (r.personId || (!cur.loc && r.loc)))) byId.set(id, r);
+  }
   for (const row of roster || []) {
     if (!row || normalizeLifelenzStatus(row.lifelenzStatus) === 'inactive') continue;
     const events = eligibilityEventsForRow(row, index);
     if (!events.length) continue;
-    const owner = loginRowFor(row, logins) || row;
+    const twin = byId.get(_matchLifelenzKey(row.lifelenzPersonKey));
+    const owner = loginRowFor(row, logins) || (!row.personId && twin && _matchName(twin.name) === _matchName(row.name) ? twin : row);
     byRow.set(owner, _uniqueEligibilityEvents([...(byRow.get(owner) || []), ...events.filter(e => !(byRow.get(owner) || []).includes(e))]));
   }
   const out = [...byRow].map(([row, events]) => ({ row, events }));
