@@ -19,7 +19,7 @@ import * as XLSX from 'xlsx';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '../src/engine/report-asof.js';
+import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows, newestOnHandRows } from '../src/engine/report-asof.js';
 import { opsSalesRowToDb } from '../src/lib/ops-sales-map.js';
 import { replaceDarStoreDays } from '../src/lib/dar-replace.js';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseOpsSalesData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
@@ -650,6 +650,12 @@ async function main() {
       if (h.newestReportWins && rows.length) {
         const asofO = String(p.uploaded_at || '').slice(0, 10) || null;
         const { keep, skipped } = await newestReportRows(sb, h.table, rows, asofO);
+        if (skipped.length && DEBUG) console.log(`  · ${p.filename} → ${h.table}: ${skipped.length} row(s) skipped, a newer report is already stored`);
+        rows = keep;
+      }
+      // On Hand: each row carries its report's own upload time, and an older file replayed by this run never overwrites a newer count.
+      if (p.report_type === 'onhand' && rows.length) {
+        const { keep, skipped } = await newestOnHandRows(sb, rows, p.uploaded_at);
         if (skipped.length && DEBUG) console.log(`  · ${p.filename} → ${h.table}: ${skipped.length} row(s) skipped, a newer report is already stored`);
         rows = keep;
       }

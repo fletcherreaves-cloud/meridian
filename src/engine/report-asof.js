@@ -58,3 +58,30 @@ export async function newestReportRows(sb, table, rows, asof) {
   if (!stamped.length) return { keep: [], skipped: [] };
   return dropStaleRows(stamped, await loadStoredAsof(sb, stamped, table), asof);
 }
+
+// "Newest report wins" for the On Hand report (qsr_onhand, 2026-12-31). The email job replays the last few days of files every run;
+// stamping each row with the time of the RUN made every file look equally new, so (a) an older file briefly put older counts back
+// over newer ones on every run, and (b) nothing could tell an item on today's report from one that dropped off yesterday's.
+// Here every row carries its report's own upload time as updated_at, and a row is skipped when a newer report already wrote it.
+// `sb` is a supabase client. Same report again (equal stamp) overwrites, so a replay is a no-op, not a loss.
+export async function newestOnHandRows(sb, rows, uploadedAt) {
+  const at = new Date(uploadedAt || NaN).getTime();
+  if (!rows || !rows.length || !Number.isFinite(at)) return { keep: rows || [], skipped: [] };
+  const iso = new Date(at).toISOString();
+  const stored = new Map();
+  const pairs = [...new Map(rows.map(r => [r.loc + '|' + r.period, [r.loc, r.period]])).values()];
+  for (const [loc, period] of pairs) {
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await sb.from('qsr_onhand').select('wrin,updated_at').eq('loc', loc).eq('period', period).order('wrin').range(from, from + 999);
+      if (error) throw new Error('qsr_onhand stamp read failed: ' + error.message);
+      for (const s of data || []) stored.set(loc + '|' + period + '|' + s.wrin, new Date(s.updated_at).getTime());
+      if (!data || data.length < 1000) break;
+    }
+  }
+  const keep = [], skipped = [];
+  for (const r of rows) {
+    const prev = stored.get(r.loc + '|' + r.period + '|' + r.wrin);
+    if (Number.isFinite(prev) && prev > at) skipped.push(r); else keep.push({ ...r, updated_at: iso });
+  }
+  return { keep, skipped };
+}
