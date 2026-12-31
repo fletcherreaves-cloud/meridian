@@ -8371,6 +8371,7 @@ export const loadQsrTransfersManual = (o = {}) => supabase ? import('./manual-in
 // Rows are one per (item, unit cost) per report span; returns the report spans overlapping `period` ('YYYY-MM').
 export const loadQsrWastePeriods = (o = {}) => supabase ? import('./manual-inventory-read.js').then(m => m.readWastePeriods(supabase, fetchAll, o)) : Promise.resolve([]);
 export const loadQsrWasteEntries = (o = {}) => supabase ? import('./manual-inventory-read.js').then(m => m.readWasteEntries(supabase, fetchAll, o)) : Promise.resolve([]);
+export const loadVarianceFiles = (o = {}) => supabase ? import('./manual-inventory-read.js').then(m => m.readVarianceFiles(supabase, o)) : Promise.resolve([]);
 
 // ── EOM Raw-item forensic register (raw_detail) ───────────────────────────────
 export async function loadQsrRawItemDetail({ period, loc } = {}) {

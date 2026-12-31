@@ -151,3 +151,21 @@ export function mergeWasteForScan(entries, frozen) {
   const kept = (frozen || []).filter(w => !covered(w.loc, w.dt)).map(w => ({ ...w, loc: _unpad(w.loc) }));
   return fresh.concat(kept);
 }
+
+// ── Which files are behind a store's diagnosis (owner ask 2026-12-30) ───────────────────────────────────────────────
+// The FOB strip and the item list come from different exports, so one can be days older than the other and look current.
+// `files` = the store's recent Variance Stat uploads [{ filename, uploadedAt }]. Only a file uploaded BEFORE the rows were
+// written can be the one they came from; a just-dropped file still waiting to load is reported separately as `waiting`.
+const _endDate = (filename) => { const m = String(filename || '').match(/_(\d{4}-\d{2}-\d{2})_to_(\d{4}-\d{2}-\d{2})/); return m ? { from: m[1], to: m[2] } : null; };
+export function diagnosisSources({ period, files = [], variance = [], wasteEntries = [], fobAsOf = null } = {}) {
+  const loadedAt = (variance || []).reduce((mx, r) => (r.updatedAt && String(r.updatedAt) > mx ? String(r.updatedAt) : mx), '') || null;
+  const inMonth = (files || []).map(f => ({ ..._endDate(f.filename), at: String(f.uploadedAt || '') })).filter(f => f.to && f.to.slice(0, 7) === period)
+    .sort((a, b) => (a.at < b.at ? 1 : -1));
+  const ts = (x) => Date.parse(x);
+  const used = loadedAt ? inMonth.find(f => ts(f.at) <= ts(loadedAt)) || null : null;
+  const waiting = inMonth.length && inMonth[0] !== used && (!used || inMonth[0].to > used.to) ? inMonth[0].to : null;
+  const itemsThrough = used ? used.to : null;
+  const wasteThrough = (wasteEntries || []).reduce((mx, e) => (e.periodEnd && e.periodEnd > mx ? e.periodEnd : mx), '') || null;
+  const daysBehind = itemsThrough && fobAsOf ? Math.max(0, Math.round((ts(String(fobAsOf).slice(0, 10)) - ts(itemsThrough)) / 86400000)) : 0;
+  return { itemsThrough, itemsLoadedAt: loadedAt, waiting, wasteThrough, daysBehind };
+}
