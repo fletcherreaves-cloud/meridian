@@ -7688,6 +7688,7 @@ async function _upsertAutoPriority(table, rows, onConflict) {
 
 export async function saveOnHandManual(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const stamp = new Date().toISOString();   // one stamp per report: droppedOffReport() (eom-inventory.js) reads it
   const upsert = rows.filter(r => r.loc && r.period && r.wrin).map(r => ({
     loc: String(r.loc).padStart(7, '0'), period: r.period, wrin: r.wrin,
     descr: r.descr ?? null, cls: r.cls ?? null,
@@ -7697,7 +7698,7 @@ export async function saveOnHandManual(rows) {
     last_counted: r.lastCounted instanceof Date ? r.lastCounted.toISOString().slice(0, 10) : (r.lastCounted ?? null),
     last_submitted: r.lastSubmitted instanceof Date ? r.lastSubmitted.toISOString().slice(0, 10) : (r.lastSubmitted ?? null),
     source: 'manual',
-    updated_at: new Date().toISOString(),
+    updated_at: stamp,
   }));
   return _upsertAutoPriority('qsr_onhand', upsert, 'loc,period,wrin');
 }
