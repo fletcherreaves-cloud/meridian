@@ -9,7 +9,7 @@
 import { confirmAction } from '../components/ConfirmDialog.js';
 import { realLocs } from '../engine/accessible-locs.js';
 import * as React from 'react';
-import { STORE_NAMES, getStoreOrg, supervisorGroups, operatorGroups, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
+import { STORE_NAMES, getStoreOrg, supervisorGroups, operatorGroups, DEFAULT_TARGETS, INV_ORG_COORDS, isStoreActive } from '../constants.js';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
 import { ClosedStoreNote } from '../components/ClosedStoreNote.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -576,7 +576,7 @@ export function cycleSummaryFor(rows, cadenceByLoc) {
   return { n, nOnTrack, nOverdue, nNever, avg, classSummary };
 }
 
-function ClassChips({ byClass, uncounted, npDueToday }) {
+export function ClassChips({ byClass, uncounted, npDueToday }) {
   // Food/Condiment/Paper are due to 100% by EOD; Non-Product ('N') isn't due until tomorrow — UNLESS
   // today is the last day of the month, when it's due too (owner Notes 38). Muted "tmrw" tag only when
   // it's genuinely not-yet-due.
@@ -593,7 +593,8 @@ function ClassChips({ byClass, uncounted, npDueToday }) {
       const done = isFC ? (b.total > 0 && b.counted >= b.total) : b.done;
       const color = isLate ? 'var(--text3)' : done ? '#4ade80' : (isFC && !done) ? '#fb923c' : b.pct >= 0.5 ? '#f5bc00' : '#64748b';
       // When a class isn't done, hover reveals EXACTLY which items are still uncounted (top by $).
-      const items = (uncounted && uncounted[k]) || [];
+      // Only what the store still owes, so the number beside the percentage matches it (the rest is "verify & clear", in the diagnosis).
+      const items = ((uncounted && uncounted[k]) || []).filter(u => u.owed !== false);
       const nearDone = !isLate && !done && items.length > 0;
       const stTag = u => u.state === 'never' ? 'NEVER counted' : u.state === 'stale' ? `stale (last ${u.lastCounted || '?'})` : `early (${u.lastCounted || '?'})`;
       const title = isLate
@@ -2256,7 +2257,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     const fobFallback = fobByStore(fobNow, null);
     for (const k in fobFallback) {
       const uk = unpad(k);
-      if (!fob[uk]) fob[uk] = { ...fobFallback[k], stalePeriod: true };
+      if (!fob[uk] && isStoreActive(uk, `${period}-01`)) fob[uk] = { ...fobFallback[k], stalePeriod: true };   // a store closed before this month has nothing to count
     }
     const asOf = new Date();
     const locs = new Set([

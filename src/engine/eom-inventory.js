@@ -181,6 +181,33 @@ function isCounted(row, windowStart) {
   return !!(d && d >= windowStart);
 }
 
+// ── Is this item still on the store's newest On Hand report? (2026-12-31, owner's EOM tracking sheet vs this screen) ──
+// qsr_onhand is upsert-only: an item that drops off a store's report keeps its old row all month. Counting those rows as
+// "not counted yet" held every finished store at 83-93%. Every row from one report carries that report's own upload time
+// (qsrsoft-email-parse.mjs / saveOnHandManual), so a row whose stamp trails the newest one for its class is off the report.
+//  - Per CLASS, not per store: a report exported for one class only must not make the other classes look dropped.
+//  - If most of what the newest report should carry would read as dropped, it was a partial export: drop nothing.
+//  - No stamp on the row = unknown = treated as still on the report.
+const REPORT_STAMP_SLACK_MS = 10 * 60 * 1000;
+const stampOf = r => { const t = r && r.updatedAt ? new Date(r.updatedAt).getTime() : NaN; return Number.isFinite(t) ? t : null; };
+export function droppedOffReport(onHandRows) {
+  const byCls = {};
+  for (const r of (onHandRows || [])) {
+    const t = stampOf(r); if (t == null) continue;
+    (byCls[normClass(r.cls)] || (byCls[normClass(r.cls)] = [])).push(t);
+  }
+  const cutoff = {}, ks = Object.keys(byCls), newest = {};
+  for (const k of ks) newest[k] = Math.max(...byCls[k]);
+  for (const k of ks) {
+    // Judge coverage over every class this same report carried: a small class (Non-Product) can legitimately lose most of its rows.
+    const mates = ks.filter(j => Math.abs(newest[j] - newest[k]) <= REPORT_STAMP_SLACK_MS);
+    const stamps = mates.flatMap(j => byCls[j]), cut = newest[k] - REPORT_STAMP_SLACK_MS;
+    cutoff[k] = stamps.filter(t => t < cut).length > stamps.length / 2 ? -Infinity : cut;
+  }
+  return r => { const t = stampOf(r); return t != null && t < cutoff[normClass(r.cls)]; };
+}
+const confirmedOff = r => r.active === false || isDeactivatedByDescr(r.descr || r.desc);
+
 // ── Count progress ────────────────────────────────────────────────────────────
 // Given a store's On-Hand rows for a period, how far along is the count?
 // Returns overall + per-class breakdown and the "believes done" flag.
@@ -197,8 +224,11 @@ export function computeCountProgress(onHandRows, { period, asOf, acceptEarly = f
   const ensure = k => (byClass[k] || (byClass[k] = { total: 0, counted: 0, pct: 0, done: false }));
 
   let itemsTotal = 0, itemsCounted = 0, lastActivityAt = null;
+  // An uncounted item that QSRSoft deactivated, or that is no longer on the store's report, is not work the store still owes.
+  const dropped = droppedOffReport(rows);
   const dayTally = {};   // YYYY-MM-DD → count of items counted that day (to find the bulk-count day)
   for (const r of rows) {
+    if (!isCounted(r, windowStart) && (dropped(r) || confirmedOff(r))) continue;
     const k = normClass(r.cls);
     const bucket = ensure(k);
     bucket.total++; itemsTotal++;
@@ -344,7 +374,9 @@ export function diagnoseIncompleteCount(onHandRows, { period, asOf, minValue = 0
   const STALE_PULL_GAP_MS = 3 * 24 * 3600 * 1000;
   const updatedTimes = rows.map(r => r.updatedAt ? new Date(r.updatedAt).getTime() : NaN).filter(Number.isFinite);
   const storeFreshAt = updatedTimes.length ? Math.max(...updatedTimes) : null;
+  const offReport = droppedOffReport(rows);
   function droppedFromCurrentPull(r) {
+    if (offReport(r)) return true;
     if (storeFreshAt == null || !r.updatedAt) return false;
     const t = new Date(r.updatedAt).getTime();
     return Number.isFinite(t) && (storeFreshAt - t) >= STALE_PULL_GAP_MS;
@@ -410,6 +442,8 @@ export function diagnoseIncompleteCount(onHandRows, { period, asOf, minValue = 0
         // recommendationForItem's wording confidence, per the comment above.
         deactivated,
         confirmedDeactivated,
+        // Same rule computeCountProgress uses: still on the newest report and not deactivated, so the store still has to count it.
+        owed: !(offReport(r) || confirmedDeactivated),
         // Requires confirmedDeactivated, not just deactivated: excluding an item from the
         // actionable byState/byClass counts is a claim that nothing is needed, and a weak,
         // droppedFromCurrentPull()-only signal doesn't earn that claim even at $0 on hand — it
@@ -498,8 +532,10 @@ export function computeMissedCountItems(onHandRows, { period, asOfOverride = nul
   const lateAnchor = asOfOverride || (periodStart ? lastDayOfPeriod(period).toISOString().slice(0, 10) : null);
   const anchor = { early: earlyAnchor, late: lateAnchor };
 
+  const dropped = droppedOffReport(rows);
   const items = [];
   for (const r of rows) {
+    if (dropped(r)) continue;   // no longer on the store's own On Hand report -- nothing to go count
     // Same exclusion diagnoseIncompleteCount makes — a confirmed-deactivated item isn't part of
     // "did the store miss this on the current count," it's the separate obsolete/discontinued story.
     const confirmedDeactivated = r.active === false || isDeactivatedByDescr(r.descr || r.desc);
