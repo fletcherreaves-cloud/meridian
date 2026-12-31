@@ -71,7 +71,7 @@ import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay, isExemptOwner, isViewOnlyOwner,
 } from '../engine/time-off-grants.js';
-import { benefitEligibilityChangeRows, indexEligibilityEvents, benefitEligibilityEvents, eligibilityEventsForRow, eligibilityNotesForRow, describeEligibilityEvent } from '../engine/time-off.js';
+import { syncExceptionsReportRows, benefitEligibilityChangeRows, indexEligibilityEvents, benefitEligibilityEvents, eligibilityEventsForRow, eligibilityNotesForRow, describeEligibilityEvent } from '../engine/time-off.js';
 import { avgHoursPerDayByGeid, classifyAndAverage } from '../engine/payroll-hours.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { receivesCoverageDigest, COVERAGE_EMAIL_PREF } from '../engine/time-off-digest.js';
@@ -4430,6 +4430,12 @@ function _syncReasonText(row) {
 // LifeLenz record elsewhere) and why, or "No likely match". Read-only -- no action is attached to it.
 const SYNC_COLS = '2fr .9fr 2.2fr 2fr auto';
 const SYNC_MIN_W = 760;
+const SYNC_EXPLAINER = [
+  ['New or possibly eligible', 'a manager in LifeLenz with no Time Off login. Invite emails them a sign-in link right away. Match to existing user says they already have a login under another name. Dismiss takes them off the list.'],
+  ['Flagged inactive', 'someone with a login who no longer shows as active in LifeLenz. Deactivate turns their login off and keeps their history. Mark as transfer only writes a note in the audit log.'],
+  ['Moved into or between benefit-eligible roles', 'information only. It shows whose job title changed, so you can check their days off. There is nothing to click.'],
+];
+const ELIG_CATCH_UP_NOTE = 'Dates of Dec 16, 2026 mean "by Dec 16": the sync caught up that day after nine days without one, so some people marked New to LifeLenz then had already worked here a while.';
 const ELIG_COLS = '1.6fr .9fr 3fr .8fr';
 const ELIG_MIN_W = 680;
 
@@ -4449,7 +4455,7 @@ function _syncSuggestedMatchCell(s) {
 }
 
 export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], statusChanges, onChanged, onOpenPerson, profiles = [], pendingInvites = [], lifelenzRoster = [], benefitTiers = [] }) {
-  const { mode, newOrEligible, flaggedInactive, baselineCount } = useMemo(
+  const { mode, newOrEligible, flaggedInactive, baselineCount, hasLoginCount } = useMemo(
     () => detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals }),
     [roster, statusChanges, accountStatus, dismissals]);
   // Benefit-eligibility pills (owner ask, 2026-12-21). "Eligible" = the Eligibility Worksheet's own
@@ -4594,6 +4600,28 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   async function undoDismiss(id) { await undoTimeOffExceptionDismissal(id); onChanged(); }
   async function undoLink(id) { await undoTimeOffIdentityLink(id); onChanged(); }
 
+  // Print / CSV / PDF (owner ask, 2026-12-31): what the screen shows, role changes following the filter pill.
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  const exportBase = `time-off-sync-exceptions_${new Date().toLocaleDateString('en-CA')}`;
+  const exportTable = () => syncExceptionsReportRows({ newOrEligible, flaggedInactive, eligChangeRows: eligVisible }, {
+    storeLabelOf: l => sName(l), reasonOf: _syncReasonText,
+    matchOf: r => { const s = suggestionByKey.get(r.key); return s?.match ? `${s.match.name}${s.match.loc ? ` (${sName(s.match.loc)})` : ''}: ${s.reason}` : 'No likely match'; },
+    changeOf: ev => { const d = describeEligibilityEvent(ev, { jobCodeTable: eligJobCodeTable }); return `${d.pill}${d.fromTo ? ` (${d.fromTo})` : ''}`; },
+    note: eligVisible.length ? ELIG_CATCH_UP_NOTE : '',
+  });
+  const exportSubtitle = () => `${newOrEligible.length + flaggedInactive.length} to review, ${eligVisible.length} role changes for information. Generated ${new Date().toLocaleString()}`;
+  const exportEmpty = !newOrEligible.length && !flaggedInactive.length && !eligVisible.length;
+  function doExportCsv() { exportReportCSV({ filename: exportBase, ...exportTable() }); }
+  function doPrint() { printReportHTML({ title: 'Sync Exceptions', subtitle: exportSubtitle(), ...exportTable() }); }
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try { await exportReportPDF({ filename: exportBase, title: 'Sync Exceptions', subtitle: exportSubtitle(), ...exportTable() }); }
+    finally { setPdfStatus('idle'); }
+  }
+  const exportBtn = (id, onClick, label, busy = false) => btn({ key: id, 'data-sync-export': id, onClick, disabled: exportEmpty || busy,
+    style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)',
+      cursor: exportEmpty || busy ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: exportEmpty || busy ? .6 : 1 } }, label);
+
   function syncRow(row, idx, total, actions) {
     return div({ key: row.key, style: {
       display: 'grid', gridTemplateColumns: SYNC_COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: SYNC_MIN_W,
@@ -4617,15 +4645,23 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   }
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
-    div(null,
-      h(Eyebrow, null, 'Compared against the live LifeLenz roster pull'),
-      h(PageTitle, null, 'Sync Exceptions'),
-      div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, `Last compared: ${lastCompared || 'today'}`)),
-    Banner({ tone: 'info' }, 'Runs against the live LifeLenz + org-assignment roster. Nothing here changes anyone’s access on its own -- every row is a suggestion that needs a click. Every action is logged with who did it and when, and nothing below is a dead end: anything actioned by mistake has a one-click way back.'),
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null,
+        h(Eyebrow, null, 'Compared against the live LifeLenz roster pull'),
+        h(PageTitle, null, 'Sync Exceptions'),
+        div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, `Last compared: ${lastCompared || 'today'}`)),
+      div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        exportBtn('print', doPrint, phLabel('printer', 'Print')),
+        exportBtn('csv', doExportCsv, phLabel('download-simple', 'Export CSV')),
+        exportBtn('pdf', doExportPdf, pdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'PDF'), pdfStatus === 'busy'))),
+    card(div({ 'data-sync-explainer': '1', style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5, lineHeight: 1.5, color: 'var(--text2)' } },
+      div({ style: { fontWeight: 700, fontSize: 13, color: 'var(--text)' } }, 'What this list means'),
+      div(null, 'Every day LifeLenz is compared with the people who have a Time Off login, and any manager who doesn’t line up is listed here. Nothing changes until you click a button, and Dismiss, Match and Deactivate can all be undone under Recently actioned.'),
+      ...SYNC_EXPLAINER.map(([term, text]) => div({ key: term }, span({ style: { fontWeight: 700, color: 'var(--text)' } }, `${term}: `), text)))),
     mode === 'snapshot'
       ? Banner({ tone: 'warn' }, 'LifeLenz change history isn’t available yet, so this is a point-in-time comparison only: it can’t tell who is new since the last sync from who has been on the roster all along.')
       : baselineCount > 0 && div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
-        `Comparing against LifeLenz’s day-over-day change history. ${baselineCount} other LifeLenz ${baselineCount === 1 ? 'person was' : 'people were'} already on the roster before change tracking began and ${baselineCount === 1 ? 'is' : 'are'} not listed as new. Invite them from Users if needed.`),
+        `Comparing against LifeLenz’s day-over-day change history. ${baselineCount} other LifeLenz ${baselineCount === 1 ? 'person was' : 'people were'} on the roster before change tracking began, with no login matched to ${baselineCount === 1 ? 'that record, and is' : 'those records, and are'} not listed as new. Invite them from Users if needed.${hasLoginCount > 0 ? ` ${hasLoginCount} more already ${hasLoginCount === 1 ? 'has' : 'have'} a login, so ${hasLoginCount === 1 ? 'isn’t' : 'aren’t'} listed.` : ''}`),
     newOrEligible.length > 0 && card(div({ style: { padding: 10, display: 'flex', flexDirection: 'column', gap: 8 } },
       div(null,
         div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Role -- set BEFORE inviting, applies to whoever you invite below'),
@@ -4695,7 +4731,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         div({ style: { fontWeight: 700, fontSize: 13 } }, 'Moved into or between benefit-eligible roles'),
         h(StatusPill, { label: String(eligChangeRows.length), tone: eligChangeRows.length ? 'good' : 'muted' })),
       div({ style: { padding: '0 14px 10px', fontSize: 11.5, color: 'var(--text3)' } },
-        'From the LifeLenz change history, newest first. Includes people who already have a login. Dates are the day the daily LifeLenz pull first saw the change; job-title tracking began Dec 7, 2026. Eligible means the job title is in the benefit guide, the same list the Eligibility worksheet uses. Nothing here grants time off.'),
+        `From the LifeLenz change history, newest first, one row per person. Includes people who already have a login. Dates are the day the daily LifeLenz pull first saw the change; job-title tracking began Dec 7, 2026. ${ELIG_CATCH_UP_NOTE} Eligible means the job title is in the benefit guide, the same list the Eligibility worksheet uses. Nothing here grants time off.`),
       mode === 'snapshot'
         ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'LifeLenz change history isn’t available, so role changes can’t be dated.')
         : !eligChangeRows.length ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'Nobody has moved into or between benefit-eligible roles since tracking began.')

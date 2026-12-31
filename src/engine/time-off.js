@@ -799,6 +799,32 @@ export function exceptionDismissKey(loc, candidateKey) {
   return `${exceptionDismissLoc(loc)}:${candidateKey == null ? '' : String(candidateKey)}`;
 }
 
+// True when a no-login roster row is a person who already has a login (2026-12-31). buildEligibleRoster keeps a
+// login matched to LifeLenz by NAME and that LifeLenz record as two rows, so the same person was offered here as
+// "new" and listed twice under role changes. A shared name is never enough on its own: it takes the same name plus
+// either the same real email, or the same LifeLenz id at the same store.
+export function indexRosterLogins(roster = []) {
+  const byName = new Map();
+  for (const r of roster || []) {
+    if (!r || !r.personId) continue;
+    const n = _matchName(r.name);
+    if (!n) continue;
+    if (!byName.has(n)) byName.set(n, []);
+    byName.get(n).push(r);
+  }
+  return byName;
+}
+const _rowEmails = r => [r.accountEmail, r.email, r.preferredEmail, r.domainEmail].map(_matchEmail).filter(Boolean);
+export function loginRowFor(row, loginsByName) {
+  if (!row || row.personId) return null;
+  const emails = new Set(_rowEmails(row));
+  const id = _matchLifelenzKey(row.lifelenzPersonKey) || _matchLifelenzKey(row.personKey);
+  const loc = _matchStore(row.loc);
+  return (loginsByName.get(_matchName(row.name)) || []).find(l =>
+    _rowEmails(l).some(e => emails.has(e))
+    || (id && loc && _matchLifelenzKey(l.lifelenzPersonKey) === id && _matchStore(l.loc) === loc)) || null;
+}
+
 export function detectSyncExceptions({ roster = [], statusChanges = null, accountStatus = [], dismissals = [] } = {}) {
   const mode = Array.isArray(statusChanges) ? 'change_log' : 'snapshot';
   const evTime = e => `${e.detectedAt || ''}|${e.effectiveDate || ''}`;
@@ -819,7 +845,8 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
   const dismissed = new Set(dismissals.filter(d => !d.undoneAt).map(d => exceptionDismissKey(d.loc, d.candidateKey)));
 
   const newOrEligible = [], flaggedInactive = [];
-  let baselineCount = 0;
+  let baselineCount = 0, hasLoginCount = 0;
+  const logins = indexRosterLogins(roster);
   for (const row of roster) {
     const ev = (row.lifelenzPersonKey && latestByKey.get(_key(row.lifelenzPersonKey)))
       || (row.personKey && latestByKey.get(_key(row.personKey)))
@@ -850,6 +877,7 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
 
     if (row.provenance !== 'lifelenz') { newOrEligible.push({ ...out, reason: 'assignment' }); continue; }
     if (row.jobTitleCode && NON_MANAGER_JOB_CODES.has(String(row.jobTitleCode).trim())) continue;
+    if (loginRowFor(row, logins)) { hasLoginCount++; continue; }
     if (mode === 'snapshot') { newOrEligible.push({ ...out, reason: 'snapshot' }); continue; }
     if (signal === 'change_log' && ev.changeType === 'first_seen') { newOrEligible.push({ ...out, reason: 'first_seen' }); continue; }
     if (signal === 'change_log' && ev.changeType === 'status_change' && normalizeLifelenzStatus(ev.priorStatus) === 'inactive') {
@@ -860,7 +888,7 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
 
   // Most recent real events first (what changed lately is what needs a look), then by name.
   const byRecency = (a, b) => (b.changedAt || '').localeCompare(a.changedAt || '') || (a.name || '').localeCompare(b.name || '');
-  return { mode, newOrEligible: newOrEligible.sort(byRecency), flaggedInactive: flaggedInactive.sort(byRecency), baselineCount };
+  return { mode, newOrEligible: newOrEligible.sort(byRecency), flaggedInactive: flaggedInactive.sort(byRecency), baselineCount, hasLoginCount };
 }
 
 // ============================================================================
@@ -1076,7 +1104,23 @@ export function eligibilityEventsForRow(row, index) {
   const add = evs => { for (const ev of evs || []) { if (seen.has(ev)) continue; seen.add(ev); hits.push(ev); } };
   for (const k of [row.lifelenzPersonKey, row.personKey].map(_key).filter(Boolean)) add(index.byKey.get(k));
   if (!hits.length && row.loc && row.name) add(index.byLocName.get(`${_matchStore(row.loc)}|${_normName(row.name)}`));
-  return hits.sort(_eligEvSort);
+  return _uniqueEligibilityEvents(hits);
+}
+// The change log can hold the same change more than once (once per store a person is listed at, and, until the
+// 2026-12-30 sync fix, once per day for a few people). Same change on the same day shows once, and a person is
+// only "new to LifeLenz" once: the first time.
+function _uniqueEligibilityEvents(events) {
+  const seen = new Set(), out = [];
+  const firstSeen = events.filter(e => e.source === 'first_seen').sort(_eligEvSort);
+  const dated = firstSeen.filter(e => e.date);
+  const keep = (dated.length ? dated : firstSeen).at(-1);
+  for (const e of [...events].sort(_eligEvSort)) {
+    if (e.source === 'first_seen') { if (e === keep) out.push(e); continue; }
+    const k = [e.kind, e.fromCode, e.toCode, e.date].join('|');
+    if (seen.has(k)) continue;
+    seen.add(k); out.push(e);
+  }
+  return out;
 }
 
 // Everyone on the (already scoped) Time Off roster with at least one event, newest event first.
@@ -1084,12 +1128,16 @@ export function eligibilityEventsForRow(row, index) {
 // often someone who already has a login, and the owner asked for those too.
 export function benefitEligibilityChangeRows({ roster = [], statusChanges = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE } = {}) {
   const index = indexEligibilityEvents(benefitEligibilityEvents(statusChanges, { jobCodeTable }));
-  const out = [];
+  const logins = indexRosterLogins(roster);
+  const byRow = new Map(); // one entry per person: a LifeLenz record folds into that person's login row
   for (const row of roster || []) {
     if (!row || normalizeLifelenzStatus(row.lifelenzStatus) === 'inactive') continue;
     const events = eligibilityEventsForRow(row, index);
-    if (events.length) out.push({ row, events });
+    if (!events.length) continue;
+    const owner = loginRowFor(row, logins) || row;
+    byRow.set(owner, _uniqueEligibilityEvents([...(byRow.get(owner) || []), ...events.filter(e => !(byRow.get(owner) || []).includes(e))]));
   }
+  const out = [...byRow].map(([row, events]) => ({ row, events }));
   return out.sort((a, b) => _eligEvSort(a.events[0], b.events[0]) || String(a.row.name || '').localeCompare(String(b.row.name || '')));
 }
 
@@ -3458,4 +3506,22 @@ export function timeOffNoticeDetail({
   if (note && String(note).trim()) lines.push(`Note: ${clip(note)}`);
   if (comment && String(comment).trim()) lines.push(`Comment: ${clip(comment)}`);
   return lines.join('\n');
+}
+
+// Print / CSV / PDF rows for the Sync Exceptions report (owner ask, 2026-12-31): the same people the screen
+// shows, one row each, with the section they are in and what is being asked. Text helpers come from the view.
+export function syncExceptionsReportRows({ newOrEligible = [], flaggedInactive = [], eligChangeRows = [] } = {},
+  { storeLabelOf = l => String(l), reasonOf = () => '', matchOf = () => '', changeOf = () => '', note = '' } = {}) {
+  const store = l => (l ? storeLabelOf(l) : 'District/patch');
+  const plain = t => String(t || '').replace(/\s*→\s*/g, ' to '); // the PDF font has no arrow
+  return {
+    headers: ['Section', 'Name', 'Store', 'Why they are listed', 'Suggested match', 'Time Off login'],
+    rows: [
+      ...newOrEligible.map(r => ['New, no login', r.name, store(r.loc), plain(reasonOf(r)), matchOf(r), 'No']),
+      ...flaggedInactive.map(r => ['Left, login still on', r.name, store(r.loc), plain(reasonOf(r)), matchOf(r), 'Yes']),
+      ...eligChangeRows.map(({ row, events }) => ['Role change (information only)', row.name, store(row.loc),
+        plain(events.map(changeOf).join('; ')), '', row.personId ? 'Yes' : 'No']),
+      ...(note ? [['Note', '', '', note, '', '']] : []),
+    ],
+  };
 }
