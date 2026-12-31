@@ -3,6 +3,7 @@
 // per store and patch, year to date, against each store's own yearly bonus OEPE target. Test Kitchen.
 // Engine: src/engine/bonus-oepe.js. Hours: the editable store_dt_hours list (edited below by admin /
 // owner). Source: dar_rows (manual quarter-hour Daily Activity Report), guest-count weighted.
+import { confirmAction } from '../components/ConfirmDialog.js';
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { Eyebrow, PageTitle, StatusPill, SegmentedPills, AlertBanner, Avatar } from '../components/PersonBadge.js';
@@ -70,7 +71,9 @@ function HoursEditor({ hoursRows, canEdit, onChanged }) {
     setBusy(false);
     if (res.error) setMsg(res.error); else { setDraft(null); onChanged(); }
   };
-  const del = async (id) => { setBusy(true); const res = await deleteStoreDtHour(id); setBusy(false); if (res.error) setMsg(res.error); else onChanged(); };
+  const del = async (r) => {
+    if (!(await confirmAction({ title: `Delete these hours for ${nm(String(r.loc))}?`, body: `${appliesLabel(r)}. The scoreboard stops using these hours for that store.`, confirmLabel: 'Delete' }))) return;
+    const id = r.id; setBusy(true); const res = await deleteStoreDtHour(id); setBusy(false); if (res.error) setMsg(res.error); else onChanged(); };
   const inp = { fontSize: 11, padding: '3px 6px', border: '1px solid var(--bdr)', borderRadius: 6, background: 'var(--surf)', color: 'var(--text)' };
   const editRow = (r, i) => h('tr', { key: r.id || 'new', style: { borderBottom: '1px solid var(--bdr)' } },
     h('td', { style: { ...td, textAlign: 'left' } }, r.id ? nm(String(r.loc)) : h('select', { value: r.loc || '', onChange: (e) => setDraft({ ...r, loc: e.target.value }), style: inp, 'data-testid': 'hours-new-loc' },
@@ -83,7 +86,7 @@ function HoursEditor({ hoursRows, canEdit, onChanged }) {
     h('td', { style: td }, canEdit ? h('input', { type: 'checkbox', checked: !!r.is_closed, onChange: (e) => setDraft({ ...r, is_closed: e.target.checked }) }) : (r.is_closed ? 'yes' : '')),
     h('td', { style: { ...td, textAlign: 'left', fontFamily: 'inherit', whiteSpace: 'normal', color: 'var(--text3)' } }, r.note || ''),
     canEdit ? h('td', { style: td }, h('button', { disabled: busy || !r.loc, 'data-testid': 'hours-save-' + (r.id || 'new'), onClick: () => save(r), className: 'btn btn-sm' }, 'Save'),
-      r.id ? h('button', { disabled: busy, onClick: () => del(r.id), className: 'btn btn-sm', style: { marginLeft: 6 } }, 'Delete') : null) : null);
+      r.id ? h('button', { disabled: busy, onClick: () => del(r), className: 'btn btn-sm', style: { marginLeft: 6 } }, 'Delete') : null) : null);
   return h('div', { style: { marginTop: 18 } },
     h('div', { style: { fontWeight: 800, fontSize: 13, marginBottom: 4 } }, 'Store hours (drive-thru)'),
     h('div', { style: { fontSize: 11, color: 'var(--text3)', marginBottom: 8, lineHeight: 1.5 } },

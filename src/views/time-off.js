@@ -87,6 +87,7 @@ import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissio
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { TimeOffOverlay } from '../components/TimeOffOverlay.js';
+import { confirmAction } from '../components/ConfirmDialog.js';
 import { Ph, phLabel, registerPhIcons } from '../components/Ph.js';
 import { PH_TIMEOFF } from './time-off-icons.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
@@ -648,8 +649,10 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
     onSubmitted();
   }
 
-  async function cancel(id) {
-    const { error } = await cancelTimeOffRequest(id);
+  async function cancel(r) {
+    if (!(await confirmAction({ timeOff: true, title: 'Cancel this request?', confirmLabel: 'Cancel request',
+      body: `${BUCKET_LABEL[r.bucket] || r.bucket}, ${fmtDate(r.startDate)}${r.startDate !== r.endDate ? ' to ' + fmtDate(r.endDate) : ''}. Your approver will no longer see it. To get those days you would need to request them again.` }))) return;
+    const { error } = await cancelTimeOffRequest(r.id);
     if (error) setMsg('Could not cancel: ' + error);
     else onSubmitted();
   }
@@ -814,7 +817,7 @@ export function RequestTab({ me, balances, nextYearBalances = [], policies, requ
                   `${fmtDaysCount(r.daysRequested, policies, r.bucket)}${r.createdAt ? ' · submitted ' + fmtDate(String(r.createdAt).slice(0, 10)) : ''}`)),
               div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
                 h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
-                r.status === 'pending' && btn({ onClick: () => cancel(r.id),
+                r.status === 'pending' && btn({ onClick: () => cancel(r),
                   style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Cancel')),
             )),
       )),
@@ -3766,6 +3769,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
 
   async function toggleAdmin(row) {
     const isAdmin = admins.some(a => a.personId === row.personId);
+    if (isAdmin && !(await confirmAction({ timeOff: true, title: `Remove ${row.name} as a Time Off admin?`, confirmLabel: 'Remove admin',
+      body: 'They lose the admin screens right away. Their own time off and account are not affected. You can make them an admin again from this same row.' }))) return;
     const res = isAdmin ? await revokeTimeOffAdmin(row.personId) : await grantTimeOffAdmin({ personId: row.personId });
     _alertGrantResult(res);
     onChanged();
@@ -4566,6 +4571,8 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   }
   // Same one-step deactivate as Users (2026-12-19): records the status AND switches off the login.
   async function deactivate(row) {
+    if (!(await confirmAction({ timeOff: true, title: `Deactivate ${row.name || 'this person'}?`, confirmLabel: 'Deactivate',
+      body: 'They can no longer sign in. Balances and history are kept, and you can reactivate them under Recently actioned.' }))) return;
     const res = await setTimeOffPersonActive({ personId: row.personId, active: false, reason: `LifeLenz shows ${row.newStatus || 'inactive'}${row.changedAt ? ` as of ${row.changedAt}` : ''}, no transfer confirmed` });
     if (res?.error && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(`Could not deactivate ${row.name || 'this person'}: ${res.error}`);
     onChanged();
@@ -4915,7 +4922,10 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
     onChanged();
   }
 
-  async function removeRow(id) {
+  async function removeRow(r) {
+    if (!(await confirmAction({ timeOff: true, title: `Remove ${stepName(r)} from this approval chain?`, confirmLabel: 'Remove approver',
+      body: 'Requests from the people this chain covers stop going to them. If they are the only step, those requests fall back to the next rule that applies.' }))) return;
+    const id = r.id;
     await deleteTimeOffApprovalRoutingRow(id);
     onChanged();
   }
@@ -5012,7 +5022,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
               div({ style: { display: 'flex', gap: 4 } },
                 btn({ onClick: () => setEditing({ id: r.id, approver: approverKey(r), hours: r.escalateAfterHours ?? '', saving: false, error: null }), 'data-routing-change': r.id, 'aria-label': `Change ${stepName(r)}`,
                   style: { fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } }, 'Change'),
-                btn({ onClick: () => removeRow(r.id), style: { fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove')),
+                btn({ onClick: () => removeRow(r), style: { fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove')),
             ),
           ]);
         }),
@@ -5223,7 +5233,10 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
     onChanged();
   }
 
-  async function removeRow(id) {
+  async function removeRow(row) {
+    const id = row.id;
+    if (!(await confirmAction({ timeOff: true, title: `Remove ${nameOf(row.coveringPersonId)}'s temporary coverage?`, confirmLabel: 'Remove coverage',
+      body: `${scopeLabel(row)}, ${fmtDate(row.startDate)} to ${fmtDate(row.endDate)}. Requests go back to the regular approvers.` }))) return;
     if (editingId === id) resetForm();
     await deleteTimeOffTempCoverageRow(id);
     onChanged();
@@ -5323,7 +5336,7 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
               h(StatusPill, { label: status.label, tone: status.tone }),
               div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
                 btn({ onClick: () => startEdit(row), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Edit'),
-                btn({ onClick: () => removeRow(row.id), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove')),
+                btn({ onClick: () => removeRow(row), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove')),
             );
           }),
         ),
@@ -5439,7 +5452,10 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false, prof
     onChanged();
   }
 
-  async function removeRow(id) {
+  async function removeRow(b) {
+    const id = b.id;
+    if (!(await confirmAction({ timeOff: true, title: 'Remove this blackout?', confirmLabel: 'Remove blackout',
+      body: `${b.reason ? b.reason + ', ' : ''}${b.loc ? sName(unpadLoc(b.loc)) : 'all stores'}, ${fmtDate(b.startDate)}${b.startDate !== b.endDate ? ' to ' + fmtDate(b.endDate) : ''}. People will be able to request those dates.` }))) return;
     if (editingId === id) resetForm();
     await deleteTimeOffBlackoutDate(id);
     onChanged();
@@ -5450,7 +5466,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false, prof
   function BlackoutRowActions({ b }) {
     return div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
       btn({ onClick: () => startEdit(b), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Edit'),
-      btn({ onClick: () => removeRow(b.id), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
+      btn({ onClick: () => removeRow(b), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
     );
   }
 
@@ -5679,8 +5695,11 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
     onChanged();
   }
 
-  async function removeTier(id) {
+  async function removeTier(g) {
+    const id = g.id;
     if (!id) return;
+    if (!(await confirmAction({ timeOff: true, title: `Remove the ${g.label} benefit row?`, confirmLabel: 'Remove row',
+      body: 'New grants for these job titles will no longer use it. Balances already granted do not change.' }))) return;
     if (editingTierId === id) resetTierForm();
     await deleteTimeOffBenefitTier(id);
     onChanged();
@@ -5770,7 +5789,7 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
           span({ style: { fontWeight: 700, color: g.holidaysPerYear > 0 ? 'var(--text)' : 'var(--text3)' } }, g.holidaysPerYear || '—'),
           div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
             btn({ onClick: () => startEditTier(g), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Edit'),
-            btn({ onClick: () => removeTier(g.id), disabled: !g.id, title: g.id ? '' : 'Not saved yet -- edit and save first',
+            btn({ onClick: () => removeTier(g), disabled: !g.id, title: g.id ? '' : 'Not saved yet -- edit and save first',
               style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: g.id ? 'var(--crit)' : 'var(--text3)', cursor: g.id ? 'pointer' : 'not-allowed', opacity: g.id ? 1 : .5 } }, 'Remove')),
         )),
       ),
@@ -5953,6 +5972,8 @@ export function AdminAdminsListTab({ admins, roster, profiles = [], onChanged })
   // control at all anywhere in the app -- only a display pill and the invite-time checkbox this
   // same pass added to AddUserManuallyModal.
   async function toggleSuper(a) {
+    if (a.superAdmin && !(await confirmAction({ timeOff: true, title: `Remove ${nameOf(a.personId)} as a super admin?`, confirmLabel: 'Remove super admin',
+      body: 'They stay a regular Time Off admin. You can make them a super admin again here.' }))) return;
     const res = await grantTimeOffAdmin({ personId: a.personId, superAdmin: !a.superAdmin });
     _alertGrantResult(res);
     onChanged?.();
@@ -8187,14 +8208,8 @@ function _inviteRow(r, idx, isLast, onOpenPerson, removal = null, reinvite = nul
           reinvite.sentEmails.has(r.email) ? 'Sent' : 'Re-invite')
       : null,
     removal && _isStaged(r)
-      ? (removal.confirmEmail === r.email
-          ? div({ style: { display: 'flex', gap: 4, flexWrap: 'wrap' } },
-              btn({ type: 'button', disabled: removal.busy, onClick: () => removal.onRemoveOne(r.email), 'aria-label': `Confirm remove staged invite for ${r.email}`,
-                style: { padding: '4px 8px', borderRadius: 6, border: '1px solid var(--crit)', background: 'var(--crit)', color: '#fff', fontWeight: 700, fontSize: 11, cursor: removal.busy ? 'default' : 'pointer' } }, 'Remove'),
-              btn({ type: 'button', onClick: () => removal.setConfirmEmail(null),
-                style: { padding: '4px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Keep'))
-          : btn({ type: 'button', onClick: () => removal.setConfirmEmail(r.email), 'aria-label': `Remove staged invite for ${r.email}`,
-              style: { padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Remove'))
+      ? btn({ type: 'button', disabled: removal.busy, onClick: () => removal.onRemoveOne(r), 'aria-label': `Remove staged invite for ${r.email}`,
+          style: { padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', fontWeight: 700, fontSize: 11, cursor: removal.busy ? 'default' : 'pointer' } }, 'Remove')
       : null),
   );
 }
@@ -8228,10 +8243,8 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
   }
   const reinvite = canReinvite ? { busy: reBusy, sentEmails, onOne: (email) => runReinvite([email], email) } : null;
   const groups = useMemo(() => view === 'people' ? [] : inviteStatusByGroup(report, { groupBy: view, storeLabel: sName }), [report, view]);
-  // Removing staged invites (owner ask, 2026-12-16): one at a time (inline Remove / Keep on the row) or every staged-not-sent invite at
-  // once (a confirm bar). Both confirm in the page, never a native dialog. Only un-accepted pending_invites rows are ever touched.
-  const [confirmEmail, setConfirmEmail] = useState(null);
-  const [confirmAll, setConfirmAll] = useState(false);
+  // Removing staged invites (owner ask, 2026-12-16): one at a time or every staged-not-sent invite at once. Both ask in the
+  // shared popup first (2026-12-31: the old bar and inline Remove / Keep were easy to miss or double-tap on a phone). Only un-accepted pending_invites rows are ever touched.
   const [removeBusy, setRemoveBusy] = useState(false);
   const [removeMsg, setRemoveMsg] = useState(null); // { ok, text }
   async function runRemove(emails, label) {
@@ -8240,12 +8253,23 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
       const res = await deletePendingInvites(emails);
       if (res.error) setRemoveMsg({ ok: false, text: `Could not remove ${label}: ${res.error}${res.removed ? ` (${res.removed} removed before the error)` : ''}` });
       else setRemoveMsg({ ok: true, text: res.removed ? `Removed ${res.removed} staged invite${res.removed === 1 ? '' : 's'}.` : 'Nothing was removed: those invites are no longer staged.' });
-      setConfirmEmail(null); setConfirmAll(false);
       if (onChanged) await onChanged();
     } finally { setRemoveBusy(false); }
   }
-  const notSentEmails = report.rows.filter(r => r.status === 'not_sent').map(r => r.email);
-  const removal = canRemove ? { confirmEmail, setConfirmEmail, busy: removeBusy, onRemoveOne: (email) => runRemove([email], email) } : null;
+  const notSentRows = report.rows.filter(r => r.status === 'not_sent');
+  const notSentEmails = notSentRows.map(r => r.email);
+  async function removeOneStaged(r) {
+    if (await confirmAction({ timeOff: true, title: `Remove the invite for ${r.name || r.email}?`, confirmLabel: 'Remove invite',
+      body: `${r.invitedAt ? 'Their emailed link was already sent.' : 'They have not been emailed.'} This throws away the role, stores and days staged for ${r.email}. It cannot be undone; you would have to add them again.` })) await runRemove([r.email], r.email);
+  }
+  async function removeAllStaged() {
+    const n = notSentRows.length;
+    if (await confirmAction({ timeOff: true, title: `Remove ${n} staged invite${n === 1 ? '' : 's'}?`, confirmLabel: `Yes, remove ${n}`, cancelLabel: 'Keep them',
+      body: div(null,
+        div(null, `Nobody has been emailed. This throws away the role, stores and days staged for ${n === 1 ? 'this person' : 'these people'}. It cannot be undone; you would have to add them again.`),
+        h('ul', { style: { margin: '10px 0 0', paddingLeft: 18, maxHeight: 180, overflowY: 'auto' } }, notSentRows.map(r => h('li', { key: r.email }, `${r.name || r.email}${r.loc ? ', ' + sName(r.loc) : ''}`)))) })) await runRemove(notSentEmails, 'the staged invites');
+  }
+  const removal = canRemove ? { busy: removeBusy, onRemoveOne: removeOneStaged } : null;
   const [search, setSearch] = useState('');
   // CSV/PDF export (item 1, Rowan's reports-scoping pass, owner-approved 2026-12-13: "Yes to the
   // csv and pdf. On all.") -- exports the FULL report (every status), same "export isn't bound to
@@ -8323,20 +8347,12 @@ function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChang
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           phLabel('download-simple', 'Export CSV')),
-        canRemove && notSentEmails.length ? btn({ type: 'button', onClick: () => setConfirmAll(true), disabled: removeBusy || confirmAll,
+        canRemove && notSentEmails.length ? btn({ type: 'button', onClick: removeAllStaged, disabled: removeBusy,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--crit)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } },
           `Remove all staged, not sent (${notSentEmails.length})`) : null,
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
           pdfStatus === 'busy' ? 'Generating PDF…' : phLabel('download-simple', 'PDF')))),
-    confirmAll ? card(div({ role: 'alert', style: { padding: 14, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', borderLeft: '3px solid var(--crit)' } },
-      div({ style: { flex: 1, minWidth: 220, fontSize: 12.5, color: 'var(--text)' } },
-        `Remove ${notSentEmails.length} staged invite${notSentEmails.length === 1 ? '' : 's'}? Nobody has been emailed. This discards the role and store access staged for each address, and it cannot be undone (stage them again to restore).`),
-      btn({ type: 'button', disabled: removeBusy, onClick: () => runRemove(notSentEmails, 'the staged invites'),
-        style: { padding: '8px 14px', borderRadius: 8, border: '1px solid var(--crit)', background: 'var(--crit)', color: '#fff', fontWeight: 700, fontSize: 12.5, cursor: removeBusy ? 'default' : 'pointer' } },
-        removeBusy ? 'Removing…' : `Yes, remove ${notSentEmails.length}`),
-      btn({ type: 'button', disabled: removeBusy, onClick: () => setConfirmAll(false),
-        style: { padding: '8px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' } }, 'Keep them'))) : null,
     removeMsg ? div({ role: 'status', style: { fontSize: 12.5, fontWeight: 600, color: removeMsg.ok ? 'var(--good, #2e7d32)' : 'var(--crit)' } }, removeMsg.text) : null,
     reMsg ? div({ role: 'status', 'data-reinvite-msg': true, style: { fontSize: 12.5, fontWeight: 600, color: reMsg.ok ? 'var(--good, #2e7d32)' : 'var(--crit)' } }, reMsg.text) : null,
     h(SegmentedPills, { value: view, onChange: (v) => { setView(v); setReConfirmKey(null); }, options: [

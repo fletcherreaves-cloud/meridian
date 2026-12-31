@@ -11,6 +11,7 @@
 // row's loc, unpadded to match the <select>'s own STORE_OPTIONS values); Save Changes calls
 // saveTimeOffBlackoutDate with that row's `id` (an upsert, not a second insert); Cancel/Cancel
 // edit clears the form back to Add mode without saving; editing one row doesn't affect another.
+import { answerConfirm } from './helpers/confirm.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -124,6 +125,8 @@ describe('AdminBlackoutsTab -- edit', () => {
     expect(container.textContent).toContain('Edit blackout window');
     const removeBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Remove');
     await act(async () => { removeBtn.click(); });
+    expect(deleteTimeOffBlackoutDate).not.toHaveBeenCalled(); // the first tap only asks
+    await answerConfirm(true);
     expect(deleteTimeOffBlackoutDate).toHaveBeenCalledWith('bo1');
     expect(container.textContent).toContain('Add a blackout window');
   });

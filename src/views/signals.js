@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { confirmAction } from '../components/ConfirmDialog.js';
 import * as React from 'react';
 import { SearchInput } from '../components/SearchInput.js';
 import { computeInsights, normLoc } from '../engine/insights.js';
@@ -2687,6 +2688,7 @@ function CsatDriversTab({ ds, onTrack }) {
     await updateSavedCorrelation(s.id, { status });
   };
   const removeSaved = async (s) => {
+    if (!(await confirmAction({ title: 'Remove this saved correlation?', body: 'It leaves your saved list for good. The Scanner can find it again.' }))) return;
     setSaved(list => list.filter(x => x.id !== s.id));
     await deleteSavedCorrelation(s.id);
   };

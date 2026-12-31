@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { confirmAction } from '../components/ConfirmDialog.js';
 import * as React from 'react';
 import { SearchInput } from '../components/SearchInput.js';
 import { createPortal } from 'react-dom';
@@ -487,7 +488,9 @@ function PromptLibraryModal({ prompts, currentInput, sessionPrompts = [], userRo
     } catch (e) { setMsg('⚠ ' + (e?.message || 'Save failed')); }
     finally { setBusy(false); }
   };
-  const del = async (id) => { await deleteSagePrompt(id); onRefresh(); };
+  const del = async (p) => {
+    if (!(await confirmAction({ title: 'Delete this saved prompt?', body: `${p.title || 'It'} will be gone for good${p.scheduleEnabled ? ', and its scheduled runs stop' : ''}.`, confirmLabel: 'Delete' }))) return;
+    await deleteSagePrompt(p.id); onRefresh(); };
   const toggleShared = async (p) => {
     setBusy(true);
     const res = await setSagePromptShared(p.id, !p.shared, ORG_SHARE_LABEL);
@@ -540,7 +543,7 @@ function PromptLibraryModal({ prompts, currentInput, sessionPrompts = [], userRo
                 h('button', { onClick: () => onUse(p.promptText), style: { padding: '3px 10px', borderRadius: 5, border: '1px solid var(--bdr)', background: 'transparent', color: muted, fontSize: 10.5, fontWeight: 600, cursor: 'pointer' } }, 'Use'),
                 h('button', { onClick: () => (schedFor === p.id ? setSchedFor(null) : openSched(p)), style: { padding: '3px 10px', borderRadius: 5, border: '1px solid ' + (p.scheduleEnabled ? 'rgba(245,158,11,.4)' : 'var(--bdr)'), background: 'transparent', color: p.scheduleEnabled ? amber : muted, fontSize: 10.5, fontWeight: 600, cursor: 'pointer' } }, '⏰ Schedule'),
                 canShare && h('button', { onClick: () => toggleShared(p), disabled: busy, title: p.shared ? 'Remove from the shared organization library' : 'Share with everyone in your organization', style: { padding: '3px 10px', borderRadius: 5, border: '1px solid rgba(34,197,94,.35)', background: 'transparent', color: '#22c55e', fontSize: 10.5, fontWeight: 600, cursor: busy ? 'default' : 'pointer' } }, p.shared ? '🌐 Unshare' : '🌐 Share'),
-                h('button', { onClick: () => del(p.id), title: 'Delete', style: { padding: '3px 9px', borderRadius: 5, border: '1px solid rgba(239,68,68,.25)', background: 'transparent', color: red, fontSize: 10.5, fontWeight: 600, cursor: 'pointer', marginLeft: 'auto' } }, 'Delete')),
+                h('button', { onClick: () => del(p), title: 'Delete', style: { padding: '3px 9px', borderRadius: 5, border: '1px solid rgba(239,68,68,.25)', background: 'transparent', color: red, fontSize: 10.5, fontWeight: 600, cursor: 'pointer', marginLeft: 'auto' } }, 'Delete')),
               // Inline schedule editor
               schedFor === p.id && h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--bdr)' } },
                 h('span', { style: { fontSize: 10, color: muted } }, 'Run'),

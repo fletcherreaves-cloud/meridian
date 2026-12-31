@@ -12,6 +12,7 @@
 // the tenant (RLS), but only its author can edit/delete it — isOwner below gates Edit/Delete/
 // the Shared toggle in the UI; RLS is the real enforcement, this is just not offering a control
 // that would fail anyway.
+import { confirmAction } from '../components/ConfirmDialog.js';
 import * as React from 'react';
 import { SearchInput } from '../components/SearchInput.js';
 import { ReportShell } from '../components/ReportShell.js';
@@ -109,7 +110,9 @@ export function CustomReportBuilderPanel({ ds, stores, can, onClose }) {
     setTimeout(() => setMsg(''), 2500);
   };
 
-  const removeDef = async (id) => {
+  const removeDef = async (def) => {
+    const id = def.id;
+    if (!(await confirmAction({ title: `Delete ${def.name ? `"${def.name}"` : 'this report'}?`, body: 'The saved report is gone for good, including for anyone it was shared with.', confirmLabel: 'Delete' }))) return;
     setBusy(true);
     await deleteCustomReport(id);
     if (editingId === id) newReport();
@@ -151,7 +154,7 @@ export function CustomReportBuilderPanel({ ds, stores, can, onClose }) {
               (def.shared ? ' · 🔗 Shared' + (def.createdByLabel ? ' by ' + def.createdByLabel : '') : (isOwner ? ' · Private' : '')))),
           btn({ className: 'btn btn-sm btn-a', style: { fontSize: '10px', fontWeight: 700 }, onClick: () => loadDef(def) }, '▶ Load'),
           isOwner ? btn({ className: 'btn btn-sm', style: { fontSize: '10px' }, onClick: () => toggleShare(def) }, def.shared ? '🔗 Unshare' : '🔗 Share') : null,
-          isOwner ? btn({ className: 'btn btn-sm', style: { fontSize: '10px', color: 'var(--text3)' }, onClick: () => removeDef(def.id), title: 'Delete' }, '🗑') : null);
+          isOwner ? btn({ className: 'btn btn-sm', style: { fontSize: '10px', color: 'var(--text3)' }, onClick: () => removeDef(def), title: 'Delete' }, '🗑') : null);
       })));
 
   const picker = () => div(null,
