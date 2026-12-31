@@ -142,14 +142,14 @@ async function main() {
     // Count progress (per-class %) from on-hand rows mapped into the engine's shape.
     let count = null, lastActivityAt = null, fullCountDate = null;
     try {
-      const shaped = oh.map(o => ({ cls: o.cls, lastCounted: o.last_counted ? new Date(o.last_counted) : null, lastSubmitted: o.last_submitted ? new Date(o.last_submitted) : null }));
+      const shaped = oh.map(o => ({ cls: o.cls, descr: o.descr, active: o.active, updatedAt: o.updated_at, lastCounted: o.last_counted ? new Date(o.last_counted) : null, lastSubmitted: o.last_submitted ? new Date(o.last_submitted) : null }));
       const prog = computeCountProgress(shaped, { period: PERIOD });
       count = { pctCounted: prog.pctCounted, earlyPctCounted: prog.earlyPctCounted, believesDone: prog.believesDone, byClass: prog.byClass };
       lastActivityAt = prog.lastActivityAt instanceof Date ? prog.lastActivityAt.toISOString() : (prog.lastActivityAt || null);
       fullCountDate = prog.fullCountDate || null;
 
       // ── Count-status history row (owner: longitudinal spine + names) ──────────────────────────
-      const shapedFull = oh.map(o => ({ wrin: o.wrin, cls: o.cls, descr: o.descr, onHandAmt: o.on_hand_amt, lastCounted: o.last_counted ? new Date(o.last_counted) : null, lastSubmitted: o.last_submitted ? new Date(o.last_submitted) : null }));
+      const shapedFull = oh.map(o => ({ updatedAt: o.updated_at, active: o.active, wrin: o.wrin, cls: o.cls, descr: o.descr, onHandAmt: o.on_hand_amt, lastCounted: o.last_counted ? new Date(o.last_counted) : null, lastSubmitted: o.last_submitted ? new Date(o.last_submitted) : null }));
       let lateBulk = false; try { lateBulk = !!diagnoseIncompleteCount(shapedFull, { period: PERIOD }).lateBulk; } catch { /* ignore */ }
       let t = null; try { t = computeCountTiming(rawByLoc[loc] || []); } catch { /* ignore */ }
       const { counters, primary } = countersOf(rawByLoc[loc] || []);
