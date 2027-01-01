@@ -251,6 +251,7 @@ export function defaultPeriod() {
   return periodKey(d);
 }
 
+export const SHOW_CASH_CONTROLS = false;   // Cash Controls section on the Food-Cost Diagnosis; see diagOptsFor
 const DIAG_OPTS = ['pending', 'in_review', 'diagnosed', 'cleared'];
 const COMMS_OPTS = ['none', 'drafted', 'sent', 'verified'];
 const DIAG_LABEL = { pending: 'Pending', in_review: 'In review', diagnosed: 'Diagnosed', cleared: 'Cleared' };
@@ -3048,6 +3049,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     });
   }, [byLoc, varByLoc, wasteByLoc, wastePeriodsByLoc, xferByLoc, rawByLoc, unmatchedXfer, selfServeTowers, activeChecks, period, fountainBaselineByLoc, monthlyOverrideFor]);
 
+  // Hidden from the report for now (owner, 2026-12-31: "Take it off" — cash controls are still part of FOB, it's a
+  // matter of timing). Flip SHOW_CASH_CONTROLS to bring the section back; the work behind it is unchanged.
   // Cash Controls — EOM/FOB linkage (2026-08-31, owner req): "at some point we have to link cash
   // controls to food cost and report that as well." Generalized at the STORE level, never a
   // register number or an employee name -- register-audit.js's own Register Audit report already
@@ -3085,7 +3088,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     const tg = { ...(DEFAULT_TARGETS[unpad(loc)] || {}), ...(monthlyOverrideFor(loc, period) || {}) };
     const pct = c.fobPct != null ? c.fobPct : (c.sales ? (c.fob / c.sales) : null);
     const fob = pct != null ? { pct, tgt: tg.tFOBTarget != null ? Number(tg.tFOBTarget) : null, dollars: c.fob ?? null, components: fobComponentDeltas(c, tg) } : null;
-    return { incomplete, caseSzByWrin, selfServeTower: selfServeTowers.has(unpad(loc)), fob, exception: exceptions[loc] || null, controls: controlsSummaryFor(loc) };
+    return { incomplete, caseSzByWrin, selfServeTower: selfServeTowers.has(unpad(loc)), fob, exception: exceptions[loc] || null, controls: SHOW_CASH_CONTROLS ? controlsSummaryFor(loc) : null };
   }, [byLoc, rawByLoc, period, selfServeTowers, exceptions, monthlyOverrideFor, controlsSummaryFor]);
 
   // Pure — returns the draft object with BOTH the abbreviated recap (default message, Notes 37 C1)
