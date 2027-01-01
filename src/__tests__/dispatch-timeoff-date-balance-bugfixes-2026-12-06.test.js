@@ -14,7 +14,7 @@
 //    without it, this exact bug is invisible in a UTC test environment.
 // 2. No balance available for a bucket still let the request through: `afterApproval` was
 //    already computed and shown in red when negative, but submit() never checked it.
-import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
@@ -86,6 +86,11 @@ afterEach(async () => {
   for (const { root, container } of roots) { await act(async () => { root.unmount(); }); container.remove(); }
   roots = [];
 });
+
+// The fixtures below are December 2026 dates, so the clock is pinned to the month they were written in.
+// Without this the calendar opens on the real month and every one of these went red on 2027-01-01.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-06T18:00:00Z') }); });
+afterEach(() => { vi.useRealTimers(); });
 
 describe('TeamCalendarTab -- date off-by-one fix (owner report)', () => {
   it('clicking the Dec 15 cell opens a modal titled Dec 15, not Dec 14, and shows the request as Dec 15', async () => {
