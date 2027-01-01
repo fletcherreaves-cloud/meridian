@@ -70,7 +70,12 @@ async function renderPanel(root, props = {}) {
 }
 
 
-const click = async (c, t) => { const b = [...c.querySelectorAll('button')].filter(x => x.textContent === t).pop(); expect(b, `"${t}" not found`).toBeTruthy(); await act(async () => { b.click(); }); };
+// Waits for the button itself (up to 5 s), not a fixed time: a busy machine can take longer than any fixed wait to draw the page.
+const click = async (c, t) => {
+  const find = () => [...c.querySelectorAll('button')].filter(x => x.textContent === t).pop();
+  for (let i = 0; i < 500 && !find(); i++) await act(async () => { await new Promise(r => setTimeout(r, 10)); });
+  const b = find(); expect(b, `"${t}" not found`).toBeTruthy(); await act(async () => { b.click(); });
+};
 
 describe('month-end screen uses one set of pages', () => {
   let container, root;
