@@ -21,7 +21,7 @@
 //   waste      — mapWasteEvents() (manager/$, raw vs completed)        ✅ endpoint confirmed
 //   transfers  — mapTransferLines() (In/Out, unposted)                ✅ endpoint confirmed
 //   purchases  — qsr_ebos_daily (verify posted / not pending)         ✅ have (status check TBD)
-import { normClass, diagnoseIncompleteCount, nonProductDueToday, countWindowStart } from './eom-inventory.js';
+import { normClass, isOpsSupply, diagnoseIncompleteCount, nonProductDueToday, countWindowStart } from './eom-inventory.js';
 import { summarizeWasteByManager, summarizeTransfers, yieldBandFor, yieldStatus } from './eom-parsers.js';
 import { eventTs, recountBatchTiming, recountTimingSentence } from './eom-recount-forensics.js';
 import { itemCountSessions } from './eom-count-sessions.js';
@@ -161,9 +161,11 @@ export const DEFAULT_CHECKS = [
       // not cost. See reference-eom-count-timing-by-class.
       const U = diag.uncounted || [];
       const npDue = nonProductDueToday(ctx.period, ctx.asOf);  // last day of month → Non-Product due today too
-      const fc = U.filter(u => { const c = normClass(u.cls); return c === 'food' || c === 'condiment'; });
-      const paper = U.filter(u => normClass(u.cls) === 'paper');
-      const nonProd = U.filter(u => { const c = normClass(u.cls); return c !== 'food' && c !== 'condiment' && c !== 'paper'; });
+      // Same buckets the report's own "Finish today's count" uses, so the two can't disagree: retired (stale) items are
+      // housekeeping, and Paper / Non-Product counted earlier in the month is fine.
+      const fc = U.filter(u => { const c = normClass(u.cls); return u.state !== 'stale' && (c === 'food' || c === 'condiment'); });
+      const paper = U.filter(u => u.state === 'never' && normClass(u.cls) === 'paper');
+      const nonProd = U.filter(u => { const c = normClass(u.cls); return u.state === 'never' && c !== 'food' && c !== 'condiment' && c !== 'paper'; });
       const dueToday = fc.length + paper.length + (npDue ? nonProd.length : 0);
       if (!dueToday) return [];  // only Non-Product left AND not the last day → nothing due today
       const fcVal = fc.reduce((s, u) => s + (u.valueAtRisk || 0), 0);
@@ -554,7 +556,7 @@ export const DEFAULT_CHECKS = [
   },
   {
     // Employee/manager-meal leakage — multiple PROTEINS short at once rarely happens by
-    // chance; it usually means unrecorded crew/manager meals (or theft). Pattern, not per-item.
+    // chance; it usually means unrecorded crew/manager meals. Pattern, not per-item.
     id: 'protein-meals', label: 'Proteins short together — likely unrecorded meals', order: 45, enabled: true,
     requires: ['variance'], params: { threshold: 50, minItems: 3 },
     run: (ctx) => {
@@ -564,7 +566,7 @@ export const DEFAULT_CHECKS = [
       if (shorts.length < (ctx.params.minItems ?? 3)) return [];
       const total = shorts.reduce((s, v) => s + (v.dolDiff || 0), 0);
       return [mkFinding('protein-meals', SEVERITY.high, `${shorts.length} protein items short together`,
-        `${shorts.map(v => v.descr).slice(0, 6).join(', ')}${shorts.length > 6 ? '…' : ''} — $${Math.round(Math.abs(total))} short. Multiple proteins short at once points to unrecorded crew/manager meals (or theft). Audit meal logging + verify counts.`,
+        `${shorts.map(v => v.descr).slice(0, 6).join(', ')}${shorts.length > 6 ? '…' : ''} — $${Math.round(Math.abs(total))} short. Multiple proteins short at once usually means crew or manager meals aren't being rung up. Check how meals are being recorded, then verify the counts.`,
         Math.abs(total), { items: shorts.map(v => v.wrin) })];
     },
   },
@@ -606,8 +608,7 @@ export const DEFAULT_CHECKS = [
   {
     // Unrealistic OVER / gain (integrity #47). A large POSITIVE variance = the item shows a gain
     // (usage understated / more on-hand than theory). On a product that only ever depletes this is
-    // rarely legit — fries are the classic: being substantially over isn't realistic (a real surplus
-    // means customers are shorted, and they'd complain in droves). The regular bounce-back-from-a-
+    // rarely legit — fries are the classic: being substantially over isn't realistic. The regular bounce-back-from-a-
     // prior-short pattern is caught by the `inconsistent-count` chronic Item Journey; here we flag
     // the current-period magnitude. See memory/project-inventory-integrity-detection.
     id: 'unrealistic-over', label: 'Unrealistic OVER / gain (esp. fries)', order: 47, enabled: true,
@@ -618,12 +619,12 @@ export const DEFAULT_CHECKS = [
       const out = [];
       for (const v of (ctx.data.variance || [])) {
         if ((v.dolDiff || 0) <= 0) continue;
-        const isFries = FRIES.test(v.descr || '');
+        const isFries = FRIES.test(v.descr || '') && normClass(v.cls) !== 'paper';   // fry cartons and bags are not fries
         if ((v.dolDiff || 0) < (isFries ? fth : th)) continue;
         out.push(mkFinding('unrealistic-over', isFries ? SEVERITY.high : SEVERITY.medium,
           `Unrealistic OVER: ${v.descr}`,
           `${_mny(v.dolDiff)} OVER (showing a gain)${isFries
-            ? ' — fries almost never run legitimately over; a genuine surplus would mean guests are being shorted (they’d complain in droves)'
+            ? ' — fries almost never really run over, so the count is probably high'
             : ' — a gain on a product that only depletes is rarely legitimate'}. Recount to confirm it isn’t masking a loss elsewhere or a portioning-down / keying error. A recurring bounce-back from a prior short is the classic tell (check the item’s Journey).`,
           v.dolDiff, { wrin: v.wrin, isFries, dolDiff: v.dolDiff }));
       }
@@ -640,13 +641,13 @@ export const DEFAULT_CHECKS = [
     run: (ctx) => {
       const tol = ctx.params.tol ?? -0.001;
       return (ctx.data.onHand || [])
-        .filter(o => Number(o.totalUnits) < tol || Number(o.onHandAmt) < tol)
+        .filter(o => !isOpsSupply(o.cls) && (Number(o.totalUnits) < tol || Number(o.onHandAmt) < tol))
         .map(o => {
           const u = Number(o.totalUnits);
           const uStr = Number.isFinite(u) ? `${u.toLocaleString()} units (${_mny(o.onHandAmt)})` : `${_mny(o.onHandAmt)}`;
           return mkFinding('negative-onhand', SEVERITY.high,
             `Negative on-hand: ${o.descr || o.wrin}`,
-            `Ending on-hand shows ${uStr} — below zero is physically impossible. Usually an un-received invoice (product rung/used before its delivery was booked into the system), a keying error, or a count entered against the wrong unit of measure. Book any pending invoice for this item, then recount.`,
+            `Ending on-hand shows ${uStr}. A store can't hold less than zero of an item. Usually an un-received invoice (product rung/used before its delivery was booked into the system), a keying error, or a count entered against the wrong unit of measure. Book any pending invoice for this item, then recount.`,
             Math.abs(Number(o.onHandAmt) || 0), { wrin: o.wrin, totalUnits: u, onHandAmt: Number(o.onHandAmt) });
         });
     },
@@ -666,7 +667,7 @@ export const DEFAULT_CHECKS = [
         .filter(v => usageOf(v) < tol)
         .map(v => mkFinding('negative-usage', SEVERITY.high,
           `Negative usage: ${v.descr}`,
-          `Actual usage computed to ${usageOf(v).toLocaleString()} (below zero) — impossible: the ending count is higher than everything on hand plus everything received this period. Almost always an over-padded ending count or a mis-keyed unit of measure (inner bags entered as full cases). Recount and re-verify the ending quantity + UOM.`,
+          `Actual usage works out to ${usageOf(v).toLocaleString()}. Usage can't be below zero: the ending count is higher than everything on hand plus everything received this period. Almost always an over-padded ending count or a mis-keyed unit of measure (inner bags entered as full cases). Recount and re-verify the ending quantity + UOM.`,
           Math.abs(v.dolDiff || 0), { wrin: v.wrin, actualUsage: usageOf(v) }));
     },
   },
@@ -1306,10 +1307,14 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
 
   // ── SECOND-LOOK SIGNALS — the integrity/pattern family, grouped + framed verify-not-accuse ──
   {
-    const intgFull = (result.findings || []).filter(f => INTEGRITY_CHECK_IDS.has(f.checkId));
-    if (intgFull.length) {
+    const intgAll = (result.findings || []).filter(f => INTEGRITY_CHECK_IDS.has(f.checkId));
+    // Small negative balances are noise one at a time: one line, not a list.
+    const isSmallNeg = f => f.checkId === 'negative-onhand' && Math.abs(f.dollars || 0) < threshold;
+    const smallNeg = intgAll.filter(isSmallNeg).sort((a, b) => Math.abs(b.dollars || 0) - Math.abs(a.dollars || 0));
+    const intgFull = intgAll.filter(f => !isSmallNeg(f));
+    if (intgAll.length) {
       L.push(`## 🔍 ${INTEGRITY_LABEL}`, '');
-      L.push('_A clean recount / verify makes these numbers airtight. and are worth a second look._', '');
+      L.push('_These are worth a second look. A clean recount settles them._', '');
       // Roll up items that share the SAME diagnosis into ONE coaching block + a compact item list,
       // instead of repeating an identical paragraph N times (owner 2026-07-31). Recount-swings group by
       // counter×day (they carry timing + consequence); every other repeated check rolls up generically
@@ -1358,10 +1363,15 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
             const headMin = Math.min(...headArrs.map(a => a.length));
             let hk = 0; while (hk < headMin && headArrs.every(a => a[hk] === headArrs[0][hk])) hk++;
             const head = hk >= 2 ? headArrs[0].slice(0, hk).join(' ') : '';
-            L.push(`- **${cleanLabel(g[0].checkId)} — ${g.length} items.** ${head ? head + ' ' : ''}${tail}`);
+            // The shared text often starts partway through a sentence whose number differs per item. Printing that
+            // fragment reads as broken, so the block starts at the first full sentence; the numbers are on the item lines.
+            const lead0 = String(g[0].detail || '').slice(0, Math.max(0, (g[0].detail || '').length - tail.length)).trim();
+            const startsClean = !lead0 || /[.!?]$/.test(lead0);
+            const cut = startsClean ? null : tail.match(/^.*?[.!?]\s+(?=[A-Z])/);
+            L.push(`- **${cleanLabel(g[0].checkId)} — ${g.length} items.** ${startsClean ? tail : cut ? tail.slice(cut[0].length) : `${head ? head + ' ' : ''}${tail}`}`);
             const order = g.map((f, i) => ({ f, lead: leads[i] })).sort((a, b) => Math.abs(b.f.dollars || 0) - Math.abs(a.f.dollars || 0));
             const items = order.map(({ f, lead }) => {
-              const spec = head ? lead.split(/\s+/).slice(hk).join(' ') : lead;
+              const spec = (head ? lead.split(/\s+/).slice(hk).join(' ') : lead).replace(/\.$/, '');
               return `${(f.title || '').replace(/^[^:]+:\s*/, '')}${spec ? ` ${spec}` : ''}`;
             });
             // One item per line (2026-08-31 fix) -- see the recount-swing block above for why.
@@ -1376,6 +1386,7 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
           blocks++;
         }
       }
+      if (smallNeg.length) L.push(`- ${smallNeg.length} item${smallNeg.length === 1 ? ' shows' : 's show'} a small balance below zero (largest: ${(smallNeg[0].title || '').replace(/^[^:]+:\s*/, '')}, ${money(Math.abs(smallNeg[0].dollars || 0))}). Usually a delivery that isn't entered yet.`);
       L.push('');
     }
   }
@@ -1415,7 +1426,7 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
   L.push('## 🧭 Decision guide — act on it, or let it go?', '');
   L.push('_Verified: a mid-month **count error** washes out of the monthly number (QSRSoft anchors period-to-period, so intermediate counts cancel). Only a **real physical loss** and **not-yet-counted** items still move the figure — so the only question that matters is which of those a variance is._', '');
   L.push('| Once the EOM count is verified | One-off | Recurring (see pattern chips) |', '|---|---|---|');
-  L.push('| **Real loss** | Locked — note it, move on. No EOM recovery. | Locked this period, but **chase the cause** (portion/yield/theft/process) — it comes back next month. |');
+  L.push('| **Real loss** | Locked — note it, move on. No EOM recovery. | Locked this period, but **chase the cause** (portion/yield/meals/process) — it comes back next month. |');
   L.push('| **Count artifact** | Noise — it self-corrected; coach count discipline. | Early count not re-counted at EOM → **fixable**: get a real count now (protects next month\'s opening). |');
   L.push('_"Don\'t chase rabbits at EOM" applies to just one cell — a **one-off real loss** (top-left: already locked, nothing to recover). The other three all deserve action. The value is separating that locked one-off (drop it) from a recurring loss (fix the cause) and from a still-fixable count (recount)._', '');
   L.push('---', '');
@@ -1502,22 +1513,27 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
   // it." "Uncounted" here = not counted in the final window, NOT "never counted."
   if (incomplete && incomplete.uncountedCount > 0) {
     L.push('## 🧮 Count integrity — the "uncounted" list, explained', '');
-    L.push('_"Uncounted" = not counted in the FINAL window. **Due by EOD: Food, Condiment, Paper. Non-Product is due on the last day of the month** — so Non-Product here is expected, not a gap. Only Food/Condiment is food-cost-consequential._', '');
+    L.push('_"Uncounted" = not counted in the FINAL window. ' + (npDueToday
+      ? '**Due today: Food, Condiment, Paper and Non-Product** (last day of the month). '
+      : '**Due by EOD: Food, Condiment, Paper. Non-Product is due on the last day of the month** — so Non-Product here is expected, not a gap. ')
+      + 'Only Food/Condiment is food-cost-consequential._', '');
 
     // NEVER counted, split THREE ways by count-timing + FOB consequence (owner 2026-07-30):
     // Food/Condiment (due today, real recovery), Paper (due today, completeness), Non-Product (tomorrow).
     if (neverFC.length) L.push(`- **${neverFC.length} Food/Condiment item${neverFC.length === 1 ? '' : 's'} (${money(sumVR(neverFC))}) not yet counted** — food-cost-consequential, due by EOD. Count before close to recover real dollars.`);
     if (neverPaper.length) L.push(`- **${neverPaper.length} Paper item${neverPaper.length === 1 ? '' : 's'} (${money(sumVR(neverPaper))}) not yet counted** — due by EOD too, but **not** food-cost-consequential (completeness, not recovery).`);
-    if (neverNonProd.length) L.push(`- **${neverNonProd.length} Non-Product item${neverNonProd.length === 1 ? '' : 's'} (${money(sumVR(neverNonProd))}) not yet counted — EXPECTED**, not due until the last day of the month. Not a gap, not a today action, and not cost-control-focused.`);
+    if (neverNonProd.length && npDueToday) L.push(`- **${neverNonProd.length} Non-Product item${neverNonProd.length === 1 ? '' : 's'} (${money(sumVR(neverNonProd))}) not yet counted** — due today, the last day of the month.`);
+    else if (neverNonProd.length) L.push(`- **${neverNonProd.length} Non-Product item${neverNonProd.length === 1 ? '' : 's'} (${money(sumVR(neverNonProd))}) not yet counted — EXPECTED**, not due until the last day of the month. Not a gap, not a today action, and not cost-control-focused.`);
 
     // Itemized TO-COUNT table — the DUE-TODAY items (Food/Condiment first, then Paper). Non-Product
-    // is intentionally excluded (it's due on the last day of the month).
-    const toCountRows = [...neverFC, ...neverPaper].slice(0, 40);
+    // joins only on the last day of the month, when it's due too.
+    const toCountAll = [...neverFC, ...neverPaper, ...(npDueToday ? neverNonProd : [])];
+    const toCountRows = toCountAll.slice(0, 40);
     if (toCountRows.length) {
-      L.push('', '### 📝 To-count list — due by EOD (Food, Condiment, Paper)', '');
+      L.push('', `### 📝 To-count list — due by EOD (Food, Condiment, Paper${npDueToday ? ', Non-Product' : ''})`, '');
       L.push('| Item | WRIN | Class | On-hand qty | On-hand $ | Food-cost? |', '|---|---|---|---:|---:|:---:|');
       toCountRows.forEach(u => { const q = Number(u.totalUnits); const qs = Number.isFinite(q) && q !== 0 ? q.toLocaleString() : '—'; L.push(`| ${u.descr || u.wrin} | ${u.wrin || '—'} | ${clsLabel(u.cls)} | ${qs} | ${money(u.onHandAmt ?? u.valueAtRisk)} | ${isFCcls(u.cls) ? '**Yes**' : 'no'} |`); });
-      const moreN = (neverFC.length + neverPaper.length) - toCountRows.length;
+      const moreN = toCountAll.length - toCountRows.length;
       if (moreN > 0) L.push('', `_+${moreN} more due-today item(s)._`);
     }
 

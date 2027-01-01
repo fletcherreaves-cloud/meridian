@@ -114,7 +114,7 @@ vi.mock('../lib/supabase.js', () => ({
 }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-const { EOMDashboardPanel } = await import('../views/eom-dashboard.js');
+const { EOMDashboardPanel, SHOW_CASH_CONTROLS } = await import('../views/eom-dashboard.js');
 
 const STORES = [{ loc: '3708' }, { loc: '3709' }];
 
@@ -167,7 +167,8 @@ describe('EOM Store message — Cash Controls (real ds.ctrlRows/opsCashRows wiri
   beforeEach(() => { ({ container, root } = mountRoot()); });
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); });
 
-  it('Full report shows real Cash Controls numbers sourced from ds via controlsSummaryFor/diagOptsFor', async () => {
+  // Hidden since 2026-12-31 (owner: "Take it off", a matter of timing). Flip SHOW_CASH_CONTROLS and this checks the real numbers again.
+  it('Full report shows real Cash Controls numbers from ds only when SHOW_CASH_CONTROLS is on', async () => {
     await renderPanel(root);
     await selectPeriod(container);
     const draftBtn = [...container.querySelectorAll('button')].find(b => b.textContent === '✉️ Draft');
@@ -177,9 +178,9 @@ describe('EOM Store message — Cash Controls (real ds.ctrlRows/opsCashRows wiri
     expect(fullBtn, 'Full report toggle not found').toBeTruthy();
     await act(async () => { fullBtn.click(); });
 
-    expect(container.textContent).toMatch(/Cash Controls this period/);
-    expect(container.textContent).toMatch(/Discount 4\.80% of net sales/);
-    expect(container.textContent).toMatch(/Register Audit/);
+    expect(container.textContent).toMatch(/Variance|variance/);
+    expect(/Cash Controls this period/.test(container.textContent)).toBe(SHOW_CASH_CONTROLS);
+    expect(/Discount 4\.80% of net sales/.test(container.textContent)).toBe(SHOW_CASH_CONTROLS);
   });
 
   it('Recap never shows Cash Controls, even though the same store has real controls data', async () => {

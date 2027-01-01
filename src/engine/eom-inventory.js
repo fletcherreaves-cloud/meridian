@@ -88,6 +88,14 @@ export function normClass(cls) {
   return 'other';
 }
 
+// Operating supplies (gloves, cleaners, liners, towels) are not part of the EOM count (owner, 2026-12-31). Non-Product means
+// what is sold or given away: Happy Meal toys and cartons, promo socks. QSRSoft's On Hand report already splits them:
+// "Non Product" holds only those, "Other" holds the supplies. Matched on the label itself, never on normClass() === 'other',
+// so a row with a blank or unknown class still shows up as uncounted instead of vanishing.
+export function isOpsSupply(cls) {
+  return /^other$|suppl|operating/i.test(String(cls || '').trim());
+}
+
 // FOB = Food + Condiment (what the owner controls at EOM).
 export const FOB_CLASSES = ['food', 'condiment'];
 // Classes due on the 2nd/3rd days out vs the last day.
@@ -228,6 +236,7 @@ export function computeCountProgress(onHandRows, { period, asOf, acceptEarly = f
   const dropped = droppedOffReport(rows);
   const dayTally = {};   // YYYY-MM-DD → count of items counted that day (to find the bulk-count day)
   for (const r of rows) {
+    if (isOpsSupply(r.cls)) continue;
     if (!isCounted(r, windowStart) && (dropped(r) || confirmedOff(r))) continue;
     const k = normClass(r.cls);
     const bucket = ensure(k);
@@ -383,7 +392,7 @@ export function diagnoseIncompleteCount(onHandRows, { period, asOf, minValue = 0
   }
 
   let uncounted = rows
-    .filter(r => !isCounted(r, windowStart))
+    .filter(r => !isOpsSupply(r.cls) && !isCounted(r, windowStart))
     .map(r => {
       const d = countedDate(r);
       // QSRSoft's own `active` flag overrides the date-based state entirely (2026-08-30 fix,
@@ -535,6 +544,7 @@ export function computeMissedCountItems(onHandRows, { period, asOfOverride = nul
   const dropped = droppedOffReport(rows);
   const items = [];
   for (const r of rows) {
+    if (isOpsSupply(r.cls)) continue;
     if (dropped(r)) continue;   // no longer on the store's own On Hand report -- nothing to go count
     // Same exclusion diagnoseIncompleteCount makes — a confirmed-deactivated item isn't part of
     // "did the store miss this on the current count," it's the separate obsolete/discontinued story.
@@ -588,6 +598,7 @@ export function missedItemsFromSessions(sessionRows, { loc, asOf } = {}) {
     if (String(parseInt(r.loc, 10)) !== wantLoc) continue;
     const cd = r.countDate instanceof Date ? r.countDate.toISOString().slice(0, 10) : String(r.countDate || '').slice(0, 10);
     if (cd !== asOf) continue;
+    if (isOpsSupply(r.cls)) continue;
     const cls = normClass(r.cls);
     const slot = out[cls] || (out[cls] = { items: [], legacy: false, classTotal: 0, itemsCounted: 0 });
     slot.classTotal += Number(r.classTotal) || 0;

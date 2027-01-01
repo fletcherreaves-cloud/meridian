@@ -196,7 +196,7 @@ describe('runDiagnosis — editable check registry', () => {
     expect(full).toMatch(/## 🔍 Second-Look Signals\n/);
     expect(full).not.toMatch(/Second-Look Signals — verify, don't accuse/);
     expect(full).not.toMatch(/Nothing here is an accusation/);
-    expect(full).toMatch(/A clean recount \/ verify makes these numbers airtight\. and are worth a second look\./);
+    expect(full).toMatch(/These are worth a second look\. A clean recount settles them\./);
   });
 
   it('surfaces a granted count-date exception (banner + off-process note on the all-counted line)', () => {
@@ -393,7 +393,7 @@ describe('runDiagnosis — editable check registry', () => {
       ],
     };
     const res = runDiagnosis({ store: 's', storeName: 'Ada', period: '2026-07', data: { variance: [{ wrin: 'fry', descr: 'Fries', dolDiff: -200, cls: 'Food' }] } });
-    const rpt = formatDiagnosisReport(res, { incomplete });
+    const rpt = formatDiagnosisReport(res, { incomplete, asOf: new Date('2026-07-28T15:00:00') });
     expect(rpt).toMatch(/Finish today's count to 100%/);
     expect(rpt).not.toMatch(/true blanks/i);                // old blanket wording gone
     expect(rpt).toMatch(/Food\/Condiment item.*food-cost-consequential/i); // FC = real recovery in Count integrity
