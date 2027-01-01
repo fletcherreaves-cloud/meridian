@@ -32,7 +32,7 @@ const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
 // Three cup sizes all read "clear cups" on the short pages, which shows one at a time. A full list needs the size, and a few plainer names.
 const PLAIN = [[/MCRIB ROLL/i, 'McRib rolls'], [/^LID.*FLAT/i, 'flat cold cup lids'], [/^LID 30 ?OZ/i, '30 oz cold cup lids'],
-  [/LEMONADE CONC/i, 'lemonade concentrate'], [/LEMONADE SYRUP/i, 'lemonade syrup'], [/CRINKLE PICKLE/i, 'crinkle pickles'], [/MEAL BNDLG CTN/i, 'meal bundle cartons'], [/BREAKFAST BASE/i, 'breakfast base'], [/KID FRY CARTON/i, 'kids fry cartons']];
+  [/LEMONADE CONC/i, 'lemonade concentrate'], [/LEMONADE SYRUP/i, 'lemonade syrup'], [/CRINKLE PICKLE/i, 'crinkle pickles'], [/10 ?PC NUGGET CRTN/i, '10-piece McNugget cartons'], [/20 ?PC MCNUGGET/i, '20-piece McNugget cartons'], [/^PIE ?CTN/i, 'baked pie cartons'], [/MEAL BNDLG CTN/i, 'meal bundle cartons'], [/BREAKFAST BASE/i, 'breakfast base'], [/KID FRY CARTON/i, 'kids fry cartons']];
 export function itemName(descr, wrin) {
   const d = String(descr || ''); for (const [re, n] of PLAIN) if (re.test(d)) return n;
   const n = crewName(d, wrin), oz = /cups/.test(n) && d.match(/(\d+(?:\.\d+)?) ?OZ/i);
@@ -113,7 +113,7 @@ export function screenStore({ loc, period, variance, idx, every, open = new Set(
     i.everywhere = ev && i.now < 0 ? ev : null;
     if (tooEarly) { i.kind = 'unsure'; i.why = 'Most of this count is not in yet.'; continue; }
     if (i.wrins.some(w => open.has(w))) { i.kind = 'unsure'; i.why = 'This item has not been counted for month-end yet.'; continue; }
-    if (i.known < SCREEN.look) { i.kind = 'unsure'; i.why = `Only ${i.known} of the last ${SCREEN.look} months ${i.known === 1 ? 'is' : 'are'} on file, so there is no fair comparison yet.`; continue; }
+    if (i.known < SCREEN.look) { i.kind = 'unsure'; i.newHere = true; i.why = `Only ${i.known} of the last ${SCREEN.look} months ${i.known === 1 ? 'is' : 'are'} on file, so there is no fair comparison yet.`; continue; }
     if (i.everywhere && allSame && near) { i.kind = 'everywhere'; i.why = `Short at ${ev.stores} stores this month, ${ev.months} of the last ${SCREEN.everyOf} months. This store usually runs about ${$(i.usual)} ${way(i.usual)}.`; continue; }
     if (sameWay >= 2 && allSame && near) { i.kind = 'usual'; i.why = `Usually about ${$(i.usual)} ${way(i.usual)} here (${histLine(i)}).`; continue; }
     i.kind = 'ask'; i.sameWay = sameWay; i.allSame = allSame;

@@ -6189,13 +6189,15 @@ export async function markNoteConsumed(id) {
 // Requires: CREATE TABLE user_settings (user_id uuid references auth.users, key text,
 //   value jsonb, updated_at timestamptz default now(), PRIMARY KEY (user_id, key));
 // RLS: enable, policy: user_id = auth.uid() for all operations.
+// Resolves true when it saved and false when it did not, for a caller that tells the person. Most callers ignore it.
 export async function saveUserSetting(key, value) {
-  if (!supabase) return;
+  if (!supabase) return false;
   const user = await getCachedUser();
-  if (!user) return;
-  await supabase.from('user_settings')
+  if (!user) return false;
+  const res = await supabase.from('user_settings')
     .upsert({ user_id: user.id, key, value, updated_at: new Date().toISOString() },
              { onConflict: 'user_id,key' });
+  return !(res && res.error);
 }
 
 export async function loadUserSetting(key) {

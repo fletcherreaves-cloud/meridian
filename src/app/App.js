@@ -6775,7 +6775,7 @@ function App() {
         dataReady:cloudStreamsReady, userId, canEditTargets,
         onClose:()=>{setPerfReviewsEntry(null);goBack();}}),
       routePanel==='eom-dashboard'&&h(EOMDashboardPanel,{stores:scopedStores,ds:dsView,settings,initialMode:eomInitialMode,
-        initialStore:eomInitialStore,userRole:effectiveRole,accessibleLocs,ownerPreview:isDeveloper&&!(canViewAsRole&&viewAsRole),
+        initialStore:eomInitialStore,userRole:effectiveRole,accessibleLocs,ownerPreview:isDeveloper&&!(canViewAsRole&&viewAsRole),ownerName:userName,
         // Count Cycle's own "🗓 Weekly Count Status report" link (count-cycle-panel.js) —
         // a small, dedicated callback rather than reusing AppSidebar's own onOpenModal (which
         // is an inline literal, not a named binding this scope can reach without a wider edit).
