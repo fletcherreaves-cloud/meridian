@@ -54,7 +54,7 @@ export function groupPicks(picks, todayISO) {
 const btn = { background: 'none', border: '.5px solid var(--bdr)', borderRadius: 8, padding: '7px 12px', fontSize: 12, fontWeight: 700, color: 'var(--text2)', cursor: 'pointer' };
 const small = { fontSize: 12, color: 'var(--text2)', lineHeight: 1.5 };
 
-export function SpeedPickBlock({ activeLocs = [], now = new Date() }) {
+export function SpeedPickBlock({ activeLocs = null, now = new Date() }) {
   const today = dKey(businessDate(now));
   const [state, setState] = React.useState(null);
   const [all, setAll] = React.useState(false);
@@ -76,8 +76,8 @@ export function SpeedPickBlock({ activeLocs = [], now = new Date() }) {
   if (!state.on) return div({ 'data-speed-picks': 'off', style: { ...small, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
     'The speed picks are off.', h('button', { type: 'button', style: btn, onClick: () => turn(true) }, 'Turn on'), msg && span(null, msg));
 
-  const inScope = new Set(activeLocs.map(unpadLoc));
-  const g = groupPicks(state.picks.filter(p => !inScope.size || inScope.has(unpadLoc(p.loc))), today);
+  const inScope = activeLocs && new Set(activeLocs.map(unpadLoc)); // null = every store; an empty list = none picked
+  const g = groupPicks(state.picks.filter(p => !inScope || inScope.has(unpadLoc(p.loc))), today);
   const shown = all ? g.work : g.work.slice(0, FIRST);
   const tally = {}; for (const p of g.work) tally[p.rush] = (tally[p.rush] || 0) + 1;
   const top = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
@@ -87,7 +87,7 @@ export function SpeedPickBlock({ activeLocs = [], now = new Date() }) {
       div({ style: { minWidth: 0, flex: '1 1 260px' } },
         h(Eyebrow, null, `Only you see this · ${day(today)}`),
         div({ style: { fontSize: 18, fontWeight: 800, color: 'var(--text)', marginTop: 4 } },
-          g.work.length ? `${RUSHES[top[0]].name} is the rush to work on at ${top[1]} of ${g.work.length + g.near.length + g.wait.length} stores`
+          inScope && !inScope.size ? 'No stores picked' : g.work.length ? `${RUSHES[top[0]].name} is the rush to work on at ${top[1]} of ${g.work.length + g.near.length + g.wait.length} stores`
             : g.late.length || !state.picks.length ? 'Today\u2019s numbers are late' : 'Nothing to work on today'),
         g.work.length > 0 && div({ style: { ...small, marginTop: 2 } }, 'Biggest first: seconds over target times cars.')),
       h('button', { type: 'button', style: btn, onClick: () => turn(false) }, 'Turn off')),
