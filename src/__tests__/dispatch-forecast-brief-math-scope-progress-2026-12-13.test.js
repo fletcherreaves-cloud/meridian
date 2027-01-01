@@ -9,6 +9,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { STORE_NAMES } from '../constants.js';
 import { districtOpportunity, trailing6moRange, annualizedFromSixMo } from '../engine/opportunity-district.js';
 
@@ -68,13 +69,13 @@ describe('LocationBrief — real location/patch scope selector', () => {
   it('renders a real LocationSelector (circle-row checklist), not just fixed scope buttons', async () => {
     await mount({ scope: 'district', scopeLabel: 'Test District' });
     expect(container.querySelector('select[multiple]')).toBeNull();
-    const storeRows = container.querySelectorAll('[role="checkbox"][data-kind="store"]');
+    const storeRows = (await openLocationPicker(container)).querySelectorAll('[role="checkbox"][data-kind="store"]');
     expect(storeRows.length, 'expected real store circle rows').toBeGreaterThan(0);
   }, 20000);
 
   it('narrowing the scope selector to one store changes the Generate button label and the locs sent', async () => {
     await mount({ scope: 'district', scopeLabel: 'Test District' });
-    const storeRow = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+    const storeRow = [...(await openLocationPicker(container)).querySelectorAll('[role="checkbox"][data-kind="store"]')]
       .find(r => r.textContent.includes(LOC_A));
     expect(storeRow, 'expected a circle row for LOC_A').toBeTruthy();
     await act(async () => { storeRow.dispatchEvent(new MouseEvent('click', { bubbles: true })); });

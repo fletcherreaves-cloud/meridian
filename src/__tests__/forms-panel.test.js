@@ -10,6 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
+import { openLocationPicker } from './helpers/open-location-picker.js';
 
 const loadQsrFormsCompletionMock = vi.fn();
 
@@ -238,7 +239,7 @@ describe('FormsCompletionPanel — dispatch #101: per-occurrence detail, locatio
     // variant:'dropdown' under the 2026-12-14 location-selector rollout, itself a conversion of
     // the single-pick `store:`-prefixed dropdown this test used before the 2026-12-07 multi-
     // select sweep) -- a circle row per store, not a native `<select multiple>`.
-    const storeRow = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+    const storeRow = [...(await openLocationPicker(container)).querySelectorAll('[role="checkbox"][data-kind="store"]')]
       .find(r => r.textContent.includes(STORE_B));
     expect(storeRow).toBeTruthy();
     await act(async () => { storeRow.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
