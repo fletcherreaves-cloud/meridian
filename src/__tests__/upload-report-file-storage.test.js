@@ -17,6 +17,7 @@ vi.mock('@supabase/supabase-js', () => ({
         return {
           upload(path, file, opts) {
             calls.uploads.push({ bucket, path, file, opts });
+            if (calls.failFirst && calls.uploads.length === 1) return Promise.resolve({ error: { message: 'new row violates row-level security policy' } });
             return Promise.resolve(calls.uploadError ? { error: calls.uploadError } : { data: { path }, error: null });
           },
         };
@@ -44,7 +45,7 @@ vi.mock('@supabase/supabase-js', () => ({
 let uploadReportFile;
 beforeEach(async () => {
   vi.resetModules();
-  calls.uploads = []; calls.upserts = []; calls.uploadError = null; calls.upsertError = null;
+  calls.uploads = []; calls.upserts = []; calls.uploadError = null; calls.upsertError = null; calls.failFirst = false;
   vi.stubEnv('VITE_SUPABASE_URL', 'https://fake.supabase.test');
   vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'fake-anon-key');
   ({ uploadReportFile } = await import('../lib/supabase.js'));
@@ -85,5 +86,15 @@ describe('uploadReportFile', () => {
 
     expect(result).toBeNull();
     expect(calls.upserts).toHaveLength(0);
+  });
+
+  it('keeps a second same-named file from the same day in its own folder when the first copy cannot be replaced', async () => {
+    calls.failFirst = true;
+    const result = await uploadReportFile(fakeFile('Operations Report.xlsx', 'x'), 'ops_report');
+    expect(result).toEqual({ id: 'row-1' });
+    expect(calls.uploads).toHaveLength(2);
+    expect(calls.uploads[1].path).toMatch(/^manual\/\d{4}-\d{2}-\d{2}\/\d{9}\/Operations Report\.xlsx$/);
+    expect(calls.upserts[0].row.storage_path).toBe(calls.uploads[1].path);
+    expect(calls.upserts[0].row.filename).toBe('Operations Report.xlsx');
   });
 });
