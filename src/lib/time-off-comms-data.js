@@ -52,7 +52,7 @@ export async function clearEmailSuppression(email) {
   return { error: null };
 }
 
-export const DEFAULT_COMM_SETTINGS = { remindersEnabled: true, reminderDays: [4, 2, 0], summaryEnabled: true, summaryRecipientIds: [], lowBalanceDays: LOW_BALANCE_DAYS, coverageExtraRecipientIds: [], inviteMessage: '' };
+export const DEFAULT_COMM_SETTINGS = { remindersEnabled: true, reminderDays: [4, 2, 0], summaryEnabled: true, summaryRecipientIds: [], lowBalanceDays: LOW_BALANCE_DAYS, coverageExtraRecipientIds: [], approvalEmailIds: [], inviteMessage: '' };
 
 export async function loadCommSettings() {
   if (!supabase) return { settings: { ...DEFAULT_COMM_SETTINGS }, error: 'Not connected' };
@@ -65,7 +65,7 @@ export async function loadCommSettings() {
     settings: {
       remindersEnabled: r.reminders_enabled !== false, reminderDays: normalizeReminderDays(r.reminder_days),
       summaryEnabled: r.summary_enabled !== false, summaryRecipientIds: r.summary_recipient_ids || [],
-      lowBalanceDays: normalizeLowBalanceDays(r.low_balance_days), coverageExtraRecipientIds: r.coverage_extra_recipient_ids || [], inviteMessage: r.invite_message || '', updatedAt: r.updated_at,
+      lowBalanceDays: normalizeLowBalanceDays(r.low_balance_days), coverageExtraRecipientIds: r.coverage_extra_recipient_ids || [], approvalEmailIds: r.approval_email_ids || [], approvalEmailsReady: 'approval_email_ids' in r, inviteMessage: r.invite_message || '', updatedAt: r.updated_at,
     },
     error: null,
   };
@@ -83,6 +83,8 @@ export async function saveCommSettings(s) {
     summary_recipient_ids: [...new Set((s.summaryRecipientIds || []).filter(Boolean))],
     low_balance_days: normalizeLowBalanceDays(s.lowBalanceDays),
     coverage_extra_recipient_ids: [...new Set((s.coverageExtraRecipientIds || []).filter(Boolean))],
+    // Only once the column is in the database; before that the setting is hidden and the other settings still save.
+    ...(s.approvalEmailsReady ? { approval_email_ids: [...new Set((s.approvalEmailIds || []).filter(Boolean))] } : {}),
     invite_message: cleanInviteMessage(s.inviteMessage) || null,
     updated_by: auth?.user?.id || null,
     updated_at: new Date().toISOString(),

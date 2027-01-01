@@ -4843,3 +4843,4 @@ this, don't trust the habit of "I added it."*
 - [Time Off supervisor overrides + pinned header](feature-timeoff-supervisor-overrides-and-pinned-head-2026-12-30.md) - opaque staged ids, `PinnedHead`, v6.338
 - [Time Off approval emails to work address](feature-timeoff-work-email-2026-12-30.md) — profiles.work_email, real recipients on, how to switch off
 - [food-cost-rule-outs-2027-01-01.md](food-cost-rule-outs-2027-01-01.md) · stage 1 of the food cost plan: what the full report sets aside and why, the "short almost everywhere" list, and the replay numbers. Owner-only preview.
+- [Time Off approvals view](feature-timeoff-approvals-view-2027-01-01.md) — Approvals report, above-store people in reports and notices, approval emails, Audit Log folding, v6.359

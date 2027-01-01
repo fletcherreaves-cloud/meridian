@@ -255,14 +255,13 @@ describe('AdminReportsTab > Audit Log section (rendered)', () => {
     expect(container.textContent).toContain('Granted Bob Time Off Admin access');
   });
 
-  it('an unrecognized action falls back to the compact before/after display, not a blank row', async () => {
+  it('an unrecognized action still reads as words: no raw data on the line, the change in Details', async () => {
     const { AdminReportsTab } = await import('../views/time-off.js');
     const h = React.createElement;
     const { container } = await mount(h(AdminReportsTab, baseProps()));
     await openAuditLog(container);
     expect(container.textContent).toContain('Widget frobnicate'); // prettified action-type pill
-    expect(container.textContent).toContain('color: "red"');
-    expect(container.textContent).toContain('color: "blue"');
+    expect(container.textContent).not.toContain('color: "red"'); // owner, 2027-01-01: raw data was "not very useful or clear"
   });
 
   it('toggling an action-type filter chip off removes only that action\'s rows', async () => {
@@ -312,7 +311,7 @@ describe('AdminReportsTab > Audit Log section (rendered)', () => {
     // 'Widget frobnicate' itself stays visible as an action-type FILTER CHIP (chips reflect every
     // action in the loaded batch, not just what the date range currently shows) -- what must be
     // gone is that row's own content, its before/after compact-fallback text.
-    expect(container.textContent).not.toContain('color: "red" → color: "blue"');
+    expect(container.textContent).not.toContain('(unknown action)');
   });
 
   it('has no location/scope-tier picker on this section, unlike Utilization/Detail/Snapshot/Eligibility', async () => {

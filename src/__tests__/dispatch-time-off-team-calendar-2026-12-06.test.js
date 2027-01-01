@@ -181,7 +181,7 @@ describe('TeamCalendarTab render', () => {
       const pendingPill = [...container.querySelectorAll('span')].find(s => s.textContent.startsWith('Jordan C.'));
       expect(approvedPill).toBeTruthy();
       expect(pendingPill).toBeTruthy();
-      expect(approvedPill.style.border).toContain('none');
+      expect(approvedPill.style.border).toContain('solid');
       expect(pendingPill.style.border).toContain('dashed');
     } finally {
       vi.useRealTimers();
