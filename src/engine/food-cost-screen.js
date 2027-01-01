@@ -5,11 +5,15 @@
 // Measured on all stores, Aug to Nov 2026 (memory/food-cost-rule-outs-2027-01-01.md): about 7 in 10 items that are $100 or more off come back the
 // same way the next month and about 1 in 20 swing back the way a miscount does. So most "recount this" advice was wrong, and the useful question is
 // not "how big is it" but "is it different from what this store always does".
-//   usual      same way in at least 2 of the last 3 months ($50 or more) and within $100 of the store's own average: nothing to recount
-//   reversing  last month was off the other way by at least half as much: last month's count is correcting itself
+//   unsure     the count or the history is not all there (three past months), so it says so instead of flagging
 //   everywhere short by $25 or more at 18 or more stores in 6 of the last 7 months: one problem for the owner, not a recount in every store
-//   ask        whatever is left, always worded as a question and never as a cause
-//   unsure     the count or the history is not all there, so it says so instead of flagging
+//   usual      $50 or more the same way in at least 2 of the last 3 months: nothing to recount
+//              (both of these also need all 3 past months to run the same way as this one, and to be within $100 of the store's own average)
+//   drinks     all soft drinks together are near the store's usual
+//   closer     same way all 3 months and now $100 or more nearer to right than the store's own average: nothing to recount
+//   ask        whatever is left, always worded as a question and never as a cause. When last month was off the other way by at least half as
+//              much, the question is a recount: 1 in 3 of those swing again, against 1 in 10 of the other questions
+// They are tested in that order.
 // Old and new item numbers are read together (first five digits), and food, condiment and paper only.
 import { normClass } from './eom-inventory.js';
 import { classifyItemPattern } from './eom-item-pattern.js';
@@ -103,36 +107,42 @@ export function screenStore({ loc, period, variance, idx, every, open = new Set(
   const histLine = i => i.past.map((d, n) => `${mon(i.prior[n])} ${d == null ? 'not loaded' : `${$(d)} ${way(d)}`}`).join(', ');
 
   for (const i of items) {
-    const s = Math.sign(i.now), sameWay = i.past.filter(d => d != null && Math.sign(d) === s && Math.abs(d) >= SCREEN.same).length;
+    const s = Math.sign(i.now), sameWay = i.past.filter(d => d != null && Math.sign(d) === s && Math.abs(d) >= SCREEN.same).length, allSame = i.past.every(d => d != null && Math.sign(d) === s);
     const off = i.usual == null ? null : Math.abs(i.now - i.usual), near = off != null && off < SCREEN.near;
     const ev = every.get(i.fam);
     i.everywhere = ev && i.now < 0 ? ev : null;
     if (tooEarly) { i.kind = 'unsure'; i.why = 'Most of this count is not in yet.'; continue; }
     if (i.wrins.some(w => open.has(w))) { i.kind = 'unsure'; i.why = 'This item has not been counted for month-end yet.'; continue; }
-    if (i.known < 2) { i.kind = 'unsure'; i.why = `Only ${i.known} of the last ${SCREEN.look} months ${i.known === 1 ? 'is' : 'are'} on file, so there is nothing to compare it with.`; continue; }
-    if (i.everywhere && near) { i.kind = 'everywhere'; i.why = `Short at ${ev.stores} stores this month, ${ev.months} of the last ${SCREEN.everyOf} months. This store usually runs about ${$(i.usual)} ${way(i.usual)}.`; continue; }
-    if (sameWay >= 2 && near) { i.kind = 'usual'; i.why = `Usually about ${$(i.usual)} ${way(i.usual)} here (${histLine(i)}).`; continue; }
-    if (i.last != null && Math.sign(i.last) === -s && Math.abs(i.last) >= Math.abs(i.now) / 2) { i.kind = 'reversing'; i.why = `${mon(prior[2])} was ${$(i.last)} ${way(i.last)}, so this looks like that count correcting itself.`; continue; }
-    i.kind = 'ask';
-    i.pattern = sameWay >= 2 ? (Math.abs(i.now) > Math.abs(i.usual) ? 'further' : 'closer') : 'new';
+    if (i.known < SCREEN.look) { i.kind = 'unsure'; i.why = `Only ${i.known} of the last ${SCREEN.look} months ${i.known === 1 ? 'is' : 'are'} on file, so there is no fair comparison yet.`; continue; }
+    if (i.everywhere && allSame && near) { i.kind = 'everywhere'; i.why = `Short at ${ev.stores} stores this month, ${ev.months} of the last ${SCREEN.everyOf} months. This store usually runs about ${$(i.usual)} ${way(i.usual)}.`; continue; }
+    if (sameWay >= 2 && allSame && near) { i.kind = 'usual'; i.why = `Usually about ${$(i.usual)} ${way(i.usual)} here (${histLine(i)}).`; continue; }
+    i.kind = 'ask'; i.sameWay = sameWay; i.allSame = allSame;
   }
 
   // Soft drinks are read as one number (owner rule, 2026-08-31): one flavor short and another over is usually a swapped box, not a loss.
   const drinks = all.filter(i => isDrink(i.descr)), asked = items.filter(i => i.kind === 'ask' && isDrink(i.descr));
   if (asked.length && drinks.length > 1) {
     const now = drinks.reduce((t, i) => t + i.now, 0), was = prior.map((p, n) => drinks.reduce((t, i) => t + (i.past[n] || 0), 0)), usual = mean(was);
-    if (Math.abs(now - usual) < SCREEN.near) for (const i of asked) { i.kind = 'drinks'; i.pattern = undefined; i.why = `All soft drinks together are ${$(now)} ${way(now)}, close to this store's usual (${$(usual)} ${way(usual)}). One flavor short and another over is usually a swapped box.`; }
+    if (Math.abs(now - usual) < SCREEN.near) for (const i of asked) { i.kind = 'drinks'; i.why = `All soft drinks together are ${$(now)} ${way(now)}, close to this store's usual (${$(usual)} ${way(usual)}). One flavor short and another over is usually a swapped box.`; }
+  }
+
+  for (const i of items.filter(x => x.kind === 'ask')) {
+    const s = Math.sign(i.now), further = Math.abs(i.now) - Math.abs(i.usual);
+    if (Math.sign(i.last) === -s && Math.abs(i.last) >= Math.abs(i.now) / 2) i.pattern = 'recount';
+    else if (i.sameWay >= 2 && i.allSame && further <= -SCREEN.near) { i.kind = 'closer'; i.why = `Closer to right than usual, which is about ${$(i.usual)} ${way(i.usual)} (${histLine(i)}).`; }
+    else i.pattern = i.sameWay < 2 ? 'new' : further >= SCREEN.near ? 'further' : 'mixed';
   }
 
   for (const i of items.filter(x => x.kind === 'ask')) {
     const size = casesText(i.units, caseSz[i.wrin] || i.wrins.map(w => caseSz[w]).find(Boolean)), usual = `${$(i.usual)} ${way(i.usual)}`;
     i.title = `${cap(i.name)}: ${$(i.now)} ${way(i.now)}${size ? ` (${size})` : ''}`;
     i.why = histLine(i);
-    i.ask = i.pattern === 'further' ? `It usually runs about ${$(i.usual)} ${way(i.now)} here, and this month is further out. What was different this month?`
-      : i.pattern === 'closer' ? `It usually runs about ${$(i.usual)} ${way(i.now)} here, and this month is closer to right. Was something fixed, or is a count off?`
+    i.ask = i.pattern === 'recount' ? `Last month was ${$(i.last)} ${way(i.last)} and this month is ${$(i.now)} ${way(i.now)}. Can someone count it again before we trust either month?`
+      : i.pattern === 'further' ? `It usually runs about ${$(i.usual)} ${way(i.now)} here, and this month is further out. What was different this month?`
+      : i.pattern === 'mixed' ? `It does not run the same way every month here (about ${usual} on average). What was different this month?`
         : Math.abs(i.usual) < SCREEN.same ? `It has been close to right (usually about ${usual}). Can someone look for it and count it again?`
           : `It does not usually run this way (about ${usual}). Can someone look for it and count it again?`;
-    if (i.everywhere && i.pattern !== 'closer') i.ask += ` Most stores run short on it, but this one is further from its own usual.`;
+    if (i.everywhere && i.pattern === 'further') i.ask += ` Most stores run short on it, but this one is further from its own usual.`;
     const short = i.now < 0, cs = Number(caseSz[i.wrin]) || 0;
     const t = transfers.filter(x => i.wrins.includes(String(x.wrin)) && /^o/i.test(x.dir || '') !== short && Math.abs(Number(x.units) || 0) >= Math.max(0.5 * Math.abs(i.units), cs || 1)).sort((a, b) => Math.abs(b.units) - Math.abs(a.units))[0];
     if (t) { const d = String(t.dt || '').slice(5, 10).split('-').map(Number); i.ask += ` A transfer ${short ? 'in from' : 'out to'} ${STORE_NAMES[unpadLoc(String(t.counterpartyNsn || ''))] || 'another store'}${d[0] ? ` on ${MON[d[0] - 1]} ${d[1]}` : ''} was about that size. Did it really move, and did both stores enter it?`; }
@@ -141,14 +151,14 @@ export function screenStore({ loc, period, variance, idx, every, open = new Set(
     if (short && i.noWaste && i.cls !== 'paper') i.ask += ' No waste was written down. Was any thrown out?';
     i.chips = classifyItemPattern([...i.past.map((d, k) => d == null ? null : { period: prior[k], dol: d }).filter(Boolean), { period, dol: i.now }], { tolerance: SCREEN.same }).chips.map(c => c.id);
   }
-  const by = (a, b) => ((a.pattern === 'closer') - (b.pattern === 'closer')) || Math.abs(b.now - (b.usual || 0)) - Math.abs(a.now - (a.usual || 0)), size = (a, b) => Math.abs(b.now) - Math.abs(a.now);
+  const by = (a, b) => Math.abs(b.now - (b.usual || 0)) - Math.abs(a.now - (a.usual || 0)), size = (a, b) => Math.abs(b.now) - Math.abs(a.now);
   const pick = (k, f) => items.filter(i => i.kind === k).sort(f);
-  const ask = pick('ask', by), unsure = pick('unsure', size), aside = ['everywhere', 'usual', 'reversing', 'drinks'].flatMap(k => pick(k, size));
+  const ask = pick('ask', by), unsure = pick('unsure', size), aside = ['everywhere', 'usual', 'closer', 'drinks'].flatMap(k => pick(k, size));
   const s = { loc: l, period, partial, start: items.length, ask, unsure, aside, quiet: new Set([...aside, ...unsure].flatMap(i => i.wrins)), items };
   return { ...s, lines: screenLines(s) };
 }
 
-const ASIDE = [['everywhere', 'Short almost everywhere'], ['usual', 'Runs this way here'], ['reversing', "Last month's count correcting itself"], ['drinks', 'Soft drinks, read together']];
+const ASIDE = [['everywhere', 'Short almost everywhere'], ['usual', 'Runs this way here'], ['closer', 'Closer to right than usual'], ['drinks', 'Soft drinks, read together']];
 /** The screened part of the full report, as markdown lines. */
 export function screenLines(s) {
   const L = [`## Worth a question: ${s.ask.length} of ${s.start} items at $${SCREEN.flag} or more`, ''];

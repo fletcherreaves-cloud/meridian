@@ -20,17 +20,30 @@ describe('sorting one store', () => {
     expect(s.aside[0].why).toMatch(/Sep \$600 short, Oct \$650 short, Nov \$700 short/);
     expect([...s.quiet]).toEqual(['00004-849']);
   });
-  it('last month off the other way is a count correcting itself', () => {
+  it('last month off the other way asks for a recount, and is never set aside', () => {
     const { s } = run(item('1001', '00018-022', 'SHREDDED LETTUCE', [0, 0, 0, 5, -5, 300, -280]));
-    expect(kinds(s)).toEqual({ '00018': 'reversing' });
+    expect(kinds(s)).toEqual({ '00018': 'ask/recount' }); expect([...s.quiet]).toEqual([]);
+    expect(s.ask[0].ask).toMatch(/^Last month was \$300 over and this month is \$280 short\. Can someone count it again before we trust either month\?/);
+    // under half as big last month is not a swing
+    expect(kinds(run(item('1001', '00018-022', 'SHREDDED LETTUCE', [0, 0, 0, 5, -5, 139, -280])).s)).toEqual({ '00018': 'ask/new' });
+  });
+  it('closer to right than usual is set aside only when all three months ran the same way and it is $100 or more closer', () => {
+    const k = d => kinds(run(item('1001', '00004-849', 'FRIES/440 NATURAL F16/6', [0, 0, 0, ...d])).s)['00004'];
+    expect(k([-700, -750, -800, -600])).toBe('closer'); expect(k([-700, -750, -800, -651])).toBe('usual');
+    expect(k([20, -750, -800, -300])).toBe('ask/mixed'); expect(k([-10, -20, -900, -200])).toBe('ask/new');
+    expect(run(item('1001', '00004-849', 'FRIES/440 NATURAL F16/6', [0, 0, 0, -700, -750, -800, -600])).s.aside[0].why).toMatch(/Closer to right than usual, which is about \$750 short \(Sep \$700 short/);
+  });
+  it('two months of three the same way is not "always runs this way"', () => {
+    const { s } = run(item('1001', '00407-958', 'Chicken McNuggets', [0, 0, 0, -273, -551, 9, -298]));
+    expect(kinds(s)).toEqual({ '00407': 'ask/mixed' }); expect(s.ask[0].ask).toMatch(/does not run the same way every month here \(about \$272 short on average\)/);
   });
   it('a new number for the same product is read with the old one', () => {
     const { s } = run(item('1001', 'x', 'MCDN ICM RDFAT VAN WHEY', [0, 0, 0, -300, -310, -320, -330], { wrinAt: p => p === P ? '06294-072' : '06294-045' }));
     expect(kinds(s)).toEqual({ '06294': 'usual' });
   });
   it('says "not sure yet" for a half-loaded month, an uncounted item, and a count that is mostly not in', () => {
-    const it1 = item('1001', '00004-849', 'FRIES/440 NATURAL F16/6', [0, 0, 0, null, null, -700, -740]);
-    expect(run(it1).s.unsure[0].why).toMatch(/Only 1 of the last 3 months is on file/);
+    const it1 = item('1001', '00004-849', 'FRIES/440 NATURAL F16/6', [0, 0, 0, null, -690, -700, -740]);
+    expect(run(it1).s.unsure[0].why).toMatch(/Only 2 of the last 3 months are on file/);
     const ok = item('1001', '00006-465', '4:1 100% Beef Patty', [0, 0, 0, -10, -10, -10, -900]);
     expect(kinds(run(ok, '1001', { open: new Set(['00006-465']) }).s)).toEqual({ '00006': 'unsure' });
     expect(kinds(run(ok, '1001', { tooEarly: true }).s)).toEqual({ '00006': 'unsure' });
