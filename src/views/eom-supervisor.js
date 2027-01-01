@@ -26,11 +26,13 @@
 // Admin/Owner) or a manager/gm/sm_am_dm whose accessible_locs has been widened past one store in
 // Settings sees this tab exactly as before; nothing here changed for them.
 import * as React from 'react';
-import { STORE_NAMES, sNameC, DEF_SETTINGS, activeStoreLocs } from '../constants.js';
+import { STORE_NAMES, sNameC, DEF_SETTINGS, activeStoreLocs, unpadLoc, isStoreActiveInWindow, closedStoresInWindow, groupsAt, seedAssignmentsFromGroups } from '../constants.js';
 import { loadEbosMonthlyByStore } from '../lib/supabase.js';
 import { ledgerNote } from '../lib/ebos-ledger-fallback.js';
 import { metricRate, metricSeries } from '../engine/metric-source.js';
 import { currentFobRows } from '../engine/fob-current.js';
+import { reportMonth } from '../engine/eom-report-month.js';
+import { loadTypedCells, saveTypedCell } from '../lib/eom-typed-cells.js';
 import { fobSnapshotByStore } from '../engine/eom-inventory.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { printHtml } from '../utils/print-html.js';
@@ -164,9 +166,7 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
   // ('YYYY-MM') to match fobSnapshotByStore/metricSeries date-key slicing; periodKey above isn't.
   const pmKey      = `${selYear}-${String(selMonth).padStart(2, '0')}`;
   const monthRange = { s: `${pmKey}-01`, e: new Date(selYear, selMonth, 0).toISOString().slice(0, 10) };
-  const _sumSeries = (key) => Object.values(metricSeries(ds, locStr, monthRange, key)).reduce((a, v) => a + (Number(v) || 0), 0);
-  const autoOtHrs    = _sumSeries('otHrs');
-  const autoOtDollar = _sumSeries('otDollar');
+  const { otHrs: autoOtHrs, otDollar: autoOtDollar, laborPct: _reportLabor, sales: _reportSales, noDeposit } = reportMonth(ds, locStr, pmKey, monthRange);
   // A frozen-table month total is only trustworthy when it covers the whole CLOSED month (through yesterday for
   // the current one). Measured 2026-12-17: qsr_labor_summary / qsr_cash_sheet end 2026-11-17, i.e. 17 of 30 November
   // days (57%); every healthy month is 100%. Partial coverage falls through to the per-day chains below, which
@@ -233,6 +233,7 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
   // SAME snapshot actFCPct's denominator already uses, so Sales and Food Cost % stay internally
   // consistent with each other, not derived from two different partial pictures.
   const actSales    = (autoFob?.sales > 0 ? autoFob.sales : null)
+                      || _reportSales   // Operations Report daily product sales, for a store with no food sheet that month
                       || (monthlySales > 0 ? monthlySales : null)
                       || (fobRow?.sales > 0 ? fobRow.sales : null);
   // Total Food Cost % / Food Over Base % actual — AUTO qsr_fob snapshot FIRST, manual FOB report
@@ -253,7 +254,7 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
   // the period — when either is missing (e.g. a brand-new store, or before these auto pulls were
   // live) it falls through to autoLaborPct, which still resolves ctrlRows→glimpseRows→laborRows
   // per day and subsumes monthlyLaborPct's own source while filling gap days.
-  const actLaborPct = dollarWeightedLaborPct || autoLaborPct || (fobRow?.laborPct > 0 ? fobRow.laborPct : null) || monthlyLaborPct || null;
+  const actLaborPct = _reportLabor || dollarWeightedLaborPct || autoLaborPct || (fobRow?.laborPct > 0 ? fobRow.laborPct : null) || monthlyLaborPct || null;
 
   // Cash: Σ the auto-first cashOSAmt SERIES for the month (#52 follow-up, 2026-08-03) — NOT
   // "manual ctrlRows if any rows exist, else auto." July's manual Controls upload turned out to
@@ -280,8 +281,8 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
   const actOpSup     = m.actOpSup     != null ? +m.actOpSup     : ebosOpSup;
   const actCash      = m.actCash      != null ? +m.actCash      : cashFromCtrl;
   // OT Hours and OT $ — manual override first, then AUTO ops stream, then manual daily labor upload.
-  const otHours      = m.otHours      != null ? +m.otHours      : (autoOtHrs    > 0 ? autoOtHrs    : (monthlyOtHrs    > 0 ? monthlyOtHrs    : null));
-  const otDollar     = m.otDollar     != null ? +m.otDollar     : (autoOtDollar > 0 ? autoOtDollar : (monthlyOtDollar > 0 ? monthlyOtDollar : null));
+  const otHours      = m.otHours      != null ? +m.otHours      : (autoOtHrs    != null ? autoOtHrs    : (monthlyOtHrs    > 0 ? monthlyOtHrs    : null));
+  const otDollar     = m.otDollar     != null ? +m.otDollar     : (autoOtDollar != null ? autoOtDollar : (monthlyOtDollar > 0 ? monthlyOtDollar : null));
   const laborXfers   = m.laborXfers   != null ? +m.laborXfers   : null;
   const laborUnclk   = m.laborUnclk   != null ? +m.laborUnclk   : null;
   const projOpSupMan = m.projOpSup    != null ? +m.projOpSup    : projOpSup;
@@ -312,14 +313,14 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
 
   // Crew Labor Adjustment section
   const laborAdjAmt  = laborVar$;
-  const laborNewTotal= (laborAdjAmt || 0) + (laborXfers || 0) + (laborUnclk || 0);
+  const laborNewTotal= _sumKnown([laborAdjAmt, laborXfers, laborUnclk]);
 
   // Total of Shaded Boxes — Food Over Base + Crew Labor + Op Supplies ONLY (owner directive,
   // 2026-08-04: Total Food Cost and OT $ are shown/shaded in their own cells but must NOT be
   // folded into this total — Food Over Base is the actionable food-cost variance; Total Food
   // Cost duplicates/overlaps it).
-  const totalShaded  = (fobVar$ || 0) + laborNewTotal + (opSup$ || 0);
-  const pctImpact    = refSales > 0 ? totalShaded / refSales : null;
+  const totalShaded  = _sumKnown([fobVar$, laborNewTotal, opSup$]);
+  const pctImpact    = refSales > 0 && totalShaded != null ? totalShaded / refSales : null;
 
   return {
     loc, locStr, name: sNameC(loc),
@@ -331,6 +332,8 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
     salesVar, fcVarPct, fobVarPct, laborVarPct, opSup$,
     fcVar$, fobVar$, laborVar$, laborAdjAmt, laborNewTotal,
     totalShaded, pctImpact, through,
+    noDeposit: m.actCash != null ? [] : noDeposit, typed: Object.keys(m).filter(k => m[k] != null),
+    closedOn: closedStoresInWindow(monthRange.s, monthRange.e).find(c => String(c.loc) === locStr && c.closedDate <= monthRange.e)?.closedDate || null,
     // Dispatch (2026-09-01): hasFOB gates the "FOB missing" warning banner, the "✓ FOB"/"○ FOB
     // missing" badge, AND the rollup's stores-to-include filter (S = ...hasFOB below) — all three
     // were false-positiving "missing" for stores with real, current AUTO-pulled FOB (autoFob)
@@ -345,6 +348,45 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
   };
 }
 
+// Adds what is known; null (shown as a dash) when nothing is, so a missing number never reads as $0.00.
+function _sumKnown(list) {
+  const have = list.filter(v => v != null);
+  return have.length ? have.reduce((a, v) => a + +v, 0) : null;
+}
+
+// Stores for the month: everything in scope that was open at some point in it, plus a store that closed since. The location picker lists
+// only stores open today, so a closed store comes along when every open store of its patch is in scope.
+export function locsForMonth(scoped, patches, selYear, selMonth) {
+  const pm = `${selYear}-${String(selMonth).padStart(2, '0')}`;
+  const s = `${pm}-01`, e = `${pm}-${String(new Date(selYear, selMonth, 0).getDate()).padStart(2, '0')}`;
+  const base = (scoped || []).map(String), have = new Set(base), open = new Set(activeStoreLocs().map(String));
+  const back = closedStoresInWindow(s, e).map(c => String(c.loc)).filter(loc => {
+    if (have.has(loc)) return false;
+    const patch = (patches || []).find(g => g.locs.includes(loc));
+    const mates = (patch ? patch.locs : [...open]).filter(l => l !== loc && open.has(l));
+    return mates.length > 0 && mates.every(l => have.has(l));
+  });
+  return [...base, ...back].filter(l => isStoreActiveInWindow(l, s, e));
+}
+
+// "Cash includes ($5,940.59) from Dec 30, where no bank deposit is entered." null when every day has its deposit.
+export function noDepositLine(list) {
+  const days = (list || []);
+  if (!days.length) return null;
+  const names = [...new Set(days.map(d => d.day))].sort().map(k => `${MONTH_SHORT[+k.slice(5, 7) - 1]} ${+k.slice(8, 10)}`);
+  const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
+  return `Cash includes ${varMoneyStr(days.reduce((a, d) => a + d.amt, 0))} from ${names.slice(0, 3).join(', ')}${more}, where no bank deposit is entered`;
+}
+
+// Reads what was typed: 250, $1,250.50, -250 and (250) for negatives. undefined = not a number, null = cleared.
+export function readTyped(text) {
+  const t = String(text ?? '').trim();
+  if (!t) return null;
+  const neg = /^-?\$?\(.*\)$/.test(t) || t.startsWith('-');
+  const n = Number(t.replace(/[-$,()\s]/g, '') || NaN);
+  return Number.isFinite(n) ? (neg ? -n : n) : undefined;
+}
+
 // ── How current the numbers are ───────────────────────────────────────────────
 function _isoDay(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -357,7 +399,7 @@ export function dataThroughLine(stores, selYear, selMonth) {
   const byDay = new Map(), behind = [];
   let complete = true, any = false;
   for (const part of ['food', 'labor', 'cash']) {
-    const have = (stores || []).map(s => ({ name: s.name, k: s.through?.[part] || null }));
+    const have = (stores || []).filter(s => !s.closedOn).map(s => ({ name: s.name, k: s.through?.[part] || null }));
     const last = have.reduce((a, x) => (x.k && (!a || x.k > a) ? x.k : a), null);
     if (!last) { complete = false; continue; }
     any = true;
@@ -379,8 +421,8 @@ function computeRollup(stores) {
   const sumF  = f => S.reduce((a, s) => a + (s[f] != null ? +s[f] : 0), 0);
   const anyF  = f => S.some(s => s[f] != null);
 
-  const projSales    = sumF('projSales');
-  const actSales     = sumF('actSales');
+  const projSales    = anyF('projSales') ? sumF('projSales') : null;
+  const actSales     = anyF('actSales') ? sumF('actSales') : null;
   const refSales     = actSales || projSales;
 
   // Sales-weighted % rollup for projections
@@ -415,24 +457,27 @@ function computeRollup(stores) {
   const fobVarPct    = actFOBPct != null && projFOBPct != null ? round2pp(actFOBPct - projFOBPct) : null;
   const laborVarPct  = actLaborPct != null && projLaborPct != null ? round2pp(actLaborPct - projLaborPct) : null;
 
-  const fcVar$       = sumF('fcVar$');
-  const fobVar$      = sumF('fobVar$');
-  const laborNewTotal= sumF('laborNewTotal');
-  const otDollar     = sumF('otDollar');
+  const sumOrNull    = (f) => anyF(f) ? sumF(f) : null;
+  const fcVar$       = sumOrNull('fcVar$');
+  const fobVar$      = sumOrNull('fobVar$');
+  const laborNewTotal= sumOrNull('laborNewTotal');
+  const otDollar     = sumOrNull('otDollar');
   const opSup$       = anyF('opSup$') ? sumF('opSup$') : null;
   // Total of Shaded Boxes — Food Over Base + Crew Labor + Op Supplies ONLY, same as the
   // per-store total (owner directive, 2026-08-04) — Total Food Cost and OT $ excluded.
-  const totalShaded  = fobVar$ + laborNewTotal + (opSup$ || 0);
-  const pctImpact    = refSales > 0 ? totalShaded / refSales : null;
+  const totalShaded  = _sumKnown([fobVar$, laborNewTotal, opSup$]);
+  const pctImpact    = refSales > 0 && totalShaded != null ? totalShaded / refSales : null;
 
   return {
     projSales, projFCPct, projFOBPct, projLaborPct, projOpSup,
     actSales, actFCPct, actFOBPct, actLaborPct, actOpSup, otHours, actCash,
     salesVar, fcVarPct, fobVarPct, laborVarPct,
     fcVar$, fobVar$, laborNewTotal, otDollar, opSup$, totalShaded, pctImpact,
-    laborAdjAmt: sumF('laborAdjAmt'),
-    laborXfers:  sumF('laborXfers'),
-    laborUnclk:  sumF('laborUnclk'),
+    laborAdjAmt: sumOrNull('laborAdjAmt'),
+    laborXfers:  sumOrNull('laborXfers'),
+    laborUnclk:  sumOrNull('laborUnclk'),
+    noDeposit:   S.flatMap(s => s.noDeposit || []),
+    typedCount:  S.reduce((a, s) => a + (s.typed?.length || 0), 0),
   };
 }
 
@@ -466,8 +511,9 @@ const totalMarkBadge = () => h('span', {
 }, 'Σ');
 
 // ── Inline editable cell ──────────────────────────────────────────────────────
-function EditCell({ value, onChange, prefix = '', placeholder = '—', style = {}, cls = '' }) {
+function EditCell({ value, onChange, typed = false, placeholder = '—', style = {} }) {
   const [focused, setFocused] = uSt(false);
+  const startRef = uR('');
   const [draft, setDraft]     = uSt('');
   uE(() => {
     if (!focused) {
@@ -480,16 +526,17 @@ function EditCell({ value, onChange, prefix = '', placeholder = '—', style = {
     value: draft,
     placeholder,
     onChange: e => setDraft(e.target.value),
-    onFocus: () => { setFocused(true); setDraft(value != null ? String(value) : ''); },
+    title: typed ? 'Typed in by hand. Clear it to go back to the report number.' : 'From the reports. Type over it to change it.',
+    onFocus: () => { const t = value != null ? String(Math.round(value * 100) / 100) : ''; startRef.current = t; setFocused(true); setDraft(t); },
     onBlur: e => {
       setFocused(false);
-      const v = e.target.value.replace(/[$,()\s]/g, '');
-      if (v === '' || isNaN(+v)) { onChange(null); setDraft(''); }
-      else { onChange(+v); }
+      if (e.target.value.trim() === startRef.current) return;   // looked, did not type: never turns a report number into a typed one
+      const v = readTyped(e.target.value);
+      if (v !== undefined) onChange(v);                         // not a number: the cell goes back to what it was
     },
     style: {
       width: '100%', background: 'rgba(245,158,11,.08)',
-      border: '1px dashed rgba(245,158,11,.4)', borderRadius: '3px',
+      border: typed ? '2px solid #f59e0b' : '1px dashed rgba(245,158,11,.4)', borderRadius: '3px',
       textAlign: 'right', color: '#f59e0b', fontFamily: 'monospace',
       fontSize: '11px', padding: '1px 3px', fontWeight: 600,
       ...style,
@@ -539,6 +586,7 @@ function EOMBlock({ data, isRollup, label, manual, onManualChange, expanded, set
     totalShaded, pctImpact,
   } = data;
 
+  const isTyped = (f) => (data.typed || []).includes(f);
   const rowBg = (i) => i % 2 === 0 ? 'var(--surf2)' : 'transparent';
   const bdr   = isRollup ? '2px solid rgba(245,158,11,.35)' : '1px solid var(--bdr)';
   const bg    = isRollup ? 'rgba(245,158,11,.04)' : 'var(--surf2)';
@@ -589,19 +637,19 @@ function EOMBlock({ data, isRollup, label, manual, onManualChange, expanded, set
           h('td', { style: C.td },
             forPrint
               ? hrStr(otHours)
-              : h(EditCell, { value: otHours, placeholder: 'hrs', onChange: v => onManualChange('otHours', v) })
+              : h(EditCell, { value: otHours, placeholder: 'hrs', typed: isTyped('otHours'), onChange: v => onManualChange('otHours', v) })
           ),
           // Op Supplies — manual
           h('td', { style: C.td },
             forPrint
               ? salesStr(actOpSup)
-              : h(EditCell, { value: actOpSup, placeholder: '$ actual', onChange: v => onManualChange('actOpSup', v) })
+              : h(EditCell, { value: actOpSup, placeholder: '$ actual', typed: isTyped('actOpSup'), onChange: v => onManualChange('actOpSup', v) })
           ),
           // Cash — auto or manual
           h('td', { style: { ...C.td, borderRight: 'none', color: colCash(actCash) } },
             forPrint
               ? (actCash != null ? varMoneyStr(actCash) : '—')
-              : h(EditCell, { value: actCash, placeholder: '$ cash', onChange: v => onManualChange('actCash', v) })
+              : h(EditCell, { value: actCash, placeholder: '$ cash', typed: isTyped('actCash'), onChange: v => onManualChange('actCash', v) })
           ),
         ),
         // +/- row
@@ -642,7 +690,7 @@ function EOMBlock({ data, isRollup, label, manual, onManualChange, expanded, set
               // EditCell carries its OWN inline color (independent of the td's), so this needs
               // the same muted fix or the live/editable view would still show OT $ in amber —
               // only the print path would have looked correct.
-              : h(EditCell, { value: otDollar, placeholder: 'OT $', onChange: v => onManualChange('otDollar', v), style: { color: muted } })
+              : h(EditCell, { value: otDollar, placeholder: 'OT $', typed: isTyped('otDollar'), onChange: v => onManualChange('otDollar', v), style: { color: muted } })
           ),
           h('td', { style: { ...C.td, ...totalMarkStyle, color: colShaded(opSup$), fontWeight: 700 } },
             totalMarkBadge(), opSup$ != null ? varMoneyStr(opSup$) : '—'),
@@ -678,7 +726,7 @@ function EOMBlock({ data, isRollup, label, manual, onManualChange, expanded, set
         field
           ? (forPrint
               ? h('span', { style: { fontSize: '11px', fontFamily: 'monospace', fontWeight: 600, color: col } }, curVal != null ? varMoneyStr(curVal) : '—')
-              : h(EditCell, { value: curVal, placeholder: '—', onChange: v => onManualChange(field, v), style: { width: '80px', color: col } })
+              : h(EditCell, { value: curVal, placeholder: '—', typed: isTyped(field), onChange: v => onManualChange(field, v), style: { width: '80px', color: col } })
             )
           : h('span', { style: { fontSize: '11px', fontFamily: 'monospace', fontWeight: 600, color: col } },
               isTot ? varMoneyStr(laborNewTotal) : (val || '—'))
@@ -713,6 +761,9 @@ function EOMBlock({ data, isRollup, label, manual, onManualChange, expanded, set
         marginBottom: '6px' } },
         '⚠ No FOB report found for this period — actual food cost / labor data missing. Enter monthly target data manually or upload the FOB report.')
     : null;
+
+  const depositText = noDepositLine(data.noDeposit);
+  const depositNote = depositText && h('div', { style: { fontSize: '11px', color: amber, fontWeight: 600, marginTop: '6px' } }, depositText + '.');
 
   const noTargetsNote = !data.hasTargets && !isRollup
     ? h('div', { style: { fontSize: '10px', color: muted, marginBottom: '4px' } },
@@ -760,6 +811,7 @@ function EOMBlock({ data, isRollup, label, manual, onManualChange, expanded, set
       missingNote,
       noTargetsNote,
       dataTable,
+      depositNote,
       laborAdj,
     )
   );
@@ -898,6 +950,7 @@ function eomBlockHtml(data, { isRollup, label } = {}) {
     + td('—')
     + `</tr>`;
   html += `</tbody></table>`;
+  if (noDepositLine(data.noDeposit)) html += `<div class="s-note s-note-warn">${esc(noDepositLine(data.noDeposit))}.</div>`;
 
   // Crew Labor Adjustment mini-panel — same 4 fields as the live laborAdj sidebar. "New Total $"
   // (not "$ Amount (Shaded)") is marked — it's the exact figure summed below, same reasoning as
@@ -940,6 +993,8 @@ export function formatSupervisorHtml(rollup, storeData, { groupLabel, monthLabel
   return html;
 }
 
+const typedLine = (n) => `${n} number${n === 1 ? '' : 's'} typed in by hand`;
+
 // ── Main Panel ────────────────────────────────────────────────────────────────
 // dispatch #225 Task 3/4 — `period` ('YYYY-MM', the SAME shared period every other Inventory
 // Control tab now reads — src/views/eom-dashboard.js) and `scopedLocs` (the resolved loc list
@@ -974,14 +1029,15 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
   uE(() => {
     const local = loadManual(selYear, selMonth);
     setManual(local);
-    if (supabase) {
-      const sbKey = `eom_manual_${selYear}_${selMonth}`;
-      supabase.from('org_config').select('data').eq('key', sbKey).maybeSingle()
-        .then(({ data }) => {
-          if (!data?.data) return;
-          setManual(cur => ({ ...cur, ...data.data }));
-        }).catch(() => {});
-    }
+    let on = true;
+    loadTypedCells(supabase, selYear, selMonth).then(saved => {
+      if (on && saved) setManual(cur => {
+        const out = { ...cur };
+        for (const [k, v] of Object.entries(saved)) out[k] = { ...(cur[k] || {}), ...v };
+        return out;
+      });
+    });
+    return () => { on = false; };
   }, [selYear, selMonth, supabase]);
 
   // Load eBOS op supply actuals for the selected month
@@ -990,10 +1046,13 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
   }, [selYear, selMonth]);
 
   // Build group maps from settings or DEF_SETTINGS
+  // One entry per person: two spellings of a name are merged, and stores follow whoever ran them that month (closed stores included).
   const supGroups = uM(() => {
-    const sg = (settings?.supervisorGroups) || DEF_SETTINGS.supervisorGroups || {};
-    return Object.entries(sg).map(([name, locs]) => ({ name, locs: locs.map(String) }));
-  }, [settings]);
+    const list = settings?.orgAssignments?.length ? settings.orgAssignments
+      : seedAssignmentsFromGroups(settings?.supervisorGroups || DEF_SETTINGS.supervisorGroups || {});
+    const monthEnd = `${selYear}-${String(selMonth).padStart(2, '0')}-${String(new Date(selYear, selMonth, 0).getDate()).padStart(2, '0')}`;
+    return Object.entries(groupsAt(monthEnd, list)).map(([name, locs]) => ({ name, locs: locs.map(String) }));
+  }, [settings, selYear, selMonth]);
   const opGroups = uM(() => {
     const og = (settings?.operators) || DEF_SETTINGS.operators || {};
     return Object.entries(og).map(([name, locs]) => ({ name, locs: locs.map(String) }));
@@ -1002,7 +1061,7 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
   // EOMDashboardPanel) replaces the old unconditional `activeStoreLocs()` universe. Falls
   // back to every store when the prop is absent/empty (defensive default; in practice the parent
   // always resolves at least 'all' → every store).
-  const allLocs = uM(() => (scopedLocs && scopedLocs.length ? scopedLocs.map(String) : activeStoreLocs().map(String)), [scopedLocs]);
+  const allLocs = uM(() => locsForMonth(scopedLocs && scopedLocs.length ? scopedLocs : activeStoreLocs(), supGroups, selYear, selMonth), [scopedLocs, supGroups, selYear, selMonth]);
 
   // Determine which stores to include: groupType/selGroup (which rollup grouping) composes WITH
   // the location scope above (which stores are in scope at all) — a location narrower must still
@@ -1070,18 +1129,19 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
     [opSupplyRows, selYear, selMonth]);
 
   // Update manual for one store field
+  // Saves one typed number: on this device right away, then to the cloud by adding just that cell to the month's saved entries, so two people
+  // working different stores never overwrite each other. Saves run one at a time. (Until 2027-01-01 this threw before anything reached the cloud.)
+  const [saveError, setSaveError] = uSt('');
+  const saveQueue = uR(Promise.resolve());
   const onManualChange = uCB((loc, field, value) => {
-    setManual(prev => {
-      const next = { ...prev, [String(loc)]: { ...(prev[String(loc)] || {}), [field]: value } };
-      saveManual(selYear, selMonth, next);
-      if (supabase) {
-        const sbKey = `eom_manual_${selYear}_${selMonth}`;
-        // task #70 -- org_config's PK becomes (key, tenant_id) once schema-fix-org-config-
-        // tenant-pk-2026-11-13.sql is run; match that composite target, same as every other
-        // org_config upsert in the codebase (see saveOrgConfig's own comment, src/lib/supabase.js).
-        supabase.from('org_config').upsert({ key: sbKey, data: next }, { onConflict: 'key,tenant_id' }).catch(() => {});
-      }
-      return next;
+    const key = String(loc);
+    const put = (all) => ({ ...(all || {}), [key]: { ...((all || {})[key] || {}), [field]: value } });
+    saveManual(selYear, selMonth, put(loadManual(selYear, selMonth)));
+    setManual(put);
+    if (!supabase) return;
+    saveQueue.current = saveQueue.current.then(async () => {
+      const ok = await saveTypedCell(supabase, selYear, selMonth, key, field, value);
+      setSaveError(ok ? '' : 'Your last typed number is saved on this device only. Check your connection and type it again.');
     });
   }, [selYear, selMonth, supabase]);
 
@@ -1094,12 +1154,10 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
   const doPrint = uCB(() => {
     openPrintWindow(
       `EOM Supervisor Summary — ${groupLabel} — ${monthLabel}`,
-      formatSupervisorHtml(rollup, storeData, { groupLabel, monthLabel, through: through?.text })
+      formatSupervisorHtml(rollup, storeData, { groupLabel, monthLabel, through: [through?.text, rollup?.typedCount > 0 && typedLine(rollup.typedCount)].filter(Boolean).join(' · ') })
     );
   }, [rollup, storeData, groupLabel, monthLabel, through]);
 
-  const meta = ds.monthlyTargetsMeta;
-  const mtLoaded = !!(meta?.year);
   // Same manual-only blind spot as hasFOB above (computeStoreEOM) — this header banner also
   // ignored the auto-pulled qsr_fob stream (ds.qsrFobRows), so it could read "No FOB data" while
   // stores below it were showing real cloud-sourced actuals.
@@ -1124,9 +1182,11 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
         h('div', { style: { fontSize: '11px', color: muted, marginTop: '3px', display: 'flex', gap: '12px', flexWrap: 'wrap' } },
           h('span', null, storeData.length + ' stores'),
           through && h('span', { style: { color: through.complete ? grn : amber, fontWeight: 600 } }, through.text),
-          mtLoaded
-            ? h('span', { style: { color: grn } }, '✓ Monthly Targets: ' + MONTH_SHORT[meta.month-1] + ' ' + meta.year)
-            : h('span', { style: { color: amber } }, '○ No monthly targets loaded'),
+          storeData.some(s => s.hasTargets)
+            ? h('span', { style: { color: grn } }, '✓ Targets: ' + monthLabel)
+            : h('span', { style: { color: amber } }, '○ No ' + monthLabel + ' targets loaded'),
+          rollup?.typedCount > 0 && h('span', { style: { color: amber } }, typedLine(rollup.typedCount)),
+          saveError && h('span', { style: { color: red, fontWeight: 600 } }, saveError),
           fobLoaded
             ? h('span', { style: { color: grn } }, '✓ FOB data in session')
             : h('span', { style: { color: amber } }, '○ No FOB data — food cost actuals will be missing'),
@@ -1237,7 +1297,7 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
 
     // Legend
     h('div', { className: 'eom-no-print', style: { marginTop: '16px', fontSize: '10px', color: muted, display: 'flex', gap: '16px', flexWrap: 'wrap' } },
-      h('span', null, '🟡 Yellow cells = manual entry required'),
+      h('span', null, '🟡 Yellow cells can be typed over; a solid outline means the number was typed in'),
       h('span', null, '✓ Green = at/under projection'),
       h('span', null, '⚠ Amber = slight variance'),
       h('span', null, '✗ Red = significant over-projection'),

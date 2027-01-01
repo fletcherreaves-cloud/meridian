@@ -54,9 +54,9 @@ async function render(ds, period) {
 }
 
 describe('EOM Supervisor over the frozen Operations Report pull', () => {
-  it('November OT hours sum the whole month: QSRSoft pull Nov 1-17 + Operations Report email Nov 18-30', async () => {
+  it('November OT hours sum the whole month from the Operations Report, not the retired pull', async () => {
     const txt = await render({ opsLaborRows: NOV_OPS_LABOR, opsCashRows: NOV_OPS_CASH, ctrlRows: NOV_CTRL }, '2026-11');
-    expect(txt).toContain('43.00');      // 17 x 1h + 13 x 2h  (was 17.00: Nov 1-17 only)
+    expect(txt).toContain('60.00');      // 30 x 2h. Report first since 2027-01-01: the pull's last day (Nov 17) was a partial stub
     expect(txt).not.toContain('17.00');
   });
 
