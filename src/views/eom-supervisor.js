@@ -29,7 +29,8 @@ import * as React from 'react';
 import { STORE_NAMES, sNameC, DEF_SETTINGS, activeStoreLocs } from '../constants.js';
 import { loadEbosMonthlyByStore } from '../lib/supabase.js';
 import { ledgerNote } from '../lib/ebos-ledger-fallback.js';
-import { metricAvg, metricSeries } from '../engine/metric-source.js';
+import { metricRate, metricSeries } from '../engine/metric-source.js';
+import { currentFobRows } from '../engine/fob-current.js';
 import { fobSnapshotByStore } from '../engine/eom-inventory.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { printHtml } from '../utils/print-html.js';
@@ -122,13 +123,13 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
   const projLaborPct = (mtOK && (resolveLaborTarget(mt) ?? mt.tLabor)) || null; // #164: routed through the named resolver, same fallback kept
   const projOpSup    = (mtOK && mt.tOpSupply)                || null;
 
-  // Actuals from FOB rows (monthly report, one row per store per period)
-  const fobRow = (ds.fobRows || []).find(r =>
+  // Actuals from FOB rows (monthly report). A month can hold several uploads, one per day it was run: use the latest.
+  const fobRow = (ds.fobRows || []).filter(r =>
     String(r.loc) === locStr &&
     r.date instanceof Date &&
     r.date.getFullYear() === selYear &&
     r.date.getMonth() + 1 === selMonth
-  );
+  ).reduce((a, r) => (!a || r.date > a.date ? r : a), null);
 
   // Labor rows for this store/month — daily rows from Labor Analysis upload.
   const monthLaborRows = (ds.laborRows || []).filter(r =>
@@ -179,7 +180,10 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
   // qsr_fob rows carry a 7-char zero-padded NSN (unlike ctrlRows/laborRows/etc., which are
   // unpadded like STORE_NAMES) — fobSnapshotByStore's output keys follow suit, so the lookup
   // must pad locStr to match, not strip it.
-  const autoFob    = fobSnapshotByStore(ds.qsrFobRows || [], pmKey)[locStr.padStart(7, '0')];
+  // currentFobRows (2027-01-01): qsr_fob rows since 2026-11-29 carry no product sales, so on their own they gave no percent and this
+  // screen fell back to partial sales. It fills month-to-date sales and adds the Operations Report's food sheet when that is newer,
+  // the same call the other month-end screens make.
+  const autoFob    = fobSnapshotByStore(currentFobRows(ds, ds.qsrFobRows || []), pmKey)[locStr.padStart(7, '0')];
   // EXACT dollar-weighted Punched Labor % (2026-08-03, replaces the %-blending approach below) —
   // Σ qsr_labor_summary.crew_labor_dollars ÷ qsr_fob's Product Sales snapshot. qsr_labor_summary
   // is a DAILY auto pull (unlike qsr_fob) with genuine per-day $ figures — crewLaborDollars is a
@@ -197,7 +201,9 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
     r.date instanceof Date && r.date.getFullYear() === selYear && r.date.getMonth() + 1 === selMonth);
   const _crewLaborDollarSum = _lsRows.reduce((s, r) => s + (Number(r.crew_labor_dollars) || 0), 0);
   const dollarWeightedLaborPct = (_crewLaborDollarSum > 0 && autoFob?.sales > 0 && coversMonth(_lsRows)) ? _crewLaborDollarSum / autoFob.sales : null;
-  const autoLaborPct = metricAvg(ds, locStr, monthRange, 'laborPct');   // punched %, auto-first (fallback)
+  // Labor dollars / sales for the month, not the average of each day's percent: December 2026 read 21.32% averaged, and the
+  // Operations Report's own $2,062,936 / $9,729,127 is 21.20%. metricRate only averages when most days have no dollars at all.
+  const autoLaborPct = metricRate(ds, locStr, monthRange, 'laborPct');   // punched %, auto-first (fallback)
   // EXACT Cash Over/Short $ (2026-08-03 follow-up — the metricSeries blend below still
   // under-counted for several stores). qsr_cash_sheet (ds.opsCashRows, the ops-pull's
   // "cash-sheet-extract" endpoint) is a genuine COMPLETE daily pull with its own
@@ -260,6 +266,14 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
   // days correctly — ctrlRows still wins for any day it actually covers, no regression there.
   const cashFromCtrl = autoCash;
 
+  // Last day each number covers, so a reader can tell a finished month from one still filling in.
+  const _lastDay = (series) => Object.keys(series).sort().pop() || null;
+  const through = {
+    food:  autoFob?.fobPct != null ? autoFob.asOf : (fobRow ? _isoDay(fobRow.date) : null),
+    labor: _lastDay(metricSeries(ds, locStr, monthRange, 'laborPct')),
+    cash:  _lastDay(autoCashSeries),
+  };
+
   // Manual overrides / inputs for this store
   const m            = manual[locStr] || {};
   const ebosOpSup    = ebosByLoc?.[locStr] != null ? Math.round(ebosByLoc[locStr] * 100) / 100 : null;
@@ -316,7 +330,7 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
     otHours, otDollar, laborXfers, laborUnclk,
     salesVar, fcVarPct, fobVarPct, laborVarPct, opSup$,
     fcVar$, fobVar$, laborVar$, laborAdjAmt, laborNewTotal,
-    totalShaded, pctImpact,
+    totalShaded, pctImpact, through,
     // Dispatch (2026-09-01): hasFOB gates the "FOB missing" warning banner, the "✓ FOB"/"○ FOB
     // missing" badge, AND the rollup's stores-to-include filter (S = ...hasFOB below) — all three
     // were false-positiving "missing" for stores with real, current AUTO-pulled FOB (autoFob)
@@ -329,6 +343,33 @@ function computeStoreEOM(loc, ds, manual, selYear, selMonth, ebosByLoc) {
     hasTargets: !!(projSales || projLaborPct),
     hasMonthlyTargets: !!(mtOK && mt.tFOBTotal),
   };
+}
+
+// ── How current the numbers are ───────────────────────────────────────────────
+function _isoDay(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+// One plain line for the header and the printout: "Food, labor and cash run through Dec 31". Stores that stop earlier are named.
+// `complete` is true only when every store's numbers reach the last day of the month.
+export function dataThroughLine(stores, selYear, selMonth) {
+  const end = `${selYear}-${String(selMonth).padStart(2, '0')}-${String(new Date(selYear, selMonth, 0).getDate()).padStart(2, '0')}`;
+  const day = k => `${MONTH_SHORT[+k.slice(5, 7) - 1]} ${+k.slice(8, 10)}`;
+  const byDay = new Map(), behind = [];
+  let complete = true, any = false;
+  for (const part of ['food', 'labor', 'cash']) {
+    const have = (stores || []).map(s => ({ name: s.name, k: s.through?.[part] || null }));
+    const last = have.reduce((a, x) => (x.k && (!a || x.k > a) ? x.k : a), null);
+    if (!last) { complete = false; continue; }
+    any = true;
+    if (last < end) complete = false;
+    (byDay.get(last) || byDay.set(last, []).get(last)).push(part);
+    for (const x of have) if (x.k !== last) { complete = false; behind.push(`${x.name} ${part} ${x.k ? `(${day(x.k)})` : '(none yet)'}`); }
+  }
+  if (!any) return null;
+  const list = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
+  const text = [...byDay].map(([k, parts]) => { const t = list(parts); return `${t[0].toUpperCase()}${t.slice(1)} through ${day(k)}`; }).join('. ');
+  const more = behind.length > 4 ? ` and ${behind.length - 4} more` : '';
+  return { text: behind.length ? `${text}. Behind: ${behind.slice(0, 4).join(', ')}${more}` : text, complete };
 }
 
 // ── Group rollup ──────────────────────────────────────────────────────────────
@@ -880,11 +921,11 @@ function eomBlockHtml(data, { isRollup, label } = {}) {
 // above for the full history). Pure function of the same rollup/storeData the live panel already
 // computed, so print can't disagree with what's on screen; the rollup block always renders (same
 // as the live "SUPERVISOR PATCH TOTAL" card), followed by one block per in-scope store.
-export function formatSupervisorHtml(rollup, storeData, { groupLabel, monthLabel } = {}) {
+export function formatSupervisorHtml(rollup, storeData, { groupLabel, monthLabel, through } = {}) {
   const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const list = storeData || [];
   let html = `<h1>EOM Supervisor Summary — ${esc(groupLabel || 'All Stores')}</h1>`;
-  html += `<div class="sub">${esc(monthLabel)} · ${list.length} location${list.length === 1 ? '' : 's'}</div>`;
+  html += `<div class="sub">${esc(monthLabel)} · ${list.length} location${list.length === 1 ? '' : 's'}${through ? ` · ${esc(through)}` : ''}</div>`;
   // One-time legend for the whole printed document (not repeated per block) — same marker the
   // live panel's bottom legend documents, explaining the Σ/blue-outline cells below.
   html += `<div class="sub"><span class="s-legend-mark">Σ Blue outline = counted in "Total of Shaded Boxes" (Food Over Base + Crew Labor New Total $ + Op Supplies)</span></div>`;
@@ -991,6 +1032,7 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
 
   // Rollup
   const rollup = uM(() => computeRollup(storeData), [storeData]);
+  const through = uM(() => dataThroughLine(storeData, selYear, selMonth), [storeData, selYear, selMonth]);
 
   // ── OP Supplies export (Note 5): every store's current op-supplies (eBOS MTD +
   // projected), sorted low→high by store number, for pasting into projections. ──
@@ -1052,9 +1094,9 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
   const doPrint = uCB(() => {
     openPrintWindow(
       `EOM Supervisor Summary — ${groupLabel} — ${monthLabel}`,
-      formatSupervisorHtml(rollup, storeData, { groupLabel, monthLabel })
+      formatSupervisorHtml(rollup, storeData, { groupLabel, monthLabel, through: through?.text })
     );
-  }, [rollup, storeData, groupLabel, monthLabel]);
+  }, [rollup, storeData, groupLabel, monthLabel, through]);
 
   const meta = ds.monthlyTargetsMeta;
   const mtLoaded = !!(meta?.year);
@@ -1081,6 +1123,7 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
           groupLabel + ' — ' + monthLabel),
         h('div', { style: { fontSize: '11px', color: muted, marginTop: '3px', display: 'flex', gap: '12px', flexWrap: 'wrap' } },
           h('span', null, storeData.length + ' stores'),
+          through && h('span', { style: { color: through.complete ? grn : amber, fontWeight: 600 } }, through.text),
           mtLoaded
             ? h('span', { style: { color: grn } }, '✓ Monthly Targets: ' + MONTH_SHORT[meta.month-1] + ' ' + meta.year)
             : h('span', { style: { color: amber } }, '○ No monthly targets loaded'),
