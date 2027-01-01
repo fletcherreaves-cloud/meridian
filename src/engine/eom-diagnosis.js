@@ -750,11 +750,14 @@ export function runDiagnosis({ store, storeName, period, asOf = new Date(), data
   const active = checks.filter(c => c.enabled).sort((a, b) => a.order - b.order);
   const findings = [];
   const ran = [], pending = [];
+  // data.screen (food-cost-screen.js, the owner's view only): item checks never see what the screen set aside. Impossible numbers are still checked on everything.
+  const screen = data.screen || null, allData = data;
+  if (screen) data = { ...data, variance: (data.variance || []).filter(v => !screen.quiet.has(String(v.wrin))), rawItems: (data.rawItems || []).filter(v => !screen.quiet.has(String(v.wrin))) };
   for (const c of active) {
-    const haveData = (c.requires || []).every(k => data[k] != null && (!Array.isArray(data[k]) || data[k].length));
+    const haveData = (c.requires || []).every(k => allData[k] != null && (!Array.isArray(allData[k]) || allData[k].length));
     if (!haveData || c.pending) { pending.push({ id: c.id, label: c.label, reason: c.pending ? 'awaiting data pull' : 'no data' }); continue; }
     try {
-      const got = c.run({ data, params: c.params || {}, period, asOf, store }) || [];
+      const got = c.run({ data: c.id === 'negative-usage' ? allData : data, params: c.params || {}, period, asOf, store }) || [];
       got.forEach(f => { f.checkLabel = c.label; findings.push(f); });
       ran.push({ id: c.id, label: c.label, count: got.length });
     } catch (e) { ran.push({ id: c.id, label: c.label, error: String(e && e.message || e) }); }
@@ -769,7 +772,8 @@ export function runDiagnosis({ store, storeName, period, asOf = new Date(), data
   return {
     store, storeName, period,
     findings,
-    variance: data.variance || [],          // full per-item list, for the tiered report
+    screen,
+    variance: allData.variance || [],       // full per-item list, for the tiered report
     ran, pending,
     totalDollars: findings.reduce((s, f) => s + (f.dollars || 0), 0),
     actionItems,
@@ -799,6 +803,8 @@ export const INTEGRITY_CHECK_IDS = new Set([
 // (c) Missed/uncounted items — see formatDiagnosisReport's mode==='recap' branch. These three
 // tunables are exported so a test can pin the exact cap/exclusion behavior without hard-coding
 // magic numbers in two places (the mode==='full' Top-5 stays a literal 5, untouched).
+// Checks that name a cause for an item. The screened report asks a question about the item instead.
+const SCREENED_OUT = new Set(['unrealistic-over', 'uom-sanity', 'protein-meals', 'bib-yield']);
 export const RECAP_RECOUNT_CAP = 10; // Recount Candidates — Food-only, raised from the old shared Top-5 cap
 export const RECAP_WASTE_FLAG_CAP = 8; // Waste flags — owner's own "sensible cap, 5-10" range
 // waste-patterns/waste-session are manager-attribution BY DESIGN (per-manager $ share; a named
@@ -923,6 +929,8 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
   // Manager-first re-tiering (Notes 36 #3): the CURRENT count's actionable items are loud;
   // items whose variance is LOCKED by an early-period count (recount won't recover the $) are
   // rolled up quietly — present, not lost, but not competing for a busy manager's attention.
+  // Screened (owner's view, food-cost-screen.js): the item lists below are replaced by what the screen kept, as questions, plus what it set aside and why.
+  const screen = mode === 'full' ? result.screen : null;
   const isLocked = v => (recountByWrin[v.wrin] || '').startsWith('early');
   const focus = V.filter(v => !isLocked(v)).sort((a, b) => Math.abs(b.dolDiff) - Math.abs(a.dolDiff));
   const context = V.filter(v => isLocked(v)).sort((a, b) => Math.abs(b.dolDiff) - Math.abs(a.dolDiff));
@@ -1154,7 +1162,7 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
       raw:   ['Cut', 'tighten raw-waste discipline — log what was actually tossed, not a nightly guess'],
       comp:  ['Cut', 'tighten completed-product waste discipline + verify waste logging'],
       cond:  ['Tighten', 'audit condiment portioning + dispenser calibration'],
-      statv: ['Investigate', 'reconcile counted-vs-theoretical usage — recount the biggest movers, check receiving/transfers'],
+      statv: screen ? ['Check', 'start with the questions below'] : ['Investigate', 'reconcile counted-vs-theoretical usage — recount the biggest movers, check receiving/transfers'],
     };
     for (const oc of overComps) {
       const a = compAction[oc.key]; if (!a) continue;
@@ -1165,7 +1173,11 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
     }
   }
   doNow.sort((a, b) => b.score - a.score);
-  if (doNow.length >= 5) {
+  if (screen) {
+    const first = doNow.filter(d => !d.wrin);
+    if (first.length) L.push('## Do first', '', ...first.map((d, i) => `${i + 1}. ${d.text}`), '');
+    L.push(...screen.lines);
+  } else if (doNow.length >= 5) {
     L.push('## ✅ Top 5 — do these now · Food & Condiment (best shot at improving this result)', '');
     doNow.slice(0, 5).forEach((d, i) => L.push(`${i + 1}. ${d.text}`));
     L.push('', '_Cut-and-dry, focused on the profit-driver classes: knock these out, then **re-run the diagnosis** to see what changed. Full analysis (all classes) below._', '');
@@ -1308,7 +1320,7 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
 
   // ── SECOND-LOOK SIGNALS — the integrity/pattern family, grouped + framed verify-not-accuse ──
   {
-    const intgAll = (result.findings || []).filter(f => INTEGRITY_CHECK_IDS.has(f.checkId));
+    const intgAll = (result.findings || []).filter(f => INTEGRITY_CHECK_IDS.has(f.checkId) && !(screen && SCREENED_OUT.has(f.checkId)));
     // Small negative balances are noise one at a time: one line, not a list.
     const isSmallNeg = f => f.checkId === 'negative-onhand' && Math.abs(f.dollars || 0) < threshold;
     const smallNeg = intgAll.filter(isSmallNeg).sort((a, b) => Math.abs(b.dollars || 0) - Math.abs(a.dollars || 0));
@@ -1403,6 +1415,7 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
 
   if (!V.length) { L.push('_No items exceed the threshold — count looks clean._'); return L.join('\n'); }
 
+  if (!screen) {
   // ── FOCUS NOW (loud) — the short list a manager acts on this count ──
   L.push('## 👉 Focus now', '');
   if (focus.length) {
@@ -1448,8 +1461,10 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
     L.push(`_${top3}${context.length > 3 ? ` · +${context.length - 3} more` : ''}_`, '');
   }
 
+  }
+
   // ── Systemic patterns (compact) ──
-  const systemic = findings.filter(f => ['protein-meals', 'bib-yield', 'waste-patterns', 'yields', 'incomplete-count', 'fob-components'].includes(f.checkId));
+  const systemic = findings.filter(f => !(screen && SCREENED_OUT.has(f.checkId)) && ['protein-meals', 'bib-yield', 'waste-patterns', 'yields', 'incomplete-count', 'fob-components'].includes(f.checkId));
   if (systemic.length) {
     L.push('## 🛠️ Systemic patterns', '');
     systemic.forEach(f => L.push(`- **${f.title}** — ${f.detail}`));
@@ -1457,7 +1472,7 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
   }
 
   // ── Portioning watch — actual-vs-standard yield (CoachQ-style over-portioning fingerprint) ──
-  const portio = V.filter(v => overPortioned(v)).sort((a, b) => (yieldPct(a) || 1) - (yieldPct(b) || 1));
+  const portio = screen ? [] : V.filter(v => overPortioned(v)).sort((a, b) => (yieldPct(a) || 1) - (yieldPct(b) || 1));
   if (portio.length) {
     L.push('## 🎚️ Portioning watch — running below standard yield', '');
     portio.slice(0, 12).forEach(v => {
@@ -1597,9 +1612,11 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
     items.forEach(v => { const tags = causeTags(v); L.push(`- **${v.descr || v.wrin}** (${money(v.dolDiff)}, ${dir(v)}) — ${tags.length ? tags.join('; ') : 'recount + verify waste logging'}`); });
     L.push('');
   };
+  if (!screen) {
   tier('🔴 CRITICAL — immediate ( ≥ $200 )', 200, null);
   tier('🟠 HIGH — within 24h ( $100–$199 )', 100, 200);
   tier('🟡 MODERATE — within 24–48h ( $50–$99 )', threshold, 100);
+  }
 
   if ((result.pending || []).length) L.push('_Checks awaiting data: ' + result.pending.map(p => p.label).join(', ') + '._');
   return L.join('\n');
