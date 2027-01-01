@@ -8,7 +8,7 @@ import { buildEomLevels, sortItems, crewName, casesText, packHistory, unpackHist
 import { runDiagnosis, formatDiagnosisReport } from '../engine/eom-diagnosis.js';
 import { buildEomReport } from '../engine/eom-report-build.js';
 import { diagnoseIncompleteCount } from '../engine/eom-inventory.js';
-import { EomLevels, levelText } from '../views/eom-levels-view.js';
+import { EomLevels, levelText, pagesText, pagesToCopy } from '../views/eom-levels-view.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const P = '2026-12', PRIOR = ['2026-09', '2026-10', '2026-11'], LAST_DAY = new Date(2026, 11, 31, 19, 0);
@@ -157,6 +157,19 @@ describe('the screen', () => {
     show({ levels: build({ history: null }), loading: true });
     expect(el.textContent).toMatch(/Checking past months/);
     click('Everything'); expect(el.textContent).toMatch(/FULL REPORT HERE/);
+  });
+  it('copy and print take every page opened, in order, and the one on screen', () => {
+    const lv = build(), ids = (seen, d) => pagesText(lv, seen, d, 'THE FULL REPORT').map(p => p.id);
+    expect(ids([], 'everything')).toEqual(['everything']);
+    expect(ids(['start'], 'start')).toEqual(['start']);
+    expect(ids(['patterns', 'glance'], 'start')).toEqual(['start', 'patterns']);   // Start here repeats Glance, so it covers it
+    expect(ids(['glance'], 'patterns')).toEqual(['glance', 'patterns']);
+    const t = pagesToCopy(pagesText(lv, ['glance', 'start'], 'everything', 'THE FULL REPORT'));
+    expect(t).toMatch(/0\.21 points over your target[\s\S]*Quarter patties[\s\S]*THE FULL REPORT$/);
+  });
+  it('the Start here page carries the whole list, not just the item on screen, and all of Glance', () => {
+    const lv = build(); for (const t of [lv.headline, lv.wayBack, lv.good].filter(Boolean)) expect(lv.start).toContain(t);
+    for (const a of lv.actions) expect(lv.start).toContain(a.title);
   });
   it('copy and print use the depth that is open', () => {
     show({ levels: build() });

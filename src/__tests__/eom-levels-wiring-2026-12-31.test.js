@@ -86,6 +86,19 @@ describe('month-end screen uses one set of pages', () => {
       act(() => root.unmount()); container.remove(); ({ container, root } = mountRoot());
     }
   });
+  it('popup: Copy picks up each page as it is opened', async () => {
+    let got = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { got = t; } } });
+    await renderPanel(root, { userRole: 'admin' });
+    await click(container, '🔬 Diagnose');
+    expect(document.body.textContent).toMatch(/Copy and Print include: Everything/);
+    await click(document.body, 'Start here');
+    await click(document.body, 'Copy');
+    expect(got).toMatch(/Quarter patties/); expect(got).not.toMatch(/FOB Variance Analysis|Short every month/);
+    await click(document.body, 'Patterns'); await click(document.body, 'Everything');
+    expect(document.body.textContent).toMatch(/Copy and Print include: Start here, Patterns, Everything/);
+    await click(document.body, 'Copy');
+    expect(got).toMatch(/Quarter patties[\s\S]*Short every month[\s\S]*FOB Variance Analysis/);
+  });
   it('store message opens on Start here and lists only the new item', async () => {
     await renderPanel(root, { userRole: 'admin' });
     await click(container, '✉️ Draft');

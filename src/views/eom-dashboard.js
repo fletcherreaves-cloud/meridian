@@ -47,7 +47,7 @@ import { currentFobRows } from '../engine/fob-current.js';
 import { runDiagnosis, formatDiagnosisReport, applyChecksConfig, checksConfig, fobComponentDeltas } from '../engine/eom-diagnosis.js';
 import { buildEomLevels, levelForAltitude, packHistory, plainText } from '../engine/eom-levels.js';
 import { altitudeForRole } from '../engine/curated-home.js';
-import { EomLevels, levelText } from './eom-levels-view.js';
+import { EomLevels, openedPages, pagesText, pagesToCopy } from './eom-levels-view.js';
 import { metricSeries, metricSumRatio } from '../engine/metric-source.js';
 import { streamByKey, severityColor } from '../engine/stream-freshness.js';
 import { buildEomDigest, classStatusesFromProgress, DIGEST_CLASS_ORDER, DIGEST_CLASS_LABELS, UNASSIGNED_KEY } from '../engine/eom-digest.js';
@@ -170,8 +170,8 @@ function downloadFile(content, filename, mime = 'text/csv') {
 const csvCell = v => v == null ? '""' : (typeof v === 'number' ? v : '"' + String(v).replace(/"/g, '""') + '"');
 
 // Open the diagnosis report in a print window (→ PDF via the browser print dialog).
-// `plain` = one of the short depths: its text already opens with the store and month, so the report banner is left off and it stays on one page.
-function printDiagnosis(name, period, reportText, { plain = false } = {}) {
+// `pages` = pagesText(): each depth starts on its own sheet. The short ones already open with the store and month, so only the full report gets the banner.
+function printDiagnosis(name, period, pages) {
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   // Render the SAME markdown the on-screen modal shows (mdToHtml) instead of dumping raw
   // markdown into a <pre> — so Print/PDF matches the formatted report incl. tables + chips
@@ -193,9 +193,9 @@ function printDiagnosis(name, period, reportText, { plain = false } = {}) {
     .chip-good{background:#eafaf0;border-color:#4caf78;color:#1f7a44}
     .chip-info{background:#eef4fb;border-color:#5b9bd5;color:#2f5f8f}
     @media print{@page{margin:0.6in}}</style></head><body>
-    ${plain ? '' : `<h1>EOM Food-Cost Diagnosis — ${esc(name)}</h1>
+    ${pages.map((g, n) => `<section${n ? ' style="break-before:page"' : ''}>${g.id !== 'everything' ? '' : `<h1>EOM Food-Cost Diagnosis — ${esc(name)}</h1>
     <div class="sub">Period ${esc(period)} · generated ${new Date().toLocaleString()}</div>`}
-    <div class="rpt">${mdToHtml(reportText)}</div></body></html>`;
+    <div class="rpt">${mdToHtml(g.md)}</div></section>`).join('')}</body></html>`;
   printHtml(html);
 }
 const money = v => fmtMoney(v, { cents: 'never' });
@@ -1862,6 +1862,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   const [diag, setDiag] = useState(null); // { name, result, report } for the diagnosis modal
   const [diagCopied, setDiagCopied] = useState(false);
   const [diagDepth, setDiagDepth] = useState('everything'); // which depth of the report is open (eom-levels.js LEVELS)
+  const [diagSeen, setDiagSeen] = useState([]); // depths opened in this popup; Copy and Print include them all
   const [myDepth, setMyDepth] = useState('glance');
   const [dispByWrin, setDispByWrin] = useState({}); // #38 verify-&-clear: wrin -> disposition
   const [dispBusy, setDispBusy] = useState(null);   // wrin currently saving
@@ -3290,7 +3291,9 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   // Run the full diagnosis engine for one store from the cloud streams.
   const openDiag = useCallback((loc, name, components) => {
     const result = buildDiagResult(loc, name, components);
-    setDiagCopied(false); setDiagDepth(userRole ? levelForAltitude(altitudeForRole(userRole)) : 'everything');
+    const first = userRole ? levelForAltitude(altitudeForRole(userRole)) : 'everything';
+    // The full report is where some people start, not a page they chose, so it only joins Copy/Print while it is open or once it is clicked.
+    setDiagCopied(false); setDiagDepth(first); setDiagSeen(first === 'everything' ? [] : [first]);
     // Report opts (count-integrity never/early/stale, case sizes, self-serve, FOB one-liner inputs).
     const opts = diagOptsFor(loc, components);
     const { incomplete, caseSzByWrin } = opts;
@@ -3314,6 +3317,14 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
       setDiag(prev => (prev && prev.loc === loc) ? { ...prev, history: { rows: [], periods: histPeriods } } : prev);
     });
   }, [buildDiagResult, diagOptsFor, period, userRole]);
+  // Opened before this month's sales finished loading: the FOB % was blank then, so redo the numbers once the store has one. Same page stays open.
+  useEffect(() => {
+    if (!diag || diag.fob?.fobPct != null) return;
+    const c = (allRows.find(r => unpad(r.loc) === unpad(diag.loc)) || {}).components;
+    if (!c || c.fobPct == null) return;
+    const result = buildDiagResult(diag.loc, diag.name, c), opts = diagOptsFor(diag.loc, c);
+    setDiag(d => d && d.loc === diag.loc ? { ...d, result, opts, report: formatDiagnosisReport(result, opts), fob: c } : d);
+  }, [allRows, diag]); // eslint-disable-line react-hooks/exhaustive-deps
   const diagLevels = useMemo(() => diag ? levelsFor(diag.loc, diag.result, diag.opts) : null, [diag && diag.result, diag && diag.opts, levelsFor]);
 
   // #38 verify-&-clear: record a manager's decision for one obsolete/inactive item (optimistic +
@@ -3373,9 +3384,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
 
   const copyDiag = useCallback(async () => {
     if (!diag) return;
-    const t = levelText(diagLevels, diagDepth);
-    try { await navigator.clipboard.writeText(t ? plainText(t) : diag.report); setDiagCopied(true); } catch { setDiagCopied(false); }
-  }, [diag, diagLevels, diagDepth]);
+    try { await navigator.clipboard.writeText(pagesToCopy(pagesText(diagLevels, diagSeen, diagDepth, diag.report))); setDiagCopied(true); } catch { setDiagCopied(false); }
+  }, [diag, diagLevels, diagSeen, diagDepth]);
 
   // Change Monitor "Copy report" (dispatch-226.md Task 4) -- narrative markdown of the SAME
   // ledgerScopeDiff() output the panel above already renders, and the SAME shape SAGE's
@@ -4424,9 +4434,9 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
 
     // diagnosis modal — the detailed report + action items (owner downloads/attaches to email)
     diag && h(ModalShell, {
-      title: `🔬 Food-Cost Diagnosis — ${diag.name}`, onClose: () => setDiag(null), maxWidth: 720, closeOnBackdrop: true,
+      title: `🔬 Food-Cost Diagnosis — ${diag.name}`, onClose: () => setDiag(null), maxWidth: 720, closeOnBackdrop: true, bodyStyle: { padding: '14px 18px' },
     },
-        h(EomLevels, { levels: diagLevels, depth: diagDepth, onDepth: setDiagDepth, loading: !priorVar },
+        h(EomLevels, { levels: diagLevels, depth: diagDepth, onDepth: d => { setDiagDepth(d); setDiagSeen(s => s.includes(d) ? s : [...s, d]); setDiagCopied(false); }, loading: !priorVar },
         div({ style: { fontSize: '12px', color: 'var(--text3)', marginBottom: '10px' } }, diag.result.summary),
         // Count timing (#45) — the LAST count date's start→end + duration (owner: the final count is
         // the meaningful one; mid-cycle counts telescope out of the EOM result).
@@ -4496,13 +4506,14 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         diag.result.pending.length > 0 && (!userRole || altitudeForRole(userRole) === 'district') && div({ style: { marginTop: '10px', fontSize: '11px', color: 'var(--text3)' } },
           'Awaiting data: ' + diag.result.pending.map(p => p.label).join(' · '))),
 
-        div({ style: { display: 'flex', gap: '10px', marginTop: '12px', alignItems: 'center' } },
+        div({ style: { fontSize: '12px', color: 'var(--text3)', marginTop: '14px' } }, `Copy and Print include: ${openedPages(diagSeen, diagDepth).map(l => l.label).join(', ')}`),
+        div({ style: { display: 'flex', gap: '10px', marginTop: '8px', alignItems: 'center', flexWrap: 'wrap' } },
           h('button', {
-            onClick: copyDiag,
+            onClick: copyDiag, disabled: !priorVar && diagDepth !== 'everything',
             style: { background: '#f5bc00', color: '#1a1400', border: 'none', borderRadius: '6px', padding: '8px 14px', fontWeight: 700, cursor: 'pointer', fontSize: '13px' },
-          }, diagCopied ? '✓ Copied' : diagDepth === 'everything' ? 'Copy report' : 'Copy this page'),
+          }, diagCopied ? '✓ Copied' : 'Copy'),
           h('button', {
-            onClick: () => { const t = levelText(diagLevels, diagDepth); printDiagnosis(diag.name, period, t || diag.report, { plain: !!t }); },
+            onClick: () => printDiagnosis(diag.name, period, pagesText(diagLevels, diagSeen, diagDepth, diag.report)), disabled: !priorVar && diagDepth !== 'everything',
             style: { background: 'none', color: 'var(--text2)', border: '1px solid var(--bdr2)', borderRadius: '6px', padding: '8px 14px', fontWeight: 600, cursor: 'pointer', fontSize: '13px' },
           }, '🖨 Print / PDF'),
           diagDepth === 'everything' && h('button', {

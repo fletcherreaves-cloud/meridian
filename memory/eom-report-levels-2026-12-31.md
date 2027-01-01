@@ -12,7 +12,7 @@ email that is highly abbreviated ... figure out how to make all of this play nic
 | Patterns | supervisors: what to coach | store message toggle "Patterns" |
 | Everything | the full `formatDiagnosisReport` output | unchanged, names included |
 
-Each role opens at its own depth (`levelForAltitude`); anyone can open the next. Copy and Print use the open depth.
+Each role opens at its own depth (`levelForAltitude`); anyone can open the next. Copy and Print include every depth opened in that popup plus the one on screen (owner, 2026-12-31), and the popup names them above the buttons; someone who starts at Everything gets it only while it is open or once they click it.
 
 ## Rules and what they were measured on
 All 27 stores, Sep to Dec 2026, `qsr_variance_stat` via the Management API.

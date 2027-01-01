@@ -3,7 +3,7 @@
 // Used by the Food-Cost Diagnosis popup and the GM's own "My Store" tab. The store message and the shared link print the same `levels` text.
 import * as React from 'react';
 import { mdToHtml } from '../utils/markdown.js';
-import { LEVELS } from '../engine/eom-levels.js';
+import { LEVELS, plainText } from '../engine/eom-levels.js';
 import { Eyebrow, SegmentedPills } from '../components/PersonBadge.js';
 
 const { useState, useEffect } = React;
@@ -16,6 +16,12 @@ const line = { fontSize: '14.5px', lineHeight: 1.5, color: 'var(--text2)', margi
 
 // The text that Copy and Print use for a depth; null = the full report, which the caller owns.
 export const levelText = (levels, depth) => !levels ? null : depth === 'glance' ? levels.glance : depth === 'start' ? levels.start : depth === 'patterns' ? levels.patterns : null;
+
+// Copy and Print take every depth the person has opened, in page order, plus the one on screen now.
+export const openedPages = (seen, depth) => LEVELS.filter(l => l.id === depth || (seen || []).includes(l.id));
+// [{ id, label, md }] for those pages; `full` is the whole report's own text. Start here opens with every line of Glance, so the two share one sheet.
+export const pagesText = (levels, seen, depth, full) => openedPages(seen, depth).filter((l, _, all) => l.id !== 'glance' || !all.some(x => x.id === 'start')).map(l => ({ ...l, md: l.id === 'everything' ? full : levelText(levels, l.id) })).filter(l => l.md);
+export const pagesToCopy = pages => pages.map(l => l.id === 'everything' ? l.md : plainText(l.md)).join('\n\n----------\n\n');
 
 export function EomLevels({ levels, depth, onDepth, loading = false, children }) {
   const [n, setN] = useState(0);
