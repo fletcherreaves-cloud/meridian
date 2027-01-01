@@ -9,7 +9,7 @@ import { mdToHtml } from '../utils/markdown.js';
 import { fobComponentDeltas } from '../engine/eom-diagnosis.js';
 import { DEFAULT_TARGETS } from '../constants.js';
 
-const { useState, useEffect, useCallback } = React;
+const { useState, useEffect, useCallback, useRef } = React;
 const unpad = (l) => String(l || '').replace(/^0+/, '') || String(l || '');
 
 const h = React.createElement;
@@ -82,6 +82,7 @@ export function EomShareView({ token }) {
   const [refreshing, setRefreshing] = useState(false);
   const [live, setLive] = useState(null);       // { recapMd, fullMd, fob, syncedAsOf } from a live rebuild
   const [refreshedAt, setRefreshedAt] = useState(null);
+  const levelsRef = useRef(null);   // the link's copy of past months, so a refresh rebuilds the same "Start here" page
 
   // Pull the freshest scoped rows + rebuild the report. Best-effort — on any failure the frozen
   // snapshot stays. Reused by the initial auto-refresh and the manual 🔄 button.
@@ -89,7 +90,7 @@ export function EomShareView({ token }) {
     setRefreshing(true);
     try {
       const r = await refreshSharedEom(token);
-      const built = r && !r.error ? (await import('../engine/eom-share-live.js')).buildSharedReport(r) : null;
+      const built = r && !r.error ? (await import('../engine/eom-share-live.js')).buildSharedReport(r, { levels: levelsRef.current }) : null;
       if (built) { setLive(built); setRefreshedAt(new Date()); }
     } catch { /* keep frozen */ }
     setRefreshing(false);
@@ -107,7 +108,7 @@ export function EomShareView({ token }) {
       // createWeeklyShare), which would make that query meaningless -- so only call it when the
       // period actually looks like a real EOM period. This is the ONE thing that distinguishes an
       // EOM link from a Count Cycle link; no new column, no edge-function change, no redeploy.
-      else { setData(r); if (isMonthlyPeriod(r?.period)) doRefresh(); }   // paint frozen instantly, then refresh to live (EOM links only)
+      else { levelsRef.current = (r.fob && r.fob.levels) || null; setData(r); if (isMonthlyPeriod(r?.period)) doRefresh(); }   // paint frozen instantly, then refresh to live (EOM links only)
       setLoading(false);
     }).catch(e => { if (on) { setErr(String(e?.message || e)); setLoading(false); } });
     return () => { on = false; };

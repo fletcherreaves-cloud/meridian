@@ -140,7 +140,7 @@ describe('mode-init bug fix — singleStoreLoc must win over a legacy initialMod
     expect(text).toMatch(/My Store/);
     // The pre-fix behavior would have shown the Scoreboard's own body/heading with no "My Store"
     // tab button present to click back to it -- assert the recap intro line renders instead.
-    expect(text).toMatch(/EOM recap/);
+    expect(text).toMatch(/month-end food cost · where you stand/);
     document.body.innerHTML = '';
   });
 

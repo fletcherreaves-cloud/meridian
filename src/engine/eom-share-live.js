@@ -13,7 +13,7 @@ import { DEFAULT_TARGETS, unpadLoc } from '../constants.js';
 const day = (d) => new Date(String(d).slice(0, 10) + 'T00:00:00');
 
 // resp = the eom-share function's `refresh` answer. Returns null when there is nothing to build from, so the caller keeps the snapshot.
-export function buildSharedReport(resp) {
+export function buildSharedReport(resp, { levels = null } = {}) {
   const live = resp && resp.live; if (!live) return null;
   const loc = resp.loc, period = resp.period, L = String(unpadLoc(String(loc)));
   // An older deployed function sends none of the uploaded-file fields; every one defaults to empty.
@@ -31,7 +31,7 @@ export function buildSharedReport(resp) {
     rawItems: mergeRawItemRows(live.rawItems || [], live.rawItemsUploaded || []),
     selfServeTower: !!live.selfServeTower,
     targets: { ...(DEFAULT_TARGETS[L] || {}), ...(resp.monthlyOverride || {}) },
-    exception: live.exception || null, checks: DEFAULT_CHECKS,
+    exception: live.exception || null, checks: DEFAULT_CHECKS, levels,
   });
   return { recapMd: built.recapMd, fullMd: built.fullMd, fob: components, syncedAsOf: resp.syncedAsOf || null, monthlyOverride: resp.monthlyOverride || null };
 }

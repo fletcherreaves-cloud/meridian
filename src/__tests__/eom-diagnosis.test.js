@@ -183,7 +183,8 @@ describe('runDiagnosis — editable check registry', () => {
     const res = runDiagnosis({ store: '1', storeName: 'Tecumseh', period: '2026-07', data: { rawItems } });
     const full = formatDiagnosisReport(res, {});
     // ONE rolled-up header naming the count + manager, not four repeated "Recount swing:" paragraphs.
-    expect(full).toMatch(/Recount swings — 4 items, single counter \(Marlena F\)/);
+    expect(full).toMatch(/Recount swings — 4 items, one person counted them all/); // the report never names who (2026-12-31)
+    expect(full).not.toMatch(/Marlena/);
     expect((full.match(/A recount swing this large/g) || []).length).toBe(1); // coaching appears once
     expect(full).toMatch(/McNuggets \(\$600 swing ↔\)/);                            // compact item list (600 = 300→-300 delta)
     // 2026-08-31 fix: one item per line, not a single run-on "A · B · C · D" paragraph -- would
