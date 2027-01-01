@@ -8310,21 +8310,21 @@ const _varHistCache = new Map(); // periodsKey -> { at, rows }
 // Sign-out wipe (device-cache.js): these TTL caches hold the signed-in user's rows and would otherwise be served to the next user in the same page load.
 onDeviceCacheClear(() => { _drilldownAuditCache.clear(); _onHandCache.clear(); _varHistCache.clear(); _closeBaselines.clear(); });
 const _VARHIST_TTL = 5 * 60 * 1000;
-export async function loadQsrVarianceHistoryAll({ periods = [], locs = null } = {}) {
+export async function loadQsrVarianceHistoryAll({ periods = [], locs = null, usage = false } = {}) {
   if (!supabase || !periods.length) return [];
   const norm = s => String(s || '').replace(/^0+/, '') || String(s || '');
   const locSet = locs && locs.length ? new Set(locs.map(norm)) : null;
-  const key = [...periods].sort().join(',');
+  const key = [...periods].sort().join(',') + (usage ? '|usage' : '');
   const hit = _varHistCache.get(key);
   let rows;
   if (hit && (Date.now() - hit.at) < _VARHIST_TTL) {
     rows = hit.rows;
   } else {
     const data = await fetchAll((from, to) => supabase.from('qsr_variance_stat')
-      .select('loc,period,wrin,cls,descr,variance,dol_diff').in('period', periods).range(from, to), 1000, 'qsr_variance_stat');
+      .select('loc,period,wrin,cls,descr,variance,dol_diff' + (usage ? ',exp_usage' : '')).in('period', periods).range(from, to), 1000, 'qsr_variance_stat');
     rows = (data || []).map(r => ({
       loc: String(parseInt(r.loc, 10)), period: r.period, wrin: r.wrin, cls: r.cls, descr: r.descr,
-      variance: r.variance, dolDiff: r.dol_diff,
+      variance: r.variance, dolDiff: r.dol_diff, ...(usage ? { expUsage: r.exp_usage } : {}),
     }));
     _varHistCache.set(key, { at: Date.now(), rows });
   }

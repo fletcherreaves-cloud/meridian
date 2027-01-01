@@ -63,7 +63,7 @@ export function crewName(descr, wrin) {
 }
 const isRetired = d => /\((obsolete|deactivated)/i.test(String(d || ''));
 const isDrink = d => FOUNTAIN_ROLLUP_RE.test(String(d || ''));
-const family = w => String(w || '').slice(0, 5);
+export const family = w => String(w || '').slice(0, 5);
 
 // "4 and a half cases", "14 cases", "about 30 pieces". Under half a case reads better in dollars alone, so it returns ''.
 export function casesText(units, caseSz) {

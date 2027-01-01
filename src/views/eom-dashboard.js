@@ -48,6 +48,8 @@ import { runDiagnosis, formatDiagnosisReport, applyChecksConfig, checksConfig, f
 import { buildEomLevels, levelForAltitude, packHistory, plainText } from '../engine/eom-levels.js';
 import { altitudeForRole } from '../engine/curated-home.js';
 import { EomLevels, openedPages, pagesText, pagesToCopy } from './eom-levels-view.js';
+import { indexHistory, everywhereItems, screenStore, districtShortList, priorPeriods, SCREEN } from '../engine/food-cost-screen.js';
+import { ScreenSwitch, DistrictListModal, districtCsvRows, districtPrintHtml } from './food-cost-screen-view.js';
 import { metricSeries, metricSumRatio } from '../engine/metric-source.js';
 import { streamByKey, severityColor } from '../engine/stream-freshness.js';
 import { buildEomDigest, classStatusesFromProgress, DIGEST_CLASS_ORDER, DIGEST_CLASS_LABELS, UNASSIGNED_KEY } from '../engine/eom-digest.js';
@@ -1739,7 +1741,7 @@ export function SummaryTiles({ mode, summary, cycleSummary, classSummary, inWind
 // accessible_locs (Settings/user management) to grant broader access, no new toggle needed.
 const SINGLE_STORE_ROLES = new Set(['gm', 'sm_am_dm', 'manager']);
 
-export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, initialStore, userRole, accessibleLocs, onOpenModal }) {
+export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, initialStore, userRole, accessibleLocs, onOpenModal, ownerPreview = false }) {
   // The signed-in GM/SM-AM-DM's own store, resolved from their profile's accessible_locs (the
   // established RBAC scoping field, per CLAUDE.md — this is the first client-side reader of it;
   // see App.js's profile fetch). Only resolves for a SINGLE-STORE role scoped to EXACTLY one
@@ -2053,6 +2055,10 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   const [fountainBaselineByLoc, setFountainBaselineByLoc] = useState({});
   // The same three months, kept by store for the report's short depths (eom-levels.js). null = still loading.
   const [priorVar, setPriorVar] = useState(null);
+  // Owner's view only (stage 1, 2026-12-31): seven months at every store, loaded when he opens a report or the list.
+  const [fcHist, setFcHist] = useState(null);      // { period, rows } | { period, error }
+  const [fcView, setFcView] = useState('screened');
+  const [fcListOpen, setFcListOpen] = useState(false);
   useEffect(() => {
     let cancelled = false;
     const priorPs = lastPeriods(period, 4).slice(0, 3);   // 3 completed months before the current
@@ -3039,7 +3045,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   // ── Shared diagnosis result + report opts (used by BOTH the full-report modal and the message
   // draft, so the recap can never drift from the report). buildDiagResult mirrors openDiag's data
   // shape exactly; diagOptsFor returns the report options incl. the FOB one-liner inputs.
-  const buildDiagResult = useCallback((loc, name, components) => {
+  const buildDiagResult = useCallback((loc, name, components, screen = null) => {
     const c = components || {};
     return runDiagnosis({
       store: loc, storeName: name, period, asOf: new Date(), checks: [...activeChecks, WASTE_PERIOD_CHECK],
@@ -3058,7 +3064,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         })),
         variance: varByLoc[loc] || [], waste: wasteByLoc[loc] || [], wastePeriods: wastePeriodsByLoc[loc] || [], transfers: xferByLoc[loc] || [],
         unmatchedTransfers: unmatchedXfer, selfServeTower: selfServeTowers.has(unpad(loc)), rawItems: rawByLoc[loc] || [],
-        fountainBaseline: fountainBaselineByLoc[unpad(loc)] || null,
+        fountainBaseline: fountainBaselineByLoc[unpad(loc)] || null, screen,
       },
     });
   }, [byLoc, varByLoc, wasteByLoc, wastePeriodsByLoc, xferByLoc, rawByLoc, unmatchedXfer, selfServeTowers, activeChecks, period, fountainBaselineByLoc, monthlyOverrideFor]);
@@ -3327,6 +3333,29 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   }, [allRows, diag]); // eslint-disable-line react-hooks/exhaustive-deps
   const diagLevels = useMemo(() => diag ? levelsFor(diag.loc, diag.result, diag.opts) : null, [diag && diag.result, diag && diag.opts, levelsFor]);
 
+  // ── Owner's view: rule out what the store always does before calling an item out (src/engine/food-cost-screen.js) ──
+  const fcWanted = ownerPreview && (!!diag || fcListOpen);
+  useEffect(() => {
+    if (!fcWanted || (fcHist && fcHist.period === period && !fcHist.error)) return;
+    let live = true; setFcHist(null);
+    loadQsrVarianceHistoryAll({ periods: [...priorPeriods(period, SCREEN.everyOf - 1), period], usage: true })
+      .then(rows => { if (live) setFcHist(rows.length ? { period, rows } : { period, error: true }); }).catch(() => { if (live) setFcHist({ period, error: true }); });
+    return () => { live = false; };
+  }, [fcWanted, period]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fcStatus = !fcHist || fcHist.period !== period ? 'loading' : fcHist.error ? 'error' : 'ready';
+  const fc = useMemo(() => { if (fcStatus !== 'ready') return null; const idx = indexHistory(fcHist.rows); return { idx, every: everywhereItems(idx, period), list: districtShortList(idx, period) }; }, [fcHist, fcStatus, period]);
+  const fcDiag = useMemo(() => {
+    if (!ownerPreview || !fc || !diag || !diagLevels) return null;
+    const open = new Set((diag.opts.incomplete?.uncounted || []).filter(u => { const c = normClass(u.cls); return ((c === 'food' || c === 'condiment') && (u.state === 'never' || u.state === 'early')) || (c === 'paper' && u.state === 'never'); }).map(u => String(u.wrin)));
+    const [y, m] = period.split('-').map(Number), closeFrom = `${period}-${String(new Date(y, m, 0).getDate() - 2).padStart(2, '0')}`;
+    const screen = screenStore({ loc: diag.loc, period, variance: varByLoc[diag.loc] || [], idx: fc.idx, every: fc.every, open, tooEarly: diagLevels.tooEarly, partial: businessDate() < closeFrom,
+      caseSz: diagLevels.caseSz, transfers: xferByLoc[unpad(diag.loc)] || xferByLoc[diag.loc] || [] });
+    const result = buildDiagResult(diag.loc, diag.name, diag.fob, screen);
+    return { result, report: formatDiagnosisReport(result, diag.opts) };
+  }, [ownerPreview, fc, diag && diag.loc, diag && diag.opts, diag && diag.fob, diagLevels, varByLoc, xferByLoc, buildDiagResult, period]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fcMonth = new Date(period + '-15T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const diagShown = fcView === 'screened' && fcDiag ? fcDiag : diag;
+
   // #38 verify-&-clear: record a manager's decision for one obsolete/inactive item (optimistic +
   // persisted to eom_item_disposition). No QSRSoft write-back in v1 — logs the decision only.
   const setDisposition = useCallback(async (loc, item, disp) => {
@@ -3384,8 +3413,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
 
   const copyDiag = useCallback(async () => {
     if (!diag) return;
-    try { await navigator.clipboard.writeText(pagesToCopy(pagesText(diagLevels, diagSeen, diagDepth, diag.report))); setDiagCopied(true); } catch { setDiagCopied(false); }
-  }, [diag, diagLevels, diagSeen, diagDepth]);
+    try { await navigator.clipboard.writeText(pagesToCopy(pagesText(diagLevels, diagSeen, diagDepth, diagShown.report))); setDiagCopied(true); } catch { setDiagCopied(false); }
+  }, [diag, diagShown, diagLevels, diagSeen, diagDepth]);
 
   // Change Monitor "Copy report" (dispatch-226.md Task 4) -- narrative markdown of the SAME
   // ledgerScopeDiff() output the panel above already renders, and the SAME shape SAGE's
@@ -3597,6 +3626,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     {
       label: 'Scans',
       items: [
+        ...(ownerPreview ? [{ label: 'Short almost everywhere (only you)', onClick: () => setFcListOpen(true), title: 'Items short at nearly every store, month after month. Sorted by whether any store gets them right.' }] : []),
         { label: chronicBusy ? '🔁 Chronic offenders…' : '🔁 Chronic offenders', onClick: () => runChronicScan(), disabled: rows.length === 0 || chronicBusy, title: 'Scan the current location scope across a past window — which items are chronically High-Variance / Loss-Forming across stores (on our own pattern principles). Reads on demand.' },
         { label: relBusy ? '📊 Count reliability…' : '📊 Count reliability', onClick: () => runReliabilityScan(), disabled: rows.length === 0 || relBusy, title: 'Count Reliability — grades each store on how CONSISTENTLY it counts (big count-error reversals hurt; real losses do not). Accuracy + consistency is king. Reads on demand.' },
         { label: rbBusy ? '🪃 Rubber-band…' : '🪃 Rubber-band', onClick: () => runRubberBandScan(), disabled: rows.length === 0 || rbBusy, title: 'Rubber-band — the padding→collapse integrity pattern: items that ran OVER (inventory padded) for months then snapped to a big short. Catches the "variance collapse" before it explodes. Reads on demand across the scope.' },
@@ -4437,7 +4467,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
       title: `🔬 Food-Cost Diagnosis — ${diag.name}`, onClose: () => setDiag(null), maxWidth: 720, closeOnBackdrop: true, bodyStyle: { padding: '14px 18px' },
     },
         h(EomLevels, { levels: diagLevels, depth: diagDepth, onDepth: d => { setDiagDepth(d); setDiagSeen(s => s.includes(d) ? s : [...s, d]); setDiagCopied(false); }, loading: !priorVar },
-        div({ style: { fontSize: '12px', color: 'var(--text3)', marginBottom: '10px' } }, diag.result.summary),
+        ownerPreview && h(ScreenSwitch, { value: fcDiag ? fcView : 'full', status: fcStatus, onChange: v => { if (fcDiag) { setFcView(v); setDiagCopied(false); } } }),
+        div({ style: { fontSize: '12px', color: 'var(--text3)', marginBottom: '10px' } }, diagShown === diag ? diag.result.summary : `${diagShown.result.screen.ask.length} worth a question, ${diagShown.result.screen.unsure.length} not sure yet, ${diagShown.result.screen.aside.length} set aside with the reason`),
         // Count timing (#45) — the LAST count date's start→end + duration (owner: the final count is
         // the meaningful one; mid-cycle counts telescope out of the EOM result).
         (() => { const t = timingByLoc[diag.loc]; if (!t) return null;
@@ -4464,11 +4495,12 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         div({ style: { fontSize: '12px', color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: '6px' } }, 'FOB Analysis'),
         // .md-rpt styles are hoisted to the panel's top level (near the RoutePanelShell return)
         // so they apply to every modal that uses this className, not just this one.
-        h('div', { className: 'md-rpt', dangerouslySetInnerHTML: { __html: mdToHtml(diag.report) } }),
+        h('div', { className: 'md-rpt', dangerouslySetInnerHTML: { __html: mdToHtml(diagShown.report) } }),
 
         // Action items now BELOW the analysis (owner reversed the order), each carrying its own
         // provenance: month-over-month history + a pattern chip, click to expand (owner req).
-        h(ActionItemsProvenance, { findings: diag.result.findings, history: diag.history, caseSzByWrin: diag.caseSzByWrin }),
+        // (left off the owner's screened version: its questions already carry each item's past months)
+        diagShown === diag && h(ActionItemsProvenance, { findings: diag.result.findings, history: diag.history, caseSzByWrin: diag.caseSzByWrin }),
 
         // #38 — interactive verify-&-clear for obsolete/discontinued/inactive items (class-aware,
         // logs the decision to Supabase; no QSRSoft write-back in v1).
@@ -4513,7 +4545,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
             style: { background: '#f5bc00', color: '#1a1400', border: 'none', borderRadius: '6px', padding: '8px 14px', fontWeight: 700, cursor: 'pointer', fontSize: '13px' },
           }, diagCopied ? '✓ Copied' : 'Copy'),
           h('button', {
-            onClick: () => printDiagnosis(diag.name, period, pagesText(diagLevels, diagSeen, diagDepth, diag.report)), disabled: !priorVar && diagDepth !== 'everything',
+            onClick: () => printDiagnosis(diag.name, period, pagesText(diagLevels, diagSeen, diagDepth, diagShown.report)), disabled: !priorVar && diagDepth !== 'everything',
             style: { background: 'none', color: 'var(--text2)', border: '1px solid var(--bdr2)', borderRadius: '6px', padding: '8px 14px', fontWeight: 600, cursor: 'pointer', fontSize: '13px' },
           }, '🖨 Print / PDF'),
           diagDepth === 'everything' && h('button', {
@@ -4941,6 +4973,9 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
                 })),
               ]),
         ]) : null),
+
+    ownerPreview && fcListOpen && h(DistrictListModal, { list: fc ? fc.list : [], status: fcStatus, label: fcMonth, onClose: () => setFcListOpen(false),
+      onCsv: () => downloadText(`short-almost-everywhere_${period}.csv`, districtCsvRows(fc.list).map(r => r.map(csvCell).join(',')).join('\n')), onPrint: () => openPrintWindow('Short almost everywhere', districtPrintHtml(fc.list, fcMonth)) }),
 
     chronicOpen && h(ModalShell, {
       title: `🔁 Chronic Offenders — ${scope === 'all' ? 'all stores' : scope}${oneStore ? ` · ${nm(oneStore)}` : ''}`,
