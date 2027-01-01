@@ -120,3 +120,14 @@ describe('the database rules', () => {
     expect((sql.match(/security definer set search_path = public, pg_temp/g) || [])).toHaveLength(4);
   });
 });
+
+describe('a GM message in the Audit Log', () => {
+  it('reads in words', async () => {
+    const t = await import('../engine/time-off.js');
+    const e = { id: 1, action: 'announcement.gm_send', after: { title: 'Meeting Friday', loc: '3708', channels: ['alert', 'email'], targetCount: 5 } };
+    const x = { storeLabelOf: l => `${l} Ardmore-Broadway` };
+    expect(t.timeOffAuditEntrySummary(e, x)).toBe('Sent "Meeting Friday" to 5 managers at 3708 Ardmore-Broadway');
+    expect(t.timeOffAuditDetails(e, x).map(d => `${d.label}: ${d.text}`)).toEqual(
+      ['Title: Meeting Friday', 'Store: 3708 Ardmore-Broadway', 'Sent by: Alert and Email', 'Sent to: 5 managers']);
+  });
+});

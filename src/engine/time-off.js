@@ -2808,6 +2808,11 @@ export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf 
       return lead +
         (when ? ` for ${when}` : '') + (days != null ? ` (${days} day${days === 1 ? '' : 's'})` : '');
     }
+    case 'announcement.send': case 'announcement.gm_send': {
+      const n = after?.targetCount, title = after?.title ? ` "${after.title}"` : '';
+      const who = action === 'announcement.send' ? (n === 1 ? 'person' : 'people') : (n === 1 ? 'manager' : 'managers');
+      return `Sent${title ? '' : ' a message'}${title}${n != null ? ` to ${n} ${who}` : ''}${action !== 'announcement.send' && after?.loc ? ` at ${storeLabelOf(after.loc)}` : ''}`;
+    }
     case 'request.draft_save':
       return `${nameOf(targetId)} saved an in-progress request draft`;
     case 'request.draft_expired':
@@ -3190,6 +3195,10 @@ export function timeOffAuditDetails(entry, { nameOf = String, storeLabelOf = Str
     add('Store', loc ? (unpadLoc(loc) === OFFICE_LOC ? 'Above store' : storeLabelOf(loc)) : null);
     for (const x of entry.setups || []) add(_AUDIT_BUCKET_LABEL[x.bucket] || x.bucket, `${x.days} days given`);
     if (entry.before && entry.after) add('Change', balanceMoves(before, after).join(', '));
+  } else if (entry.action === 'announcement.gm_send') {
+    add('Title', after.title); add('Store', after.loc ? storeLabelOf(after.loc) : null);
+    add('Sent by', (after.channels || []).map(c => ({ alert: 'Alert', email: 'Email' })[c] || c).join(' and '));
+    add('Sent to', after.targetCount != null ? `${after.targetCount} ${after.targetCount === 1 ? 'manager' : 'managers'}` : null);
   } else {
     const a = _flattenAuditPayload(entry.before), b = _flattenAuditPayload(entry.after), opts = { nameOf, storeLabelOf };
     const show = (k, v) => /_date$|Date$/.test(k) && typeof v === 'string' ? fmtDate(v) : _fmtDiffVal(Array.isArray(v) && /_ids$|Ids$/.test(k) ? v.map(nameOf) : v, k, opts);
