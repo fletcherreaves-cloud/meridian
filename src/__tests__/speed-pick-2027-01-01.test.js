@@ -196,6 +196,13 @@ describe('the screen', () => {
     await show({ on: true, known: true, picks: [pick('0006972', 30), pick('0003708', 50)] }, { activeLocs: ['6972'] });
     expect([...el.querySelectorAll('[data-speed-pick]')].map(x => x.dataset.speedPick)).toEqual(['6972']);
   });
+  it('with no stores picked it shows none, not all', async () => {
+    expect(await show({ on: true, known: true, picks: [pick('0003708', 50)] }, { activeLocs: [] })).toContain('No stores picked');
+    expect(el.querySelector('[data-speed-pick]')).toBeNull();
+  });
+  it('the location picker on the screen is the one-button kind', () => {
+    expect(readFileSync(process.cwd() + '/src/views/dt-speedofservice.js', 'utf8')).toContain("variant: 'checklist', multi: true, collapsed: true");
+  });
   it('a login the database does not answer sees nothing', async () => {
     expect(await show({ on: false, known: false, picks: [] })).toBe('');
   });

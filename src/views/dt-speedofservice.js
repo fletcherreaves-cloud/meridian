@@ -927,7 +927,7 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
       h(DateRangeControl, { presets: DATE_RANGE_PRESETS, value: dateRange, onChange: setDateRange }),
       h(LocationSelector, {
         stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
-        mode: 'full', variant: 'checklist', multi: true,
+        mode: 'full', variant: 'checklist', multi: true, collapsed: true,
         value: multiLocs ? { level: 'multi', ids: multiLocs }
           : orgFilter === 'all' ? { level: 'all', id: null }
           : orgFilter === 'fl' ? { level: 'state', id: 'FL' }

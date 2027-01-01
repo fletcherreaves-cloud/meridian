@@ -11,6 +11,7 @@
 // no canvas 2D context) to CAPTURE every Chart construction -- letting item 4's fix be asserted
 // directly: does a filter change that leaves weeks.length and series.length unchanged still
 // produce a NEW Chart call with the new values, not the old (buggy) ones?
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -190,7 +191,7 @@ describe('Dispatch #110 -- Speed of Service panel', () => {
     // variant:'dropdown' under the 2026-12-14 location-selector rollout, itself a conversion
     // of the single-pick `store:`-prefixed dropdown this test used before the 2026-12-07
     // multi-select sweep) -- a circle row per store, not a native `<select multiple>`.
-    const row3708 = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+    const row3708 = [...(await openLocationPicker(container)).querySelectorAll('[role="checkbox"][data-kind="store"]')]
       .find(r => r.textContent.includes('3708'));
     expect(row3708).toBeTruthy();
     await act(async () => { row3708.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -216,7 +217,7 @@ describe('Dispatch #110 -- Speed of Service panel', () => {
     // 2 patches in scope (Robert Spencer for 3708, Krystiana Langford for 5183).
     expect(before.data.datasets.filter(d => !d.isRef).length).toBe(2);
 
-    const row5183 = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+    const row5183 = [...(await openLocationPicker(container)).querySelectorAll('[role="checkbox"][data-kind="store"]')]
       .find(r => r.textContent.includes('5183'));
     expect(row5183).toBeTruthy();
     await act(async () => { row5183.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
