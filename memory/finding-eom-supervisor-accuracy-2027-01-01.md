@@ -14,7 +14,7 @@ Owner asked for an accuracy review, then said "Fix labor and notes".
 ## Measured (service role, live rows, real panel rendered before and after)
 | | December before | December after | November before | November after | Operations Report |
 |---|---|---|---|---|---|
-| Sales | $9,729,127 | same | $755,121 | $9,134,316 | $9,134,326 (Nov) |
+| Sales | $9,729,127 | same | $9,072,677 (live page; first written here as $755,121, from a run missing `labor_analysis_daily`) | $9,134,316 | $9,134,326 (Nov) |
 | Overtime hours | 2,423.56 | same | 1,217.51 | 1,411.04 | 1,411.04 (Nov) |
 | Stores | 27 | same | 27 | 28 | 28 traded in Nov |
 | Labor | 21.32% | 21.20% | 23.19% | 21.45% | 21.20% (Dec), 21.45% (Nov) |
