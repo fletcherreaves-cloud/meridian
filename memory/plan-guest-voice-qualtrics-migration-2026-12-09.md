@@ -139,8 +139,31 @@ Crew Recognition). That fits the watched-email pipeline we already run. Whether 
 **What the Restaurant Overview page holds:** blocks of `Title:` / `Description:` / a small table, one after another in one CSV, CRLF. Overall satisfaction top box and bottom-2
 box, likelihood to return, Google rating with a monthly trend, satisfaction by channel, weekday and day part, drivers of satisfaction and dissatisfaction.
 
-**What it does not hold:** any store number, any date range or filter stamp, any single response, any comment. It is every store the login can see, added together. So this page alone
-cannot feed a per-store Guest Voice. Next to look at: Franchisee Overview and View and Analyze Feedback, which are the likeliest to list restaurants.
+**What that page does not hold:** any store number, any single response, any comment. It is every store the login can see, added together.
+
+### The scheduled email, all 13 pages (test received 2027-01-01)
+
+From `customerfeedback@surveys.mcdonalds.com`, subject "Qualtrics Reports", one attachment `QualtricsDashboardExport.csv` (about 105 KB, 13 pages, each block now carrying a
+"Filter Selection" line that states its own date window). **This one can feed a per-store Guest Voice.**
+
+| Page | Per-store table | Window it came with |
+|---|---|---|
+| Franchisee Overview | Breakout by Restaurant: responses, OSAT top box, OSAT bottom-2, likelihood to return, value for money, Google ratings count and average | This Week |
+| Driver Drill Down | satisfaction and dissatisfaction drivers by restaurant | This Month |
+| Order Accuracy | accuracy issue share and type by restaurant | since Oct 12 |
+| Food and Drink Quality, Hospitality | issue share and type by restaurant | This Month |
+| View and Analyze Feedback | comment count and sentiment by restaurant (sentiment was all 0% in the test) | This Month |
+| Crew Recognition | recognition count by restaurant | This Month |
+
+Comments come through with the score, restaurant name (no number), channel and a timestamp: survey comments and crew recognition for This Month. The Google comment blocks were empty.
+
+- Store labels are `03708-ARDMORE-BROADWAY` or plain `03708`, so the number is the first five digits. Comment rows give the name only: build the name-to-number map from the
+  per-store table in the same file, never from a typed list.
+- A store with no responses in the window is left out of the table entirely. Missing is not zero.
+- A percentage here does not always divide evenly into "# Responses" (some guests skip a question), and there is no x/y count beside it. Store figures cannot be added into a
+  group figure exactly; take the group figure from its own block.
+- The windows roll (This Week, This Month), so each email replaces the last one for the same week or month. Keep the window with every saved row.
+- There is no SMG-style "Accuracy B2B" in any block. The nearest thing is the accuracy issue share, which is asked differently. Do not join the two as one trend line.
 
 **Traps to handle when a parser is written**
 - "Very Satisfied" (top box) is SMG's 5-star share (`osat_5`), NOT the satisfied-or-better share (`osat_top2`) that the 90% goal is set against. Satisfied-or-better can be
