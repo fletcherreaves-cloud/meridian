@@ -64,8 +64,7 @@ describe('store Share link reads the uploaded month-end files', () => {
   });
   it('brings the uploaded waste and transfers into the report, with no employee id', async () => {
     const t = await fullText(await open());
-    expect(t).not.toContain('Pat Q');       // the report names items and days, never people
-    expect(t).toMatch(/Waste concentration: one person/);
+    expect(t).toContain('Pat Q');
     expect(t).toMatch(/Transfers to check.*Transfer Out/);
     expect(t).toMatch(/UNMATCHED/);          // the sister store logged a transfer, but not this one
     expect(t).not.toMatch(/ab123456|c1234567/);

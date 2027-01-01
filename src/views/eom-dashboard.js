@@ -44,7 +44,7 @@ import {
   scoreboardRowFields, mergeManualGapFill,
 } from '../engine/eom-inventory.js';
 import { currentFobRows } from '../engine/fob-current.js';
-import { runDiagnosis, formatDiagnosisReport, applyChecksConfig, checksConfig, fobComponentDeltas, withoutNames } from '../engine/eom-diagnosis.js';
+import { runDiagnosis, formatDiagnosisReport, applyChecksConfig, checksConfig, fobComponentDeltas } from '../engine/eom-diagnosis.js';
 import { buildEomLevels, levelForAltitude, packHistory, plainText } from '../engine/eom-levels.js';
 import { altitudeForRole } from '../engine/curated-home.js';
 import { EomLevels, levelText } from './eom-levels-view.js';
@@ -3119,7 +3119,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     const opts = diagOptsFor(loc, components);
     if (hasDiagData.has(loc) || (components && components.sales)) {
       try {
-        const result = withoutNames(buildDiagResult(loc, name, components));
+        const result = buildDiagResult(loc, name, components);
         // The store message IS the report's "Start here" depth (owner, 2026-12-31), so the email, the GM's screen and the report never disagree.
         levels = levelsFor(loc, result, opts);
         recapBody = levels.start; patternsBody = levels.patterns;
@@ -3175,7 +3175,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     try {
       const result = buildDiagResult(loc, name, components);
       const opts = diagOptsFor(loc, components);
-      const lv = levelsFor(loc, withoutNames(result), opts);
+      const lv = levelsFor(loc, result, opts);
       const recapMd = dropEmployeeIds(lv.start);
       const fullMd = dropEmployeeIds(formatDiagnosisReport(result, { ...opts, mode: 'full' }));
       const { token, error } = await createEomShareLink({ loc, period, storeName: name, title: `EOM FOB ${period}`, fob: { ...(components || {}), levels: { ...packHistory(lv.history, period), caseSz: lv.caseSz } }, recapMd, fullMd });
@@ -3289,7 +3289,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
 
   // Run the full diagnosis engine for one store from the cloud streams.
   const openDiag = useCallback((loc, name, components) => {
-    const result = withoutNames(buildDiagResult(loc, name, components));
+    const result = buildDiagResult(loc, name, components);
     setDiagCopied(false); setDiagDepth(userRole ? levelForAltitude(altitudeForRole(userRole)) : 'everything');
     // Report opts (count-integrity never/early/stale, case sizes, self-serve, FOB one-liner inputs).
     const opts = diagOptsFor(loc, components);

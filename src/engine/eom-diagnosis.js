@@ -853,32 +853,7 @@ export const DRIVER_KEYS = new Set(['raw', 'comp', 'cond', 'statv']);
 // integrity note → punchy close + optional link), scaled hard — the day-of nudge to a GM. It reuses
 // the SAME computed doNow/net/shorts/overs as the full report, so the two can never drift.
 // `fob` = { pct, tgt, dollars, components? } for the FOB one-liner; `link` = optional "more detail" URL.
-// The report names items and days, never people (owner decision pending on the preview; a per-report exception to the role-gate rule in
-// CLAUDE.md). The findings keep `data.manager`, so the screens built to answer "who" (Count Swings, Chronic Offenders) are unchanged.
-export function withoutNames(result) {
-  if (!result || result.namesOff) return result;
-  const people = new Set();
-  for (const f of result.findings || []) {
-    for (const k of ['manager', 'fromMgr', 'toMgr']) if (f.data && f.data[k]) people.add(String(f.data[k]));
-    for (const l of f.links || []) if (l.manager) people.add(String(l.manager));
-  }
-  const scrub = t => {
-    let s = String(t || '');
-    for (const n of [...people].filter(n => n.length > 1).sort((a, b) => b.length - a.length)) s = s.replace(new RegExp(`(?<![\\w])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`, 'g'), 'one person');
-    return s;
-  };
-  const clean = f => {
-    const title = f.checkId === 'waste-session' && f.data ? `Large waste session on ${f.data.day}` : scrub(f.title);
-    let detail = scrub(f.detail);
-    if (f.checkId === 'recount-swing') detail = detail.replace(/ \([^()]*→[^()]*\)\. A recount/, ' (two different people). A recount').replace(', both by one person', ', both by the same person');
-    if (f.checkId === 'count-accumulation') detail = detail.replace(' (one person)', '');
-    return { ...f, title, detail };
-  };
-  return { ...result, namesOff: true, findings: (result.findings || []).map(clean), actionItems: (result.actionItems || []).map(clean) };
-}
-
 export function formatDiagnosisReport(result, { threshold = 50, incomplete = null, caseSzByWrin = {}, selfServeTower = false, mode = 'full', fob = null, link = '', asOf = new Date(), exception = null, controls = null } = {}) {
-  result = withoutNames(result);
   // FOB-over-target driver analysis: which components exceed their own target (biggest gap first). Used
   // to explain an overage that item-level variance doesn't capture (raw waste, stat variance, condiments).
   const fobOver = !!(fob && fob.pct != null && fob.tgt != null && (fob.pct - fob.tgt) > 5e-5);
@@ -914,13 +889,14 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
   const fountainNet = fountainAll.reduce((s, v) => s + (v.dolDiff || 0), 0);
   const findings = result.findings || [];
   // Per-WRIN cause overlays from the findings.
-  const yieldByWrin = {}, recountByWrin = {};
+  const yieldByWrin = {}, recountByWrin = {}, mgrByWrin = {};
   for (const f of findings) {
     const w = f.data && f.data.wrin; if (!w) continue;
     for (const l of (f.links || [])) if (l.type === 'yield-cause' && l.note) yieldByWrin[w] = l.note;
     if (f.checkId === 'raw-items-timing') {
       if (f.data.late === true) recountByWrin[w] = 'recount may still recover it';
       else if (f.data.late === false) recountByWrin[w] = 'early-period count — recount won’t recover it';
+      if (f.data.manager) mgrByWrin[w] = f.data.manager;
     }
   }
   const money = n => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n || 0)).toLocaleString();
@@ -937,6 +913,7 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
     // Waste-logging is a Food/Condiment concern only — never on Paper/Non-Product (owner).
     if (/^(food|condiment)$/.test(normClass(v && v.cls)) && v.dolDiff < 0 && (Number(v.rawWaste) || 0) + (Number(v.compWaste) || 0) < 0.01) t.push('zero waste logged — verify');
     if (recountByWrin[v.wrin]) t.push(recountByWrin[v.wrin]);
+    if (mgrByWrin[v.wrin]) t.push('counted by ' + mgrByWrin[v.wrin]);
     return t;
   };
 
@@ -1369,7 +1346,7 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
           let midCycle = false;
           try { const dTs = day ? eventTs(day, null) : null; const ws = result.period ? countWindowStart(result.period).getTime() : null; if (dTs != null && ws != null && dTs < ws) midCycle = true; } catch { /* keep false */ }
           const consequence = midCycle ? ' _Mid-cycle — this washes out of THIS EOM number (opening + final count drive the P&L); a weekly-count + process-coaching signal, not a period-binding loss._' : '';
-          L.push(`- **Recount swings — ${g.length} items${mgr ? ', one person counted them all' : ''}${day ? `, ${day}` : ''}.** A recount swing this large between counting sessions — with no delivery in between — is where a **3rd count by a different manager** should be required before saving. Verify which count was right so the on-hand is clean.${nCross ? ` ${nCross} crossed zero (offsetting).` : ''}${timing ? ' ' + recountTimingSentence(timing) : ''}${consequence}`);
+          L.push(`- **Recount swings — ${g.length} items${mgr ? `, single counter (${mgr})` : ''}${day ? `, ${day}` : ''}.** A recount swing this large between counting sessions — with no delivery in between — is where a **3rd count by a different manager** should be required before saving. Verify which count was right so the on-hand is clean.${nCross ? ` ${nCross} crossed zero (offsetting).` : ''}${timing ? ' ' + recountTimingSentence(timing) : ''}${consequence}`);
           // One item per line (2026-08-31 fix), not join(' · ') on a single run-on line -- with
           // long per-item clauses (this repo's norm), a dot-joined paragraph reads as an
           // unreadable wall of text. mdToHtml() trims each line before matching, so a `- ` prefix
@@ -1431,7 +1408,8 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
   if (focus.length) {
     const TOP = 6;
     focus.slice(0, TOP).forEach(v => {
-      L.push(`- **${v.descr || v.wrin}** ${chipsFor(v)} — ${actionFor(v)}${casesNote(v)}`);
+      const mgr = mgrByWrin[v.wrin] ? ` · _counted by ${mgrByWrin[v.wrin]}_` : '';
+      L.push(`- **${v.descr || v.wrin}** ${chipsFor(v)} — ${actionFor(v)}${casesNote(v)}${mgr}`);
     });
     if (focus.length > TOP) L.push(`- _+${focus.length - TOP} more current item(s) in the full detail below._`);
   } else {
@@ -1463,9 +1441,10 @@ export function formatDiagnosisReport(result, { threshold = 50, incomplete = nul
   // next month's opening. Takeaway = accuracy + consistency, not recovery. See memory/project-eom-uncounted.
   if (context.length) {
     const ctxTot = context.reduce((s, v) => s + v.dolDiff, 0);
+    const mgrs = [...new Set(context.map(v => mgrByWrin[v.wrin]).filter(Boolean))];
     const top3 = context.slice(0, 3).map(v => `${v.descr || v.wrin} (${money(v.dolDiff)})`).join(' · ');
     L.push('## 📌 Earlier-count context — accuracy signal, not this cycle\'s $', '');
-    L.push(`${context.length} item${context.length === 1 ? '' : 's'} (${money(ctxTot)}) surfaced at **early-period counts**. These **wash out of the final EOM number** (only the opening + this EOM count drive the P&L), so this is **not recoverable $** — it's a **read on count accuracy/consistency** and **where** the discrepancy first showed. Fix the *source counts going forward*: a wrong count doesn't cost this cycle, but it corrupts the running theoretical and can distort next month's opening. **Accuracy + consistency is the goal.**`);
+    L.push(`${context.length} item${context.length === 1 ? '' : 's'} (${money(ctxTot)}) surfaced at **early-period counts**. These **wash out of the final EOM number** (only the opening + this EOM count drive the P&L), so this is **not recoverable $** — it's a **read on count accuracy/consistency** and **where** the discrepancy first showed. Fix the *source counts going forward*: a wrong count doesn't cost this cycle, but it corrupts the running theoretical and can distort next month's opening. **Accuracy + consistency is the goal.**${mgrs.length ? ` Early counts by: ${mgrs.join(', ')}.` : ''}`);
     L.push(`_${top3}${context.length > 3 ? ` · +${context.length - 3} more` : ''}_`, '');
   }
 

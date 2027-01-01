@@ -5,7 +5,7 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { buildEomLevels, sortItems, crewName, casesText, packHistory, unpackHistory, plainText, levelForAltitude, START_MAX } from '../engine/eom-levels.js';
-import { runDiagnosis, formatDiagnosisReport, withoutNames } from '../engine/eom-diagnosis.js';
+import { runDiagnosis, formatDiagnosisReport } from '../engine/eom-diagnosis.js';
 import { buildEomReport } from '../engine/eom-report-build.js';
 import { diagnoseIncompleteCount } from '../engine/eom-inventory.js';
 import { EomLevels, levelText } from '../views/eom-levels-view.js';
@@ -114,21 +114,16 @@ describe('helpers', () => {
   it('each role opens at its own depth', () => { expect(['store', 'patch', 'district'].map(levelForAltitude)).toEqual(['glance', 'patterns', 'everything']); });
 });
 
-describe('no employee names in any version of the report', () => {
+describe('names: the full report keeps them, the short pages never use them', () => {
   const waste = Array.from({ length: 12 }, (_, i) => ({ dt: `2026-12-${String(i + 1).padStart(2, '0')}`, tm: '21:00', amount: i === 9 ? 400 : 10, manager: i % 4 ? 'Pat Q' : 'Sam R', type: 'raw' }));
   const rawItems = [{ wrin: '00006-465', descr: '4:1 100% Beef Patty', counts: [{ dt: '2026-12-31', difference: -400, manager: 'Pat Q' }] }];
   const res = diag(ROWS, { waste, rawItems });
-  it('full, recap and the findings list', () => {
-    expect(JSON.stringify(res.findings)).toMatch(/Pat Q/);   // the finding still knows, for the screens that answer "who"
-    for (const mode of ['full', 'recap', 'followup']) expect(formatDiagnosisReport(res, { mode, asOf: LAST_DAY })).not.toMatch(/Pat Q|Sam R/);
-    for (const f of withoutNames(res).findings) expect(`${f.title} ${f.detail}`).not.toMatch(/Pat Q|Sam R/);
-  });
-});
-
-describe('a short name inside another word', () => {
-  it('is left alone', () => {
-    const r = withoutNames({ findings: [{ checkId: 'x', title: 'Also Al and Almond', detail: '', data: { manager: 'Al' } }] });
-    expect(r.findings[0].title).toBe('Also one person and Almond');
+  it('who counted and who logged waste show in Everything only', () => {
+    expect(formatDiagnosisReport(res, { mode: 'full', asOf: LAST_DAY })).toMatch(/Pat Q/);   // owner, 2026-12-31: keep names
+    const l = buildEomLevels(res, { fob: fob(0.0466), history: hist(HIST), asOf: LAST_DAY });
+    const short = plainText([l.glance, l.start, l.patterns].map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
+    expect(short.length).toBeGreaterThan(200);
+    expect(short).not.toMatch(/Pat Q|Sam R/);
   });
 });
 

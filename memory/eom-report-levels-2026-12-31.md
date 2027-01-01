@@ -10,7 +10,7 @@ email that is highly abbreviated ... figure out how to make all of this play nic
 | Glance | one line on where the store stands | first thing a GM sees |
 | Start here | three things at most, each once | the store message, the shared link's summary, the GM's My Store tab |
 | Patterns | supervisors: what to coach | store message toggle "Patterns" |
-| Everything | the full `formatDiagnosisReport` output | unchanged apart from names |
+| Everything | the full `formatDiagnosisReport` output | unchanged, names included |
 
 Each role opens at its own depth (`levelForAltitude`); anyone can open the next. Copy and Print use the open depth.
 
@@ -26,11 +26,12 @@ All 27 stores, Sep to Dec 2026, `qsr_variance_stat` via the Management API.
 - No past months loaded: the page says so instead of guessing.
 
 ## Decisions to keep straight
-- **Names**: this report names items and days, never people (`withoutNames`). Findings keep `data.manager`, so Count Swings and Chronic Offenders
-  still show names by role. This is a per-report exception to the 2026-11-11 name rule in CLAUDE.md. Update that paragraph when the owner confirms.
+- **Names stay (owner decision, 2026-12-31: "Push report, keep names").** The preview took employee names off every version; he chose to keep
+  them, so Everything shows who counted and who logged waste exactly as before, under the 2026-11-11 role-gate rule in CLAUDE.md. The short
+  pages (Glance, Start here, Patterns) have no names because they are built from items, not from the findings' text. Do not re-propose removal.
 - **Shared links** carry a small copy of past months and case sizes inside the stored `fob` JSON (`packHistory`), so a refresh rebuilds the same page
   with no schema or edge function change. Links made earlier have no copy and keep the recap they were sent with.
-- The old recap's waste flags are not on Start here. They stay in Everything, without names.
+- The old recap's waste flags are not on Start here. They stay in Everything.
 - `incomplete-count` lost its $25 floor: toys under $25 were on the count list but not in the systemic line (9 against 5 at one store).
 
 ## Not built
