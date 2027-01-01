@@ -45,6 +45,7 @@ export function SupervisorRecapModal({ recaps, status, label, period, open = fal
     setEdits(p => { const n = { ...(p || {}) }; delete n[cur.sup]; return n; }); setState('Saving…'); pending.current.set(cur.sup, { body: '' }); flush(); } };
 
   const btn = { background: 'var(--surf3)', color: 'var(--text)', border: '1px solid var(--bdr2)', borderRadius: '6px', padding: '8px 14px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', minHeight: '38px' };
+  const gold = { background: '#f5bc00', border: '1px solid #f5bc00', color: '#1a1a1a' };
   const msg = (...t) => div({ style: { padding: '28px', textAlign: 'center', color: 'var(--text2)' } }, ...t);
   const warn = (...t) => div({ role: 'status', style: { fontSize: '13px', lineHeight: 1.5, color: 'var(--text)', background: 'var(--surf2)', border: '1px solid var(--warn)', borderRadius: '8px', padding: '8px 12px', marginBottom: '10px' } }, ...t);
   return h(ModalShell, { title: `Supervisor recap notes, ${label}`, onClose, maxWidth: 860, closeOnBackdrop: false, bodyStyle: { padding: '14px 18px' } },
@@ -56,13 +57,13 @@ export function SupervisorRecapModal({ recaps, status, label, period, open = fal
           status === 'error' && warn('Past months could not be loaded, so single items are left out. Close this and try again.'),
           waiting.length > 0 && warn(`Not in these notes yet, no ${label} numbers: ${waiting.join(', ')}.`),
           div({ role: 'group', 'aria-label': 'Supervisor', style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '12px' } }, ...recaps.map(r => h('button', { key: r.sup, type: 'button', 'aria-pressed': r.sup === cur.sup,
-            onClick: () => { flush(); setSup(r.sup); setNote(''); setState(''); }, style: { ...btn, ...(r.sup === cur.sup ? { background: '#f5bc00', borderColor: '#f5bc00', color: '#1a1a1a' } : {}) } }, r.sup, edits[r.sup] ? ' (edited)' : ''))),
+            onClick: () => { flush(); setSup(r.sup); setNote(''); setState(''); }, style: { ...btn, ...(r.sup === cur.sup ? gold : {}) } }, r.sup, edits[r.sup] ? ' (edited)' : ''))),
           moved && warn('The numbers have changed since you edited this note. Your changes are still here. Use Start over to get a new draft.'),
           div({ style: { fontSize: '13px', color: 'var(--text)', marginBottom: '6px' } }, h('b', null, 'Subject: '), cur.subject),
-          h('textarea', { ref: box, 'aria-label': `Note for ${cur.sup}`, value: body, onChange: e => put(cur.sup, { body: e.target.value, mark: mine ? mine.mark : draftMark(cur.body) }),
+          h('textarea', { key: cur.sup, ref: box, 'aria-label': `Note for ${cur.sup}`, value: body, onChange: e => put(cur.sup, { body: e.target.value, mark: mine ? mine.mark : draftMark(cur.body) }),
             style: { width: '100%', boxSizing: 'border-box', minHeight: '46vh', resize: 'vertical', padding: '12px', fontSize: '16px', lineHeight: 1.5, fontFamily: 'inherit', color: 'var(--text)', background: 'var(--surf)', border: '1px solid var(--bdr2)', borderRadius: '8px' } }),
           div({ style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', marginTop: '10px' } },
-            h('button', { type: 'button', style: { ...btn, background: '#f5bc00', borderColor: '#f5bc00', color: '#1a1a1a' }, onClick: copy }, 'Copy note'),
+            h('button', { type: 'button', style: { ...btn, ...gold }, onClick: copy }, 'Copy note'),
             h('button', { type: 'button', style: btn, onClick: () => onPrint(notes) }, 'Print all'),
             mine && h('button', { type: 'button', style: btn, onClick: startOver }, 'Start over'),
             h('span', { 'aria-live': 'polite', style: { fontSize: '13px', color: 'var(--text2)' } }, [note, state].filter(Boolean).join(' ')))));
