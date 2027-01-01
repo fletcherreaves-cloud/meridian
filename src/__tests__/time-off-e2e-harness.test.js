@@ -24,6 +24,8 @@
 // the Home/Admin landing-page redesign and Profile screen in src/views/time-off.js, and the
 // minimal restricted-user shell in App.js/shell.js. Nothing here guesses at their API.
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+// Clock pinned (2027-01-01): this file's data is for 2026 and failed the moment the year turned. Only Date is faked.
+vi.hoisted(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T18:00:00Z') }); });
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildTimeOffFixture, toDbTables, realOrgStructure, calendarDays, ESCALATION_WINDOW_HOURS } from '../test-utils/time-off-fixtures.js';

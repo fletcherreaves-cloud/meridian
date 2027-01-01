@@ -10,6 +10,8 @@
 // transaction-weighted across the selected month range (same weighting basis the Shift Manager
 // pull itself uses to combine days into a month -- this just extends it across months).
 import { describe, it, expect, vi } from 'vitest';
+// Clock pinned (2027-01-01): this file's data is for 2026 and failed the moment the year turned. Only Date is faked.
+vi.hoisted(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T18:00:00Z') }); });
 import { buildShiftManagerStoreReportHtml, ShiftManagerReportForm } from '../views/performance-reviews.js';
 
 const stores = [{ loc: '3708' }, { loc: '5985' }];

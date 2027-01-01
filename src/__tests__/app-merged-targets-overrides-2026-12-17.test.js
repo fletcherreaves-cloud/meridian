@@ -2,7 +2,9 @@
 // @ts-nocheck
 // Card req-1797474900003 phase 2 follow-up (owner call 3): App.js mergedTargets, which feeds buildStore and the store
 // scores, now applies scoped target_overrides through the shared official-targets lookup. Synthetic overrides only.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+// Clock pinned (2027-01-01): this file's data is for 2026 and failed the moment the year turned. Only Date is faked.
+vi.hoisted(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T18:00:00Z') }); });
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_TARGETS, DEF_SETTINGS } from '../constants.js';

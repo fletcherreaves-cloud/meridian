@@ -8,7 +8,9 @@
 // for a scope until this. Pure-logic tests for engine/time-off.js's
 // timeOffComprehensiveReport/timeOffComprehensiveReportRows, plus a rendered check that
 // AdminReportsTab's new "PTO Summary" tab actually wires it up and respects the shared scope card.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+// Clock pinned (2027-01-01): this file's data is for 2026 and failed the moment the year turned. Only Date is faked.
+vi.hoisted(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T18:00:00Z') }); });
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
