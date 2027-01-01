@@ -213,16 +213,15 @@ describe('AdminSyncTab -- eligibility pills and the change list', () => {
     expect(text).toContain('Cert. Swing Mgr. → Department Manager II');
     // The new entry carries its pill in the "Why they're listed" cell too.
     const kinds = [...container.querySelectorAll('[data-elig-kind]')].map(n => n.getAttribute('data-elig-kind'));
-    expect(kinds.filter(k => k === 'became_eligible').length).toBe(2); // exception row + change list
+    expect(kinds.filter(k => k === 'became_eligible').length).toBe(1); // on the exception row only: a listed person isn't repeated in the change list (2026-12-31)
     expect(kinds.filter(k => k === 'eligible_to_eligible').length).toBe(1);
     const listRows = () => [...container.querySelectorAll('[data-elig-row]')].map(n => n.getAttribute('data-elig-row'));
-    expect(listRows()).toEqual(['person:E400', 'profile:acct-7']);
-    expect(text).toContain('Has a login');
-    expect(text).toContain('No login yet');
-
-    const filterBtn = [...container.querySelectorAll('button')].find(b => b.textContent.startsWith('Eligible to eligible'));
-    await act(async () => { filterBtn.click(); });
     expect(listRows()).toEqual(['profile:acct-7']);
+    expect(text).toContain('Has a login');
+
+    const filterBtn = [...container.querySelectorAll('button')].find(b => b.textContent.startsWith('Became eligible'));
+    await act(async () => { filterBtn.click(); });
+    expect(listRows()).toEqual([]);
 
     // Read-only: no grant/apply button came with it.
     const labels = [...container.querySelectorAll('button')].map(b => b.textContent.trim());
