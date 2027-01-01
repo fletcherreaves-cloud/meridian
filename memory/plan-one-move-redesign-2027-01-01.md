@@ -71,3 +71,25 @@ Measured (Management API SQL, totals only), dinners Nov 30 to Dec 27, people ass
 - **Use the 4-week average against target, not week-by-week, for "seconds past target per car"** (Duet's method, adopted): dinner 37 in Oct 5 to Nov 1, 48 in Nov 30 to Dec 27; breakfast 15 to 9; lunch 18 to 17 (26 stores, no Lindsay). The 38/49 and 16/11 above were week-by-week.
 - Above-store list: one visit and one call per patch, everyone else "leave for now, their turn comes later" (7 / 7 / 13).
 - Presentation: "Meridian, one move at a time" (private to the owner). Nothing is built until he answers its decisions 1 (direction) and 2 (start step 2 after GM Messages).
+
+## Owner answers, Jan 1, 2027 (morning): approved
+
+1. Is this the direction? **Yes.**
+2. Start step 2 once GM Messages is done? **Yes.** Stop and show him before step 3 (his new front page).
+3. Station procedures for kitchen and drive-thru: **he believes he can get them.** They go in a private table, never in this repo.
+4. Can a store answer back on a card? **"Sure."** Leave room for it in the step 2 table; not built in step 2.
+5. Owners and supervisors seeing more than Time Off: **only when decided together, staged one group at a time.**
+
+Same morning, standing instruction while any of this is built: Time Off is live, so every change gets "lots of testing and verifying".
+What that means in practice: full suite, database rules acted out as real roles and rolled back, and a line-by-line comparison of every
+Time Off screen per role against the version that is live, before he is shown a preview.
+
+## Step 1, GM Messages (v6.355)
+
+- A GM writes to the managers at their own store, nobody else, in the app, by email or both. Managers don't send. Off by default;
+  the switch is Settings > Teams ("GMs can message their managers").
+- The send goes through four database functions (`supabase/schema-timeoff-gm-messages-2027-01-01.sql`), which decide who the managers are.
+  No row policies changed. Limits: 120 characters for the subject, 2,000 for the message, 10 messages a day per GM.
+- Measured before the preview, switch off: 31 Time Off screens across six roles identical to v6.354; 25 database checks as intended, rolled back;
+  14,183 tests passed; eager size 760 KB of 850 KB.
+- To turn it off for everyone: the switch. To remove it: the rollback notes at the top of the SQL file.
