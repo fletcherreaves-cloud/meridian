@@ -1133,6 +1133,7 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
   // working different stores never overwrite each other. Saves run one at a time. (Until 2027-01-01 this threw before anything reached the cloud.)
   const [saveError, setSaveError] = uSt('');
   const saveQueue = uR(Promise.resolve());
+  const unsaved = uR(new Set()); // cells whose last save did not reach the cloud; the warning stays until each one does
   const onManualChange = uCB((loc, field, value) => {
     const key = String(loc);
     const put = (all) => ({ ...(all || {}), [key]: { ...((all || {})[key] || {}), [field]: value } });
@@ -1140,8 +1141,12 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
     setManual(put);
     if (!supabase) return;
     saveQueue.current = saveQueue.current.then(async () => {
-      const ok = await saveTypedCell(supabase, selYear, selMonth, key, field, value);
-      setSaveError(ok ? '' : 'Your last typed number is saved on this device only. Check your connection and type it again.');
+      const result = await saveTypedCell(supabase, selYear, selMonth, key, field, value), cell = [selYear, selMonth, key, field].join('|');
+      if (result === 'saved') unsaved.current.delete(cell); else unsaved.current.add(cell);
+      const n = unsaved.current.size;
+      setSaveError(!n ? '' : result === 'denied' ? 'Your sign-in cannot save numbers here. What you typed stays on this device only.'
+        : n === 1 ? 'A number you typed is saved on this device only. Check your connection and type it again.'
+          : `${n} numbers you typed are saved on this device only. Check your connection and type them again.`);
     });
   }, [selYear, selMonth, supabase]);
 

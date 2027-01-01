@@ -13,9 +13,9 @@ const { activeStoreLocs, setLiveStoreOpenDates, supervisorGroups } = await impor
 const LOC = '3708', d = (m, day) => new Date(2026, m - 1, day);
 // Behaves like the real client: a query is awaitable but has NO .catch, which is what broke every save.
 function fakeDb(saved = {}, fail = false) {
-  const db = { saved, writes: 0, from: () => {
+  const db = { saved, writes: 0, fail, from: () => {
     let key; const q = { select: () => q, eq: (_, k) => { key = k; return q; }, maybeSingle: () => q,
-      upsert: (row) => ({ then: (ok) => { if (fail) return ok({ error: { message: 'offline' } }); db.saved[row.key] = row.data; db.writes++; return ok({ error: null }); } }),
+      upsert: (row) => ({ then: (ok) => { if (db.fail) return ok({ error: { message: 'no', code: db.fail } }); db.saved[row.key] = row.data; db.writes++; return ok({ error: null }); } }),
       then: (ok) => ok({ data: db.saved[key] ? { data: db.saved[key] } : null, error: null }) };
     return q; } };
   return db;
@@ -56,8 +56,17 @@ describe('typed numbers', () => {
     await type(input('hrs'), ''); expect(input('hrs').value).toBe('60.00'); expect(db.writes).toBe(1);
   });
   it('says so when the cloud save fails', async () => {
-    await show({ db: fakeDb({}, true), ds: { ctrlRows: ctrl() } }); await openStore(); await type(input('hrs'), '9');
+    await show({ db: fakeDb({}, 'offline'), ds: { ctrlRows: ctrl() } }); await openStore(); await type(input('hrs'), '9');
     expect(el.textContent).toContain('saved on this device only');
+  });
+  it('keeps the warning until every number that failed is saved', async () => {
+    const db = await show({ db: fakeDb({}, 'offline'), ds: { ctrlRows: ctrl() } }); await openStore(); await type(input('hrs'), '9');
+    db.fail = false; await type(input('$ cash'), '5'); expect(el.textContent).toContain('saved on this device only');
+    await type(input('hrs'), '8'); expect(el.textContent).not.toContain('saved on this device only');
+  });
+  it('a person who may not save is told that, not to check their connection', async () => {
+    await show({ db: fakeDb({}, '42501'), ds: { ctrlRows: ctrl() } }); await openStore(); await type(input('hrs'), '9');
+    expect(el.textContent).toContain('Your sign-in cannot save numbers here'); expect(el.textContent).not.toContain('connection');
   });
   it('reads money the way people type it', () => {
     expect(['250', '$1,250.50', '-250', '(250)', '($1,250.50)', '-$40', ''].map(readTyped)).toEqual([250, 1250.5, -250, -250, -1250.5, -40, null]);
@@ -70,6 +79,12 @@ describe('numbers', () => {
     await show({ ds: { ctrlRows: ctrl(), opsSalesRows: sales, opsLaborRows: [{ loc: LOC, date: d(11, 17), otHrs: 0.01, otDollar: 0.1 }] } });
     expect(el.textContent).toContain('20.00%'); await openStore();
     expect(input('hrs').value).toBe('60.00'); expect(input('OT $').value).toBe('600.00');
+  });
+  it('counts labor on days with no sales, and sales on days with no labor', async () => {
+    const closing = sales.map((r, i) => (i >= 20 ? { ...r, productSales: 0 } : r)); // 30 days of labor, 20 of sales: 60,000 / 200,000
+    await show({ ds: { ctrlRows: ctrl(), opsSalesRows: closing } }); expect(el.textContent).toContain('30.00%');
+    const opening = ctrl({ 1: { crewLaborDollar: 0, laborPct: 0 }, 2: { crewLaborDollar: 0, laborPct: 0 } }); // 56,000 / 300,000
+    await show({ ds: { ctrlRows: opening, opsSalesRows: sales } }); expect(el.textContent).toContain('18.67%');
   });
   it('a missing number is a dash, never $0.00', async () => {
     await show(); const roll = el.querySelector('.eom-block').textContent;

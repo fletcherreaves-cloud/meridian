@@ -17,14 +17,14 @@ Owner asked for an accuracy review, then said "Fix labor and notes".
 | Sales | $9,729,127 | same | $755,121 | $9,134,316 | $9,134,326 (Nov) |
 | Overtime hours | 2,423.56 | same | 1,217.51 | 1,411.04 | 1,411.04 (Nov) |
 | Stores | 27 | same | 27 | 28 | 28 traded in Nov |
-| Labor | 21.32% | 21.20% | 23.19% | 21.44% | 21.20% (Dec), 21.45% (Nov) |
+| Labor | 21.32% | 21.20% | 23.19% | 21.45% | 21.20% (Dec), 21.45% (Nov) |
 | Food over base | 4.07% | same | 3.32% | 3.93% | 4.07% (Dec), 3.98% (Nov, 27 stores) |
 
 December: no cell other than labor moved at any of the 27 stores.
 
 ## Independent check
 The emailed month-long Labor Analysis (`labor_analysis_monthly_2026-12-01_-_2026-12-31.csv`, received 2027-01-01) has crew labor at 21.20% for all
-stores. Per store the fixed screen matches it exactly at 23 of 27 and within 0.03 pt at the other four (punches corrected after the daily
+stores. Per store the fixed screen matches it exactly at 24 of 27 and within 0.03 pt at the other three (punches corrected after the daily
 report loaded). Its **Total Labor %** is 22.02%: the same dollars plus salaried managers, which only the seven Florida stores carry. So a
 reader comparing against Total or Actual Labor % will see 2 to 6 points more in Florida. The monthly target is crew labor.
 
@@ -41,6 +41,13 @@ reader comparing against Total or Actual Labor % will see 2 to 6 points more in 
   something to chase, not hide. Dec 30 at four stores is -$15,884.01 of December's -$18,982.52. 33222 on Nov 29 is still blank (-$1,558.32).
   Partly entered deposits are not flagged (43701 Dec 30, $195).
 - **Names and labels:** one entry per supervisor, targets label follows the month on screen, unknown totals are dashes.
+
+## Recheck of the preview (same day)
+- The first version skipped days with labor but no sales, and days with sales but no labor. 18213 read 25.58% for November against the
+  report's 31.39%, and 44689 read 32.22% against 29.29%. Cause: on 2026-11-16 and 17, 44689's first two days, the crew's hours are under
+  18213. Now every day with both a Controls row and a Sales row counts, zeros included. District 21.45%, same as the report.
+- A zero labor day in `ctrl_rows` is real: 4 of 1,618 store-days with sales in Nov and Dec, two at the opening and two on Christmas.
+- The save warning stays until every failed number is saved, and a person whose role may not save is told that instead of "check your connection".
 
 ## Left alone
 - November's 3.93 vs 3.98 food: the closed store's last count shows -$4,379.80 unexplained. It is in our 28-store total and not in the

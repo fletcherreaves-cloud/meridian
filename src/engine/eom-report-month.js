@@ -19,14 +19,15 @@ export function reportMonth(ds, loc, ym, range) {
     return vals.length ? vals.reduce((a, v) => a + (Number(v) || 0), 0) : null;
   };
 
-  // Punched Labor $ over Product Sales, same days on both sides. null unless it covers the days labor is known for, so the caller falls back.
-  const labor = new Map(ctrl.filter(r => r.crewLaborDollar > 0).map(r => [iso(r.date), r.crewLaborDollar]));
+  // Punched Labor $ over Product Sales, every day the report has both rows for, zeros included: a closing store has labor with no sales, and
+  // on 44689's first two days the crew still clocked in under 18213. null unless it covers the days labor is known for, so the caller falls back.
+  const labor = new Map(ctrl.filter(r => r.crewLaborDollar != null).map(r => [iso(r.date), r.crewLaborDollar]));
   let num = 0, den = 0, n = 0, sales = 0;
   for (const r of ds.opsSalesRows || []) {
-    if (!mine(r) || !(r.productSales > 0)) continue;
+    if (!mine(r) || r.productSales == null) continue;
     sales += r.productSales;
     const d = labor.get(iso(r.date));
-    if (d != null) { num += d; den += r.productSales; n++; }
+    if (d != null) { num += d; den += r.productSales; if (d > 0 || r.productSales > 0) n++; }
   }
   const known = Object.keys(metricSeries(ds, loc, range, 'laborPct')).length;
 

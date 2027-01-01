@@ -10,7 +10,8 @@ export async function loadTypedCells(supabase, year, month) {
   } catch { return null; }
 }
 
-// Adds one cell to what is saved now, so two people working different stores do not overwrite each other. Resolves true only when saved.
+// Adds one cell to what is saved now, so two people working different stores do not overwrite each other. Resolves 'saved', 'denied'
+// (this person may not save here) or 'failed'.
 // (Until 2027-01-01 the save threw before anything reached the cloud: a Supabase query has .then but no .catch.)
 export async function saveTypedCell(supabase, year, month, loc, field, value) {
   try {
@@ -21,9 +22,9 @@ export async function saveTypedCell(supabase, year, month, loc, field, value) {
     const next = { ...all, [loc]: { ...(all[loc] || {}), [field]: value } };
     const { error } = await supabase.from('org_config').upsert({ key, data: next }, { onConflict: 'key,tenant_id' });
     if (error) throw error;
-    return true;
+    return 'saved';
   } catch (e) {
     console.warn('[eom] typed number not saved to the cloud:', e?.message || e);
-    return false;
+    return e?.code === '42501' ? 'denied' : 'failed';
   }
 }
