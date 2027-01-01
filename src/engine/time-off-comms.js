@@ -300,7 +300,7 @@ export function buildCommSummaryEmail({ now, summary, attention, waiting = 0, co
 ${failuresHtml}
 <p style="margin:0 0 6px;font-weight:700">Invites running out with no reminders left</p>
 ${expiringHtml}
-${waiting ? `<p style="margin:0 0 14px;color:#666">${waiting} reminder${waiting === 1 ? ' is' : 's are'} due and waiting for tonight's run (sends are spread out to stay under the sign-in email limit).</p>` : ''}
+${waiting ? `<p style="margin:0 0 14px;color:#666">${waiting} reminder${waiting === 1 ? ' is' : 's are'} due and waiting for the next run (sends are spread out to stay under the sign-in email limit).</p>` : ''}
 <p style="margin:0">${link('Open the Communication console')}</p>
 </div>`;
   const text = [

@@ -25,6 +25,7 @@ import { timeOffCurrentYear } from '../engine/time-off.js'; // Time Off's first 
 
 vi.mock('../lib/supabase.js', () => ({
   loadCustomLocationGroups: async () => [],
+  loadTimeOffDecisionLog: async (...a) => (await import('../lib/supabase.js')).loadTimeOffAuditLog(...a),
   loadTimeOffAuditLog: vi.fn().mockResolvedValue([
     {
       targetId: 'r1', action: 'request.approve', actorId: 'p-jtc', createdAt: '2026-11-21T10:00:00Z',

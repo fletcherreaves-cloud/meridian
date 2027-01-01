@@ -38,6 +38,7 @@ import { NotificationBell } from './shell.js';
 import { SignOutBtn } from '../components/AuthGate.js';
 import { supabase } from '../lib/supabase.js';
 import { Ph } from '../components/Ph.js';
+import { UpdateAvailableBanner } from '../components/UpdateAvailableBanner.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -193,6 +194,7 @@ export function MinimalTimeOffShell({ perm, seesPanel, onOpenModal, onOpenProfil
         h(MinimalAvatarMenu, { onOpenProfile, userName }),
       ),
     ),
+    h(UpdateAvailableBanner, { appName: 'Time Off' }),
     // Same scroll-container class/shape as App.js's real '.mf-main-content' (every routePanel
     // renders inside it there too) — kept consistent so panel-screenshot.js's ancestor-scroll-
     // container lookup and any panel that assumes it's the one scrolling still behave the same
