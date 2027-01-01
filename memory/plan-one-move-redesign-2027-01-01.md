@@ -84,7 +84,7 @@ Same morning, standing instruction while any of this is built: Time Off is live,
 What that means in practice: full suite, database rules acted out as real roles and rolled back, and a line-by-line comparison of every
 Time Off screen per role against the version that is live, before he is shown a preview.
 
-## Step 1, GM Messages (v6.355)
+## Step 1, GM Messages (v6.357)
 
 - A GM writes to the managers at their own store, nobody else, in the app, by email or both. Managers don't send. Off by default;
   the switch is Settings > Teams ("GMs can message their managers").
