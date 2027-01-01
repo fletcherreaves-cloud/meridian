@@ -46,7 +46,7 @@ const FOUNTAIN_BEV_RE = /\b(COKE|SPRITE|FANTA|HI ?C|DR ?PEPPER|MINUTE MAID|MM |L
 // /"DR PEPPER/DIET/5.0 BIB" too — diet coke/diet dr pepper are listed anyway for clarity, not
 // because they need separate matching. "fanta orange"/"hi c orange" are scoped to that flavor only
 // (a hypothetical Fanta Strawberry or plain Hi-C would NOT match) per the owner's own item list.
-const FOUNTAIN_ROLLUP_RE = /\b(COKE|DR ?PEPPER|POWERADE|SPRITE|HI ?C ORANGE|FANTA ORANGE)\b/i;
+export const FOUNTAIN_ROLLUP_RE = /\b(COKE|DR ?PEPPER|POWERADE|SPRITE|HI ?C ORANGE|FANTA ORANGE)\b/i;
 
 // Default FOB-component targets are supplied by the caller (monthly_targets); this
 // is only a floor so the check runs before targets are wired.
@@ -151,9 +151,10 @@ export const DEFAULT_CHECKS = [
   },
   {
     id: 'incomplete-count', label: 'Incomplete count (uncounted high-value items)', order: 40, enabled: true,
-    requires: ['onHand'], params: { minValue: 25 },
+    requires: ['onHand'], params: {},
     run: (ctx) => {
-      const diag = diagnoseIncompleteCount(ctx.data.onHand || [], { period: ctx.period, asOf: ctx.asOf, minValue: ctx.params.minValue });
+      // No dollar floor: with one, toys worth under $25 dropped out here while the report's own count list kept them (9 there, 5 here).
+      const diag = diagnoseIncompleteCount(ctx.data.onHand || [], { period: ctx.period, asOf: ctx.asOf });
       if (!diag.uncountedCount) return [];
       // Time-aware + cost-control-aware (owner 2026-07-30): Food, Condiment AND Paper are due to 100%
       // by EOD; Non-Product is not counted until TOMORROW → don't call it out today. And only

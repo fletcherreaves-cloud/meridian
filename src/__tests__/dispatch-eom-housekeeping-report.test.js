@@ -102,19 +102,20 @@ describe('EOM Store message — Housekeeping view (obsolete/discontinued split o
   beforeEach(() => { ({ container, root } = mountRoot()); });
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); });
 
-  it('a real diagnosis unlocks a 3-way Recap / Full report / 🧹 Housekeeping toggle', async () => {
+  it('a real diagnosis unlocks the Start here / Patterns / Everything / Housekeeping toggle', async () => {
     await renderPanel(root);
     await openDraft(container);
     const labels = [...container.querySelectorAll('button')].map(b => b.textContent);
-    expect(labels).toContain('↩ Recap');
-    expect(labels).toContain('Full report');
-    expect(labels).toContain('🧹 Housekeeping');
+    expect(labels).toContain('Start here');
+    expect(labels).toContain('Everything');
+    expect(labels).toContain('Patterns');
+    expect(labels).toContain('Housekeeping');
   });
 
   it('Full report no longer lists the obsolete item, but points to Housekeeping for it', async () => {
     await renderPanel(root);
     await openDraft(container);
-    await clickView(container, 'Full report');
+    await clickView(container, 'Everything');
 
     expect(container.textContent).not.toMatch(/Obsolete \/ Discontinued \/ Inactive/);
     expect(container.textContent).not.toMatch(/Old Discontinued Syrup/);
@@ -125,7 +126,7 @@ describe('EOM Store message — Housekeeping view (obsolete/discontinued split o
   it('🧹 Housekeeping shows the obsolete item and is framed as routine maintenance, not this cycle\'s $', async () => {
     await renderPanel(root);
     await openDraft(container);
-    await clickView(container, '🧹 Housekeeping');
+    await clickView(container, 'Housekeeping');
 
     expect(container.textContent).toMatch(/Housekeeping — routine maintenance/);
     expect(container.textContent).toMatch(/none of this changes this month.s FOB number/i);
@@ -143,8 +144,8 @@ describe('EOM Store message — Housekeeping view (obsolete/discontinued split o
     await openDraft(container);
     // Recap is the default view on open.
     expect(container.textContent).not.toMatch(/Obsolete \/ Discontinued \/ Inactive/);
-    await clickView(container, '🧹 Housekeeping');
-    await clickView(container, '↩ Recap');
+    await clickView(container, 'Housekeeping');
+    await clickView(container, 'Start here');
     expect(container.textContent).not.toMatch(/Obsolete \/ Discontinued \/ Inactive/);
   });
 });

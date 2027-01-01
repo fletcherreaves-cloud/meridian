@@ -45,6 +45,9 @@ import {
 } from '../engine/eom-inventory.js';
 import { currentFobRows } from '../engine/fob-current.js';
 import { runDiagnosis, formatDiagnosisReport, applyChecksConfig, checksConfig, fobComponentDeltas } from '../engine/eom-diagnosis.js';
+import { buildEomLevels, levelForAltitude, packHistory, plainText } from '../engine/eom-levels.js';
+import { altitudeForRole } from '../engine/curated-home.js';
+import { EomLevels, openedPages, pagesText, pagesToCopy } from './eom-levels-view.js';
 import { metricSeries, metricSumRatio } from '../engine/metric-source.js';
 import { streamByKey, severityColor } from '../engine/stream-freshness.js';
 import { buildEomDigest, classStatusesFromProgress, DIGEST_CLASS_ORDER, DIGEST_CLASS_LABELS, UNASSIGNED_KEY } from '../engine/eom-digest.js';
@@ -167,7 +170,8 @@ function downloadFile(content, filename, mime = 'text/csv') {
 const csvCell = v => v == null ? '""' : (typeof v === 'number' ? v : '"' + String(v).replace(/"/g, '""') + '"');
 
 // Open the diagnosis report in a print window (→ PDF via the browser print dialog).
-function printDiagnosis(name, period, reportText) {
+// `pages` = pagesText(): each depth starts on its own sheet. The short ones already open with the store and month, so only the full report gets the banner.
+function printDiagnosis(name, period, pages) {
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   // Render the SAME markdown the on-screen modal shows (mdToHtml) instead of dumping raw
   // markdown into a <pre> — so Print/PDF matches the formatted report incl. tables + chips
@@ -189,9 +193,9 @@ function printDiagnosis(name, period, reportText) {
     .chip-good{background:#eafaf0;border-color:#4caf78;color:#1f7a44}
     .chip-info{background:#eef4fb;border-color:#5b9bd5;color:#2f5f8f}
     @media print{@page{margin:0.6in}}</style></head><body>
-    <h1>EOM Food-Cost Diagnosis — ${esc(name)}</h1>
-    <div class="sub">Period ${esc(period)} · generated ${new Date().toLocaleString()}</div>
-    <div class="rpt">${mdToHtml(reportText)}</div></body></html>`;
+    ${pages.map((g, n) => `<section${n ? ' style="break-before:page"' : ''}>${g.id !== 'everything' ? '' : `<h1>EOM Food-Cost Diagnosis — ${esc(name)}</h1>
+    <div class="sub">Period ${esc(period)} · generated ${new Date().toLocaleString()}</div>`}
+    <div class="rpt">${mdToHtml(g.md)}</div></section>`).join('')}</body></html>`;
   printHtml(html);
 }
 const money = v => fmtMoney(v, { cents: 'never' });
@@ -1317,6 +1321,7 @@ function bodyForDraftView(draft, view) {
   if (!draft) return '';
   if (view === 'followup') return draft.followupBody || '';
   if (view === 'full') return draft.fullBody || draft.body;
+  if (view === 'patterns') return draft.patternsBody || '';
   return draft.recapBody || draft.body;
 }
 
@@ -1856,6 +1861,9 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   const [pmixSales, setPmixSales] = useState({});
   const [diag, setDiag] = useState(null); // { name, result, report } for the diagnosis modal
   const [diagCopied, setDiagCopied] = useState(false);
+  const [diagDepth, setDiagDepth] = useState('everything'); // which depth of the report is open (eom-levels.js LEVELS)
+  const [diagSeen, setDiagSeen] = useState([]); // depths opened in this popup; Copy and Print include them all
+  const [myDepth, setMyDepth] = useState('glance');
   const [dispByWrin, setDispByWrin] = useState({}); // #38 verify-&-clear: wrin -> disposition
   const [dispBusy, setDispBusy] = useState(null);   // wrin currently saving
   const [journeys, setJourneys] = useState(null); // { loc, name, list, selectedWrin } item-journey modal
@@ -2043,11 +2051,17 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   // Fountain-yield look-back baseline (#52): per-store mean/sd of prior-months' fountain-short totals,
   // so the bib-yield check can tell a store's structural free-refill norm from an abnormal spike.
   const [fountainBaselineByLoc, setFountainBaselineByLoc] = useState({});
+  // The same three months, kept by store for the report's short depths (eom-levels.js). null = still loading.
+  const [priorVar, setPriorVar] = useState(null);
   useEffect(() => {
     let cancelled = false;
     const priorPs = lastPeriods(period, 4).slice(0, 3);   // 3 completed months before the current
+    setPriorVar(null);
     Promise.all(priorPs.map(pp => loadQsrVarianceStat({ period: pp }).catch(() => []))).then(mons => {
       if (cancelled) return;
+      const rowsByLoc = {};
+      mons.forEach((rows, n) => { for (const v of (rows || [])) { const u = unpad(v.loc); (rowsByLoc[u] || (rowsByLoc[u] = [])).push({ wrin: v.wrin, descr: v.descr, cls: v.cls, dolDiff: v.dolDiff, period: priorPs[n] }); } });
+      setPriorVar({ periods: mons.every(m => (m || []).length) ? priorPs : [], byLoc: rowsByLoc });
       const shortsByLoc = {};
       for (const rows of mons) {
         const byLoc = {};
@@ -2057,7 +2071,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
       const base = {};
       for (const u in shortsByLoc) base[u] = fountainBaseline(shortsByLoc[u]);
       setFountainBaselineByLoc(base);
-    }).catch(() => { if (!cancelled) setFountainBaselineByLoc({}); });
+    }).catch(() => { if (!cancelled) { setFountainBaselineByLoc({}); setPriorVar({ periods: [], byLoc: {} }); } });
     return () => { cancelled = true; };
   }, [period]);
   const [exceptions, setExceptions] = useState({});   // loc -> {kind, acceptedDate, approvedBy, note} (count-date exceptions)
@@ -3091,15 +3105,25 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     return { incomplete, caseSzByWrin, selfServeTower: selfServeTowers.has(unpad(loc)), fob, exception: exceptions[loc] || null, controls: SHOW_CASH_CONTROLS ? controlsSummaryFor(loc) : null };
   }, [byLoc, rawByLoc, period, selfServeTowers, exceptions, monthlyOverrideFor, controlsSummaryFor]);
 
+  // The report's three short depths for one store (Glance / Start here / Patterns), from the same diagnosis and the same FOB numbers as the full one.
+  const levelsFor = useCallback((loc, result, opts) => {
+    const u = unpad(loc), info = rawInfoByLoc[u] || rawInfoByLoc[loc] || {}, caseSz = { ...opts.caseSzByWrin };
+    for (const w in info) if (info[w].caseQty > 0) caseSz[w] = info[w].caseQty;
+    const history = priorVar ? { periods: priorVar.periods, rows: priorVar.byLoc[u] || [] } : null;
+    return { ...buildEomLevels(result, { ...opts, caseSz, history, transfers: xferByLoc[u] || xferByLoc[loc] || [] }), history, caseSz };
+  }, [rawInfoByLoc, priorVar, xferByLoc]);
+
   // Pure — returns the draft object with BOTH the abbreviated recap (default message, Notes 37 C1)
   // and the full report one click away. Reused by openDraft AND the bulk "Message all" generator.
   const computeDraft = useCallback((loc, name, components) => {
-    let recapBody = '', fullBody = '', followupBody = '', diagRows = [], actionItems = [];
+    let recapBody = '', fullBody = '', followupBody = '', patternsBody = '', levels = null, diagRows = [], actionItems = [];
     const opts = diagOptsFor(loc, components);
     if (hasDiagData.has(loc) || (components && components.sales)) {
       try {
         const result = buildDiagResult(loc, name, components);
-        recapBody = formatDiagnosisReport(result, { ...opts, mode: 'recap' });
+        // The store message IS the report's "Start here" depth (owner, 2026-12-31), so the email, the GM's screen and the report never disagree.
+        levels = levelsFor(loc, result, opts);
+        recapBody = levels.start; patternsBody = levels.patterns;
         fullBody = formatDiagnosisReport(result, { ...opts, mode: 'full' });
         // Housekeeping (2026-08-31, owner req) — obsolete/discontinued/inactive verify-and-clear,
         // split out of Full so a less-technical store manager isn't handed routine maintenance
@@ -3126,28 +3150,36 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     let fobTail = '';
     if (fp && fp.pct != null) {
       const dpp = fp.tgt != null ? (fp.pct - fp.tgt) : null;
-      fobTail = ` · FOB ${(fp.pct * 100).toFixed(2)}%${dpp != null ? (dpp > 0.0001 ? ` (+${(dpp * 100).toFixed(2)}pp — opportunity)` : ' (at/under target ✓)') : ''}`;
+      fobTail = dpp == null ? `: ${(fp.pct * 100).toFixed(2)}%` : dpp > 0.00005 ? `: ${(dpp * 100).toFixed(2)} points over target` : ': target met';
     }
-    const subject = `EOM FOB — ${name}${fobTail}`;
-    return { loc, name, subject, body: recapBody, recapBody, fullBody, followupBody, hasGaps, hasPlan: actionItems.length > 0, rows: diagRows, uncounted, fob: components || {} };
-  }, [buildDiagResult, diagOptsFor, hasDiagData, byLoc, period]);
+    const subject = `${name} month-end food cost${fobTail}`;
+    return { loc, name, subject, components, levels, body: recapBody, recapBody, patternsBody, fullBody, followupBody, hasGaps, hasPlan: actionItems.length > 0, rows: diagRows, uncounted, fob: components || {} };
+  }, [buildDiagResult, diagOptsFor, levelsFor, hasDiagData, byLoc, period]);
 
   const openDraft = useCallback((loc, name, components) => {
     setCopied(false); setDraftView('recap'); setDraftText(false);
     setResendMsg(null); // dispatch #228 — never carry a prior store's resend result into a new modal
     setDraft(computeDraft(loc, name, components));
   }, [computeDraft]);
+  // Opened before the past months arrived: fill the short depths in once they do.
+  useEffect(() => {
+    if (!priorVar) return;
+    setDraft(d => d && !(d.levels && d.levels.hasHistory) ? computeDraft(d.loc, d.name, d.components) : d);
+    setBulkDrafts(list => list.map(d => d.levels && !d.levels.hasHistory ? { ...d, ...computeDraft(d.loc, d.name, d.components) } : d));
+  }, [priorVar]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Create an opaque, scoped, read-only SHARE LINK for a store's EOM report (Phase 1 sandbox) — snapshots
   // the recap + full report + FOB strip into the link, then copies the no-login URL to paste anywhere.
   const createShare = useCallback(async (loc, name, components) => {
+    if (!priorVar) { setShareMsg('Still checking past months. Try again in a few seconds.'); return; }
     setShareMsg(`Creating link for ${name}…`);
     try {
       const result = buildDiagResult(loc, name, components);
       const opts = diagOptsFor(loc, components);
-      const recapMd = dropEmployeeIds(formatDiagnosisReport(result, { ...opts, mode: 'recap' }));
+      const lv = levelsFor(loc, result, opts);
+      const recapMd = dropEmployeeIds(lv.start);
       const fullMd = dropEmployeeIds(formatDiagnosisReport(result, { ...opts, mode: 'full' }));
-      const { token, error } = await createEomShareLink({ loc, period, storeName: name, title: `EOM FOB ${period}`, fob: components || {}, recapMd, fullMd });
+      const { token, error } = await createEomShareLink({ loc, period, storeName: name, title: `EOM FOB ${period}`, fob: { ...(components || {}), levels: { ...packHistory(lv.history, period), caseSz: lv.caseSz } }, recapMd, fullMd });
       if (error || !token) { setShareMsg(`Share failed: ${error || 'no token'}`); return; }
       const url = `${location.origin}${import.meta.env.BASE_URL || '/'}`.replace(/\/+$/, '/') + `?share=${token}`;
       // No `text` field (owner report, 2026-09-28): shareOrCopy() hands {title,text,url} straight
@@ -3163,7 +3195,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
       else if (shared.ok) { setShareMsg(shared.method === 'share' ? `✓ Shared — ${name}` : `✓ Read-only link copied — ${name}`); }
       else { setShareMsg(`✓ Link (copy it): ${url}`); }
     } catch (e) { setShareMsg(`Share failed: ${e?.message || e}`); }
-  }, [buildDiagResult, diagOptsFor, period]);
+  }, [buildDiagResult, diagOptsFor, period, levelsFor, priorVar]);
 
   // 🔗 Manage Share Links — createShare above makes a link but never showed anywhere to see or
   // revoke one afterward (loadEomShareLinks/revokeEomShareLink existed in supabase.js with zero
@@ -3252,18 +3284,20 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   const copyDraft = useCallback(async () => {
     if (!draft) return;
     const activeBody = bodyForDraftView(draft, draftView);
-    const text = `${draft.subject}\n\n${activeBody}`;
+    const text = `${draft.subject}\n\n${draftView === 'recap' || draftView === 'patterns' ? plainText(activeBody) : activeBody}`;
     try { await navigator.clipboard.writeText(text); setCopied(true); } catch { setCopied(false); }
   }, [draft, draftView]);
 
   // Run the full diagnosis engine for one store from the cloud streams.
   const openDiag = useCallback((loc, name, components) => {
     const result = buildDiagResult(loc, name, components);
-    setDiagCopied(false);
+    const first = userRole ? levelForAltitude(altitudeForRole(userRole)) : 'everything';
+    // The full report is where some people start, not a page they chose, so it only joins Copy/Print while it is open or once it is clicked.
+    setDiagCopied(false); setDiagDepth(first); setDiagSeen(first === 'everything' ? [] : [first]);
     // Report opts (count-integrity never/early/stale, case sizes, self-serve, FOB one-liner inputs).
     const opts = diagOptsFor(loc, components);
     const { incomplete, caseSzByWrin } = opts;
-    setDiag({ loc, name, result, report: formatDiagnosisReport(result, opts), history: null, caseSzByWrin, incomplete, fob: components || {}, files: null });
+    setDiag({ loc, name, result, opts, report: formatDiagnosisReport(result, opts), history: null, caseSzByWrin, incomplete, fob: components || {}, files: null });
     loadVarianceFiles({ loc }).then(files => setDiag(prev => (prev && prev.loc === loc) ? { ...prev, files } : prev)).catch(() => {});
     // #38: load any saved verify-&-clear dispositions for this store/period so the panel shows state.
     setDispByWrin({});
@@ -3282,7 +3316,16 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     }).catch(() => {
       setDiag(prev => (prev && prev.loc === loc) ? { ...prev, history: { rows: [], periods: histPeriods } } : prev);
     });
-  }, [buildDiagResult, diagOptsFor, period]);
+  }, [buildDiagResult, diagOptsFor, period, userRole]);
+  // Opened before this month's sales finished loading: the FOB % was blank then, so redo the numbers once the store has one. Same page stays open.
+  useEffect(() => {
+    if (!diag || diag.fob?.fobPct != null) return;
+    const c = (allRows.find(r => unpad(r.loc) === unpad(diag.loc)) || {}).components;
+    if (!c || c.fobPct == null) return;
+    const result = buildDiagResult(diag.loc, diag.name, c), opts = diagOptsFor(diag.loc, c);
+    setDiag(d => d && d.loc === diag.loc ? { ...d, result, opts, report: formatDiagnosisReport(result, opts), fob: c } : d);
+  }, [allRows, diag]); // eslint-disable-line react-hooks/exhaustive-deps
+  const diagLevels = useMemo(() => diag ? levelsFor(diag.loc, diag.result, diag.opts) : null, [diag && diag.result, diag && diag.opts, levelsFor]);
 
   // #38 verify-&-clear: record a manager's decision for one obsolete/inactive item (optimistic +
   // persisted to eom_item_disposition). No QSRSoft write-back in v1 — logs the decision only.
@@ -3341,8 +3384,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
 
   const copyDiag = useCallback(async () => {
     if (!diag) return;
-    try { await navigator.clipboard.writeText(diag.report); setDiagCopied(true); } catch { setDiagCopied(false); }
-  }, [diag]);
+    try { await navigator.clipboard.writeText(pagesToCopy(pagesText(diagLevels, diagSeen, diagDepth, diag.report))); setDiagCopied(true); } catch { setDiagCopied(false); }
+  }, [diag, diagLevels, diagSeen, diagDepth]);
 
   // Change Monitor "Copy report" (dispatch-226.md Task 4) -- narrative markdown of the SAME
   // ledgerScopeDiff() output the panel above already renders, and the SAME shape SAGE's
@@ -3509,7 +3552,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     snapshot: 'A plain, printable Store/State/Count%/FOB%/FOB$ snapshot to send to a team — no diagnosis/communication workflow columns.',
     recount: 'Which items were recounted in the EOM close window and whether the recount helped or hurt the final result — sorted by class.',
     swing: 'Every material count-swing this period, locked (real loss, no recovery chance) vs recovered (washed out by a later count), with manager attribution and a coaching list of top items to recount at count time.',
-    mystore: 'Your store\'s EOM recap — the priority recount/waste/uncounted list, one click to share.',
+    mystore: 'Your store\'s month-end food cost: where you stand, then what to check, one thing at a time.',
   };
   // Single-store roles (GM/SM-AM-DM) see ONLY their own store's recap — the other 9 tabs are all
   // inherently district/multi-store constructs that don't apply once accessible_locs resolves to
@@ -3605,7 +3648,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     : mode === 'swing'
     ? 'Count-swing ledger · every material count swing this period, locked vs recovered, with manager attribution'
     : mode === 'mystore'
-    ? 'Your store\'s EOM recap · Recount Candidates, Waste flags, then uncounted items · one click to share'
+    ? 'Your store\'s month-end food cost · where you stand, then what to check, one thing at a time'
     : 'Year-round progress mode · last-count freshness + FOB / diagnosis results (count % fills in during the last 3 days)')
     + ((mode === 'supervisor' || mode === 'missing' || mode === 'snapshot' || mode === 'recount' || mode === 'swing' || mode === 'mystore') ? '' : (dataAsOf ? ` · data as of ${dataAsOf.toLocaleDateString()}` : ''));
 
@@ -3762,7 +3805,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
                     `EOM FOB recap · ${period}${myRow.fobPct != null ? ` · FOB ${(myRow.fobPct * 100).toFixed(2)}%` : ''}`)),
                 div({ style: { display: 'flex', gap: '8px' } },
                   h('button', {
-                    title: 'Create a read-only, no-login share link to this recap (scoped + expiring). Copies the URL.',
+                    title: 'Create a read-only, no-login share link to this page (scoped + expiring). Copies the URL.',
                     onClick: () => createShare(myRow.loc, myRow.name, myRow.components),
                     style: { background: '#f5bc00', border: 'none', borderRadius: '6px', color: '#0f1117', cursor: 'pointer', fontSize: '13px', fontWeight: 700, padding: '7px 14px' },
                   }, '🔗 Share'),
@@ -3771,7 +3814,9 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
                     onClick: () => openDraft(myRow.loc, myRow.name, myRow.components),
                     style: { background: 'none', border: '1px solid var(--bdr2)', borderRadius: '6px', color: 'var(--text2)', cursor: 'pointer', fontSize: '13px', padding: '7px 14px' },
                   }, 'Full report'))),
-              div({ className: 'md-rpt', dangerouslySetInnerHTML: { __html: mdToHtml(myDraft ? myDraft.recapBody : 'No diagnosis data yet for this period.') } }))
+              myDraft && myDraft.levels
+                ? h(EomLevels, { levels: myDraft.levels, depth: myDepth, onDepth: setMyDepth, loading: !priorVar }, div({ className: 'md-rpt', dangerouslySetInnerHTML: { __html: mdToHtml(myDraft.fullBody) } }))
+                : div({ className: 'md-rpt', dangerouslySetInnerHTML: { __html: mdToHtml(myDraft ? myDraft.recapBody : 'No diagnosis data yet for this period.') } }))
       : null,
 
     // Dispatch #227 — the three new report tabs, same "own loading/empty state, own Print button"
@@ -4331,7 +4376,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         h(FobStrip, { fob: draft.fob, loc: draft.loc, monthlyOverride: monthlyOverrideFor(draft.loc, period) }),
         div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' } },
           span({ style: { fontSize: '12px', color: 'var(--text3)' } },
-            draftView === 'full' ? 'Full report' : draftView === 'followup' ? 'Housekeeping — routine maintenance' : 'Abbreviated recap'),
+            draftView === 'full' ? 'Everything' : draftView === 'patterns' ? 'Patterns to coach (for supervisors)' : draftView === 'followup' ? 'Housekeeping — routine maintenance' : 'Start here (what the store sees)'),
           div({ style: { display: 'flex', gap: '12px', alignItems: 'center' } },
             // 2026-08-31 (owner req) -- Housekeeping is a THIRD view, not a second click on Full: the
             // obsolete/discontinued/inactive verify-and-clear list used to live inside Full report,
@@ -4343,11 +4388,11 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
             // shown once a real diagnosis ran (same gate the old Full toggle used).
             (draft.fullBody && draft.fullBody !== draft.recapBody)
               ? div({ style: { display: 'flex', gap: '10px' } },
-                  ['recap', 'full', 'followup'].map(v => h('button', {
+                  ['recap', 'patterns', 'full', 'followup'].map(v => h('button', {
                     key: v,
                     onClick: () => setDraftView(v),
                     style: { background: 'none', border: 'none', color: draftView === v ? 'var(--gold)' : 'var(--text3)', fontSize: '11px', cursor: 'pointer', fontWeight: draftView === v ? 700 : 400, textDecoration: draftView === v ? 'none' : 'underline' },
-                  }, v === 'recap' ? '↩ Recap' : v === 'full' ? 'Full report' : '🧹 Housekeeping')))
+                  }, v === 'recap' ? 'Start here' : v === 'patterns' ? 'Patterns' : v === 'full' ? 'Everything' : 'Housekeeping')))
               : null,
             h('button', { onClick: () => setDraftText(t => !t), style: { background: 'none', border: 'none', color: 'var(--text3)', fontSize: '11px', cursor: 'pointer', textDecoration: 'underline' } }, draftText ? 'Formatted' : 'Plain text'))),
         // Message body — the approved abbreviated recap by default (Full report / Housekeeping a
@@ -4389,8 +4434,9 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
 
     // diagnosis modal — the detailed report + action items (owner downloads/attaches to email)
     diag && h(ModalShell, {
-      title: `🔬 Food-Cost Diagnosis — ${diag.name}`, onClose: () => setDiag(null), maxWidth: 720, closeOnBackdrop: true,
+      title: `🔬 Food-Cost Diagnosis — ${diag.name}`, onClose: () => setDiag(null), maxWidth: 720, closeOnBackdrop: true, bodyStyle: { padding: '14px 18px' },
     },
+        h(EomLevels, { levels: diagLevels, depth: diagDepth, onDepth: d => { setDiagDepth(d); setDiagSeen(s => s.includes(d) ? s : [...s, d]); setDiagCopied(false); }, loading: !priorVar },
         div({ style: { fontSize: '12px', color: 'var(--text3)', marginBottom: '10px' } }, diag.result.summary),
         // Count timing (#45) — the LAST count date's start→end + duration (owner: the final count is
         // the meaningful one; mid-cycle counts telescope out of the EOM result).
@@ -4457,19 +4503,20 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         })(),
 
         // pending checks (awaiting a data pull for this period)
-        diag.result.pending.length > 0 && div({ style: { marginTop: '10px', fontSize: '11px', color: 'var(--text3)' } },
-          'Awaiting data: ' + diag.result.pending.map(p => p.label).join(' · ')),
+        diag.result.pending.length > 0 && (!userRole || altitudeForRole(userRole) === 'district') && div({ style: { marginTop: '10px', fontSize: '11px', color: 'var(--text3)' } },
+          'Awaiting data: ' + diag.result.pending.map(p => p.label).join(' · '))),
 
-        div({ style: { display: 'flex', gap: '10px', marginTop: '12px', alignItems: 'center' } },
+        div({ style: { fontSize: '12px', color: 'var(--text3)', marginTop: '14px' } }, `Copy and Print include: ${openedPages(diagSeen, diagDepth).map(l => l.label).join(', ')}`),
+        div({ style: { display: 'flex', gap: '10px', marginTop: '8px', alignItems: 'center', flexWrap: 'wrap' } },
           h('button', {
-            onClick: copyDiag,
+            onClick: copyDiag, disabled: !priorVar && diagDepth !== 'everything',
             style: { background: '#f5bc00', color: '#1a1400', border: 'none', borderRadius: '6px', padding: '8px 14px', fontWeight: 700, cursor: 'pointer', fontSize: '13px' },
-          }, diagCopied ? '✓ Copied' : 'Copy report'),
+          }, diagCopied ? '✓ Copied' : 'Copy'),
           h('button', {
-            onClick: () => printDiagnosis(diag.name, period, diag.report),
+            onClick: () => printDiagnosis(diag.name, period, pagesText(diagLevels, diagSeen, diagDepth, diag.report)), disabled: !priorVar && diagDepth !== 'everything',
             style: { background: 'none', color: 'var(--text2)', border: '1px solid var(--bdr2)', borderRadius: '6px', padding: '8px 14px', fontWeight: 600, cursor: 'pointer', fontSize: '13px' },
           }, '🖨 Print / PDF'),
-          h('button', {
+          diagDepth === 'everything' && h('button', {
             title: 'Open SAGE with this report loaded — ask follow-ups (recount list, GM message, root cause)',
             onClick: () => {
               try { window.__MF_SAGE_SEED__ = { context: diag.report, prompt: `From this ${diag.name} FOB variance report, give me a prioritized recount list and a short GM message. Respect the Count-integrity section: NEVER-counted items are the only true "go count it" recovery; EARLY-counted items are already counted (recount only if the count looks wrong — the dollars are locked this period); STALE / obsolete / discontinued / inactive items need a verify-and-count before close, not a recount — and the disposal is CLASS-SPECIFIC: for FOOD/CONDIMENT, verify & enter a count and if it will not be used before its expiration, waste it to zero to account for the balance, then deactivate the WRIN at a verified zero on-hand; for NON-PRODUCT (promotional/Happy Meal items like HM26, paper, supplies), count and KEEP it in inventory if it is still usable (donation / local giveaway) and deactivate the WRIN only once it is genuinely used up and verified at zero — never tell a manager to discard usable non-product. Don't tell the GM to "count $X of blanks" unless that $ is in the NEVER bucket. Apply the Decision guide 2x2: a mid-month COUNT ERROR washes out of the monthly figure (QSRSoft anchors period-to-period) — don't chase a locked, verified one-off. But a locked REAL loss that RECURS still needs its cause fixed (portion/yield/theft/process) because it returns next month; and an early count never re-counted at EOM is still fixable — recount it to protect next month's opening. Separate "drop it" (locked one-off) from "fix the cause" (recurring) from "recount now" (still-fixable count). Flag any UOM-sanity items as verify-first, not confirmed losses. Weight the direction by CLASS: Food + Condiment are ~22-29% of revenue and are where variance/waste attention actually moves the P&L — lead the recount list and the GM message with them. Paper / Non-Product are ~3-4% of revenue and raw paper is very seldom wasted on its own (it's normally captured inside a completed-product waste), so do NOT send the GM to chase paper/non-product waste as an opportunity unless a number is clearly and materially out of line — keep it to a brief mention, not an action item.` }; } catch {}
@@ -4482,7 +4529,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
             },
             style: { background: 'none', color: 'var(--text2)', border: '1px solid var(--accent,#f5bc00)', borderRadius: '6px', padding: '8px 14px', fontWeight: 700, cursor: 'pointer', fontSize: '13px' },
           }, '🧠 Ask SAGE'),
-          (rawByLoc[diag.loc] || []).length > 0 && h('button', {
+          diagDepth === 'everything' && (rawByLoc[diag.loc] || []).length > 0 && h('button', {
             title: 'See the count-cycle path of each item — where the variance was realized',
             onClick: () => openJourneys(diag.loc, diag.name),
             style: { background: 'none', color: '#c084fc', border: '1px solid #c084fc', borderRadius: '6px', padding: '8px 14px', fontWeight: 600, cursor: 'pointer', fontSize: '13px' },

@@ -10,6 +10,7 @@
 // for the store (for the FOB target line). `exception` = a granted count-date exception (or null).
 
 import { runDiagnosis, formatDiagnosisReport, DEFAULT_CHECKS, fobComponentDeltas } from './eom-diagnosis.js';
+import { buildEomLevels, unpackHistory } from './eom-levels.js';
 import { diagnoseIncompleteCount } from './eom-inventory.js';
 
 const num = v => (v == null || v === '' ? null : Number(v));
@@ -46,7 +47,7 @@ export function buildEomReport({
   loc, name, period, asOf = new Date(),
   components = null, onHand = [], variance = [], waste = [], transfers = [], rawItems = [],
   unmatchedTransfers = [], selfServeTower = false, targets = {}, exception = null,
-  checks = null,
+  checks = null, levels = null,   // levels = the link's own small copy of past months (eom-levels.js packHistory) + case sizes
 } = {}) {
   const c = components || {};
   const shaped = shapeOnHand(onHand);
@@ -82,7 +83,9 @@ export function buildEomReport({
   const fob = pct != null ? { pct, tgt: tg.tFOBTarget != null ? Number(tg.tFOBTarget) : null, dollars: fobDollars, components: fobComponentDeltas(c, tg) } : null;
 
   const opts = { incomplete, caseSzByWrin, selfServeTower: !!selfServeTower, fob, exception };
-  const recapMd = formatDiagnosisReport(result, { ...opts, mode: 'recap' });
+  // A link made before the short depths existed carries no past months; it keeps the recap it was sent with.
+  const recapMd = levels ? buildEomLevels(result, { ...opts, caseSz: levels.caseSz || {}, history: unpackHistory(levels), transfers, asOf }).start
+    : formatDiagnosisReport(result, { ...opts, mode: 'recap' });
   const fullMd = formatDiagnosisReport(result, { ...opts, mode: 'full' });
 
   return { result, incomplete, caseSzByWrin, fob, recapMd, fullMd };

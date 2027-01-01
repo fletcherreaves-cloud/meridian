@@ -913,6 +913,8 @@ actual code — this note nearly caused a duplicate reimplementation.
     creates no new exposure. **So: no report (the Location Dossier, task #79, included) is held
     to a MORE conservative identity-visibility standard than the interactive panels already are.**
     First applied in `memory/finding-dossier-coaching-library-2026-11-11.md`.
+    **Re-confirmed 2026-12-31** for the month-end food cost report, after a preview that removed names:
+    *"Push report, keep names."* (`memory/eom-report-levels-2026-12-31.md`)
 
 ---
 

@@ -174,7 +174,7 @@ describe('EOM Store message — Cash Controls (real ds.ctrlRows/opsCashRows wiri
     const draftBtn = [...container.querySelectorAll('button')].find(b => b.textContent === '✉️ Draft');
     expect(draftBtn, '✉️ Draft button not found').toBeTruthy();
     await act(async () => { draftBtn.click(); });
-    const fullBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Full report');
+    const fullBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Everything');
     expect(fullBtn, 'Full report toggle not found').toBeTruthy();
     await act(async () => { fullBtn.click(); });
 
