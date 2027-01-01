@@ -16,7 +16,10 @@
 // Throttle: the project's Auth limit is 150 sign-in links an hour (rate_limit_otp). Each run sends at most
 // REMINDERS_MAX_PER_RUN (default 60), less whatever invites / sign-in links the log shows in the trailing hour, capped so
 // the hour never passes 100 automated + manual. Sends are spaced (REMINDERS_SPACING_MS, default 4s). Anything left over
-// is reported as deferred and picked up by the next run (the workflow runs three times overnight, an hour-plus apart).
+// is reported as deferred and picked up by the next run (the workflow runs three times a day, an hour-plus apart).
+//
+// Daytime only (owner ask 2027-01-01): a run that starts outside 8am-7pm Chicago time sends nothing (isReminderHour). GitHub
+// starts scheduled runs late, so the clock in the workflow alone cannot promise that. A dry run prints at any hour.
 //
 // Env (same names every service-role script uses):
 //   VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   -- reads + email_log / pending_invites writes
@@ -27,9 +30,15 @@
 import { pathToFileURL } from 'node:url';
 import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import {
-  planInviteReminders, reminderBudget, reminderBookkeepingPatch, isRetryableSendError, reminderDayLabel, AUTOMATED_HOURLY_CAP,
+  planInviteReminders, reminderBudget, reminderBookkeepingPatch, isRetryableSendError, reminderDayLabel, AUTOMATED_HOURLY_CAP, chicagoHour,
 } from '../src/engine/time-off-comms.js';
 import { loadCommSettings, loadSentInvites, loadAccounts, loadSuppressions, activeSuppressedSet, countRecentLinkSends } from './lib/timeoff-comms-io.mjs';
+
+// Sends happen between 8:00am and 6:59pm Chicago time, whatever daylight saving is doing.
+export function isReminderHour(now) {
+  const h = chicagoHour(now);
+  return h >= 8 && h < 19;
+}
 
 const sleepMs = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -39,6 +48,10 @@ export async function runInviteReminders({
   db, otp, now = new Date(), dryRun = false, maxPerRun = 60, hourlyCap = AUTOMATED_HOURLY_CAP, spacingMs = 4000,
   redirectTo = 'https://meridianbi.vercel.app/', log = console.log, sleep = sleepMs,
 } = {}) {
+  if (!dryRun && !isReminderHour(now)) {
+    log('Outside 8am to 7pm Chicago time; nothing sent. The next daytime run picks up anyone who is due.');
+    return { skipped: 'hour', sent: 0, failed: 0, deferred: 0 };
+  }
   const settings = await loadCommSettings(db);
   if (!settings.remindersEnabled) {
     log('Reminders are turned off in Time Off > Communications > Settings. Nothing sent.');

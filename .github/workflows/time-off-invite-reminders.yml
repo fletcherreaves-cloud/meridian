@@ -2,15 +2,17 @@ name: Time Off Invite Reminders
 
 # Automated invite reminders (Time Off communication console, 2026-12-22). scripts/timeoff-invite-reminders.mjs decides
 # who is due (src/engine/time-off-comms.js) and sends each a fresh sign-in link through the normal Auth hook.
-# Three runs overnight, an hour-plus apart, so a big wave of reminders is spread under the Auth limit of 150 sign-in
+# Three daytime runs, an hour or more apart, so a big wave of reminders is spread under the Auth limit of 150 sign-in
 # links an hour (each run sends at most 60, less whatever the log shows in the trailing hour). A person can never get
 # two automated reminders within 20 hours, so the extra runs only pick up what an earlier run deferred.
-# 07:13 / 08:37 / 10:07 UTC = about 1:13am / 2:37am / 4:07am Central -- off the top of the hour, well before staff are up.
+# 15:13 / 16:13 / 20:13 UTC = about 9:13am / 10:13am / 2:13pm Central (an hour later in summer), either side of the lunch
+# rush. Moved from overnight 2027-01-01 (owner ask). GitHub can start a run hours late, so the script itself sends only
+# between 8am and 7pm Chicago time; a later start sends nothing and the next day's first run picks it up.
 on:
   schedule:
-    - cron: '13 7 * * *'
-    - cron: '37 8 * * *'
-    - cron: '7 10 * * *'
+    - cron: '13 15 * * *'
+    - cron: '13 16 * * *'
+    - cron: '13 20 * * *'
   workflow_dispatch:
     inputs:
       dry_run:

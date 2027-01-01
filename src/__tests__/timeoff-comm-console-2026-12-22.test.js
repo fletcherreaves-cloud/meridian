@@ -263,7 +263,7 @@ describe('fix email gate (invite-fix-email)', () => {
 });
 
 describe('scripts/timeoff-invite-reminders.mjs (end to end against an in-memory database)', () => {
-  const now = new Date();
+  const now = new Date('2027-01-02T16:13:00Z'); // 10:13am Chicago: reminders only send in the daytime, so not the real clock
   const ago = (d) => new Date(now.getTime() - d * DAY_MS).toISOString();
   function setup({ settings = { reminders_enabled: true, reminder_days: [4, 2, 0] }, recentSends = 0, otpError = null } = {}) {
     const db = createFakeCommsDb({
