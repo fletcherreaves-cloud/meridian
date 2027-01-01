@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.358', date:'2027-01-01', headline:'The Supervisor Summary now figures labor from dollars and shows how current its numbers are.', changes:[
+export default {version:'6.361', date:'2027-01-01', headline:'The Supervisor Summary now figures labor from dollars and shows how current its numbers are.', changes:[
   'Crew labor on the Supervisor Summary is now labor dollars divided by sales for the month, the same way the Operations Report figures it. It used to average each day\'s percent, which read a little high.',
   'Food and sales on the Supervisor Summary now come from the newest month-end count, the same numbers the other month-end screens use.',
   'Numbers typed into the yellow cells now save and show on every device, and a number in parentheses stays negative. Clicking into a cell and back out no longer changes anything.',

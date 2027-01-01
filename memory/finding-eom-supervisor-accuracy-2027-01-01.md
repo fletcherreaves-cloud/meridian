@@ -1,4 +1,4 @@
-# EOM Supervisor Summary accuracy (2027-01-01, v6.358)
+# EOM Supervisor Summary accuracy (2027-01-01, v6.361)
 
 Owner asked for an accuracy review, then said "Fix labor and notes".
 

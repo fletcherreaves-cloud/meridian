@@ -7,7 +7,7 @@ import { getUsageContext, usageBuildId, currentDeviceClass } from './usage-conte
 import { wrapSupabaseClient, blockedByPreview, PREVIEW_BLOCKED_MESSAGE } from './preview-guard.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
-import { defaultVisibilityFor } from '../constants.js';
+import { defaultVisibilityFor, STORE_NAMES, unpadLoc } from '../constants.js';
 import { ledgerOpsByLocMonth, ledgerWindowsFromReports, mergeEbosDailyWithLedger, mergeEbosMonthWithLedger } from './ebos-ledger-fallback.js';
 import { replaceDarStoreDays, darRowsToManualPayload, isRealStoreLoc } from './dar-replace.js';
 import { dropStaleRows, loadStoredAsof, groupByKeySet, newestReportRows } from '../engine/report-asof.js';
@@ -10714,14 +10714,30 @@ export async function writeTimeOffAuditLog({ action, targetType, targetId, befor
 
 export async function loadTimeOffAuditLog({ limit = 200 } = {}) {
   if (!supabase) return [];
-  const { data, error } = await supabase.from('time_off_audit_log')
-    .select('id, actor_id, action, target_type, target_id, before_data, after_data, device_info, created_at')
-    .order('created_at', { ascending: false }).limit(limit);
-  if (error) { console.warn('[time_off_audit_log] load error:', error.message); return []; }
-  return (data || []).map(r => ({
+  return (await _auditPages(limit)) || [];
+}
+// The database returns at most 1000 rows a call, so a bigger limit has to ask page by page. null = it could not be read.
+async function _auditPages(limit, narrow = q => q) {
+  const out = [];
+  for (let from = 0; from < limit; from += 1000) {
+    const size = Math.min(1000, limit - from);
+    const q = narrow(supabase.from('time_off_audit_log')
+      .select('id, actor_id, action, target_type, target_id, before_data, after_data, device_info, created_at'))
+      .order('created_at', { ascending: false });
+    const { data, error } = await (limit <= 1000 ? q.limit(limit) : q.order('id').range(from, from + size - 1));
+    if (error) { console.warn('[time_off_audit_log] load error:', error.message); return out.length ? out : null; }
+    out.push(...(data || []));
+    if ((data || []).length < size) break;
+  }
+  return out.map(r => ({
     id: r.id, actorId: r.actor_id, action: r.action, targetType: r.target_type, targetId: r.target_id,
     before: r.before_data, after: r.after_data, deviceInfo: r.device_info, createdAt: r.created_at,
   }));
+}
+// Only the decisions (who approved, denied, cancelled), so balance entries can never push an old approval out of reach.
+export async function loadTimeOffDecisionLog() {
+  if (!supabase) return null;
+  return _auditPages(20000, q => q.in('action', ['request.approve', 'request.approve_bucket_override', 'request.override_approve', 'request.deny', 'request.cancel']));
 }
 
 export async function loadTimeOffPolicies() {
@@ -11508,7 +11524,9 @@ export async function notifyTimeOffEvent({ userId, title, detail, loc, requestId
     const payload = requestId || extraPayload ? { ...(extraPayload || {}), ...(requestId ? { requestId } : {}) } : null;
     const row = {
       ...buildAppNotification({
-        type: 'time_off', title, detail, loc, severity: 'info', link: 'time-off',
+        // Someone who works above the stores has no store on their request (''). Stored as is, the row fails the store rule
+        // for any approver limited to a store list, and the person was never told (2027-01-01: 5 of 5 approvals).
+        type: 'time_off', title, detail, loc: String(loc || '').trim() || null, severity: 'info', link: 'time-off',
         payload,
         notifyPush: !!inApp, notifyEmail: !!email,
       }),
@@ -11623,7 +11641,27 @@ export async function decideTimeOffRequest({ id, status, comment, overrideBucket
     } catch (e) { console.warn('[time_off] decision notice detail fell back to the short form:', e?.message || e); }
     await notifyTimeOffEvent({ userId: before.person_id, loc: before.loc, title, detail });
   }
+  if (status === 'approved') await sendApprovalEmails(id, before, patch.bucket || before?.bucket);
   return { error: null };
+}
+
+// The people picked in Communications > Settings get an email for every approval (owner, 2027-01-01). Email only, no alert in the
+// app. Best effort: the approval is already saved, so nothing here may fail it.
+async function sendApprovalEmails(id, req, bucket) {
+  try {
+    const { data, error } = await supabase.rpc('time_off_approval_email_info', { p_request_id: id });
+    if (error) { console.warn('[time_off] approval email lookup error:', error.message); return; }
+    if (!Array.isArray(data) || !data.length) return;
+    const [eng, policies] = await Promise.all([import('../engine/time-off.js'), loadTimeOffPolicies().catch(() => null)]);
+    const { person_name: who, approver_name: by } = data[0];
+    const loc = req?.loc ? unpadLoc(req.loc) : null;
+    const detail = [
+      loc ? `Store: ${[loc, STORE_NAMES[loc]].filter(Boolean).join(' ')}` : 'Works above the stores',
+      eng.timeOffNoticeDetail({ mode: 'decision', bucket, startDate: req?.start_date, endDate: req?.end_date, days: req?.days_requested, policies }),
+      by ? `Approved by ${by}` : null,
+    ].filter(Boolean).join('\n');
+    await Promise.all(data.map(r => notifyTimeOffEvent({ userId: r.recipient_id, title: `Approved: time off for ${who || 'an employee'}`, detail, inApp: false, email: true })));
+  } catch (e) { console.warn('[time_off] approval email error:', e?.message || e); }
 }
 
 // Denied Requests report's "Undo" action (owner ask, 2026-12-06: "need to be able to see where

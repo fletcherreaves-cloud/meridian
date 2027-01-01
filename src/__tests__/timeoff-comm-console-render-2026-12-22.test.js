@@ -67,7 +67,7 @@ beforeEach(() => {
     { id: 'l2', createdAt: isoAgo(4), statusAt: isoAgo(4), kind: 'time_off_notice', recipientEmail: 'owner@example.com', profileId: 'p-owner', loc: null, subject: 'Request approved', status: 'delivered', error: '' },
   ];
   data.sups = [{ email: 'typo@example.con', reason: 'bounced', clearedAt: null }];
-  data.settings = { remindersEnabled: true, reminderDays: [4, 2, 0], summaryEnabled: true, summaryRecipientIds: [] };
+  data.settings = { remindersEnabled: true, reminderDays: [4, 2, 0], summaryEnabled: true, summaryRecipientIds: [], approvalEmailsReady: true };
   data.reminders = [];
   data.saveCommSettings = vi.fn(async () => ({ error: null }));
   data.fixInviteEmail = vi.fn(async () => ({ ok: true }));
@@ -111,6 +111,18 @@ describe('Communications tab', () => {
     await click(extra[1].querySelector('input'));
     await click(button(c, 'Save settings'));
     expect(data.saveCommSettings).toHaveBeenLastCalledWith(expect.objectContaining({ lowBalanceDays: '2.5', coverageExtraRecipientIds: ['p-staff'] }));
+
+    // Approval emails (owner, 2027-01-01): who gets one each time a request is approved.
+    await click([...c.querySelectorAll('[data-comms-approval-emails] label')].find(l => l.textContent.includes('Staff Person')).querySelector('input'));
+    await click(button(c, 'Save settings'));
+    expect(data.saveCommSettings).toHaveBeenLastCalledWith(expect.objectContaining({ approvalEmailIds: ['p-staff'] }));
+
+    // Hidden until its column is in the database, so the other settings keep saving.
+    document.body.innerHTML = ''; data.settings = { ...data.settings, approvalEmailsReady: false };
+    const early = await mount();
+    await click([...early.querySelectorAll('button')].find(b => b.textContent.startsWith('Settings')));
+    expect(early.querySelector('[data-comms-approval-emails]')).toBeNull();
+    expect(button(early, 'Save settings')).toBeTruthy();
 
     document.body.innerHTML = '';
     const ro = await mount({ me: { id: 'p-x', role: 'gm' }, admins: [{ personId: 'p-x', superAdmin: false }] });

@@ -69,6 +69,7 @@ vi.mock('../lib/supabase.js', () => ({
   proposeBalanceChange: vi.fn().mockResolvedValue({ error: null }),
   decideBalanceChangeRequest: vi.fn().mockResolvedValue({ error: null }),
   loadTimeOffAuditLog: (...a) => loadTimeOffAuditLog(...a),
+  loadTimeOffDecisionLog: (...a) => loadTimeOffAuditLog(...a),
 }));
 
 import { ApprovalsTab, TeamCalendarTab, PersonDrilldownModal, AdminReportsTab } from '../views/time-off.js';
