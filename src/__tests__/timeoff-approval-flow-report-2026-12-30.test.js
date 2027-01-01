@@ -1,14 +1,14 @@
 // @ts-nocheck
 // @vitest-environment happy-dom
-// Reports > Approval Flow (owner ask, 2026-12-30): who approves each person's requests, by group, without the owners, the
-// Director of Operations and the Time Off super admins.
+// Reports > Approval Flow (owner ask, 2026-12-30): who approves each person's requests, by group, without the owners.
+// Owner, 2027-01-01: the Director, the admins and the super admins are listed, and can be left out of a print or a file.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
-const { exportReportCSV, exportReportPDF } = vi.hoisted(() => ({ exportReportCSV: vi.fn(), exportReportPDF: vi.fn(async () => {}) }));
-vi.mock('../utils/report-export.js', async (orig) => ({ ...(await orig()), exportReportCSV, exportReportPDF }));
+const { exportReportCSV, exportReportPDF, printReportHTML } = vi.hoisted(() => ({ exportReportCSV: vi.fn(), exportReportPDF: vi.fn(async () => {}), printReportHTML: vi.fn() }));
+vi.mock('../utils/report-export.js', async (orig) => ({ ...(await orig()), exportReportCSV, exportReportPDF, printReportHTML }));
 import { approvalFlowReport, approvalFlowExportRows } from '../engine/approval-flow.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,14 +38,15 @@ const routing = [
 const names = g => g.people.map(p => p.name);
 
 describe('approvalFlowReport', () => {
-  const r = approvalFlowReport({ profiles, routing, leftOffIds: ['boss'] });
-  it('lists everyone once, by group, without owners, the Director, admins, super admins, test logins or closed accounts', () => {
-    expect(r.groups.map(g => g.label)).toEqual(['Area Supervisors', 'Office Staff', 'IT / Tech', 'General Managers', expect.stringMatching(/^3708 /), expect.stringMatching(/^5183 /)]);
-    expect(r.peopleCount).toBe(6);
-    expect(JSON.stringify(r.groups.map(names))).not.toMatch(/Olive|Dirk|Ada|Bea|Test Login|Gone/);
+  const r = approvalFlowReport({ profiles, routing, superAdminIds: ['boss'] });
+  it('lists everyone once, by group, without owners, test logins or closed accounts', () => {
+    expect(r.groups.map(g => g.label)).toEqual(['Director of Operations', 'Area Supervisors', 'Office Staff', 'IT / Tech', 'General Managers', expect.stringMatching(/^3708 /), expect.stringMatching(/^5183 /)]);
+    expect(r.peopleCount).toBe(9);
+    expect(JSON.stringify(r.groups.map(names))).not.toMatch(/Olive|Test Login|Gone/);
   });
-  it('other office staff stay on the list', () => {
-    expect(names(r.groups[1])).toEqual(['Otto Office']);
+  it('admins sit with the office staff; the Director, admins and super admins are the ones that can be left out', () => {
+    expect(names(r.groups[2])).toEqual(['Ada Admin', 'Bea Boss', 'Otto Office']);
+    expect(r.groups.flatMap(g => g.people).filter(p => p.canLeaveOut).map(p => p.name)).toEqual(['Dirk Director', 'Ada Admin', 'Bea Boss']);
   });
   it('shows approvers in the order a real request goes, owners and the Director included as approvers', () => {
     const by = Object.fromEntries(r.groups.flatMap(g => g.people).map(p => [p.name, p]));
@@ -54,28 +55,27 @@ describe('approvalFlowReport', () => {
     expect(by['Tia Tech'].approvers).toEqual(['Dirk Director', 'Olive Owner']);
   });
   it('points out who has only the default approver, and who has none', () => {
-    expect(r.fallbackCount).toBe(1);
-    expect(r.groups.flatMap(g => g.people).find(p => p.fallback).name).toBe('Fay Far');
-    const none = approvalFlowReport({ profiles, routing: routing.filter(x => x.personId || x.loc), leftOffIds: ['boss'] });
-    expect(none.noApprover).toBe(1);
+    expect(r.groups.flatMap(g => g.people).filter(p => p.fallback).map(p => p.name)).toEqual(['Dirk Director', 'Bea Boss', 'Fay Far']);
+    const none = approvalFlowReport({ profiles, routing: routing.filter(x => x.personId || x.loc), superAdminIds: ['boss'] });
+    expect(none.noApprover).toBe(3);
   });
   it('a store scope keeps that store; the office comes along only when it is in the scope', () => {
-    const at = locs => approvalFlowReport({ profiles, routing, leftOffIds: ['boss'], scopeLocs: locs }).groups.flatMap(names).sort();
-    expect(at(['5183'])).toEqual(['Fay Far', 'Sue Super']);
-    expect(at(['5183', '99999'])).toEqual(['Fay Far', 'Otto Office', 'Sue Super', 'Tia Tech']);
+    const at = locs => approvalFlowReport({ profiles, routing, superAdminIds: ['boss'], scopeLocs: locs }).groups.flatMap(names).sort();
+    expect(at(['5183'])).toEqual(['Dirk Director', 'Fay Far', 'Sue Super']);
+    expect(at(['5183', '99999'])).toEqual(['Ada Admin', 'Bea Boss', 'Dirk Director', 'Fay Far', 'Otto Office', 'Sue Super', 'Tia Tech']);
     expect(approvalFlowReport({ profiles, routing, scopePersonId: 'crew' }).peopleCount).toBe(1);
   });
   it('the file has one row per person', () => {
     const { headers, rows } = approvalFlowExportRows(r.groups);
     expect(headers).toEqual(['Group', 'Name', 'Store', '1st approver', '2nd approver', '3rd approver']);
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(9);
     expect(rows.find(x => x[1] === 'Cam Crew').slice(3)).toEqual(['Gus Manager', 'Sue Super', '']);
   });
 });
 
 describe('Reports > Approval Flow on screen', () => {
   let container, root;
-  beforeEach(() => { exportReportCSV.mockClear(); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
+  beforeEach(() => { exportReportCSV.mockClear(); printReportHTML.mockClear(); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
   const button = t => [...container.querySelectorAll('button')].find(b => b.textContent.trim() === t);
   async function open(props = {}) {
@@ -89,12 +89,24 @@ describe('Reports > Approval Flow on screen', () => {
   it('an admin opens it, sees the groups, searches by approver, and exports what is showing', async () => {
     await open();
     expect(container.querySelector('[data-flow-person="tech"]').textContent).toMatch(/Tia Tech.*1\. Dirk Director.*2\. Olive Owner/);
-    expect(container.querySelector('[data-flow-status]').textContent).toMatch(/^Everyone has an approver\. 1 uses the default/);
+    expect(container.querySelector('[data-flow-status]').textContent).toMatch(/^Everyone has an approver\. 3 use the default/);
     const box = container.querySelector('input[aria-label="Search a person or an approver"]');
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, 'olive'); box.dispatchEvent(new Event('input', { bubbles: true })); });
-    expect([...container.querySelectorAll('[data-flow-person]')].map(e => e.dataset.flowPerson)).toEqual(['off', 'tech']);
+    expect([...container.querySelectorAll('[data-flow-person]')].map(e => e.dataset.flowPerson)).toEqual(['adm', 'off', 'tech']);
     await act(async () => { button('Export CSV').click(); });
-    expect(exportReportCSV.mock.calls[0][0].rows.map(x => x[1])).toEqual(['Otto Office', 'Tia Tech']);
+    expect(exportReportCSV.mock.calls[0][0].rows.map(x => x[1])).toEqual(['Ada Admin', 'Otto Office', 'Tia Tech']);
+  });
+  it('the leave-out box names who it covers, changes the file and the print, and leaves the screen alone', async () => {
+    await open();
+    const label = container.querySelector('[data-flow-leave-out]');
+    expect(label.textContent).toBe('Leave Dirk Director, Ada Admin, and Bea Boss out when I print or export');
+    await act(async () => { label.querySelector('input').click(); });
+    await act(async () => { button('Export CSV').click(); button('Print').click(); });
+    for (const call of [exportReportCSV.mock.calls[0][0], printReportHTML.mock.calls[0][0]]) {
+      expect(call.rows).toHaveLength(6);
+      expect(call.rows.map(x => x[1]).join()).not.toMatch(/Dirk|Ada|Bea/);
+    }
+    expect(container.querySelectorAll('[data-flow-person]')).toHaveLength(9);
   });
   it('view-only owners do not get the tab', async () => {
     expect(await open({ viewOnly: true })).toBeUndefined();

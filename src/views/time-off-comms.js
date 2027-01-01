@@ -165,7 +165,7 @@ function NeedsAttention({ attention, plan, settings, resolve, busy, superAdmin, 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: muted },
       settings?.remindersEnabled === false ? 'Automated reminders are off (Settings).'
-        : `Automated reminders: ${describeReminderSchedule(settings?.reminderDays)}.` + (waiting ? ` ${waiting} due now; they go out with the overnight run.` : '')),
+        : `Automated reminders: ${describeReminderSchedule(settings?.reminderDays)}.` + (waiting ? ` ${waiting} due now; they go out in the next daytime run.` : '')),
     div({ style: { fontSize: 13, fontWeight: 800 } }, `Failed, bounced or marked spam (${attention.problems.length})`),
     !attention.problems.length ? div({ style: { ...card, padding: 14, ...muted } }, 'Nothing failed in the last 14 days.')
       : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, attention.problems.map((p, i) => {
@@ -265,6 +265,7 @@ function CommSettingsView({ settings, superAdmin, admins, profiles, onSaved }) {
   const recip = new Set(draft.summaryRecipientIds || []);
   // Weekly coverage email: GMs and above get it by role, so only the other candidates need picking.
   const weekly = new Set(draft.coverageExtraRecipientIds || []);
+  const approvalTo = new Set(draft.approvalEmailIds || []);
   const weeklyCandidates = candidates.filter(c => !receivesCoverageDigest(c.role, c.positionTag));
   const personLabel = c => span(null, span({ style: { fontWeight: 700 } }, c.name), c.email && c.name !== c.email ? span({ style: muted }, `  ${c.email}`) : null);
   async function save() {
@@ -293,7 +294,7 @@ function CommSettingsView({ settings, superAdmin, admins, profiles, onSaved }) {
         Array.from({ length: MAX_REMINDER_DAY + 1 }, (_, i) => MAX_REMINDER_DAY - i).map(d => btn({
           key: d, disabled: ro || !draft.remindersEnabled, onClick: () => toggleDay(d), 'data-reminder-day': d, 'aria-pressed': days.includes(d),
           style: { ...smallBtn(days.includes(d)), borderRadius: 999, padding: '6px 12px' } }, reminderDayLabel(d)))),
-      div({ style: muted }, draft.remindersEnabled ? `Reminders go: ${describeReminderSchedule(days)}. Sent overnight, spread out to stay under the sign-in email limit.` : 'Off: no automated reminders will be sent.')),
+      div({ style: muted }, draft.remindersEnabled ? `Reminders go: ${describeReminderSchedule(days)}. Sent during the day, spread out to stay under the sign-in email limit.` : 'Off: no automated reminders will be sent.')),
     section('Daily email summary',
       'Each morning at 8am Central: what went out in the last 24 hours, what was delivered, what failed and why, and invites running out with no reminders left.',
       check(!!draft.summaryEnabled, e => setDraft(s => ({ ...s, summaryEnabled: e.target.checked })), 'Send the daily summary', 'on'),
@@ -305,6 +306,14 @@ function CommSettingsView({ settings, superAdmin, admins, profiles, onSaved }) {
             return { ...s, summaryRecipientIds: [...next] };
           }), personLabel(c), c.id))),
       !recip.size && draft.summaryEnabled && div({ style: { fontSize: 11.5, color: 'var(--warn,#b26b00)' } }, 'Nobody is picked, so no summary will be sent.')),
+    draft.approvalEmailsReady && section('Approval emails',
+      'An email each time a request is approved: who it is for, the dates, the type and who approved it. Nobody is emailed about an approval they made themselves.',
+      !candidates.length ? div({ style: muted }, 'No admins found.')
+        : div({ 'data-comms-approval-emails': true, style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(c => check(approvalTo.has(c.id), () => setDraft(s => {
+            const next = new Set(s.approvalEmailIds || []);
+            next.has(c.id) ? next.delete(c.id) : next.add(c.id);
+            return { ...s, approvalEmailIds: [...next] };
+          }), personLabel(c), c.id)))),
     section('Weekly coverage email',
       'Mondays at 8am Central: requests waiting, who is off this week and next, overlaps and low balances. GMs get their store; Area Supervisors, OMs, DOs and VPs get one roll-up of their stores. Each person can turn it off in their own Time Off notification settings.',
       h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, flexWrap: 'wrap' } }, 'List someone as low when they have under',

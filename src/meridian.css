@@ -259,6 +259,7 @@ html[data-theme="daybreak"][data-mode="dark"]{
   --accent:#FF5A1F;--acc1:#FF5A1F;--acc2:#0A0A0A;
   --good:#15803D;--warn:#B45309;--crit:#B91C1C;
   --amber:#B45309;--adim:rgba(255,90,31,.10);
+  --holiday:#7C3AED; /* Holiday on the Time Off calendars (owner, 2027-01-01) */
   color:var(--text);
 }
 [data-timeoff-root] textarea{font-family:var(--sans)}

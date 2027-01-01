@@ -14,7 +14,7 @@ import { IOS_INSTALL_HINT, detectPushCapability, subscribeToPush, unsubscribeFro
 import { SEVERITY_COLOR, noticeHeading } from '../engine/app-notifications.js';
 import { dedupeNotifications } from '../engine/alert-quality.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
-import { useUpdateAvailable } from '../lib/update-check.js';
+import { UpdateAvailableBanner } from '../components/UpdateAvailableBanner.js';
 import { useActiveAnnouncements } from '../lib/announcements.js';
 import { useSupabaseConnectivity } from '../lib/connectivity.js';
 import { isLoadTraceEnabled, getQuietSummary, onQuietTrace, classifyLoadHealth } from '../utils/load-trace.js';
@@ -1555,36 +1555,6 @@ function ViewAsBanner({ viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeO
       style: { marginLeft: 'auto', background: 'none', border: `.5px solid ${fg}`, borderRadius: 4,
         color: fg, cursor: 'pointer', fontSize: 10, fontWeight: 700, padding: '2px 8px', flexShrink: 0 },
     }, 'Exit')
-  );
-}
-
-// Update-available banner (owner ask, 2026-12-08: "not force updates constantly, but somehow
-// users have to update from time to time"). Deliberately dismissible and never auto-reloads --
-// src/lib/update-check.js's useUpdateAvailable() does the actual polling; this just renders the
-// result, same convention as DataErrorBanner/ViewAsBanner above (a neutral/informational tone,
-// not the red DataErrorBanner uses, since this isn't an error).
-function UpdateAvailableBanner() {
-  const { available, latestBuildId, refresh } = useUpdateAvailable();
-  // Tracks WHICH build id was dismissed, not just a boolean -- if a later poll finds a second,
-  // even-newer build after this one was dismissed, the banner reappears for that one rather than
-  // staying silenced forever.
-  const [dismissedBuildId, setDismissedBuildId] = React.useState(null);
-  if (!available || latestBuildId === dismissedBuildId) return null;
-  // Daybreak alert-banner pass (2026-12-13) — was `rgba(59,130,246,.14)`; now the fixed
-  // `--info-fill` tone (meridian.css), AlertBanner's/StatusPill's convention extended to the one
-  // tone they didn't previously have a fill token for (neutral/informational, not good/warn/crit).
-  const { fg } = alertTone('info');
-  return h(AlertBanner, { tone: 'info', label: '⬆ UPDATE AVAILABLE' },
-    span({ style: { flex: '1 1 240px', minWidth: 0 } }, 'A newer version of Meridian has shipped. Refresh when convenient to pick it up.'),
-    h('button', {
-      onClick: refresh,
-      style: { background: 'none', border: `.5px solid ${fg}`, borderRadius: 4, color: fg, cursor: 'pointer', fontSize: 10, fontWeight: 700, padding: '2px 8px', flexShrink: 0 },
-    }, 'Refresh now'),
-    h('button', {
-      onClick: () => setDismissedBuildId(latestBuildId),
-      style: { background: 'none', border: 'none', color: fg, cursor: 'pointer', fontSize: 13, lineHeight: 1, flexShrink: 0 },
-      title: 'Dismiss (you\'ll be asked again next time a newer version is seen)',
-    }, '✕')
   );
 }
 

@@ -158,7 +158,7 @@ export const PULL_CATALOG = Object.freeze([
   // Time Off communication console (2026-12-22). Both scripts decide for themselves what is due (the reminder rule in
   // src/engine/time-off-comms.js; the summary's 8am-Chicago + once-a-day guard), so only pause applies here.
   S({ workflowFile: 'time-off-invite-reminders.yml', label: 'Time Off invite reminders', category: 'notifications',
-    description: "Sends a fresh sign-in link to anyone invited who hasn't signed in, on the days picked in Time Off > Communications > Settings (default 4 days before the link expires, 2 days before, last day). Three runs overnight so a big wave stays under the sign-in email limit.",
+    description: "Sends a fresh sign-in link to anyone invited who hasn't signed in, on the days picked in Time Off > Communications > Settings (default 4 days before the link expires, 2 days before, last day). Three runs during the day so a big wave stays under the sign-in email limit.",
     cronTickMinutes: 1440, defaultCadenceMinutes: 1440, selfGated: true }),
   S({ workflowFile: 'time-off-comm-summary.yml', label: 'Time Off email summary', category: 'notifications',
     description: 'The 8am Central email to the admins picked in Time Off > Communications > Settings: what went out, what was delivered, what failed and why.',

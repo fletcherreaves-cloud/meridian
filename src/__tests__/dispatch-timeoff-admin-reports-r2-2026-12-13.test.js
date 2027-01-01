@@ -226,6 +226,7 @@ vi.mock('../lib/supabase.js', () => ({
   // useCustomLocationGroups() hook now reaches through here from any mounted panel
   // that uses LocationSelector's checklist variant.
   loadCustomLocationGroups: async () => [],
+  loadTimeOffDecisionLog: async (...a) => (await import('../lib/supabase.js')).loadTimeOffAuditLog(...a),
   loadTimeOffAuditLog: vi.fn().mockResolvedValue([]),
   decideTimeOffRequest: vi.fn().mockResolvedValue({ error: null }),
   decideBalanceChangeRequest: vi.fn().mockResolvedValue({ error: null }),

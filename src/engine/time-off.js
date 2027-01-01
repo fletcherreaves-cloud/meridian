@@ -2295,7 +2295,12 @@ export function timeOffBalanceDetailRows(report, {
 // denied, 'request.approve' OR 'request.override_approve' for approved (ApprovalsTab's two
 // distinct approve paths, see overrideApprove() in views/time-off.js), 'request.cancel' for
 // cancelled. Pending/escalated rows have no decision yet, so no action to look up.
-const _DECISION_ACTIONS = { denied: ['request.deny'], approved: ['request.approve', 'request.override_approve'], cancelled: ['request.cancel'] };
+// Is a request inside a report's store list? People who work above the stores have no store on their requests, so they
+// count as the office; the list carries OFFICE_LOC when the scope covers it (2027-01-01: they were missing from every report).
+export function inReportScope(loc, scopeLocs) {
+  return !scopeLocs || scopeLocs.includes(loc ? unpadLoc(loc) : OFFICE_LOC);
+}
+const _DECISION_ACTIONS = { denied: ['request.deny'], approved: ['request.approve', 'request.approve_bucket_override', 'request.override_approve'], cancelled: ['request.cancel'] };
 
 // Time Off Detail report (owner ask, 2026-12-07: "create a report that goes into detail by scope
 // of days off by individual with date as well... columns for requested date, approved date...
@@ -2308,7 +2313,7 @@ const _DECISION_ACTIONS = { denied: ['request.deny'], approved: ['request.approv
 export function timeOffDetailReport({ requests = [], auditLog = [], scopeLocs = null, scopePersonId = null, statusFilter = null } = {}) {
   const scoped = requests.filter(r => {
     if (scopePersonId) return r.personId === scopePersonId;
-    if (scopeLocs) return !!r.loc && scopeLocs.includes(unpadLoc(r.loc));
+    if (scopeLocs) return inReportScope(r.loc, scopeLocs);
     return true;
   });
   const filtered = (statusFilter && statusFilter.length) ? scoped.filter(r => statusFilter.includes(r.status)) : scoped;
@@ -2744,7 +2749,9 @@ const _AUDIT_ACTION_LABEL = {
   'request.submit': 'Request submitted', 'request.draft_save': 'Draft saved', 'request.draft_expired': 'Draft expired',
   'request.approve': 'Request approved', 'request.override_approve': 'Request approved (override)',
   'request.deny': 'Request denied', 'request.reopen': 'Request reopened', 'request.cancel': 'Request cancelled',
-  'request.award': 'Time off awarded',
+  'request.award': 'Time off awarded', 'request.approve_bucket_override': 'Request approved (as another type)', 'request.escalate': 'Sent to next approver',
+  'db.request.insert': 'Request added', 'db.request.update': 'Request changed', 'db.request.delete': 'Request removed',
+  'db.balance.change': 'Balance changed', 'comm_settings.save': 'Email settings edited',
   'balance.adjust': 'Balance adjusted', 'balance.auto_grant': 'Balance auto-granted',
   'balance_change.propose': 'Balance change proposed', 'balance_change.approve': 'Balance change approved', 'balance_change.deny': 'Balance change denied',
   'admin.grant': 'Admin access granted', 'admin.revoke': 'Admin access revoked', 'admin.force_relogin': 'Forced fresh sign-in', 'admin.require_new_password': 'New password required', 'profile.new_password_set': 'New password chosen',
@@ -2794,7 +2801,10 @@ export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf 
     case 'request.submit': {
       const when = dateRange(_fld(after, 'start_date', 'startDate'), _fld(after, 'end_date', 'endDate'));
       const days = _fld(after, 'days_requested', 'daysRequested');
-      return `${nameOf(personOf(after) || targetId)} submitted a ${bucketLabel(_fld(after, 'bucket'))} request` +
+      const pid = personOf(after);
+      const lead = pid && entry.actorId && entry.actorId !== pid ? `Entered ${nameOf(pid)}'s ${bucketLabel(_fld(after, 'bucket'))} request` // recorded by an admin
+        : `${nameOf(pid || targetId)} submitted a ${bucketLabel(_fld(after, 'bucket'))} request`;
+      return lead +
         (when ? ` for ${when}` : '') + (days != null ? ` (${days} day${days === 1 ? '' : 's'})` : '');
     }
     case 'request.draft_save':
@@ -2819,8 +2829,40 @@ export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf 
       const pid = personOf(before);
       return `Reopened ${pid ? nameOf(pid) + "'s" : 'a'} denied request for another look`;
     }
-    case 'request.cancel':
-      return 'Cancelled a time off request';
+    case 'request.cancel': {
+      const was = personOf(before) ? before : entry.context;
+      const pid = personOf(was), when = dateRange(_fld(was, 'start_date', 'startDate'), _fld(was, 'end_date', 'endDate'));
+      return pid ? `Cancelled ${nameOf(pid)}'s ${bucketLabel(_fld(was, 'bucket'))} request` + (when ? ` (${when})` : '') : 'Cancelled a time off request';
+    }
+    case 'request.approve_bucket_override': {
+      const pid = personOf(before), when = dateRange(_fld(before, 'start_date', 'startDate'), _fld(before, 'end_date', 'endDate'));
+      return `Approved ${pid ? nameOf(pid) + "'s" : 'a'} ${bucketLabel(_fld(before, 'bucket'))} request` + (when ? ` (${when})` : '') + ` as ${bucketLabel(_fld(after, 'bucket'))}`;
+    }
+    case 'request.escalate': {
+      const pid = personOf(after) || personOf(before) || personOf(entry.context);
+      return `Sent ${pid ? nameOf(pid) + "'s" : 'a'} request on to the next approver`;
+    }
+    // Written by the database itself. tidyAuditLog() folds these into the entry that caused them; one that stands alone
+    // (a change made outside the app) still has to read as words.
+    case 'db.request.insert': case 'db.request.update': case 'db.request.delete': {
+      const d = after || before, pid = personOf(d), when = dateRange(_fld(d, 'start_date'), _fld(d, 'end_date'));
+      const what = `${pid ? nameOf(pid) + "'s" : 'a'} ${bucketLabel(_fld(d, 'bucket'))} request` + (when ? ` (${when})` : '');
+      const was = _fld(before, 'status'), now = _fld(after, 'status');
+      return action === 'db.request.insert' ? `Added ${what}` : action === 'db.request.delete' ? `Removed ${what}`
+        : was !== now ? `Changed ${what} from ${was || 'new'} to ${now}` : `Changed ${what}`;
+    }
+    case 'db.balance.change': {
+      const [pid, bucket, year] = String(targetId || '').split(':');
+      const whose = `${nameOf(pid)}'s ${year || ''} ${bucketLabel(bucket)} balance`.replace(/\s+/g, ' ');
+      if (!after) return `Removed ${whose}`;
+      if (entry.setups?.length > 1) {
+        return `Set up ${nameOf(pid)}'s ${year} balances: ` + entry.setups.map(x => `${bucketLabel(x.bucket)} ${x.days}`).join(', ') + ' days';
+      }
+      const moved = balanceMoves(before, after);
+      return !before ? `Set up ${whose}: ${_fld(after, 'granted_days') ?? 0} days given` : moved.length ? `${whose}: ${moved.join(', ')}` : `Saved ${whose} with no change to the days`;
+    }
+    case 'comm_settings.save':
+      return 'Updated the Time Off email settings';
     case 'request.award': {
       const when = dateRange(_fld(after, 'start_date', 'startDate'), _fld(after, 'end_date', 'endDate'));
       return `Awarded ${nameOf(personOf(after))} a ${bucketLabel(_fld(after, 'bucket'))} request` + (when ? ` for ${when}` : '');
@@ -2891,6 +2933,78 @@ export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf 
     default:
       return null;
   }
+}
+
+const _BALANCE_WORDS = [['granted_days', 'given'], ['carried_in_days', 'carried in'], ['adjusted_days', 'adjusted'], ['used_days', 'used']];
+function balanceMoves(before, after) {
+  return _BALANCE_WORDS.filter(([k]) => Number(before?.[k] || 0) !== Number(after?.[k] || 0))
+    .map(([k, w]) => `${w} went from ${Number(before?.[k] || 0)} to ${Number(after?.[k] || 0)} days`);
+}
+
+// One line per thing that happened (owner, 2027-01-01: "the other entries ... are not very useful or clear"). An approval writes
+// three rows: the approval, and the database's own record of the request and of the balance. The database rows are folded into the
+// entry that caused them, and what they add (days used) moves into its details. One with no matching entry is a change made outside
+// the app, so it always stays. Nothing is deleted from the log.
+const _ECHO_MS = 60000;
+const _STATUS_ACTIONS = {
+  approved: ['request.approve', 'request.approve_bucket_override', 'request.award'], denied: ['request.deny'], cancelled: ['request.cancel'], pending: ['request.reopen'],
+};
+export function tidyAuditLog(rows = []) {
+  const at = e => Date.parse(e.createdAt) || 0;
+  const near = (a, b) => Math.abs(at(a) - at(b)) <= _ECHO_MS && a.actorId === b.actorId;
+  const byTarget = new Map();
+  for (const e of rows) { const k = String(e?.targetId); if (!byTarget.has(k)) byTarget.set(k, []); byTarget.get(k).push(e); }
+  const extra = new Map(), hide = new Set();
+  const add = (parent, x) => { const cur = extra.get(parent.id) || { related: [] }; extra.set(parent.id, { ...cur, ...x, related: [...cur.related, ...(x.related || [])] }); };
+  const decisionsByPerson = new Map(); // person -> [{ parent, echo }]
+  for (const e of rows) {
+    if (e?.action !== 'db.request.insert' && e?.action !== 'db.request.update') continue;
+    const want = e.action === 'db.request.insert' ? ['request.submit', 'request.award'] : _STATUS_ACTIONS[e.after?.status] || [];
+    const parent = (byTarget.get(String(e.targetId)) || []).find(p => want.includes(p.action) && near(p, e));
+    if (!parent) continue;
+    hide.add(e.id);
+    add(parent, { context: e.before || e.after });
+    const pid = (e.after || e.before)?.person_id;
+    if (pid) { if (!decisionsByPerson.has(pid)) decisionsByPerson.set(pid, []); decisionsByPerson.get(pid).push({ parent, echo: e }); }
+  }
+  for (const e of rows) {
+    if (e?.action !== 'db.balance.change') continue;
+    const [pid, bucket, year] = String(e.targetId || '').split(':');
+    const set = (byTarget.get(String(e.targetId)) || []).find(p => /^balance\.(adjust|auto_grant)$/.test(p.action) && near(p, e));
+    const used = e.before && e.after && _BALANCE_WORDS.every(([k]) => k === 'used_days' ? Number(e.before[k] || 0) !== Number(e.after[k] || 0) : Number(e.before[k] || 0) === Number(e.after[k] || 0));
+    const hits = used ? (decisionsByPerson.get(pid) || []).filter(d => d.echo.action === 'db.request.update' && near(d.echo, e)
+      && (d.echo.after?.bucket === bucket) && String(d.echo.after?.start_date || '').slice(0, 4) === year) : [];
+    const parent = set || hits.sort((a, b) => Math.abs(at(a.echo) - at(e)) - Math.abs(at(b.echo) - at(e)))[0]?.parent;
+    if (!parent) continue;
+    hide.add(e.id);
+    const moved = balanceMoves(e.before, e.after);
+    if (moved.length) add(parent, { related: [{ label: `${year} ${_AUDIT_BUCKET_LABEL[bucket] || bucket}`, text: moved.join(', ') }] });
+  }
+  // A new person's vacation, PTO and holiday balances are written as separate rows at the same moment: one line for the three.
+  const setups = new Map();
+  for (const e of rows) {
+    if (e?.action !== 'db.balance.change' || e.before || !e.after || hide.has(e.id)) continue;
+    const [pid, bucket, year] = String(e.targetId || '').split(':'), k = `${pid}:${year}`;
+    const lead = setups.get(k);
+    const item = { bucket, days: Number(e.after.granted_days || 0) };
+    if (lead && near(lead, e)) { hide.add(e.id); add(lead, { setups: [...(extra.get(lead.id)?.setups || []), item] }); }
+    else { setups.set(k, e); add(e, { setups: [item] }); }
+  }
+  // The request form saves itself while someone types. The last save of a person's day is the only one worth a line.
+  const drafts = new Set();
+  // A policy save logs only the new settings, and a cancel logs nothing, so what they changed comes from the row before them.
+  const policies = rows.filter(e => e?.action === 'policy.edit').sort((a, b) => at(b) - at(a));
+  policies.forEach((e, i) => { if (!e.before && policies[i + 1]?.after) add(e, { before: policies[i + 1].after }); });
+  for (const e of [...rows].sort((a, b) => at(b) - at(a))) {
+    if (e?.action === 'request.draft_save') {
+      const k = `${e.targetId}|${new Date(at(e)).toDateString()}`;
+      if (drafts.has(k)) hide.add(e.id); else drafts.add(k);
+    } else if (/^request\.(cancel|escalate|reopen|deny|approve)/.test(e?.action || '') && !extra.get(e.id)?.context) {
+      const known = (byTarget.get(String(e.targetId)) || []).map(x => x.after?.person_id || x.after?.personId ? x.after : x.before?.person_id || x.before?.personId ? x.before : null).find(Boolean);
+      if (known) add(e, { context: known });
+    }
+  }
+  return rows.filter(e => e && !hide.has(e.id)).map(e => extra.has(e.id) ? { ...e, ...extra.get(e.id) } : e);
 }
 
 // Distinct action strings actually present in a loaded batch of audit rows, newest-seen order
@@ -2996,7 +3110,7 @@ const _AUDIT_FIELD_LABELS = {
   pto_days_per_year: 'PTO days per year', holiday_days_per_year: 'Holiday days per year',
   step_order: 'Step order', approver_person_id: 'Approver', covering_person_id: 'Covering person',
   start_date: 'Start date', end_date: 'End date', loc: 'Store', comment: 'Comment', reason: 'Reason',
-  grantedDays: 'Granted days', superAdmin: 'Super Admin', super_admin: 'Super Admin',
+  enabledStates: 'States turned on', grantedDays: 'Granted days', superAdmin: 'Super Admin', super_admin: 'Super Admin',
 };
 const _AUDIT_ID_FIELD_RESOLVER = {
   approver_person_id: (v, { nameOf }) => nameOf(v),
@@ -3044,6 +3158,49 @@ export function timeOffAuditFieldDiff(entry, { nameOf = String, storeLabelOf = S
       before: _fmtDiffVal(a, k, opts), after: _fmtDiffVal(b, k, opts),
     });
   }
+  return out;
+}
+
+// "Details" on an Audit Log line: only what a person would want to know, in words. No table names, ids or raw data.
+const _AUDIT_SKIP = /(^|\.)(id|tenant_id|updated_at|updated_by|created_at|person_id|personId|paid|awarded_by|grant_source|dismissed_at|dismissed_by|candidate_key|hidden_from_recent_at|status|bucket|start_date|end_date|startDate|endDate)$/;
+const _blank = v => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+export function auditDeviceName(ua) {
+  const s = String(ua || '');
+  return !s ? null : /iPhone/.test(s) ? 'iPhone' : /iPad/.test(s) ? 'iPad' : /Android/.test(s) ? 'Android' : /Windows/.test(s) ? 'Windows computer' : /Macintosh/.test(s) ? 'Mac' : /CrOS/.test(s) ? 'Chromebook' : 'Another device';
+}
+export function timeOffAuditDetails(entry, { nameOf = String, storeLabelOf = String, fmtDate = String } = {}) {
+  if (!entry) return [];
+  const out = [];
+  const add = (label, text) => { if (!_blank(text)) out.push({ label, text: String(text) }); };
+  const isRequest = /^(db\.)?request\./.test(entry.action || '');
+  const before = entry.before || {}, after = entry.after || {};
+  if (isRequest) {
+    const d = { ...(entry.context || {}), ...before, ...Object.fromEntries(Object.entries(after).filter(([, v]) => !_blank(v))) };
+    const pid = _fld(d, 'person_id', 'personId'), s = _fld(d, 'start_date', 'startDate'), e = _fld(d, 'end_date', 'endDate');
+    if (pid) add('Who', nameOf(pid));
+    if (pid) add('Store', _blank(d.loc) ? 'Above store' : storeLabelOf(d.loc));
+    add('Type', _AUDIT_BUCKET_LABEL[d.bucket] || d.bucket);
+    if (s) add('Dates', !e || s === e ? fmtDate(s) : `${fmtDate(s)} – ${fmtDate(e)}`);
+    add('Days', _fld(d, 'days_requested', 'daysRequested'));
+    if (after.status) add('Status', before.status && before.status !== after.status ? `${before.status} → ${after.status}` : after.status);
+    add('Note', d.note); add('Comment', after.comment);
+  } else if (entry.action === 'db.balance.change') {
+    const loc = _fld(after, 'loc') || _fld(before, 'loc');
+    add('Store', loc ? (unpadLoc(loc) === OFFICE_LOC ? 'Above store' : storeLabelOf(loc)) : null);
+    for (const x of entry.setups || []) add(_AUDIT_BUCKET_LABEL[x.bucket] || x.bucket, `${x.days} days given`);
+    if (entry.before && entry.after) add('Change', balanceMoves(before, after).join(', '));
+  } else {
+    const a = _flattenAuditPayload(entry.before), b = _flattenAuditPayload(entry.after), opts = { nameOf, storeLabelOf };
+    const show = (k, v) => /_date$|Date$/.test(k) && typeof v === 'string' ? fmtDate(v) : _fmtDiffVal(Array.isArray(v) && /_ids$|Ids$/.test(k) ? v.map(nameOf) : v, k, opts);
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if ((_AUDIT_SKIP.test(k) && !/_date$|Date$/.test(k)) || JSON.stringify(a[k]) === JSON.stringify(b[k]) || (_blank(a[k]) && _blank(b[k]))) continue;
+      if (entry.before && entry.after && !(k in b)) continue; // only part of the record was logged: not a change
+      const label = _AUDIT_FIELD_LABELS[k] || _humanizeAuditKey(k);
+      add(label, _blank(a[k]) ? show(k, b[k]) : _blank(b[k]) ? `${show(k, a[k])} → none` : `${show(k, a[k])} → ${show(k, b[k])}`);
+    }
+  }
+  for (const r of entry.related || []) add(r.label, r.text);
+  add('Done on', auditDeviceName(entry.deviceInfo));
   return out;
 }
 
@@ -3217,7 +3374,7 @@ export function timeOffAdminActionReport({ auditLog = [], requests = [], roster 
   const rosterLocByPersonId = new Map();
   for (const r of roster) { if (r?.personId && r.loc) rosterLocByPersonId.set(r.personId, unpadLoc(r.loc)); }
 
-  const enriched = (auditLog || []).filter(Boolean).map(entry => {
+  const enriched = tidyAuditLog(auditLog || []).map(entry => {
     let subjectId = auditEntrySubjectPersonId(entry);
     const req = requestById.get(entry.targetId);
     if (!subjectId && req) subjectId = req.personId;
@@ -3234,7 +3391,7 @@ export function timeOffAdminActionReport({ auditLog = [], requests = [], roster 
     .filter(e => !dateTo || String(e.createdAt || '').slice(0, 10) <= dateTo)
     .filter(e => {
       if (scopePersonId) return e.subjectId === scopePersonId;
-      if (scopeLocs) return !!e.loc && scopeLocs.includes(e.loc);
+      if (scopeLocs) return inReportScope(e.loc, scopeLocs);
       return true;
     })
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -3253,7 +3410,7 @@ export function timeOffAdminActionReportCsvRows(report, { nameOf = (id) => id, s
     auditActionLabel(e.action),
     e.subjectId ? nameOf(e.subjectId) : '',
     e.loc ? storeLabelOf(e.loc) : '',
-    timeOffAuditEntrySummary(e, { nameOf, storeLabelOf, fmtDate: (d) => d }) || timeOffAuditCompactChange(e),
+    timeOffAuditEntrySummary(e, { nameOf, storeLabelOf, fmtDate: (d) => d }) || auditActionLabel(e.action),
   ]);
   if (generatedAt) {
     rows.push(Array(headers.length).fill(''));
