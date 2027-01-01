@@ -614,9 +614,17 @@ async function fetchAll(builderFn, pageSize = 1000, label = '', opts = {}) {
 export async function uploadReportFile(file, reportType) {
   if (!supabase) return null;
   try {
-    const storagePath = `manual/${new Date().toISOString().slice(0, 10)}/${file.name}`;
-    const { error: upErr } = await supabase.storage.from('reports')
-      .upload(storagePath, file, { contentType: file.type || 'application/octet-stream', upsert: true });
+    const _at = new Date().toISOString();
+    let storagePath = `manual/${_at.slice(0, 10)}/${file.name}`;
+    const _put = (path, upsert) => supabase.storage.from('reports').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert });
+    let { error: upErr } = await _put(storagePath, true);
+    // Stored files are insert-only, so a second file with the same name on the same day is refused. Keep both: the newer one goes in
+    // its own time-stamped folder (2027-01-01: a corrected December report was dropped and the morning's copy stayed the only one).
+    if (upErr) {
+      const retryPath = `manual/${_at.slice(0, 10)}/${_at.slice(11, 23).replace(/\D/g, '')}/${file.name}`;
+      const again = await _put(retryPath, false);
+      if (!again.error) { storagePath = retryPath; upErr = null; }
+    }
     if (upErr) { console.warn('[uploadReportFile] storage upload failed:', upErr.message); return null; }
     const { data, error } = await supabase.from('pending_reports')
       .upsert({ filename: file.name, storage_path: storagePath, report_type: reportType,

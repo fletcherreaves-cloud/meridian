@@ -434,6 +434,7 @@ import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
 import { freshDarRows, persistFreshDarFiles } from '../lib/dar-replace.js';
 import { checkDarUploadShape } from '../engine/dar-upload-check.js';
 import { onScoringCutoffs } from '../lib/scoring-cutoffs-events.js';
+import { uploadedRows } from '../lib/uploaded-rows.js';
 import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveOpsSalesRows, loadOpsSalesDaily, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveInventorySummaryManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow, loadLifeLenzComplianceAuditFreshness, loadLifeLenzEmployeePerformanceFreshness } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
@@ -5482,7 +5483,8 @@ function App() {
               continue;
             }
             const _bD=(currentDS.darRows||[]).length;
-            const _bL=currentDS.laborRows.length,_bF=(currentDS.fobRows||[]).length,_bO=currentDS.opsRows.length,_bC=currentDS.ctrlRows.length,_bOS=(currentDS.opsSalesRows||[]).length,_bPS=(currentDS.peaksSvcRows||[]).length,_bPA=(currentDS.peaksSalesRows||[]).length,_bA=(currentDS.auditRows||[]).length,_bOH=(currentDS.onHandRows||[]).length,_bVR=(currentDS.varianceRows||[]).length,_bIR=(currentDS.inventoryRows||[]).length;
+            const _bOS=(currentDS.opsSalesRows||[]).length,_bPS=(currentDS.peaksSvcRows||[]).length,_bPA=(currentDS.peaksSalesRows||[]).length,_bA=(currentDS.auditRows||[]).length,_bOH=(currentDS.onHandRows||[]).length,_bVR=(currentDS.varianceRows||[]).length,_bIR=(currentDS.inventoryRows||[]).length;
+            const _before={labor:currentDS.laborRows,fob:currentDS.fobRows,ops:currentDS.opsRows,ctrl:currentDS.ctrlRows};
             currentDS=mergeDS(currentDS,wb,type,file.name,{canEditTargets:canEditTargetsRef.current===true});
             // Official-targets gate (owner decision 2026-12-16): a yearly/monthly targets workbook
             // from someone who may not change official targets is refused whole -- nothing applied,
@@ -5522,11 +5524,14 @@ function App() {
             _freshDarFiles.push(_darChk.ok);
             // Dates and stores this file actually loaded, for the Upload summary line.
             const _coverage=new Map();
-            for(const _rows of [_darChk.ok,currentDS.laborRows.slice(_bL),currentDS.opsRows.slice(_bO),currentDS.ctrlRows.slice(_bC),(currentDS.opsSalesRows||[]).slice(_bOS)]) addCoverage(_coverage,_rows);
-            _freshLaborRows.push(...currentDS.laborRows.slice(_bL).filter(r=>!r._salesLedgerSupplement));
-            _freshFobRows.push(...(currentDS.fobRows||[]).slice(_bF));
-            _freshOpsRows.push(...currentDS.opsRows.slice(_bO));
-            _freshCtrlRows.push(...currentDS.ctrlRows.slice(_bC));
+            // These four are de-duplicated by store-day inside mergeDS, so a slice by length misses corrected rows (src/lib/uploaded-rows.js).
+            const _up=(a,b)=>uploadedRows(a,b,{background:isBackground});
+            const _newLabor=_up(_before.labor,currentDS.laborRows),_newFob=_up(_before.fob,currentDS.fobRows),_newOps=_up(_before.ops,currentDS.opsRows),_newCtrl=_up(_before.ctrl,currentDS.ctrlRows);
+            for(const _rows of [_darChk.ok,_newLabor,_newOps,_newCtrl,(currentDS.opsSalesRows||[]).slice(_bOS)]) addCoverage(_coverage,_rows);
+            _freshLaborRows.push(..._newLabor.filter(r=>!r._salesLedgerSupplement));
+            _freshFobRows.push(..._newFob);
+            _freshOpsRows.push(..._newOps);
+            _freshCtrlRows.push(..._newCtrl);
             _freshOpsSalesRows.push(...(currentDS.opsSalesRows||[]).slice(_bOS));
             _freshPeakSvcRows.push(...(currentDS.peaksSvcRows||[]).slice(_bPS));
             _freshPeakSalesRows.push(...(currentDS.peaksSalesRows||[]).slice(_bPA));
