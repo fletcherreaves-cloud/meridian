@@ -3051,14 +3051,13 @@ function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded, userRole,
       div({style:{padding:'10px 16px',borderBottom:'.5px solid var(--bdr)',flexShrink:0,background:'var(--surf2)',display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}},
         div({style:{fontSize:'14px',fontWeight:800,color:'var(--text)'}},'👷 Labor Analytics'),
         div({style:{display:'flex',flexDirection:'column',gap:1}},
-          div({style:{fontSize:'7.5px',color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.4px'}},'Location'),
           // 2026-11-02 — standardized onto the shared LocationSelector. selLoc stays the plain
           // 'all'|'ok'|'fl'|storeId string every other read in this component already uses,
           // translated at the UI boundary only (same scopeToSelectorValue/selectorValueToScope
           // pattern report-subscriptions.js/above-store-onepager.js established).
           h(LocationSelector, {
             stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
-            mode: 'full', variant: 'checklist', multi: true,
+            mode: 'full', variant: 'checklist', multi: true, collapsed: true,
             value: multiLocs ? { level: 'multi', ids: multiLocs }
               : selLoc === 'all' ? { level: 'all', id: null }
               : selLoc === 'ok' ? { level: 'state', id: 'OK' }

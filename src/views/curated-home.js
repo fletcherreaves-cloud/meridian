@@ -909,11 +909,10 @@ function CuratedHomePanelBody({ ds, settings, role, darRows, onNav, userName, vi
   // this header row's other controls) + multi:true so "add more when desired" means picking any
   // combination of individual stores, not just one whole tier at a time.
   const homeScopePicker = canFlexScope && div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
-    span({ style: { fontSize: 11, color: 'var(--text3,#6b7280)' } }, 'Viewing:'),
     h(LocationSelector, {
       stores: scopedBrief.stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
       customGroups, value: homeScope, onChange: setHomeScope,
-      variant: 'checklist', multi: true,
+      variant: 'checklist', multi: true, collapsed: true,
     }),
   );
 

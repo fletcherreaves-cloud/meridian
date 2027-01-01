@@ -193,7 +193,7 @@ export function CompositeIndicesPanel({ ds, stores, onClose }) {
       TabBtn('coherence', '🧭 Operational Coherence'),
       h(LocationSelector, {
         stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
-        mode: 'full', variant: 'checklist', multi: true, value: sel, onChange: setSel,
+        mode: 'full', variant: 'checklist', multi: true, collapsed: true, value: sel, onChange: setSel,
       })),
   },
     div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },

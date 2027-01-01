@@ -17,6 +17,7 @@
 // picking mechanism below changed from driving a <select>'s .selected/change event to clicking
 // each store's own circle row. The assertion this test exists for (narrows the rollup to exactly
 // the picked stores) is unchanged.
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { describe, it, expect, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -45,7 +46,7 @@ describe('SquadleChecklistPanel -- multi:true (multi-select sweep, 2026-12-07)',
   let container, root;
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); });
 
-  it('picking 2 of 3 real stores in the dropdown multi-select narrows the per-store rollup to exactly those two', () => {
+  it('picking 2 of 3 real stores in the dropdown multi-select narrows the per-store rollup to exactly those two', async () => {
     const ds = { squadleChecklistRows: [rawRow('3708'), rawRow('5183'), rawRow('6178')] };
 
     container = document.createElement('div');
@@ -57,7 +58,7 @@ describe('SquadleChecklistPanel -- multi:true (multi-select sweep, 2026-12-07)',
     expect(container.textContent).toContain('5183 — Chickasha-So 4th');
     expect(container.textContent).toContain('6178 — Chipley-St Rd 77');
 
-    const storeRows = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    const storeRows = [...(await openLocationPicker(container)).querySelectorAll('[role="checkbox"][data-kind="store"]')];
     const row3708 = storeRows.find(r => r.textContent.includes('3708 — Ardmore-Broadway'));
     const row5183 = storeRows.find(r => r.textContent.includes('5183 — Chickasha-So 4th'));
     expect(row3708 && row5183, 'expected store circle rows not found').toBeTruthy();

@@ -246,7 +246,7 @@ export function SkillsMatrixPanel({ ds, onClose, embedded }) {
         h(SearchInput, { value: q, onChange: e => setQ(e.target.value), placeholder: 'Search name / title…', style: { ...selStyle, minWidth: 140 } }),
         h(LocationSelector, {
           stores: stores.map(([loc]) => ({ loc })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
-          mode: 'full', variant: 'checklist', multi: true,
+          mode: 'full', variant: 'checklist', multi: true, collapsed: true,
           value: multiLocs ? { level: 'multi', ids: multiLocs }
             : store === 'all' ? { level: 'all', id: null }
             : store === 'fl' ? { level: 'state', id: 'FL' }

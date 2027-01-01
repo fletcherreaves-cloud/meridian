@@ -420,8 +420,10 @@ export function locationScopeLabel(value, tree) {
 // width <= viewport - 16, left clamped on-screen, height capped to the space below the trigger
 // (or above it when that is clearly roomier) with its own overflow-y scroll. Closes on an outside
 // press (mouse or touch), Escape (focus returns to the trigger) and its own Done button.
-function LocationPopover({ label, title, children }) {
+// closeKey: a single-pick list closes itself once the pick changes; the multi checklist leaves it out and stays open until Done.
+function LocationPopover({ label, title, children, closeKey }) {
   const [open, setOpen] = React.useState(false);
+  React.useEffect(() => { if (closeKey !== undefined) setOpen(false); }, [closeKey]);
   const [pos, setPos] = React.useState(null);
   const trigRef = React.useRef(null);
   const popRef = React.useRef(null);
@@ -545,7 +547,8 @@ function LocationPopover({ label, title, children }) {
 // store) all go through one toggle function so "is this group fully selected" and "what happens on
 // click" can never drift apart.
 // collapsed: true (2026-12-15, owner: "the location picker should definitely not be fully visible.
-// needs to be a dropdown") -- ONLY meaningful with multi:true + variant:'checklist'. Renders one
+// needs to be a dropdown") -- works with multi:true + variant:'checklist', and since 2027-01-01 with the
+// single-pick full pills (the other fully spread-out list), which closes on a pick. Renders one
 // trigger button stating the current scope (locationScopeLabel) and hosts the SAME checklist body
 // in a popover, with whole-state quick picks (All -> State -> Patch -> Operator -> Group -> Store)
 // at the top of it. Default false: every existing call site is unchanged.
@@ -912,7 +915,7 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
   // gets its own flex-wrap row with a small uppercase label (_tierLabel, same treatment the
   // `checklist` variant's state-group header already uses) — rows that have nothing to show
   // (no patches, no groups) are simply omitted rather than rendering an empty labeled row.
-  return div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+  const fullPills = div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
     div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
       btn({ style: _pillStyleSolid(value?.level === 'all'), onClick: () => pick('all', null) }, 'All Locations'),
     ),
@@ -947,6 +950,9 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
       }, tree.storeLabel(l))),
     ) : null,
   );
+  return collapsed
+    ? h(LocationPopover, { label: locationScopeLabel(value, tree), title: 'Location in scope: ' + locationScopeLabel(value, tree), closeKey: `${value?.level}:${value?.id}` }, fullPills)
+    : fullPills;
 }
 
 // Pure: given a LocationSelector value + hierarchy, which locs are in scope? Kept out of the

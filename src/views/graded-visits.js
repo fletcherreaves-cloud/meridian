@@ -676,7 +676,7 @@ export function GradedVisitsPanel({ ds, onClose }) {
         types.map(t => h('option', { key: t, value: t }, t))),
       h(LocationSelector, {
         stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
-        mode: 'full', variant: 'checklist', multi: true,
+        mode: 'full', variant: 'checklist', multi: true, collapsed: true,
         value: multiLocs ? { level: 'multi', ids: multiLocs }
           : selLoc === 'all' ? { level: 'all', id: null }
           : selLoc === 'fl' ? { level: 'state', id: 'FL' }
