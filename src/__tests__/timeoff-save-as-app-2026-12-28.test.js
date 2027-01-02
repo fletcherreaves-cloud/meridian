@@ -43,3 +43,11 @@ describe('the saved app', () => {
     expect(src.lastIndexOf('if (!LEAN || !supabase) return;', at)).toBeGreaterThan(0);
   });
 });
+
+describe('the same steps in the Help guide', () => {
+  it('walks through each phone one tap at a time, for everyone', async () => {
+    const { KB_ARTICLES } = await import('../engine/knowledge-base.js');
+    const d = KB_ARTICLES.timeoff_employee_guide.detail, part = d.slice(d.indexOf('### 2.'), d.indexOf('### 3.'));
+    expect(part).toMatch(/Sign in first.*iPhone \(use Safari\).*Share button.*Add to Home Screen.*Tap \*\*Add\*\*.*Android \(use Chrome\).*three dots.*Add to Home screen.*Install/s);
+  });
+});

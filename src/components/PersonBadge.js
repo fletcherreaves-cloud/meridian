@@ -160,7 +160,7 @@ export function DateChip({ iso }) {
     overflow: 'hidden', flexShrink: 0,
   } },
     div({ style: { fontSize: 9, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', padding: '2px 0', background: 'var(--surf3)' } },
-      valid ? d.toLocaleDateString('en-US', { month: 'short' }) : '—'),
+      valid ? d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' }) : '—'),
     div({ style: { fontSize: 14, fontWeight: 800, color: 'var(--text)', padding: '3px 0' } }, valid ? d.getUTCDate() : '?'));
 }
 
