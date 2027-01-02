@@ -195,7 +195,7 @@ describe('existing call sites behave identically after migration (same data read
 
   it('saveUserSetting still no-ops when there is no signed-in user', async () => {
     _mockUser = null;
-    await expect(saveUserSetting('k', 1)).resolves.toBeUndefined();
+    await expect(saveUserSetting('k', 1)).resolves.toBe(false);   // false = nothing was saved, so a screen can say so
   });
 
   it('loadUserSetting still resolves null when there is no signed-in user, without throwing', async () => {

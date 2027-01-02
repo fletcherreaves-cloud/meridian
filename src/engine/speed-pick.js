@@ -50,6 +50,7 @@ const cost = (r, t) => Math.max(0, Number(r.seconds) - t) * Number(r.cars);
 
 // weeks: { monday: { 1: { cars, seconds, line, win1, win2 }, 2: ..., 3: ... } }   whole: Set of Mondays with all 7 days of all 3 rushes
 // targets: { 1: sec, 2: sec, 3: sec }   previous: the rush of the last saved pick, or null
+// A store with fewer than four weeks gets no pick, but its rushes so far come back with it so the screen can show them.
 // Returns { status: 'pick' | 'nothing' | 'late', reason, rush, weeks, seconds, target, over, cars, rushes, last }
 export function pickSpeed({ asOf, weeks = {}, whole = new Set(), targets = {}, previous = null }) {
   const normal = normalWeeks(asOf);
@@ -57,8 +58,9 @@ export function pickSpeed({ asOf, weeks = {}, whole = new Set(), targets = {}, p
   const newest = normal[0];
   if (newest && !isWhole(newest) && asOf <= isoAdd(newest, 6 + LATE_DAYS)) return { status: 'late', reason: 'week-not-in', rush: null, weeks: [newest] };
   const use = normal.filter(isWhole).slice(0, WEEKS);
-  if (use.length < WEEKS) return { status: 'nothing', reason: 'needs-four-weeks', rush: null, weeks: use };
-  if (!IDS.every(r => Number(targets[r]) > 0)) return { status: 'nothing', reason: 'no-target', rush: null, weeks: use };
+  const hasTargets = IDS.every(r => Number(targets[r]) > 0);
+  if (use.length < WEEKS && !(hasTargets && use.length)) return { status: 'nothing', reason: 'needs-four-weeks', rush: null, weeks: use };
+  if (!hasTargets) return { status: 'nothing', reason: 'no-target', rush: null, weeks: use };
 
   const rushes = {};
   for (const r of IDS) {
@@ -69,9 +71,10 @@ export function pickSpeed({ asOf, weeks = {}, whole = new Set(), targets = {}, p
       cars, seconds, target: t, over: seconds - t, cost: Math.max(0, seconds - t) * cars,
       parts: { line: avg('line'), win1: avg('win1'), win2: avg('win2') },
       weekly: use.map(m => ({ week: m, cars: Number(weeks[m][r].cars), seconds: Number(weeks[m][r].seconds) })),
-      atTarget2: [0, 1].every(i => Number(weeks[use[i]][r].seconds) <= t),
+      atTarget2: use.length > 1 && [0, 1].every(i => Number(weeks[use[i]][r].seconds) <= t),
     };
   }
+  if (use.length < WEEKS) return { status: 'nothing', reason: 'needs-four-weeks', rush: null, weeks: use, rushes };
   const weekCost = (i, r) => cost(weeks[use[i]][r], Number(targets[r]));
   const answer = (rush, reason) => ({ status: 'pick', reason, rush, weeks: use, seconds: rushes[rush].seconds, target: rushes[rush].target, over: rushes[rush].over, cars: rushes[rush].cars, rushes });
 
@@ -82,4 +85,27 @@ export function pickSpeed({ asOf, weeks = {}, whole = new Set(), targets = {}, p
   const best = IDS.filter(r => rushes[r].over >= MIN_OVER && !rushes[r].atTarget2).sort((a, b) => rushes[b].cost - rushes[a].cost)[0];
   if (!best) return { status: 'nothing', reason: 'near-target', rush: null, weeks: use, rushes };
   return answer(best, best === previous ? 'kept' : 'new');
+}
+
+// Which part of the time grows when this store is slow: its slowest third of days against its fastest third, same rush.
+// The longest part is not always that part. It is a pattern in the store's own days, not proof of a cause.
+// days: [{ cars, seconds, line, win1, win2 }]   Returns { part, slow, fast, days } or null when there is too little to say.
+export const MIN_DAYS = 12, MIN_GROWS = 10;
+export function whatGrows(days) {
+  const d = days.filter(ok).sort((a, b) => Number(b.seconds) - Number(a.seconds)), n = Math.floor(d.length / 3);
+  if (d.length < MIN_DAYS) return null;
+  const avg = (list, k) => list.reduce((a, x) => a + Number(x[k] || 0) * Number(x.cars), 0) / list.reduce((a, x) => a + Number(x.cars), 0);
+  const [best] = ['line', 'win1', 'win2'].map(part => ({ part, slow: avg(d.slice(0, n), part), fast: avg(d.slice(-n), part), days: d.length })).sort((a, b) => (b.slow - b.fast) - (a.slow - a.fast));
+  return best.slow - best.fast >= MIN_GROWS ? best : null;
+}
+
+// Rushes missing from one week for one store on a day other stores have: closed, or never reported. Yesterday does not count,
+// it can still come in. have / anyone: Sets of 'YYYY-MM-DD|rush'.
+export function missingRushes({ asOf, monday, have, anyone }) {
+  const out = [];
+  for (let i = 0; i < 7; i++) {
+    const dt = isoAdd(monday, i);
+    if (dt <= isoAdd(asOf, -2)) for (const rush of IDS) if (!have.has(`${dt}|${rush}`) && anyone.has(`${dt}|${rush}`)) out.push({ dt, rush });
+  }
+  return out;
 }

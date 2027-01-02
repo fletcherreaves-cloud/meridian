@@ -6,6 +6,7 @@
 // tested in isolation — would show up here. OnePagerPanel (one-pager.js) has its own test file,
 // dispatch-160-onepager-panel.test.js, since it needs its Supabase calls mocked to resolve
 // synchronously (its whole body is gated on that promise settling, unlike this panel's).
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -75,7 +76,9 @@ describe('dispatch #160 item 3 — AboveStoreOnePager scope uses LocationSelecto
         ds: {}, settings: {}, userEvents: {}, eventImpact: {}, onClose: () => {},
       }));
     });
-    const buttons = [...container.querySelectorAll('button')].map(b => b.textContent);
+    // One button since 2027-01-01; the same button hierarchy is inside it.
+    expect([...container.querySelectorAll('button')].map(b => b.textContent)).not.toContain('All Locations');
+    const buttons = [...(await openLocationPicker(container)).querySelectorAll('button')].map(b => b.textContent);
     expect(buttons).toContain('All Locations');
     expect(buttons).toContain('OK');
     expect(buttons).toContain('FL');
@@ -92,9 +95,10 @@ describe('dispatch #160 item 3 — AboveStoreOnePager scope uses LocationSelecto
         ds: {}, settings: {}, userEvents: {}, eventImpact: {}, onClose: () => {},
       }));
     });
-    const okBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'OK');
+    const okBtn = [...(await openLocationPicker(container)).querySelectorAll('button')].find(b => b.textContent === 'OK');
     expect(okBtn, 'OK state pill not found').toBeTruthy();
     await act(async () => { okBtn.click(); });
     expect(container.textContent).toMatch(/Oklahoma/);
+    expect(document.querySelector('[data-location-popover]'), 'a single pick closes the list').toBeNull();
   });
 });

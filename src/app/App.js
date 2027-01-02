@@ -183,6 +183,10 @@ const _AtAGlanceInner = React.lazy(() => _ataglance().then(m => ({ default: m.At
   throw err;
 }));
 const AtAGlance = (props) => React.createElement(React.Suspense, { fallback: null }, React.createElement(_AtAGlanceInner, props));
+// The owner's front page (one move a day, step 3). Its own chunk, loaded for the developer admin login only.
+// If its chunk can't be fetched, today's home page shows instead, so it can never leave him without a home page.
+const _HomeWithFrontPageInner = React.lazy(() => import('../views/front-page.js').then(m => ({ default: m.HomeWithFrontPage }), () => ({ default: ({ full }) => full })));
+const homeFor = (own, props, full) => (own ? React.createElement(React.Suspense, { fallback: null }, React.createElement(_HomeWithFrontPageInner, { ...props, full })) : full);
 
 const _laborTools = () => import('../views/labor-tools.js');
 const TargetsUploadPreview = lazyPanel(() => import('../views/targets-upload-preview.js').then(m => ({ default: m.TargetsUploadPreview })), 'targets-upload-preview');
@@ -6618,7 +6622,7 @@ function App() {
           await performFullIDBRestore();
         }
       }),
-      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,closedLocs:aagClosedLocs,viewAsAltitude,ds:dsView,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,coreReady:aagGates.coreReady,controlsReady:aagGates.controlsReady,homeReady:aagGates.homeReady,allStreamsReady:aagGates.allStreamsReady,loadStalled:aagLoadStalled,
+      view==='command'&&!anyModalOpen&&!routePanel&&homeFor(isDeveloper&&userRole==='admin'&&!viewAsActive,{userName,onNav:goRoute},h(AtAGlance,{stores:aagStores,closedLocs:aagClosedLocs,viewAsAltitude,ds:dsView,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,coreReady:aagGates.coreReady,controlsReady:aagGates.controlsReady,homeReady:aagGates.homeReady,allStreamsReady:aagGates.allStreamsReady,loadStalled:aagLoadStalled,
         onOpenStore:(s,tab)=>{goStore(s,tab);},
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,
@@ -6669,7 +6673,7 @@ function App() {
           // this handler never had a matching case -- every if/else-if branch missed, nothing
           // happened, no error either. Added here to match the shell handler's exact gate.
           else if(modal==='priority-brief')perm('analytics.district')&&goRoute('priority-brief');
-        }}),
+        }})),
       view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds:dsView,settings,userEvents,onSelectStore:goStore}),
       // onBack was hardcoded to `()=>{setView('district');setSelStore(null);}` -- always District,
       // regardless of whether the user actually arrived here from District/Org/Patch view or from
@@ -6775,7 +6779,7 @@ function App() {
         dataReady:cloudStreamsReady, userId, canEditTargets,
         onClose:()=>{setPerfReviewsEntry(null);goBack();}}),
       routePanel==='eom-dashboard'&&h(EOMDashboardPanel,{stores:scopedStores,ds:dsView,settings,initialMode:eomInitialMode,
-        initialStore:eomInitialStore,userRole:effectiveRole,accessibleLocs,ownerPreview:isDeveloper&&!(canViewAsRole&&viewAsRole),
+        initialStore:eomInitialStore,userRole:effectiveRole,accessibleLocs,ownerPreview:isDeveloper&&!(canViewAsRole&&viewAsRole),ownerName:userName,
         // Count Cycle's own "🗓 Weekly Count Status report" link (count-cycle-panel.js) —
         // a small, dedicated callback rather than reusing AppSidebar's own onOpenModal (which
         // is an inline literal, not a named binding this scope can reach without a wider edit).

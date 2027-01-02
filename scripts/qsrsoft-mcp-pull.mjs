@@ -282,9 +282,9 @@ async function readLateStores(lastClosedISO) {
   return lateStoresPure(tables);
 }
 
-async function readLateRushes(lastClosedISO) {
+async function readLateRushes(lastClosedISO, now) {
   const { data, error } = await supabase.from('qsr_mcp_service_time_stats').select('loc').eq('dt', lastClosedISO);
-  return error ? [] : lateRushStores(supabase, lastClosedISO, data.map(r => r.loc));
+  return error ? [] : lateRushStores(supabase, lastClosedISO, data.map(r => r.loc), now);
 }
 
 // Pure: true when either table's newest dt is missing or older than the last closed business date
@@ -344,7 +344,7 @@ async function main() {
   const lastClosedISO = centralLastClosedBusinessDateISO(now);
   const yesterdayMissing = yesterdayMissingPure(await readNewestDts(), lastClosedISO);
   const lateStores = yesterdayMissing ? [] : await readLateStores(lastClosedISO);
-  if (!yesterdayMissing) for (const loc of await readLateRushes(lastClosedISO)) if (!lateStores.includes(loc)) lateStores.push(loc);
+  if (!yesterdayMissing) for (const loc of await readLateRushes(lastClosedISO, now)) if (!lateStores.includes(loc)) lateStores.push(loc);
   const gate = await shouldSkipRun(supabase, lastRunAt, { yesterdayMissing, lateStores });
   if (gate.skip) {
     console.log(`[qsrsoft-mcp-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);

@@ -670,13 +670,14 @@ export function GradedVisitsPanel({ ds, onClose }) {
       h('span', null, 'CFV (single-channel) & RGR (whole-restaurant, component-scored) · pass ≥ ' + PASS + '% · Ecosure slots in once uploaded'),
       h(InfoIcon, { articleKey: 'graded_visits_guide' })),
     onBack: onClose,
-    headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+    // Its own row under the title: next to it, this many buttons squeezed the title to one word a line.
+    headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', flexBasis: '100%', order: 1 } },
       types.length > 1 && h('select', { value: typeFilter, onChange: e => setTypeFilter(e.target.value), style: simpleSelectStyle },
         h('option', { value: 'all' }, 'All Types'),
         types.map(t => h('option', { key: t, value: t }, t))),
       h(LocationSelector, {
         stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
-        mode: 'full', variant: 'checklist', multi: true,
+        mode: 'full', variant: 'checklist', multi: true, collapsed: true,
         value: multiLocs ? { level: 'multi', ids: multiLocs }
           : selLoc === 'all' ? { level: 'all', id: null }
           : selLoc === 'fl' ? { level: 'state', id: 'FL' }

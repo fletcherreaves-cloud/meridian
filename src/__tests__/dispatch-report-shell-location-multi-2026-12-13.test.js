@@ -9,6 +9,7 @@
 // ReportShell consumer (Loss Prevention Summary, Targets vs Actual, etc. — already covered by
 // report-shell.test.js with no locationMulti passed) keeps today's single-pick behavior
 // unchanged; Custom Report Builder turns it on (see custom-report-builder.js).
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -66,10 +67,11 @@ describe('ReportShell -- locationMulti opt-in', () => {
       locationMulti: true, onRun, getExportData: () => ({ title: 't', headers: [], rows: [] }), children: null,
     }));
     expect(container.querySelector('select[multiple]')).toBeNull();
-    const quickAdd = [...container.querySelectorAll('select')].find(s => [...s.options].some(o => o.textContent.includes('Add group')));
+    const picker = await openLocationPicker(container);
+    const quickAdd = [...picker.querySelectorAll('select')].find(s => [...s.options].some(o => o.textContent.includes('Add group')));
     expect(quickAdd, 'expected the "+ Add group" quick-pick dropdown').toBeTruthy();
 
-    const rows = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    const rows = [...picker.querySelectorAll('[role="checkbox"][data-kind="store"]')];
     const ardmoreRow = rows.find(r => r.textContent.includes('Ardmore'));
     expect(ardmoreRow, 'expected a circle row for Ardmore').toBeTruthy();
     await act(async () => { ardmoreRow.dispatchEvent(new MouseEvent('click', { bubbles: true })); });

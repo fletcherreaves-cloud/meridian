@@ -12,6 +12,7 @@
 //
 // Renders the REAL SkillsMatrixPanel, picks 2 of 3 real stores in the dropdown multi-select, and
 // confirms the employee roster narrows to exactly those two.
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -62,7 +63,7 @@ describe('SkillsMatrixPanel -- multi:true (multi-select sweep, 2026-12-07)', () 
 
     // 2026-12-14 (location-selector rollout) -- converted from variant:'dropdown' (native
     // <select multiple>) to variant:'checklist' (circle rows); pick via the store rows instead.
-    const storeRows = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    const storeRows = [...(await openLocationPicker(container)).querySelectorAll('[role="checkbox"][data-kind="store"]')];
     const row3708 = storeRows.find(r => r.textContent.includes('3708'));
     const row5183 = storeRows.find(r => r.textContent.includes('5183'));
     expect(row3708 && row5183, 'expected store circle rows not found').toBeTruthy();

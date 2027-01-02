@@ -4,7 +4,7 @@
 import * as React from 'react';
 import { sName, unpadLoc } from '../constants.js';
 import { businessDate, dKey } from '../utils/date.js';
-import { RUSHES } from '../engine/speed-pick.js';
+import { MIN_OVER, RUSHES, isoAdd } from '../engine/speed-pick.js';
 import { Eyebrow } from '../components/PersonBadge.js';
 import { confirmAction } from '../components/ConfirmDialog.js';
 import { loadSpeedPicks, setSpeedPicksOn } from '../lib/speed-pick-data.js';
@@ -13,11 +13,24 @@ const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const FIRST = 5;
-const PARTS = { line: 'the line, from ordering to the first window', win1: 'the first window', win2: 'the second window' };
+export const PARTS = { line: 'the line from ordering to the first window', win1: 'the first window', win2: 'the second window' };
 
 const day = iso => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const shortDay = iso => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const names = list => list.map(p => sName(unpadLoc(p.loc))).sort().join(', ');
+
+// A store still short of four weeks: its worst rush so far, or null when nothing is saved to say.
+export function soFarWords(p) {
+  const n = p.weeks?.length || 0, rows = Object.keys(RUSHES).filter(r => p.numbers?.[r]).map(r => ({ r, ...p.numbers[r] })).sort((a, b) => b.cost - a.cost);
+  if (p.numbers?.reason !== 'needs-four-weeks' || !n || !rows.length) return null;
+  const weeks = n === 1 ? 'its one full week' : `its ${n} full weeks`;
+  return `${sName(unpadLoc(p.loc))}: ${rows[0].over >= MIN_OVER ? `${RUSHES[rows[0].r].name.toLowerCase()} is ${Math.round(rows[0].over)} seconds over target across ${weeks}` : `close to target across ${weeks}`}.`;
+}
+// The days a store is missing from the newest week: "Chipley (Thu, Feb 11, dinner)".
+export const gapWords = p => {
+  const by = {}; for (const m of p.numbers?.missing || []) (by[m.dt] ||= []).push(m.rush);
+  return `${sName(unpadLoc(p.loc))} (${Object.entries(by).map(([dt, r]) => day(dt) + (r.length === 3 ? '' : `, ${r.map(x => RUSHES[x].name.toLowerCase()).join(' and ')}`)).join('; ')})`;
+};
 
 // What one pick says, in words. Exported for the tests.
 export function pickWords(p) {
@@ -34,7 +47,8 @@ export function pickWords(p) {
   return {
     store: sName(unpadLoc(p.loc)), what: `${r.name}, ${r.hours}`, over,
     line: `${Math.round(p.seconds)} seconds a car. The target is ${Math.round(p.target)}.`,
-    trend, where: longest ? `Most of the time goes to ${PARTS[longest[0]]}: ${Math.round(longest[1])} seconds.` : '',
+    trend, where: n.grows ? `When ${r.name.toLowerCase()} is slow, ${PARTS[n.grows.part]} grows the most: ${Math.round(n.grows.slow)} seconds on slow days, ${Math.round(n.grows.fast)} on fast ones.`
+      : 'grows' in n ? '' : longest ? `Most of the time goes to ${PARTS[longest[0]]}: ${Math.round(longest[1])} seconds.` : '',
     tone: last && Math.round(last.seconds) <= p.target ? 'good' : change < 0 ? 'better' : 'plain',
   };
 }
@@ -46,7 +60,8 @@ export function groupPicks(picks, todayISO) {
   return {
     work: today.filter(p => p.status === 'pick').sort((a, b) => size(b) - size(a)),
     near: today.filter(p => p.status === 'nothing' && p.numbers?.reason === 'near-target'),
-    wait: today.filter(p => p.status === 'nothing' && p.numbers?.reason !== 'near-target'),
+    gap: today.filter(p => p.numbers?.reason === 'day-missing'),
+    wait: today.filter(p => p.status === 'nothing' && !['near-target', 'day-missing'].includes(p.numbers?.reason)),
     late,
   };
 }
@@ -78,6 +93,7 @@ export function SpeedPickBlock({ activeLocs = null, now = new Date() }) {
 
   const inScope = activeLocs && new Set(activeLocs.map(unpadLoc)); // null = every store; an empty list = none picked
   const g = groupPicks(state.picks.filter(p => !inScope || inScope.has(unpadLoc(p.loc))), today);
+  const blank = g.wait.filter(p => !soFarWords(p));
   const shown = all ? g.work : g.work.slice(0, FIRST);
   const tally = {}; for (const p of g.work) tally[p.rush] = (tally[p.rush] || 0) + 1;
   const top = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
@@ -87,12 +103,14 @@ export function SpeedPickBlock({ activeLocs = null, now = new Date() }) {
       div({ style: { minWidth: 0, flex: '1 1 260px' } },
         h(Eyebrow, null, `Only you see this · ${day(today)}`),
         div({ style: { fontSize: 18, fontWeight: 800, color: 'var(--text)', marginTop: 4 } },
-          inScope && !inScope.size ? 'No stores picked' : g.work.length ? `${RUSHES[top[0]].name} is the rush to work on at ${top[1]} of ${g.work.length + g.near.length + g.wait.length} stores`
+          inScope && !inScope.size ? 'No stores picked' : g.work.length ? `${RUSHES[top[0]].name} is the rush to work on at ${top[1]} of ${g.work.length + g.near.length + g.gap.length + g.wait.length} stores`
             : g.late.length || !state.picks.length ? 'Today\u2019s numbers are late' : 'Nothing to work on today'),
         g.work.length > 0 && div({ style: { ...small, marginTop: 2 } }, 'Biggest first: seconds over target times cars.')),
       h('button', { type: 'button', style: btn, onClick: () => turn(false) }, 'Turn off')),
     g.late.length > 0 && div({ 'data-speed-late': '', style: { ...small, color: 'var(--text)', background: 'var(--surf2)', borderRadius: 8, padding: '8px 12px' } },
       span({ style: { fontWeight: 800 } }, 'Numbers are late: '), `${names(g.late)}. No pick until they come in, usually about 6 AM.`),
+    g.gap.length > 0 && div({ 'data-speed-gap': '', style: small }, span({ style: { fontWeight: 800 } }, 'A day is missing: '),
+      `${g.gap.map(gapWords).join(', ')}. No pick from a partial week. The next one comes ${day(isoAdd(g.gap[0].weeks[0], 14))}, or sooner if the numbers turn up.`),
     !state.picks.length && div({ style: small }, 'No picks yet. They are saved each morning after QSRSoft closes the day.'),
     shown.length > 0 && div({ style: { display: 'flex', flexDirection: 'column' } }, shown.map(p => {
       const w = pickWords(p);
@@ -108,8 +126,8 @@ export function SpeedPickBlock({ activeLocs = null, now = new Date() }) {
     })),
     g.work.length > FIRST && h('button', { type: 'button', style: { ...btn, alignSelf: 'flex-start' }, onClick: () => setAll(a => !a) }, all ? `Show the top ${FIRST}` : `Show all ${g.work.length}`),
     g.near.length > 0 && div({ style: small }, span({ style: { fontWeight: 800 } }, 'Nothing today, close to target: '), names(g.near)),
-    g.wait.length > 0 && div({ style: small }, span({ style: { fontWeight: 800 } }, 'Not enough to go on yet: '), `${names(g.wait)}. A store needs four full weeks and a target for each rush.`),
+    g.wait.length > 0 && div({ style: small }, span({ style: { fontWeight: 800 } }, 'Not enough to go on yet: '), `${[...g.wait.map(soFarWords).filter(Boolean), ...(blank.length ? [`${names(blank)}.`] : [])].join(' ')} A store needs four full weeks and a target for each rush.`),
     weeks.length > 0 && div({ style: { fontSize: 11.5, color: 'var(--text3)', lineHeight: 1.5 } },
-      `From four full weeks: ${[...weeks].reverse().map(m => shortDay(m)).join(', ')} (week starting). Holiday weeks are skipped. A pick stays until the store hits the target two weeks in a row, or another rush costs more two weeks in a row. Seconds leave out parked cars.`),
+      `From four full weeks: ${[...weeks].reverse().map(m => shortDay(m)).join(', ')} (week starting). Holiday weeks are skipped. A pick stays until the store hits the target two weeks in a row, or another rush costs more two weeks in a row. Seconds leave out parked cars.${g.work.some(p => p.numbers?.[p.rush]?.grows) ? ' Slow and fast days are the slowest and fastest third of those days. What grows is a pattern, not a cause, so go and look.' : ''}`),
     msg && div({ style: { ...small, color: 'var(--crit)' } }, msg));
 }

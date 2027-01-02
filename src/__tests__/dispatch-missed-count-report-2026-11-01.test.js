@@ -13,6 +13,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
+import { openLocationPicker } from './helpers/open-location-picker.js';
 
 // '3708' = Ardmore-Broadway (MCDOK). Bulk Food/Condiment count day is 2026-10-29 (3 of 4 items);
 // one Food item was missed (counted 10/27). One Non-Product item was missed (counted early,
@@ -251,15 +252,11 @@ describe('Missed on Current Count report (owner req 2026-11-01)', () => {
     });
     await openReport(container);
     const card = modalCard(container);
-    // Location selector here renders as variant:'dropdown' (2026-11-02 rollout) -- a single
-    // <select> with an optgroup per state, not a pill per state.
-    const locSelect = [...card.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'state:FL'));
-    expect(locSelect, 'Location dropdown with an FL state option not found').toBeTruthy();
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
-      setter.call(locSelect, 'state:FL');
-      locSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    // The locations sit behind one button (2026-12-31): open it, then pick Florida.
+    const pop = await openLocationPicker(card);
+    const fl = [...pop.querySelectorAll('[data-kind="state"]')].find(b => b.textContent.startsWith('Florida'));
+    expect(fl, 'Florida choice not found in the location picker').toBeTruthy();
+    await act(async () => { fl.click(); });
     expect(card.textContent).toContain('Nothing missed in the current scope');
   });
 });

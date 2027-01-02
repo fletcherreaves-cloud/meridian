@@ -7,6 +7,7 @@
 // (memory/decisions-panel-inventory-2026-08-10.md). Renders the REAL AboveStoreOnePager
 // component (this project's "verification must touch the call site" standing rule), same
 // pattern as dispatch-158-onepager-custom-range.test.js.
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -97,7 +98,7 @@ describe('dispatch #190 items 2-3 — the merged panel\'s scope selector (Rollup
     expect(buttons).toContain('📄 Rollup');
     expect(buttons).toContain('📋 Leadership');
     // AboveStoreOnePager's own pre-existing LocationSelector (dispatch #160 item 3's conversion).
-    expect(buttons).toContain('All Locations');
+    expect([...(await openLocationPicker(container)).querySelectorAll('button')].map(b => b.textContent)).toContain('All Locations');
     // Leadership-only controls are absent by default.
     expect(container.querySelector('select[title="Cascade level"]')).toBeFalsy();
     expect(buttons).not.toContain('Org');

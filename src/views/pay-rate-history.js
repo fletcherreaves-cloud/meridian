@@ -254,10 +254,9 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
       dataState === 'error' && div({ style: { textAlign: 'center', color: 'var(--crit)', padding: 30, fontSize: '12px' } }, 'Could not load pay-rate data.'),
       dataState === 'loaded' && div(null,
         div({ style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' } },
-          span({ style: { fontSize: '9px', color: 'var(--text3)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Location'),
           h(LocationSelector, {
             stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
-            mode: 'full', variant: 'checklist', multi: true, value: locSel, onChange: setLocSel,
+            mode: 'full', variant: 'checklist', multi: true, collapsed: true, value: locSel, onChange: setLocSel,
           }),
           locSel.level !== 'all' && btn({ className: 'btn btn-sm', style: { fontSize: '10px' }, onClick: () => setLocSel({ level: 'all', id: null }) }, '✕ Clear (' + locSelLabel + ')'),
           span({ style: { fontSize: '9px', color: 'var(--text3)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', marginLeft: 8 } }, 'Crew Window'),

@@ -30,3 +30,12 @@ export async function setSpeedPicksOn(enabled) {
   if (error) return { error: error.message };
   return { error: data?.length ? null : 'Nothing was changed' };
 }
+
+// The days behind the picks, for the front page's "who to thank" and "what grows". Asked for after the page is already up.
+export async function loadRushDays(fromISO) {
+  if (!supabase) return [];
+  const page = i => supabase.from('speed_rush_days').select('loc, dt, rush, cars, seconds, seconds_total, line_time, win1_time, win2_time')
+    .gte('dt', fromISO).order('dt').order('loc').order('rush').range(i * 1000, i * 1000 + 999).then(r => { if (r.error) throw new Error(r.error.message); return r.data || []; });
+  const out = (await Promise.all([0, 1, 2, 3, 4, 5].map(page))).flat();
+  return out.map(d => ({ ...d, cars: Number(d.cars), seconds: Number(d.seconds), seconds_total: Number(d.seconds_total) }));
+}

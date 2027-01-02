@@ -126,3 +126,51 @@ Design (agreed direction, not built yet; card on The Pass):
 - Source: capture the BU average from the first real Qualtrics export (do not guess the field until
   real data exists -- same rule as the rest of this migration); a manual monthly entry for the
   designated editor is the fallback until then.
+
+## 2027-01-01: Qualtrics is live, first look at a real export
+
+Source: one dashboard CSV the owner exported by hand, plus screenshots of the scheduled-email form. No scores are recorded here (public repo).
+
+**How data can leave Qualtrics:** the "Tell the Arches" dashboard can email an export on a schedule: any mix of pages, any days of the week, a set time, a CSV attached
+(`QualtricsDashboardExport.csv`), with the filters that are on at the time baked in. 13 pages: Restaurant-Level (Overview, Order Accuracy, Food and Drink Quality, Hospitality,
+View Comments, Crew Recognition) and Franchise-Level (Franchisee Overview, Driver Drill Down, Order Accuracy, Food and Drink Quality, Hospitality, View and Analyze Feedback,
+Crew Recognition). That fits the watched-email pipeline we already run. Whether the account has API access is not known yet.
+
+**What the Restaurant Overview page holds:** blocks of `Title:` / `Description:` / a small table, one after another in one CSV, CRLF. Overall satisfaction top box and bottom-2
+box, likelihood to return, Google rating with a monthly trend, satisfaction by channel, weekday and day part, drivers of satisfaction and dissatisfaction.
+
+**What that page does not hold:** any store number, any single response, any comment. It is every store the login can see, added together.
+
+### The scheduled email, all 13 pages (test received 2027-01-01)
+
+From `customerfeedback@surveys.mcdonalds.com`, subject "Qualtrics Reports", one attachment `QualtricsDashboardExport.csv` (about 105 KB, 13 pages, each block now carrying a
+"Filter Selection" line that states its own date window). **This one can feed a per-store Guest Voice.**
+
+| Page | Per-store table | Window it came with |
+|---|---|---|
+| Franchisee Overview | Breakout by Restaurant: responses, OSAT top box, OSAT bottom-2, likelihood to return, value for money, Google ratings count and average | This Week |
+| Driver Drill Down | satisfaction and dissatisfaction drivers by restaurant | This Month |
+| Order Accuracy | accuracy issue share and type by restaurant | since Oct 12 |
+| Food and Drink Quality, Hospitality | issue share and type by restaurant | This Month |
+| View and Analyze Feedback | comment count and sentiment by restaurant (sentiment was all 0% in the test) | This Month |
+| Crew Recognition | recognition count by restaurant | This Month |
+
+Comments come through with the score, restaurant name (no number), channel and a timestamp: survey comments and crew recognition for This Month. The Google comment blocks were empty.
+
+- Store labels are `03708-ARDMORE-BROADWAY` or plain `03708`, so the number is the first five digits. Comment rows give the name only: build the name-to-number map from the
+  per-store table in the same file, never from a typed list.
+- A store with no responses in the window is left out of the table entirely. Missing is not zero.
+- A percentage here does not always divide evenly into "# Responses" (some guests skip a question), and there is no x/y count beside it. Store figures cannot be added into a
+  group figure exactly; take the group figure from its own block.
+- The windows roll (This Week, This Month), so each email replaces the last one for the same week or month. Keep the window with every saved row.
+- There is no SMG-style "Accuracy B2B" in any block. The nearest thing is the accuracy issue share, which is asked differently. Do not join the two as one trend line.
+
+**Traps to handle when a parser is written**
+- "Very Satisfied" (top box) is SMG's 5-star share (`osat_5`), NOT the satisfied-or-better share (`osat_top2`) that the 90% goal is set against. Satisfied-or-better can be
+  rebuilt here only from the driver tables' response counts.
+- In "Overall Satisfaction and Likelihood to Return - Trend" the LTR column does not agree with the separate LTR trend block. Use the separate block.
+- Trend rows name the year only on the first row and again in January ("Dec", then "Jan 2027").
+- The same channel is "McDrive" in one block and "Drive Thru" in another. Percent changes start with an apostrophe (`'+71%`).
+- "Over previous month" is against almost no responses until a full month has gone by, so it means nothing at first.
+- Comments and crew recognition can carry names and contact details: private table, never the repo or job logs.
+

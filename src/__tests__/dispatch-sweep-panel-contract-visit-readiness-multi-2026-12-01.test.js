@@ -14,6 +14,7 @@
 // STORE_NAMES (3708/5183/6178, same trio weekly-count-status-report.test.js's own multi test
 // uses), picks two of three in the native multi-select, and confirms the roster narrows to
 // exactly those two.
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -72,7 +73,7 @@ describe('VisitReadinessPanel -- multi:true (sweep:panel-contract, 2026-12-01)',
 
     // 2026-12-14 (location-selector rollout) -- converted from variant:'dropdown' (native
     // <select multiple>) to variant:'checklist' (circle rows); pick via the store rows instead.
-    const storeRows = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    const storeRows = [...(await openLocationPicker(container)).querySelectorAll('[role="checkbox"][data-kind="store"]')];
     const row3708 = storeRows.find(r => r.textContent.includes('Ardmore-Broadway'));
     const row5183 = storeRows.find(r => r.textContent.includes('Chickasha-So 4th'));
     expect(row3708 && row5183, 'expected store circle rows not found').toBeTruthy();

@@ -292,7 +292,7 @@ export function WeeklyCountStatusPanel({ stores, ds, settings, onClose, initialS
     // `stores` prop and of the `locs` fix above -- a simulated lower role could still see every
     // other store's name listed as a selectable option, even though picking one would produce no
     // data once scoped. Derive it from the real `stores` prop instead.
-    h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: locScope, onChange: setLocScope, mode: 'full', variant: 'checklist', multi: true }),
+    h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: locScope, onChange: setLocScope, mode: 'full', variant: 'checklist', multi: true, collapsed: true }),
     h('input', {
       type: 'date', value: pickedDate, onChange: e => setPickedDate(e.target.value),
       title: 'Pick any day — the roster resolves to that day\'s whole calendar week',

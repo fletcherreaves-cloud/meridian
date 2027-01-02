@@ -144,7 +144,7 @@ export function BonusScoreboardPanel({ onClose, userRole, now }) {
         year < 2027 ? h(AlertBanner, { tone: 'info', label: 'FALLBACK' }, '2026 dates are graded against ' + BONUS_FALLBACK_TARGET + ' s. The 2027 yearly bonus target applies from Jan 1, 2027.') : null,
         notCounted ? h('div', { style: { marginTop: 8 } }, h(AlertBanner, { tone: 'warn', label: 'DATA', title: 'Store-days left out of the figure' },
           notCounted + ' store-day' + (notCounted === 1 ? '' : 's') + ' not counted: ' + [['missing', 'no rows'], ['hourly', 'hourly file'], ['part', 'part day'], ['open', 'day not over']].filter(([r]) => reasonCount(r)).map(([r, t]) => reasonCount(r) + ' ' + t).join(', ') + '. Open a store to see each one by date.')) : null,
-        h('div', { style: { margin: '12px 0' } }, h(LocationSelector, { stores: selStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope })),
+        h('div', { style: { margin: '12px 0' } }, h(LocationSelector, { stores: selStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, collapsed: true })),
         h('div', { style: { overflowX: 'auto', border: '1px solid var(--bdr)', borderRadius: 8 } },
           h('table', { style: { borderCollapse: 'collapse', width: '100%', minWidth: 760 } },
             h('thead', null, h('tr', null, h('th', { style: { ...th, textAlign: 'left', position: 'sticky', left: 0 } }, 'Store'), ...['Open-11pm OEPE', 'Target', 'Gap'].map((c) => h('th', { key: c, style: th }, c)), h('th', { style: { ...th, textAlign: 'left' } }, 'Decision'), ...['Days counted', 'Left out', 'Check'].map((c) => h('th', { key: c, style: th }, c)))),

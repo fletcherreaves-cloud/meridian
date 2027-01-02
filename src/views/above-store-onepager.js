@@ -691,6 +691,7 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
       h(LocationSelector, {
         stores: locSelectorStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
         value: scopeToSelectorValue(scope), onChange: v => setScope(selectorValueToScope(v)),
+        collapsed: true,   // 2027-01-01 owner: one button everywhere. Inside it is still the same button hierarchy #160 asked for.
       })),
     // panel toggles ("build your own" — Notes 49)
     div({ style: { padding: '6px 16px', borderBottom: '.5px solid var(--bdr)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', background: 'var(--surf)' } },

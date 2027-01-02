@@ -20,6 +20,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { DateRangeReport } from '../views/analytics.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -46,19 +47,20 @@ function unmount({ container, root }) {
 }
 
 describe('DateRangeReport LOCATIONS row uses the real LocationSelector, not a hand-rolled button list', () => {
-  it('renders LocationSelector\'s own All/state/store pills instead of the old "All Stores" button + flat store list', () => {
+  it('renders LocationSelector\'s own All/state/store pills instead of the old "All Stores" button + flat store list', async () => {
     const ds = { loaded: true, storeIds: ['3708', '6178'] };
     const m = mount({ stores: STORES, ds, settings: {}, userEvents: {}, onClose: () => {} });
-    const buttons = [...m.container.querySelectorAll('button')].map(b => b.textContent);
+    const pop = await openLocationPicker(m.container);
+    const buttons = [...pop.querySelectorAll('button')].map(b => b.textContent);
     // The checklist variant's own fixed toolbar labels, not the old hand-rolled "All Stores" text.
     expect(buttons).toContain('All');
     expect(buttons).not.toContain('All Stores');
     // Real state tier (a group header, not a pill button, in the checklist variant), which the
     // old flat `stores.map` row never had at all.
-    expect(m.container.textContent).toContain('OK');
-    expect(m.container.textContent).toContain('FL');
+    expect(pop.textContent).toContain('Oklahoma');
+    expect(pop.textContent).toContain('Florida');
     // Individual store circle rows still present (storeLabel renders "loc — name").
-    const storeRows = [...m.container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    const storeRows = [...pop.querySelectorAll('[role="checkbox"][data-kind="store"]')];
     expect(storeRows.some(r => r.textContent.includes('3708'))).toBe(true);
     expect(storeRows.some(r => r.textContent.includes('6178'))).toBe(true);
     unmount(m);
@@ -77,7 +79,7 @@ describe('DateRangeReport LOCATIONS row uses the real LocationSelector, not a ha
     const clicks = [];
     HTMLAnchorElement.prototype.click = function () { clicks.push(this.download); };
 
-    const storeRow = [...m.container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+    const storeRow = [...(await openLocationPicker(m.container)).querySelectorAll('[role="checkbox"][data-kind="store"]')]
       .find(r => r.textContent.includes('6178'));
     expect(storeRow, 'store circle row for 6178 not found').toBeTruthy();
     await act(async () => { storeRow.dispatchEvent(new MouseEvent('click', { bubbles: true })); });

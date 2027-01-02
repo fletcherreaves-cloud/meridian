@@ -124,6 +124,15 @@ export function sortItems(variance, { period, history = null } = {}) {
 
 const COMP = { comp: 'completed waste', raw: 'raw waste', cond: 'condiments', emp: 'employee meals', statv: 'product that does not match the count', unex: 'unexplained' };
 
+// What is still waiting on a count: food and condiments with no month-end count, paper never counted, and toys and cartons never counted.
+export function openItems(incomplete) {
+  const unc = (incomplete && incomplete.uncounted) || [];
+  const isFC = c => { const n = normClass(c); return n === 'food' || n === 'condiment'; }, isPaper = c => normClass(c) === 'paper';
+  const byValue = (a, b) => (b.valueAtRisk || 0) - (a.valueAtRisk || 0);
+  return { left: unc.filter(u => (isFC(u.cls) && (u.state === 'never' || u.state === 'early')) || (isPaper(u.cls) && u.state === 'never')).sort((a, b) => (isFC(b.cls) - isFC(a.cls)) || byValue(a, b)),
+    toys: unc.filter(u => u.state === 'never' && !isFC(u.cls) && !isPaper(u.cls)) };
+}
+
 /**
  * @param result runDiagnosis() output
  * @param opts   diagOptsFor() output plus { caseSz: {wrin: units per case}, history, transfers, selfServeTower, asOf }
@@ -135,11 +144,7 @@ export function buildEomLevels(result, { fob = null, incomplete = null, caseSz =
   const when = today === last ? 'before you close tonight' : today < last ? 'before month-end' : 'as soon as you can';
 
   // Where it stands.
-  const unc = (incomplete && incomplete.uncounted) || [];
-  const isFC = c => { const n = normClass(c); return n === 'food' || n === 'condiment'; }, isPaper = c => normClass(c) === 'paper';
-  const byValue = (a, b) => (b.valueAtRisk || 0) - (a.valueAtRisk || 0);
-  const left = unc.filter(u => (isFC(u.cls) && (u.state === 'never' || u.state === 'early')) || (isPaper(u.cls) && u.state === 'never')).sort((a, b) => (isFC(b.cls) - isFC(a.cls)) || byValue(a, b));
-  const toys = unc.filter(u => u.state === 'never' && !isFC(u.cls) && !isPaper(u.cls));
+  const { left, toys } = openItems(incomplete);
   const counted = !left.length, nearly = left.length <= 5;   // five or fewer left barely moves the month
   // Below three quarters counted the differences are mostly items nobody has reached yet, so no single item is called out.
   const total = (result.variance || []).length || 1, tooEarly = left.length / total > 0.25;
