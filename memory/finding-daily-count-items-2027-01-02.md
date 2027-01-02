@@ -41,10 +41,12 @@ The owner wants it run by whole supervisor patches, and is open to more than one
   two to three times noisier (chance alone moves it 0.18 to 0.25 points, 1 time in 20).
 - **Chance alone, five-food score, whole patches against the rest (1 time in 20):** one patch 0.100 points, two 0.091,
   three 0.086, four 0.080.
-- **Design:** four patches count daily Feb 1 to 28 and four do not. Each store is compared with its own last three full
-  months, then the counting patches with the rest. A pass is 0.08 points better than the rest. If it falls short, the
-  halves trade in March before anyone calls it.
-- **Weak points:** the counting patches were chosen partly because they lose more, so some may improve by themselves
-  (check against six months as well as three). The other half will be working on a slow rush, not standing still. Eight
-  patches is a small number.
+- **Design (owner's idea, 2027-01-02, same day):** all 20 Oklahoma stores count daily Feb 1 to 28, and the seven Florida
+  stores are the comparison. Florida joins later, with Oklahoma's results in hand, because the market and the buy-in are
+  different. Any six patches against the other two: chance alone moves the gap 0.086 points (1 time in 20), so a pass is
+  Oklahoma improving at least 0.09 points more than Florida. If it falls short, Oklahoma counts through March too.
+- **Order:** food count in February, slowest rush in March, so no store starts two habits at once.
+- **Weak points:** Florida is small and a different market, so one odd month there can hide a win or make one up. Both
+  states have to finish their January and February month-end counts or there is nothing to compare. Lindsay is too new to
+  score. Three Oklahoma stores already lose almost nothing on their five.
 - The leadership plans themselves (names, dollars, PowerPoint) live in a private artifact, never in this repo.
