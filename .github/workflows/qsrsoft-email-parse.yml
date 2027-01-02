@@ -115,3 +115,12 @@ jobs:
           # (inCountWindow/inCtBusinessHours in count-window.mjs) instead of re-deriving the same
           # date math a second time in SQL, where it could drift out of sync.
           SCHEDULE_CRON: ${{ github.event.schedule || (github.event.inputs.dense == 'true' && '*/30 * * * *' || '') }}
+
+      # Saves the download time inside each month-end file for the Reports In grid. Never fails the parse above.
+      - name: Read the download time inside new report files
+        if: always()
+        continue-on-error: true
+        run: node scripts/report-made-at.mjs
+        env:
+          VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

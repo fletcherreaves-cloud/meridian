@@ -6,13 +6,14 @@
 // which ones were already in. A report has to be downloaded again for two reasons only:
 //   1. it was downloaded before the month closed (the business day ends at 4 AM Central), or covers only part of the month;
 //   2. the store counted items after it was downloaded, and the report is built from the counts.
+// "Downloaded" is the creation time inside the file (made_at, filled by scripts/report-made-at.mjs), or the time it arrived when the file has none.
 import { STORE_NAMES, unpadLoc } from '../constants.js';
 
 // counts: true = QSRSoft builds the report from the store's counts, so a recount makes it out of date.
 export const STORE_REPORTS = Object.freeze([
   { type: 'onhand', label: 'On Hand' },
   { type: 'variance', label: 'Variance Stat', counts: true },
-  { type: 'fob-contributors', label: 'Contributors', counts: true },   // Month-End or Current Month: both save to the same place
+  { type: 'fob-contributors', label: 'Contributors', counts: true, prefer: /month-end/i },   // or Current Month; Month-End wins when a store has both
   { type: 'inventory', label: 'Inventory Summary', counts: true },
   { type: 'waste-entries-manual', label: 'Waste' },
   { type: 'transfers-manual', label: 'Transfers' },
@@ -55,9 +56,11 @@ export function readFileName(name) {
 }
 
 const arrived = f => Date.parse(f.uploaded_at);
-const newest = list => list.reduce((a, b) => (!a || arrived(b) > arrived(a) ? b : a), null);
+// Later than arrival is normal: the same file name downloaded again that day replaces the stored file, and the list keeps its first arrival time.
+const made = f => { const t = Date.parse(f.made_at || ''); return Number.isFinite(t) ? t : arrived(f); };
+const newest = list => list.reduce((a, b) => (!a || made(b) > made(a) ? b : a), null);
 
-// files: [{ report_type, filename, uploaded_at }]; counted: [{ loc, first_seen }] for this month's counts, first seen after the close.
+// files: [{ report_type, filename, uploaded_at, made_at }]; counted: [{ loc, first_seen }] for this month's counts, first seen after the close.
 export function buildReportChecklist({ files = [], counted = [], locs = [], period, now = Date.now() }) {
   const M = monthInfo(period), nowMs = +new Date(now), closed = nowMs >= M.closeMs;
   const graceEnd = new Date(Date.parse(`${M.end}T00:00:00Z`) + ON_HAND_GRACE_DAYS * DAY).toISOString().slice(0, 10);
@@ -72,19 +75,20 @@ export function buildReportChecklist({ files = [], counted = [], locs = [], peri
     if (fits) ((by[n.loc] ||= {})[f.report_type] ||= []).push({ ...f, ...n });
   }
 
-  // When each store last counted something new after the close: the time its On Hand report arrived, not the later time it was read.
+  // When each store last counted something new after the close: the time its On Hand report was downloaded, not the later time it was read.
   const recountAt = {};
   for (const c of counted) {
     const loc = unpadLoc(c.loc), seen = Date.parse(c.first_seen);
     const src = newest((by[loc]?.onhand || []).filter(f => arrived(f) <= seen));
-    if (src) recountAt[loc] = Math.max(recountAt[loc] || 0, arrived(src));
+    if (src) recountAt[loc] = Math.max(recountAt[loc] || 0, made(src));
   }
 
   const stores = locs.map(unpadLoc).map(loc => {
     const cells = {};
     for (const r of STORE_REPORTS) {
-      const f = newest(by[loc]?.[r.type] || []);
-      const at = f ? arrived(f) : null;
+      const all = by[loc]?.[r.type] || [], first = r.prefer ? all.filter(x => r.prefer.test(x.filename)) : [];
+      const f = newest(first.length ? first : all);
+      const at = f ? made(f) : null;
       let state = 'in';
       if (!f) state = closed ? 'missing' : 'none';
       else if (!closed) state = 'sofar';
@@ -95,12 +99,12 @@ export function buildReportChecklist({ files = [], counted = [], locs = [], peri
     return { loc, name: STORE_NAMES[loc] || loc, cells, todo: Object.values(cells).filter(c => TODO.has(c.state)).length };
   });
 
-  // The Operations Report covers every store in one file, one day or many. Each closed day needs a file that arrived after that day ended.
+  // The Operations Report covers every store in one file, one day or many. Each closed day needs a file downloaded after that day ended.
   const opsMissing = [];
   for (let d = 1; d <= M.days; d++) {
     const day = `${period}-${pad2(d)}`, ends = fourAmCentral(new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString().slice(0, 10));
     if (ends > nowMs) break;
-    if (!ops.some(f => f.from <= day && f.to >= day && arrived(f) >= ends)) opsMissing.push(day);
+    if (!ops.some(f => f.from <= day && f.to >= day && made(f) >= ends)) opsMissing.push(day);
   }
 
   const todo = STORE_REPORTS.map(r => ({ type: r.type, label: r.label, stores: stores.filter(s => TODO.has(s.cells[r.type].state)) })).filter(t => t.stores.length);

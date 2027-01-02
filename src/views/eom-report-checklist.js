@@ -84,5 +84,5 @@ export function EOMReportChecklist({ locs, period }) {
           h('th', { scope: 'row', style: { textAlign: 'left', padding: '7px 8px', borderBottom: '1px solid var(--bdr)', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', verticalAlign: 'top' } }, `${s.loc} ${s.name}`),
           STORE_REPORTS.map(r => h(Cell, { key: r.type, c: s.cells[r.type] }))))))),
     h('div', { style: { ...note, fontSize: '12px', marginTop: '12px' } },
-      'Times are when the file reached Meridian. A recount shows up here after that store’s next On Hand report.'));
+      'Times are when the file was downloaded. A recount shows up here after that store’s next On Hand report.'));
 }

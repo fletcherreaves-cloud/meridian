@@ -8213,7 +8213,7 @@ export async function loadQsrOnHandItemHistory({ loc, wrin } = {}) {
 export async function loadMonthEndReportFiles({ types, start, end, closeISO }) {
   if (!supabase) return { files: [], counted: [] };
   const [files, counted] = await Promise.all([
-    fetchAll((from, to) => supabase.from('pending_reports').select('id,report_type,filename,uploaded_at')
+    fetchAll((from, to) => supabase.from('pending_reports').select('id,report_type,filename,uploaded_at,made_at')
       .in('report_type', types).gte('uploaded_at', start).order('id').range(from, to), 1000, 'pending_reports checklist'),
     fetchAll((from, to) => supabase.from('qsr_onhand_item_history').select('loc,count_date,wrin,first_seen')
       .gte('count_date', start).lte('count_date', end).gte('first_seen', closeISO)
