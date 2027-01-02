@@ -11,6 +11,7 @@
 //
 // Renders the REAL LaborAnalyticsPanel, picks 2 of 3 real stores in the dropdown multi-select,
 // and confirms the per-store table narrows to exactly those two.
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -47,7 +48,7 @@ describe('LaborAnalyticsPanel -- multi:true (multi-select sweep, 2026-12-07)', (
   });
   afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-  it('picking 2 of 3 real stores in the dropdown multi-select narrows the per-store table to exactly those two', () => {
+  it('picking 2 of 3 real stores in the dropdown multi-select narrows the per-store table to exactly those two', async () => {
     const ds = autoOnlyDs();
     act(() => {
       root.render(React.createElement(LaborAnalyticsPanel, { stores: STORES, ds, settings: {}, onClose: () => {}, embedded: true }));
@@ -59,7 +60,7 @@ describe('LaborAnalyticsPanel -- multi:true (multi-select sweep, 2026-12-07)', (
 
     // 2026-12-14 (location-selector rollout) -- converted from variant:'dropdown' (native
     // <select multiple>) to variant:'checklist' (circle rows); pick via the store rows instead.
-    const storeRows = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    const storeRows = [...(await openLocationPicker(container)).querySelectorAll('[role="checkbox"][data-kind="store"]')];
     const row3708 = storeRows.find(r => r.textContent.includes('3708'));
     const row5183 = storeRows.find(r => r.textContent.includes('5183'));
     expect(row3708 && row5183, 'expected store circle rows not found').toBeTruthy();

@@ -241,7 +241,7 @@ export function EquipmentResultsPanel({ stores, onClose }) {
     headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
       h(LocationSelector, {
         stores: storeList, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
-        value: locValue, onChange: setLocValue, mode: 'full', variant: 'checklist', multi: true,
+        value: locValue, onChange: setLocValue, mode: 'full', variant: 'checklist', multi: true, collapsed: true,
       }),
       btn({ className: 'btn btn-sm', onClick: copyActive }, copied ? 'Copied ✓' : activeLink ? '📋 Copy Survey Link' : '🔗 Create Survey Link'),
       btn({ className: 'btn btn-sm', onClick: () => setManageOpen(true) }, '⚙️ Manage Links'),

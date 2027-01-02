@@ -5,6 +5,7 @@
 // status, and pending new items. Renders the REAL WeeklyCountStatusPanel against mocked
 // loadQsrOnHand/loadWeeklyCountDayOverrides -- the same "render the real component" standard
 // this repo's other dispatch tests use, not an isolated helper.
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -135,7 +136,7 @@ describe('WeeklyCountStatusPanel', () => {
 
     // 2026-12-14 (location-selector rollout) -- converted from variant:'dropdown' (native
     // <select multiple>) to variant:'checklist' (circle rows); pick via the store rows instead.
-    const storeRows = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    const storeRows = [...(await openLocationPicker(container)).querySelectorAll('[role="checkbox"][data-kind="store"]')];
     const row3708 = storeRows.find(r => r.textContent.includes('3708'));
     const row6178 = storeRows.find(r => r.textContent.includes('6178'));
     expect(row3708 && row6178, 'expected store circle rows not found').toBeTruthy();

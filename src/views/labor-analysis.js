@@ -343,7 +343,7 @@ export function LaborAnalysisPanel({ ds, settings, onClose, embedded }) {
 
   const scopeSelect = h(LocationSelector, {
     stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
-    mode: 'full', variant: 'checklist', multi: true,
+    mode: 'full', variant: 'checklist', multi: true, collapsed: true,
     value: multiLocs ? { level: 'multi', ids: multiLocs }
       : scope === 'all' ? { level: 'all', id: null }
       : scope === 'fl' ? { level: 'state', id: 'FL' }

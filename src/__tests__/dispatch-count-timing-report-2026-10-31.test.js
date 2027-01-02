@@ -9,6 +9,7 @@
 // Exercises the fix through the REAL EOMDashboardPanel -> Reports▾ -> "⏱ Count Timing Report"
 // chain (this repo's "would this verification still pass if reverted?" rule), same harness every
 // other Reports▾-menu test this session already established.
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -160,7 +161,7 @@ describe('Count Timing Report (owner req 2026-10-31)', () => {
     const card = modalCard(container);
     // Location selector here renders as variant:'dropdown' (2026-11-02 rollout) -- a single
     // <select> with an optgroup per state, not a pill per state.
-    const locSelect = [...card.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'state:OK'));
+    const locSelect = [...(await openLocationPicker(card)).querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'state:OK'));
     expect(locSelect, 'Location dropdown with an OK state option not found').toBeTruthy();
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;

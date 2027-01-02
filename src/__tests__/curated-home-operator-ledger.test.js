@@ -4,6 +4,7 @@
 // are (see curated-home-game-plan.test.js / curated-home-patch-plan.test.js for their own
 // coverage).
 // @vitest-environment happy-dom
+import { openLocationPicker } from './helpers/open-location-picker.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -145,16 +146,17 @@ describe('CuratedHomePanel — OM/DO/VP cascading scope flexibility on The Ledge
     await mount({ role });
     expect(container.textContent).toContain('All 4 Stores');
     expect(container.textContent).toContain('Ardmore-Broadway');
-    expect(container.textContent).toContain('Bonifay');
     expect(container.textContent).toContain('needs you today');
+    // Bonifay has nothing flagged today, so it is only named in the location picker (one button since 2027-01-01).
+    expect((await openLocationPicker(container)).textContent).toContain('Bonifay');
   });
 
   it('narrowing the scope picker to a single state shows only that state\'s real stores and relabels the header -- never silently filters peer comparison to the same narrow slice', async () => {
     await mount({ role: 'vp' });
-    const select = Array.from(container.querySelectorAll('select')).find(s => Array.from(s.options).some(o => o.textContent === 'OK'));
+    const select = Array.from((await openLocationPicker(container)).querySelectorAll('select')).find(s => Array.from(s.options).some(o => o.textContent === 'Oklahoma'));
     expect(select, 'OK state option not found in the scope picker').toBeTruthy();
     await act(async () => {
-      select.value = Array.from(select.options).find(o => o.textContent === 'OK').value;
+      select.value = Array.from(select.options).find(o => o.textContent === 'Oklahoma').value;
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
     expect(container.textContent).toContain('Oklahoma'); // homeScopeLabel's friendly name, not the raw 'OK' option text
@@ -168,7 +170,7 @@ describe('CuratedHomePanel — OM/DO/VP cascading scope flexibility on The Ledge
 
   it('picking a real operator group from the scope picker (the "any group of operators" ask) narrows to exactly that operator\'s stores', async () => {
     await mount({ role: 'om' });
-    const select = Array.from(container.querySelectorAll('select')).find(s => Array.from(s.options).some(o => o.textContent.includes('Ryan Thorley')));
+    const select = Array.from((await openLocationPicker(container)).querySelectorAll('select')).find(s => Array.from(s.options).some(o => o.textContent.includes('Ryan Thorley')));
     expect(select, 'operator-group option not found in the scope picker').toBeTruthy();
     await act(async () => {
       select.value = Array.from(select.options).find(o => o.textContent.includes('Ryan Thorley')).value;
@@ -185,9 +187,9 @@ describe('CuratedHomePanel — OM/DO/VP cascading scope flexibility on The Ledge
 
   it('a saved scope preference persists to Supabase and survives a remount', async () => {
     await mount({ role: 'do' });
-    const select = Array.from(container.querySelectorAll('select')).find(s => Array.from(s.options).some(o => o.textContent === 'FL'));
+    const select = Array.from((await openLocationPicker(container)).querySelectorAll('select')).find(s => Array.from(s.options).some(o => o.textContent === 'Florida'));
     await act(async () => {
-      select.value = Array.from(select.options).find(o => o.textContent === 'FL').value;
+      select.value = Array.from(select.options).find(o => o.textContent === 'Florida').value;
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
     // The quick-add "whole group at once" picker bulk-toggles that group's real locs into the

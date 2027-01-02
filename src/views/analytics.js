@@ -7031,10 +7031,9 @@ function DateRangeReport({stores, closedStores, ds, settings, userEvents, onClos
             color:'var(--text)',fontSize:'11px',padding:'4px 8px'}})
       ),
       div({style:{flex:1, minWidth:260}},
-        div({style:{fontSize:'9px',color:'var(--text3)',marginBottom:4,fontWeight:600}},'LOCATIONS'),
         h(LocationSelector, {
           stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
-          mode: 'full', variant: 'checklist', multi: true,
+          mode: 'full', variant: 'checklist', multi: true, collapsed: true,
           value: selLocsValue, onChange: setSelLocsFromSelector,
         })
       ),
@@ -7605,9 +7604,8 @@ function LocationBrief({stores, ds, settings, scope, scopeLabel, onClose, effect
     // Patch → Store hierarchy every other scoped report uses, not just the fixed open-time scope.
     div({style:{padding:'8px 18px',borderBottom:'.5px solid var(--bdr)',
       display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',flexShrink:0}},
-      div({style:{fontSize:'9px',color:'var(--text3)'}},'Scope:'),
       h(LocationSelector,{stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, customGroups,
-        value:locSel, onChange:setLocSel, mode:'full', variant:'checklist', multi:true}),
+        value:locSel, onChange:setLocSel, mode:'full', variant:'checklist', multi:true, collapsed:true}),
       btn({className:'btn btn-sm btn-a',style:{fontSize:'9px'},disabled:loading||!activeLocs.length,
         onClick:()=>generateBrief(activeLocs,activeLabel)},
         loading?'Generating…':'🧠 Generate for '+activeLabel)
