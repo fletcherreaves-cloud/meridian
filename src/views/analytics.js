@@ -2801,7 +2801,7 @@ function DistrictPriorityBrief({stores, ds, settings, userEvents, onSelectStore,
             onClick:()=>setViewMode('store')},'🏪 By Store')
         ),
         h(LocationSelector,{
-          stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, mode:'progressive',
+          stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, mode:'progressive', collapsed: true,
           value:orgFilterToSelectorValue(orgFilter),
           onChange:v=>setOrgFilter(selectorValueToOrgFilter(v)),
         })
@@ -9963,7 +9963,7 @@ function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDef
     // 'progressive' mode every ReportShell-based report already uses.
     div({style:{padding:'8px 20px',borderBottom:'1px solid var(--bdr)',flexShrink:0}},
       h(LocationSelector,{stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES,
-        value:locFilter, onChange:setLocFilter, mode:'progressive'})
+        value:locFilter, onChange:setLocFilter, mode:'progressive', collapsed: true})
     ),
 
     // ── Signal influence strip ────────────────────────────────────────────────

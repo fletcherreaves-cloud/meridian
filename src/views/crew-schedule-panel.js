@@ -308,7 +308,7 @@ export function CrewSchedulePanel({ onClose, stores, initialTab }) {
         h('button', { onClick: () => setTab('schedule'), style: TAB_STYLE(tab === 'schedule') }, '🗓 Schedule'),
         !punchesHidden && h('button', { onClick: () => setTab('punches'), style: TAB_STYLE(tab === 'punches') }, '🕐 Punches', isHeldForViewer(holdCtx, 'time-punches') ? h(HoldPill, { inline: true }) : null),
       ),
-      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive' }),
+      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive', collapsed: true }),
       h(SearchInput, {
         type: 'text', placeholder: 'Search employee name or #…', value: query,
         onChange: e => setQuery(e.target.value),

@@ -113,7 +113,7 @@ export function ForecastExceptionsPanel({ ds, onClose, onOpenMonthly, onOpenStor
       }, '→ Open Monthly Targets'),
       h(LocationSelector, {
         stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'full', variant: 'dropdown', value: sel, onChange: setSel,
+        mode: 'full', collapsed: true, variant: 'dropdown', value: sel, onChange: setSel,
       })),
   },
     div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },

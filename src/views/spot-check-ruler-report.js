@@ -66,7 +66,7 @@ export function SpotCheckRulerReportPanel({ stores, onClose }) {
       '7-question follow-up worksheet that already prompts automatically right after a fresh count — on demand, any ' +
       'time, not just in the moment it happened.'),
     h(LocationSelector, {
-      stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'store', variant: 'dropdown',
+      stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'store', collapsed: true, pickOne: true, variant: 'dropdown',
       value: loc ? { level: 'store', id: loc } : { level: 'all', id: null },
       onChange: v => setLoc(v.id || null),
     }),

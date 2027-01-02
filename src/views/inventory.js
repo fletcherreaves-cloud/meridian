@@ -449,7 +449,7 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
       // already treats a falsy selLoc as unfiltered -- the UI simply never offered that state).
       h(LocationSelector, {
         stores: locs.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'store', variant: 'dropdown',
+        mode: 'store', collapsed: true, variant: 'dropdown',
         value: selLoc ? { level: 'store', id: selLoc } : { level: 'all', id: null },
         onChange: v => setSelLoc(v.level === 'store' ? v.id : ''),
       }),

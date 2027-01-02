@@ -552,7 +552,7 @@ function LocationPopover({ label, title, children, closeKey }) {
 // trigger button stating the current scope (locationScopeLabel) and hosts the SAME checklist body
 // in a popover, with whole-state quick picks (All -> State -> Patch -> Operator -> Group -> Store)
 // at the top of it. Default false: every existing call site is unchanged.
-export function LocationSelector({ stores, invOrgCoords, storeNames, customGroups, value, onChange, mode = 'full', variant = 'pills', multi = false, collapsed = false }) {
+export function LocationSelector({ stores, invOrgCoords, storeNames, customGroups, value, onChange, mode = 'full', variant = 'pills', multi = false, collapsed = false, pickOne = false }) {
   const tree = React.useMemo(
     () => buildLocationHierarchy(stores, invOrgCoords, storeNames, customGroups),
     [stores, invOrgCoords, storeNames, customGroups],
@@ -817,7 +817,7 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
     );
   }
 
-  if (variant === 'dropdown' && mode === 'store') {
+  if (variant === 'dropdown' && mode === 'store' && !collapsed) {
     return h('select', {
       value: locationSelectorOptionValue(value), onChange: (e) => onChange?.(parseLocationSelectorOptionValue(e.target.value)), style: _selectStyle,
     },
@@ -825,7 +825,7 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
       ...tree.locs.map((l) => h('option', { key: l, value: `store:${l}` }, tree.storeLabel(l))));
   }
 
-  if (variant === 'dropdown' && mode === 'full') {
+  if (variant === 'dropdown' && mode === 'full' && !collapsed) {
     return h('select', {
       value: locationSelectorOptionValue(value), onChange: (e) => onChange?.(parseLocationSelectorOptionValue(e.target.value)), style: _selectStyle,
     },
@@ -851,16 +851,26 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
     );
   }
 
+  // One-button form of every single-pick mode. The pop-up closes on a pick, so the drill-down mode shows
+  // its State / Patch / Store choices together instead of one row at a time; it offers only the levels it
+  // always has (no Operator or Group), because the screens using it only know those. `pickOne`: the screen
+  // needs exactly one store, so there is no "All Locations", and an empty pick reads "Choose a store".
+  const popover = (body) => {
+    const label = pickOne && !(value?.level === 'store' && value.id) ? 'Choose a store' : locationScopeLabel(value, tree);
+    return h(LocationPopover, { label, title: 'Location in scope: ' + label, closeKey: `${value?.level}:${value?.id}` }, body);
+  };
+
   if (mode === 'store') {
-    return div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-      btn({ style: _pillStyleSolid(value?.level === 'all'), onClick: () => pick('all', null) }, 'All Locations'),
+    const storePills = div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+      !pickOne && btn({ style: _pillStyleSolid(value?.level === 'all'), onClick: () => pick('all', null) }, 'All Locations'),
       ...tree.locs.map((l) => btn({
         key: l, style: _pillStyleSolid(value?.level === 'store' && value?.id === l), onClick: () => pick('store', l),
       }, tree.storeLabel(l))),
     );
+    return collapsed ? popover(storePills) : storePills;
   }
 
-  if (mode === 'progressive') {
+  if (mode === 'progressive' && !collapsed) {
     // Which State/Patch tier is "open" right now, derived from the current value so a store or
     // patch selection still shows its own ancestors expanded (a breadcrumb, not a vanishing
     // trail) rather than only ever showing the tier matching value.level exactly.
@@ -931,13 +941,13 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
         key: 'pt-' + p.id, style: _pillStyleSolid(value?.level === 'patch' && value?.id === p.id), onClick: () => pick('patch', p.id),
       }, p.label)),
     ) : null,
-    (tree.operators || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+    mode !== 'progressive' && (tree.operators || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
       _tierLabel('Operator'),
       ...tree.operators.map((o) => btn({
         key: 'op-' + o.id, style: _pillStyleSolid(value?.level === 'operator' && value?.id === o.id), onClick: () => pick('operator', o.id),
       }, o.label)),
     ) : null,
-    (tree.groups || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+    mode !== 'progressive' && (tree.groups || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
       _tierLabel('Group'),
       ...tree.groups.map((g) => btn({
         key: 'gr-' + g.id, style: _pillStyleSolid(value?.level === 'group' && value?.id === g.id), onClick: () => pick('group', g.id),
@@ -950,9 +960,7 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
       }, tree.storeLabel(l))),
     ) : null,
   );
-  return collapsed
-    ? h(LocationPopover, { label: locationScopeLabel(value, tree), title: 'Location in scope: ' + locationScopeLabel(value, tree), closeKey: `${value?.level}:${value?.id}` }, fullPills)
-    : fullPills;
+  return collapsed ? popover(fullPills) : fullPills;
 }
 
 // Pure: given a LocationSelector value + hierarchy, which locs are in scope? Kept out of the

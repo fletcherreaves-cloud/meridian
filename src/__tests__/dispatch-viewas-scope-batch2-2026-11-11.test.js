@@ -22,6 +22,7 @@
 // Object.keys(STORE_NAMES)/ds.storeIds) and were confirmed via direct code reading rather than
 // individually re-tested here; MissedCountReportModal's fix is additionally exercised indirectly
 // via dispatch-missed-count-report-2026-11-01.test.js's real-FL-store fixture update.
+import { pickLocation } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -117,15 +118,7 @@ describe('InventoryIntelligence -- effRows respects the caller\'s actual store s
       }));
     });
     await act(async () => { await Promise.resolve(); });
-    // The LocationSelector (mode:'store', variant:'dropdown') renders a native <select> with
-    // one `store:<loc>` option per scoped loc -- confirm BAD is offered, then switch to it.
-    const picker = [...container.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === `store:${BAD}`));
-    expect(picker).toBeTruthy();
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
-      setter.call(picker, `store:${BAD}`);
-      picker.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await pickLocation(container, new RegExp('^' + BAD));
     expect(container.textContent).toMatch(/Bad Cups/);
   });
 });

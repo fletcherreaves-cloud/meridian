@@ -3695,7 +3695,7 @@ function MonthlyTargetManager({userTargets, mergedTargets, onUpdate, onClose, ds
             background:'var(--surf2)'}},
             h(LocationSelector, {
               stores: locs.map(l=>({loc:l})), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-              mode: 'progressive', value: targetLocSel, onChange: setTargetLocSel,
+              mode: 'progressive', collapsed: true, value: targetLocSel, onChange: setTargetLocSel,
             })
           ),
 

@@ -851,6 +851,7 @@ create table if not exists public.pending_reports (
   processed    boolean default false,
   processed_at timestamptz,
   org          text,
+  made_at      timestamptz,           -- creation time inside the file (scripts/report-made-at.mjs); null = not read or none
   file_data    text                   -- base64-encoded file content for cross-device sync
 );
 

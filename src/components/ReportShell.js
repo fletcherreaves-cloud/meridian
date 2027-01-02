@@ -133,7 +133,7 @@ export function ReportShell({
         // flat-pill single-pick render instead of the dropdown every non-multi ReportShell
         // consumer (Loss Prevention Summary, Targets vs Actual, etc.) still expects, so this
         // stays conditional rather than a blanket swap.
-        h(LocationSelector, { stores, invOrgCoords, storeNames, customGroups, value: locValue, onChange: setLocValue, mode: locationMode, variant: locationMulti ? 'checklist' : 'dropdown', multi: locationMulti, collapsed: locationMulti }),
+        h(LocationSelector, { stores, invOrgCoords, storeNames, customGroups, value: locValue, onChange: setLocValue, mode: locationMode, variant: locationMulti ? 'checklist' : 'dropdown', multi: locationMulti, collapsed: true, pickOne: !locationMulti && locationMode === 'store' }),
       ),
       btn({ className: 'btn btn-primary btn-sm', disabled: running || !range, onClick: run }, running ? 'Running…' : 'Run Report'),
     ),

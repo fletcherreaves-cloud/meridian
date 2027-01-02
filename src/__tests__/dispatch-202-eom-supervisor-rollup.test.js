@@ -18,6 +18,7 @@
 // manual-data round-trip) — in a sandbox with no real Supabase config, an unmocked call either
 // hangs (real fetch) or throws (no client), leaving the panel stuck or crashed before any
 // assertion below can run.
+import { openLocationPicker, locationChoices } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -133,7 +134,7 @@ describe('dispatch #202 — Supervisor Rollup tab inside Inventory Control', () 
     // location/dateControl bands) now render for supervisor mode too, replacing this panel's own
     // former internal "Period:" month/year <select> pair (which no longer exists at all).
     expect(text).not.toMatch(/Period:/);
-    expect(text).toMatch(/All Locations/);
+    expect(locationChoices(await openLocationPicker(container))).toContain('All Locations');
   });
 
   it('supervisor mode short-circuits the EOM/Cadence SummaryTiles and completion table (no cross-talk)', async () => {

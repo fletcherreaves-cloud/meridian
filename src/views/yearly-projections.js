@@ -656,7 +656,7 @@ export function YearlyProjectionsPanel({ ds, stores, settings, onClose, embedded
         div({ style: { display: 'flex', gap: 10, alignItems: 'center', marginLeft: 'auto', padding: '4px 10px', flexWrap: 'wrap' } },
           h(LocationSelector, {
             stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-            mode: 'progressive', value: locSel, onChange: setLocSel,
+            mode: 'progressive', collapsed: true, value: locSel, onChange: setLocSel,
           }),
           // Dispatch #147 -- print/export toolbar for the active view. Hidden when there's
           // nothing to export yet (exportSpec null).

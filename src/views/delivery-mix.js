@@ -580,8 +580,7 @@ export function DeliveryMixPanel({ ds, stores, onClose, onSelectStore }) {
     ),
   },
     h('div', { style: { padding: '10px 20px 0', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-      h('span', { style: { fontSize: 9, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.05em' } }, 'Scope'),
-      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'progressive', value: scope, onChange: setScope }),
+      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'progressive', collapsed: true, value: scope, onChange: setScope }),
     ),
     tab === 'overview'
       ? h(ChannelOverviewTab, { stores: scopedStores, ds, onSelectStore })

@@ -44,6 +44,7 @@
 //    DistrictLensPanel's own `ALL_LOCS` comment and AIBacktestScanner's own `allowedScan` Set), so
 //    their only live change is the App.js render-site prop swap, covered by the grep assertions
 //    below plus the same code-reading this file's own header describes.
+import { openLocationPicker, locationChoices } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -156,19 +157,13 @@ describe('news (NewsPanel) — View As Role sandbox: location picker tiers respe
 
   // GOOD (Ardmore-Broadway) and BAD (Chickasha-So 4th) are both Oklahoma, but in different real
   // supervisor patches ('ZüKarr Eaves' vs 'Krystiana Langford', constants.js SUPERVISOR_PATCHES
-  // via supervisorOf()) -- so drilling the progressive picker's OK state tier down to the patch
-  // tier is a real, store-scope-sensitive signal even though both stores share a state.
-  function clickButton(label) {
-    const b = [...container.querySelectorAll('button')].find(x => x.textContent === label);
-    expect(b, `button "${label}" not found`).toBeTruthy();
-    act(() => { b.click(); });
-  }
+  // via supervisorOf()) -- so the picker's patch list
+  // is a real, store-scope-sensitive signal even though both stores share a state.
 
   it('scoped to one store, the other store\'s patch never appears as a selectable tier', async () => {
     await act(async () => { root.render(React.createElement(NewsPanel, { stores: [{ loc: GOOD }], onClose: () => {} })); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    clickButton('OK');
-    const labels = [...container.querySelectorAll('button')].map(b => b.textContent);
+    const labels = locationChoices(await openLocationPicker(container));
     expect(labels).toContain('ZüKarr Eaves');
     expect(labels).not.toContain('Krystiana Langford');
   });
@@ -176,8 +171,7 @@ describe('news (NewsPanel) — View As Role sandbox: location picker tiers respe
   it('unscoped (both stores known), both real patches remain selectable -- never changes behavior for a real, unscoped login', async () => {
     await act(async () => { root.render(React.createElement(NewsPanel, { stores: [{ loc: GOOD }, { loc: BAD }], onClose: () => {} })); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    clickButton('OK');
-    const labels = [...container.querySelectorAll('button')].map(b => b.textContent);
+    const labels = locationChoices(await openLocationPicker(container));
     expect(labels).toContain('ZüKarr Eaves');
     expect(labels).toContain('Krystiana Langford');
   });

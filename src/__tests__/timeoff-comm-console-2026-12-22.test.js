@@ -131,6 +131,28 @@ describe('log summaries and needs-attention', () => {
     const a = commNeedsAttention({ logRows: rows, suppressions: [{ email: 'flagged@example.com', reason: 'complained', clearedAt: null }, { email: 'cleared@example.com', reason: 'bounced', clearedAt: iso(now) }], now });
     expect(a.problems.map(p => p.email).sort()).toEqual(['bad@example.com', 'flagged@example.com']);
   });
+  it('a text to a phone is never a follow-up, from the log or from a flag', () => {
+    const phone = ['5550100', 'txt.att' + '.net'].join('@');
+    const a = commNeedsAttention({ logRows: [row({ recipientEmail: phone, kind: 'other', status: 'bounced' })], suppressions: [{ email: phone, reason: 'bounced', clearedAt: null }], now });
+    expect(a.problems).toEqual([]);
+  });
+  it('an old sign-in address drops off once an email has gone through at the new one, and not before', () => {
+    const gone = row({ recipientEmail: 'was@example.com', profileId: 'p1', status: 'bounced', createdAt: iso(now - 5 * HOUR_MS) });
+    const flag = [{ email: 'was@example.com', reason: 'bounced', clearedAt: null }];
+    const profiles = [{ id: 'p1', email: 'Now@example.com' }];
+    const list = (extra, who = profiles) => commNeedsAttention({ logRows: [gone, ...extra], suppressions: flag, profiles: who, now }).problems.map(p => p.email);
+    const atNew = (o) => row({ recipientEmail: 'now@example.com', profileId: 'p1', ...o });
+    expect(list([])).toEqual(['was@example.com']);
+    expect(list([atNew({ status: 'sent' })])).toEqual(['was@example.com']);
+    expect(list([atNew({ status: 'bounced' })]).sort()).toEqual(['now@example.com', 'was@example.com']);
+    expect(list([atNew({ status: 'delivered', createdAt: iso(now - 9 * HOUR_MS) })])).toEqual(['was@example.com']);
+    expect(list([atNew({ status: 'delivered' })])).toEqual([]);
+    expect(list([atNew({ status: 'delivered' })], [{ id: 'p1', email: 'was@example.com' }])).toEqual(['was@example.com']);
+  });
+  it('a Time Off notice that bounced at a work address still shows, even though the person signs in with another', () => {
+    const logRows = [row({ recipientEmail: 'work@example.com', profileId: 'p1', kind: 'time_off_notice', status: 'bounced', createdAt: iso(now - 5 * HOUR_MS) }), row({ recipientEmail: 'now@example.com', profileId: 'p1', status: 'delivered' })];
+    expect(commNeedsAttention({ logRows, profiles: [{ id: 'p1', email: 'now@example.com' }], now }).problems.map(p => p.email)).toEqual(['work@example.com']);
+  });
   it('filters the log by text, kind, status, store and window, resolving names', () => {
     const resolve = buildPersonResolver({ profiles: [{ id: 'p1', name: 'Pat Example', email: 'bad@example.com', accessible_locs: ['0003708'] }] });
     expect(resolve('BAD@example.com', null)).toMatchObject({ name: 'Pat Example', loc: '3708' });
@@ -148,6 +170,11 @@ describe('log summaries and needs-attention', () => {
     expect(e.html).toContain('Pat &lt;Example&gt; (Store A)');
     expect(e.html).not.toContain('<b>Permanent</b>');
     expect(e.html).toContain('https://app.example/?panel=time-off&amp;tab=communications');
+  });
+  it('the summary says how many reminders are due, without the email limit note', () => {
+    const e = buildCommSummaryEmail({ now, summary: summarizeEmailLog(rows, { now }), attention: { problems: [], expiring: [], expired: [] }, waiting: 107, consoleUrl: 'https://app.example' });
+    expect(e.html).toContain('107 reminders are due and waiting for the next run.');
+    expect(e.html).not.toMatch(/limit/i);
   });
   it('8am Central in both winter and summer', () => {
     expect(isSummaryHour(Date.parse('2026-12-28T14:05:00Z'))).toBe(true);   // 8:05 CST
@@ -365,6 +392,16 @@ describe('scripts/timeoff-comm-summary.mjs (end to end against an in-memory data
     return { db, send, sent };
   }
   const run = (s, o = {}) => runCommSummary({ db: s.db, send: s.send, now, force: true, log: () => {}, ...o });
+  it('leaves out an address its person has moved on from, and still lists a real bounce', async () => {
+    const ago = (h) => new Date(now.getTime() - h * HOUR_MS).toISOString();
+    const s = setup({ prior: [
+      { id: 'm1', kind: 'invite', recipient_email: 'gone@example.com', profile_id: 'p-other', status: 'bounced', created_at: ago(9), status_at: ago(9) },
+      { id: 'm2', kind: 'invite', recipient_email: 'other@example.com', profile_id: 'p-other', status: 'delivered', created_at: ago(3), status_at: ago(3) },
+    ] });
+    await run(s);
+    expect(s.sent[0].html).toContain('crew@example.com');
+    expect(s.sent[0].html).not.toContain('gone@example.com');
+  });
 
   it('goes only to the configured recipients, names the failure, and logs itself', async () => {
     const s = setup();

@@ -84,8 +84,7 @@ function VoiceFilterBar({ locs, orgFilter, setOrgFilter, storeSel, setStoreSel, 
   };
 
   return h('div', { style: { padding: '6px 16px', borderBottom: '1px solid var(--bdr)', background: 'var(--surf2)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', flexShrink: 0 } },
-    h('span', { style: { fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.5px', color: 'var(--text3)' } }, 'Filter:'),
-    h(LocationSelector, { stores: voiceStores, invOrgCoords: INV_ORG_COORDS, storeNames, mode: 'progressive', value, onChange }),
+    h(LocationSelector, { stores: voiceStores, invOrgCoords: INV_ORG_COORDS, storeNames, mode: 'progressive', collapsed: true, value, onChange }),
   );
 }
 

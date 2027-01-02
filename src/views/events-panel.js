@@ -223,7 +223,7 @@ export function EventsPanel({ stores, ds, settings, userEvents, onUpdate, onClos
   const body = div(null,
     div({ style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr)' } },
       pills,
-      (tab === 'upcoming' || tab === 'log') && h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive' }),
+      (tab === 'upcoming' || tab === 'log') && h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive', collapsed: true }),
       tab === 'upcoming' && div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
         span({ style: { fontSize: 11, color: 'var(--text3)' } }, 'Window:'),
         h(DateRangeControl, { value: upcomingRange, onChange: setUpcomingRange, allowCustom: true })),

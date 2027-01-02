@@ -63,7 +63,8 @@ export const PULL_REGISTRY = {
   salesLedger: { table: 'sales_ledger_daily',        dateCol: 'date', workflowFile: 'qsrsoft-email-parse.yml' },
   lifelenz:    { table: 'lifelenz_schedule',         dateCol: 'updated_at', workflowFile: 'lifelenz-pull.yml' },
   lifelenzAttendance: { table: 'lifelenz_attendance_summary', dateCol: 'period_end', workflowFile: 'lifelenz-attendance-pull.yml' },
-  scheduleVariance: { table: 'lifelenz_schedule_variance', dateCol: 'occurred_at', workflowFile: 'lifelenz-schedule-variance-pull.yml' },
+  // updated_at, not occurred_at: a day with no schedule edits is not a late pull (2027-01-02, see stream-freshness.js's matching entry).
+  scheduleVariance: { table: 'lifelenz_schedule_variance', dateCol: 'updated_at', workflowFile: 'lifelenz-schedule-variance-pull.yml' },
   complianceAudit: { table: 'lifelenz_compliance_audit', dateCol: 'shift_date', workflowFile: 'lifelenz-compliance-audit-pull.yml' },
   employeePerformance: { table: 'lifelenz_employee_performance', dateCol: 'period_end', workflowFile: 'lifelenz-employee-performance-pull.yml' },
   // LifeLenz's own hourly DAR (2026-11-17), standing in for the paused 'dar' entry above while

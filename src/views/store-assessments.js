@@ -129,7 +129,7 @@ export function StoreAssessmentsPanel({ stores, onClose, userRole, isDeveloper }
     onBack: onClose,
   },
     div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
-      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive' }),
+      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive', collapsed: true }),
 
       !loaded
         ? div({ style: { textAlign: 'center', padding: '32px 20px', color: 'var(--text3)', fontSize: 12 } }, 'Loading…')

@@ -156,7 +156,7 @@ export function NewsPanel({ onClose, stores, initialLoc = null }) {
       // Standard All -> State -> Patch -> Store selector (feedback-selector-ui-standard),
       // replacing the old coverage-only chip list (every location that HAD a story, flat, no
       // state/patch tier — capped at 8 chips while the header claimed a higher count, Notes 62).
-      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive' }),
+      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive', collapsed: true }),
       div({ style: { display: 'flex', gap: 5, flexWrap: 'wrap' } },
         chip(!signalFilter, 'All signals', () => setSignalFilter(null), 'all'),
         ...Object.entries(SIGNAL_META).map(([k, m]) =>

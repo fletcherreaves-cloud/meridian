@@ -328,8 +328,7 @@ export function PromoRoiPanel({ ds, userEvents, onClose, stores }) {
         // Scope row -- always visible, even in the empty state below, so narrowing to a single
         // store with data is itself the fix for "not enough district-wide data loaded yet."
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '10px 14px 4px' } },
-          h('span', { style: { fontSize: 9, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.05em' } }, 'Scope'),
-          h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'progressive', value: scope, onChange: setScope }),
+          h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'progressive', collapsed: true, value: scope, onChange: setScope }),
         ),
         (!roi || roi.nRecords < 20) ? h('div', { style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 13 } },
           h('div', { style: { fontSize: 26, marginBottom: 10 } }, '🎟️'),

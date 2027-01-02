@@ -101,7 +101,7 @@ export function AdminCommunicationsTab({ me, admins = [], profiles = [], roster 
     reminderDays: settings?.reminderDays, enabled: settings?.remindersEnabled !== false, now,
   }), [reminderRows, accounts, sups, settings]);
   const summary = useMemo(() => summarizeEmailLog(logRows, { now }), [logRows]);
-  const attention = useMemo(() => commNeedsAttention({ logRows, suppressions: sups, inviteStates: plan.states, now }), [logRows, sups, plan]);
+  const attention = useMemo(() => commNeedsAttention({ logRows, suppressions: sups, inviteStates: plan.states, profiles, now }), [logRows, sups, plan, profiles]);
   const inviteByEmail = useMemo(() => new Map(pendingInvites.map(i => [normEmail(i.email), i])), [pendingInvites]);
 
   async function reinvite(email) {

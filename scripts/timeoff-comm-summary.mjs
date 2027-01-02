@@ -58,7 +58,7 @@ export async function runCommSummary({
   const suppressed = activeSuppressedSet(sups);
   const plan = planInviteReminders({ invites, accounts, suppressed, reminderDays: settings.reminderDays, enabled: settings.remindersEnabled, now });
   const summary = summarizeEmailLog(logRows, { now });
-  const attention = commNeedsAttention({ logRows, suppressions: sups, inviteStates: plan.states, now });
+  const attention = commNeedsAttention({ logRows, suppressions: sups, inviteStates: plan.states, profiles, now });
   const waiting = settings.remindersEnabled ? plan.due.length : 0;
   const resolve = buildPersonResolver({ profiles, pendingInvites: staged });
   const email = buildCommSummaryEmail({ now, summary, attention, waiting, consoleUrl: consoleUrlFor(appUrl), resolve, storeName: sName });

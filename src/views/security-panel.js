@@ -2562,7 +2562,7 @@ export function SecurityPanel({ userRole, viewAsScope, assignmentRows, onClose, 
     // LIST of subjects makes no sense once the reader is already looking at one specific subject.
     view !== 'brief' && div({ style: { padding: '8px 14px', borderBottom: '1px solid var(--bdr)' } },
       h(LocationSelector, {
-        stores: _stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'progressive',
+        stores: _stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'progressive', collapsed: true,
         value: scopeToSelectorValue(scope), onChange: v => setScope(selectorValueToScope(v)),
       }),
     ),

@@ -43,7 +43,7 @@ export function PaceToTargetPanel({ ds, stores, settings, onClose, embedded }) {
           h('div', { style: { fontSize: 9, color: 'var(--text3)' } }, 'Current-month actual sales vs the official monthly projection (tProdSales) · pace = MTD ÷ days elapsed × month. Set targets in Smart Targets → “Apply as Official”.')),
         h(LocationSelector, {
           stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-          mode: 'progressive', value: locSel, onChange: setLocSel,
+          mode: 'progressive', collapsed: true, value: locSel, onChange: setLocSel,
         }),
         h('span', { style: { fontSize: 9, fontWeight: 700, color: 'var(--text3)' } }, 'Group'),
         seg('flat', 'Store'), seg('supervisor', 'Patch'), seg('operator', 'Operator'),

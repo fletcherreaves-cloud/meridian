@@ -162,7 +162,11 @@ export const STREAMS = [
   // 2026-12-13.md). Left unmuted here deliberately -- #944 was never escalated to task #232's
   // scope, and this fix should clear its staleness the same way it's expected to clear
   // cashSheet/salesLedger's; re-check #944 once that's confirmed rather than muting it too.
-  { key: 'glimpse',      label: 'Daily Glimpse (email)',        dsField: 'glimpseRows',       cadenceDays: 1, group: 'service', vendor: 'QSRSoft (emailed report)', what: 'Channel mix, OEPE/KVS speed-of-service and controls, parsed from the emailed Daily Glimpse report.' },
+  // watchdogGraceHours on glimpse, lifelenzAttendance, employeePerformance (48) and complianceAudit, squadle (24), 2027-01-02: measured from
+  // two months of landings. Yesterday's rows land 16:00 to 23:49 UTC (GitHub starts these pulls 6 to 10 hours after their cron time), so the
+  // newest day is normally up to 72h old just before the next one lands; the two that carry today's date, up to 48h. A missed day still emails
+  // the same evening, 6 PM Central. See src/__tests__/watchdog-real-arrival-limits-2027-01-02.test.js.
+  { key: 'glimpse',      label: 'Daily Glimpse (email)',        dsField: 'glimpseRows',       cadenceDays: 1, watchdogGraceHours: 48, group: 'service', vendor: 'QSRSoft (emailed report)', what: 'Channel mix, OEPE/KVS speed-of-service and controls, parsed from the emailed Daily Glimpse report.' },
   // `notifyMuted`/`notifyMutedReason` (added 2026-12-13) -- distinct from `paused` above.
   // `paused` means "deliberately silent by design, not an incident at all" (severity never
   // computed as crit/warn, watchdog skips checking entirely). These two are the OPPOSITE: a
@@ -233,17 +237,15 @@ export const STREAMS = [
   // daily pull run -- checkable the same way as every other daily stream above, via its
   // `date` field. See scripts/lifelenz-attendance-pull.mjs / supabase/schema-lifelenz-
   // attendance.sql (2026-09-06).
-  { key: 'lifelenzAttendance', label: 'LifeLenz Attendance',    dsField: 'lifelenzAttendanceRows', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API', what: 'Rolling 28-day per-store attendance rollup (scheduled vs. worked).' },
-  // New Data Explorer "Schedule Variance" pull (2026-11-01) -- rows key on `occurredAt`
-  // (camelCased from occurred_at), not 'date', hence the dateField override. A store with
-  // zero edits in the pull window legitimately has no new rows that day, same as every other
-  // event-log-shaped stream here -- staleDays reads off the MOST RECENT edit across all
-  // stores, not a per-store completeness check.
-  { key: 'scheduleVariance', label: 'LifeLenz Schedule Variance', dsField: 'scheduleVarianceRows', dateField: 'occurredAt', cadenceDays: 1, group: 'scheduling', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-edit schedule-change audit trail — who edited a published schedule and the hours/cost impact.' },
+  { key: 'lifelenzAttendance', label: 'LifeLenz Attendance',    dsField: 'lifelenzAttendanceRows', cadenceDays: 1, watchdogGraceHours: 48, group: 'people', vendor: 'LifeLenz API', what: 'Rolling 28-day per-store attendance rollup (scheduled vs. worked).' },
+  // Dated by when the pull last saved (updatedAt), not by the newest edit (occurredAt): on quiet days nobody edits a schedule, so the newest edit
+  // read up to 89h old over New Year's while the pull ran every day for all 28 schedules (measured 2027-01-02). Each run re-saves 14 days of edits,
+  // so updatedAt moves on every good run.
+  { key: 'scheduleVariance', label: 'LifeLenz Schedule Variance', dsField: 'scheduleVarianceRows', dateField: 'updatedAt', cadenceDays: 1, group: 'scheduling', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-edit schedule-change audit trail — who edited a published schedule and the hours/cost impact.' },
   // complianceAudit + employeePerformance read ONE-ROW max-date probes (App.js _stPeopleFreshness, supabase.js loadLifeLenz*Freshness), not the
   // rows: the rows themselves are deferred until a panel opens (2026-12-18 startup audit, lever 2) -- same shape/dateField, same verdict.
-  { key: 'complianceAudit', label: 'LifeLenz Compliance Audit', dsField: 'complianceAuditFreshnessRows', dateField: 'shiftDate', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Labor-compliance violations (meal/rest break, minor-labor-law) with a $ cost per violation.' },
-  { key: 'employeePerformance', label: 'LifeLenz Employee Performance', dsField: 'employeePerformanceFreshnessRows', dateField: 'periodEnd', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-employee reliability scorecard — attendance %, drop/pickup/swap activity, worked hours.' },
+  { key: 'complianceAudit', label: 'LifeLenz Compliance Audit', dsField: 'complianceAuditFreshnessRows', dateField: 'shiftDate', cadenceDays: 1, watchdogGraceHours: 24, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Labor-compliance violations (meal/rest break, minor-labor-law) with a $ cost per violation.' },
+  { key: 'employeePerformance', label: 'LifeLenz Employee Performance', dsField: 'employeePerformanceFreshnessRows', dateField: 'periodEnd', cadenceDays: 1, watchdogGraceHours: 48, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-employee reliability scorecard — attendance %, drop/pickup/swap activity, worked hours.' },
   // LifeLenz's own hourly Daily Activity Report (2026-11-17) -- standing in for the 'dar' entry
   // above (qsr_daily_activity_rollup, PAUSED for compliance) while that pull stays paused.
   // 🔴 FOUND LIVE 2026-12-13 (owner report: Live Ops showing stale DAR data, dispatch
@@ -377,7 +379,7 @@ export const STREAMS = [
   // JSONB blob by design — see schema-squadle-checklist-records.sql) but its freshness is now
   // tracked like every other watched stream regardless.
   { key: 'hmeDt', label: 'HME Cloud (DT timer)', dsField: 'hmeDtRows', cadenceDays: 1, group: 'service', vendor: 'HME Cloud API', what: 'Drive-thru timer / DT timing data, all stations.' },
-  { key: 'squadle', label: 'Squadle (food safety checklist)', dsField: 'squadleChecklistRows', cadenceDays: 1, group: 'foodcost', vendor: 'Squadle API', what: 'Food-safety checklist tablet, item-level completion records.' },
+  { key: 'squadle', label: 'Squadle (food safety checklist)', dsField: 'squadleChecklistRows', cadenceDays: 1, watchdogGraceHours: 24, group: 'foodcost', vendor: 'Squadle API', what: 'Food-safety checklist tablet, item-level completion records.' },
   // Added 2026-11-15 — closes the gap memory/finding-security-events-reQuery-deny-2026-11-14.md
   // flagged ("this stream has no entry in STREAMS at all"). Lightweight single-{date}-row probe,
   // same pattern as 'onHand'/'variance' above (App.js's _stSecurityEventsFreshness,

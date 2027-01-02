@@ -1641,7 +1641,7 @@ export function RecordDayTab({ stores, ds }) {
     ),
     // Was ModalShell's subHeader (LocationSelector + tab strip) -- same content, same order.
     (stores && stores.length > 0) && div({ style:{ padding:'0 0 10px' } },
-      h(LocationSelector, { stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, value:scope, onChange:setScope, mode:'progressive' })),
+      h(LocationSelector, { stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, value:scope, onChange:setScope, mode:'progressive', collapsed: true })),
     div({ style:{ ...S.tabs, padding:0, marginBottom:16 } },
       ...TABS.map(t =>
         h('button',{ key:t.key, style:S.tab(tab===t.key), onClick:()=>setTab(t.key) },
