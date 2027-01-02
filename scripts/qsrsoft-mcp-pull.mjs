@@ -62,6 +62,9 @@ const STORE_NSNS = [
   37566, 38609, 43380, 43701, 44689,
 ];
 const DAYS_BACK = parseInt(process.env.QSRSOFT_MCP_DAYS_BACK || '7', 10);
+// Once a week the run also reads further back (2027-01-02). QSRSoft sometimes corrects a day after the 7-day window has passed it:
+// four of December's 810 store-days were left on the old number that way (44689 Dec 3-4, 43701 Dec 23-24).
+export const WIDE_DAYS_BACK = 35;
 const RUSH_WEEKS = parseInt(process.env.QSRSOFT_MCP_RUSH_WEEKS || '2', 10); // full weeks of rushes to ask for; raise it once to backfill
 // A day that genuinely hasn't happened yet for a long-tenured McDonald's drive-thru is not a
 // real outcome — a 0/null drive-thru transaction count on a report row is the signal MyQSRSoft
@@ -300,6 +303,13 @@ export function pullDatesPure(lastClosedISO, daysBack) {
   return out;
 }
 
+// Pure: the older days to read again, or none. Sundays only, and only once the day's own pull has the last closed day: then the
+// later hourly ticks are skipped, so the wide read happens once. A late-store run asks for one day and never goes wide.
+export function wideDatesPure({ todayISO, lastClosedISO, reason, covered, daysBack = DAYS_BACK }) {
+  if (new Date(`${todayISO}T00:00:00Z`).getUTCDay() !== 0 || reason === 'late-stores' || !covered.has(lastClosedISO)) return [];
+  return pullDatesPure(lastClosedISO, WIDE_DAYS_BACK).slice(daysBack);
+}
+
 // Pure staleness check, testable without a Supabase client: both reports are "completed days
 // only" and this pull runs daily, so the newest real dt in either table should normally be
 // yesterday (today's business day isn't complete yet). "older than yesterday minus one day" —
@@ -335,33 +345,9 @@ async function checkStaleness(todayISO) {
   return result;
 }
 
-async function main() {
-  const lastRunAt = await getLastRunAt();
-  // Business dates in Central time, not UTC (2026-12-16): a run late in the CT evening is past
-  // midnight UTC, and the UTC "yesterday" would then be today's still-open CT business day.
-  const now = new Date();
-  const todayISO = centralBusinessDateISO(now);
-  const lastClosedISO = centralLastClosedBusinessDateISO(now);
-  const yesterdayMissing = yesterdayMissingPure(await readNewestDts(), lastClosedISO);
-  const lateStores = yesterdayMissing ? [] : await readLateStores(lastClosedISO);
-  if (!yesterdayMissing) for (const loc of await readLateRushes(lastClosedISO, now)) if (!lateStores.includes(loc)) lateStores.push(loc);
-  const gate = await shouldSkipRun(supabase, lastRunAt, { yesterdayMissing, lateStores });
-  if (gate.skip) {
-    console.log(`[qsrsoft-mcp-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
-    return;
-  }
-
-  const accessToken = await getFreshAccessToken();
-  console.log('[qsrsoft-mcp-pull] obtained fresh access token');
-
-  if (gate.reason === 'yesterday-missing') console.log(`[qsrsoft-mcp-pull] running -- ${lastClosedISO} not in both tables yet`);
-  if (gate.reason === 'late-stores') console.log(`[qsrsoft-mcp-pull] running -- ${lastClosedISO} is missing ${lateStores.length} store(s): ${lateStores.join(', ')}`);
-  const dates = pullDatesPure(lastClosedISO, gate.reason === 'late-stores' ? 1 : DAYS_BACK); // last closed CT business day back DAYS_BACK days — completed days only
-
-  const tracker = makeOutcomeTracker('qsrsoft-mcp-pull');
-  const requestedUnits = dates.map(d => `${d}`);
+// Both daily reports for each date, saved day by day.
+async function pullDays(accessToken, dates, tracker) {
   const coveredDates = new Set();
-
   let totalTimeSliceSaved = 0;
   let totalServiceTimeSaved = 0;
 
@@ -412,6 +398,36 @@ async function main() {
     if (savedTimeSlice > 0 || savedServiceTime > 0) coveredDates.add(dateStr);
   }
 
+  return { coveredDates, totalTimeSliceSaved, totalServiceTimeSaved };
+}
+
+async function main() {
+  const lastRunAt = await getLastRunAt();
+  // Business dates in Central time, not UTC (2026-12-16): a run late in the CT evening is past
+  // midnight UTC, and the UTC "yesterday" would then be today's still-open CT business day.
+  const now = new Date();
+  const todayISO = centralBusinessDateISO(now);
+  const lastClosedISO = centralLastClosedBusinessDateISO(now);
+  const yesterdayMissing = yesterdayMissingPure(await readNewestDts(), lastClosedISO);
+  const lateStores = yesterdayMissing ? [] : await readLateStores(lastClosedISO);
+  if (!yesterdayMissing) for (const loc of await readLateRushes(lastClosedISO, now)) if (!lateStores.includes(loc)) lateStores.push(loc);
+  const gate = await shouldSkipRun(supabase, lastRunAt, { yesterdayMissing, lateStores });
+  if (gate.skip) {
+    console.log(`[qsrsoft-mcp-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
+    return;
+  }
+
+  const accessToken = await getFreshAccessToken();
+  console.log('[qsrsoft-mcp-pull] obtained fresh access token');
+
+  if (gate.reason === 'yesterday-missing') console.log(`[qsrsoft-mcp-pull] running -- ${lastClosedISO} not in both tables yet`);
+  if (gate.reason === 'late-stores') console.log(`[qsrsoft-mcp-pull] running -- ${lastClosedISO} is missing ${lateStores.length} store(s): ${lateStores.join(', ')}`);
+  const dates = pullDatesPure(lastClosedISO, gate.reason === 'late-stores' ? 1 : DAYS_BACK); // last closed CT business day back DAYS_BACK days — completed days only
+
+  const tracker = makeOutcomeTracker('qsrsoft-mcp-pull');
+  const requestedUnits = dates.map(d => `${d}`);
+  const { coveredDates, totalTimeSliceSaved, totalServiceTimeSaved } = await pullDays(accessToken, dates, tracker);
+
   console.log(`[qsrsoft-mcp-pull] ✓ time_slice_summary: ${totalTimeSliceSaved} row(s) saved; service_time_stats: ${totalServiceTimeSaved} row(s) saved, across ${coveredDates.size}/${dates.length} day(s)`);
 
   // Speed by rush and this morning's picks (2027-01-01). Last, and on its own: if it fails, the daily totals above are already
@@ -430,11 +446,22 @@ async function main() {
     console.error('[qsrsoft-mcp-pull] ✗ speed by rush:', e.message);
   }
 
+  // Last, so a slow or failed wide read never holds up the day's numbers or the picks. Failed days count
+  // toward the run's own failure limit, like any other day.
+  const wide = wideDatesPure({ todayISO, lastClosedISO, reason: gate.reason, covered: coveredDates });
+  let wideSaved = 0;
+  if (wide.length) {
+    const w = await pullDays(accessToken, wide, tracker);
+    wideSaved = w.totalTimeSliceSaved + w.totalServiceTimeSaved;
+    requestedUnits.push(...wide);
+    console.log(`[qsrsoft-mcp-pull] ✓ weekly look back: ${wideSaved} row(s) over ${w.coveredDates.size}/${wide.length} older day(s)`);
+  }
+
   const staleness = await checkStaleness(todayISO);
 
   const code = tracker.finalize({
     requestedUnits,
-    totalSaved: totalTimeSliceSaved + totalServiceTimeSaved,
+    totalSaved: totalTimeSliceSaved + totalServiceTimeSaved + wideSaved,
     formatRerun: () => 're-run the whole workflow — no per-day rerun flag exists yet',
   });
   if (code) process.exit(code);
