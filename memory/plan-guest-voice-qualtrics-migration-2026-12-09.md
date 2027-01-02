@@ -174,3 +174,24 @@ Comments come through with the score, restaurant name (no number), channel and a
 - "Over previous month" is against almost no responses until a full month has gone by, so it means nothing at first.
 - Comments and crew recognition can carry names and contact details: private table, never the repo or job logs.
 
+### First scheduled email (received 2027-01-02 09:03 UTC, 3:03 AM Central)
+
+- Arrived on its own, same sender and subject as the test, same 118 blocks in the same order, so a parser can key on page plus title. Two blocks share a title on different
+  pages, so the title alone is not enough.
+- Comment sentiment and the Google comment block, both empty in the test, carry data now.
+- A store can be absent from one table and present in another in the same file (26 stores in Breakout by Restaurant, 22 in the driver tables, 17 in Comments by Restaurant).
+- **The windows leave a gap.** Every block is "This Week", "This Month" or the accuracy page's own start date, and the email leaves at 3 AM. Responses that come in after the
+  last email of a week or a month are never in any email, because the next one has already rolled over. Keep the daily email, and add one that is set to the week and month just
+  closed if Qualtrics offers it. Which day its week starts on is not known yet.
+- It lands in the owner's inbox only. Nothing in Meridian reads it yet.
+
+### Weekly and monthly schedules (test copies received 2027-01-02 17:15 to 17:17 UTC)
+
+- Subjects "Weekly Qualtrics" and "Monthly Qualtrics". Each schedule sends two emails: `Export.pdf` (25 pages) and `Export.csv`.
+- The two CSVs were byte for byte the same file. Both PDFs read "This Week" and "This Month", so neither one is set to the period that just closed.
+- These CSVs carry **no "Filter Selection" line**, unlike the daily one, so the file alone does not say what dates it covers. A reader must refuse or label such a file.
+- On the daily file, the Restaurant-Level pages and both Order Accuracy pages read "All Time"; only the Franchisee Overview is "This Week"; the rest are "This Month".
+- All 27 stores were in the main table by then. A store appears once it has a response.
+- **After the owner changed the settings (tests at 17:26 to 17:28 UTC):** the monthly and the original "Qualtrics Reports" test emails now carry the "Filter Selection" line on every page, and their two files matched on all but one of 2,027 lines (one percentage moved between the two sends, 50 seconds apart). Same layout, so one reader can handle both.
+- The plan: the original schedule runs every night at about 22:30 Central, which catches the last night of each week and month before the window starts over. Check the first few nights to learn when Qualtrics starts its day and its week.
+

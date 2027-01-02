@@ -759,6 +759,9 @@ actual code — this note nearly caused a duplicate reimplementation.
      The window is a starting guess: `app_access_log` had too little real usage to measure in
      Dec 2026 — re-measure by hour (`created_at at time zone 'America/Chicago'`, excluding
      `is_dev_or_test`) in mid-January and move it.
+  2a. **Batch the day's changes into one release (owner-stated 2027-01-02: *"lets hold for changes throughout the day and
+     push only when we have a lot to push live"*).** Finished changes wait in preview, stacked on one branch, and go live
+     together on his go. Don't ask for a go on each one. A fix for something already broken still goes out on its own.
   3. **Broken on arrival → roll back first, fix second.** Vercel's instant rollback puts the previous
      production deployment back in seconds; do that, then fix on a branch and preview it.
   **Previews read and write the LIVE database** — there is one Supabase project, and the preview

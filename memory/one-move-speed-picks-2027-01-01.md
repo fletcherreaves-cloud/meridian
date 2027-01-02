@@ -37,3 +37,17 @@ The picks themselves do not change: replayed for Dec 14, 21 and 22 and Jan 1 and
 One full week of 27 stores by 3 rushes matches the report 81 of 81; two normal weeks of picks graded a week later with 8 in 10
 still at least 10 seconds over; late numbers show as late; a second login cannot see it on the live site; Time Off passes every
 check before and after; the owner has used it and says keep going. Then stop and show him before step 3, the new front page.
+
+## How the picks are graded (owner's decision, 2027-01-02, before any results)
+
+- **Test:** the share of rushes still 10 or more seconds over target the next week, picked against left alone. Both weeks
+  counted together: Jan 4-10 and Jan 11-17, 2027. Result posted Monday, Jan 18.
+- **Pass:** picked rushes are still slow at least **15 points** more often than the ones left alone.
+- **Why 15:** about half the gap in the replay (80% against 51% over 12 normal weeks; picked was higher in 11 of 12).
+  It replaces "8 in 10 picks still slow", which a bad week would pass by itself.
+- **If it falls short:** fix the picks before anyone besides the owner sees them.
+- **Limits:** it shows the picks point at the right rush, not that working on them helps. The two weeks hold mostly the same
+  picks, so it is closer to one test than two.
+- **Don't reuse it once stores see the picks.** A store that fixes its rush would count against the pick. That stage needs a
+  test that asks whether the rush got faster.
+- The pick rules stay as they are until the result is posted.
