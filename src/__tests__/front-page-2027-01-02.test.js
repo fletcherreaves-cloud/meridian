@@ -91,6 +91,7 @@ describe('the page', () => {
     expect(t).toContain('Good morning, Sam');
     expect(t).toContain('Ask what Chickasha is changing at dinner');
     expect(t).toContain('about 230 seconds after they order. The target is 180. The week of Feb 8 was worse, at 260.');
+    expect(t).toContain('dinner is at 180 two weeks in a row. Check back here to see the progress.'); expect(t).not.toContain('Meridian');
     expect(t).toContain('1 more to work on');
     expect(t).toContain('Dinner at 3 of the 3 stores with a move');
     expect(t).toMatch(/Ardmore-Broadway.*\+30sec over/);
