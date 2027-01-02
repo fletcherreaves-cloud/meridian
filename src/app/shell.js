@@ -1923,7 +1923,7 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
       // panels' already-correct local date logic, the fix is this gate: the picker's own
       // presence is now the signal -- showing only where it is actually live, hidden everywhere
       // else, so a visible picker always means "this changes what you're looking at."
-      (view==='command'||view==='store'||routePanel==='attention')&&h(DatePicker,{value:dateRange,onChange:onDateChange}),
+      (view==='command'||view==='store'||routePanel==='attention')&&div({'data-topbar-date':'',style:{display:'contents'}},h(DatePicker,{value:dateRange,onChange:onDateChange})),
       // Load-status toast (the Load button itself now lives in the profile menu — Notes 27 #8).
       // Portaled to document.body (see loadMsgAnchorRef/loadMsgCoords above) -- a plain nested
       // position:'absolute' div here got clipped into the right-actions row's own vertical

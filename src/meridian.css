@@ -744,3 +744,6 @@ html[data-mode="light"] .bt-fc{color:#1e40af}
     padding: 4pt; border-radius: 2pt; font-size: 8pt; }
 }
 
+/* The front page (src/views/front-page.js) always shows every store over its own weeks, so the top bar's state and date
+   buttons would do nothing there. They are hidden only while that page is on screen. */
+.mf-app-root:has([data-front-page]) :is([data-tour="scope-filter"], [data-topbar-date]) { display: none !important; }

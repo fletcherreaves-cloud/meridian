@@ -166,6 +166,15 @@ describe('the page', () => {
   });
 });
 
+describe('the top bar on this page', () => {
+  const read = f => readFileSync(process.cwd() + f, 'utf8');
+  it('hides the state and date buttons here, and nowhere else', () => {
+    expect(read('/src/meridian.css')).toContain('.mf-app-root:has([data-front-page]) :is([data-tour="scope-filter"], [data-topbar-date]) { display: none !important; }');
+    const bar = read('/src/app/shell.js');
+    expect(bar).toContain("'data-tour':'scope-filter'"); expect(bar).toContain("div({'data-topbar-date':'',style:{display:'contents'}},h(DatePicker,");
+  });
+});
+
 describe('who sees it', () => {
   const app = readFileSync(process.cwd() + '/src/app/App.js', 'utf8');
   it('the developer admin login, never while viewing as someone else', () => {

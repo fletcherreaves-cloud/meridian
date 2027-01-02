@@ -49,6 +49,8 @@ target, and what grows on slow days.
 - Switch: "Open my full home page" looks for now, a reload comes back. "Keep this as my home page" turns the front page off, and
   "Use the new front page" turns it on. Saved per person under `user_settings` key `front_page` (`{off}`), with a copy on the device.
 - The page needs only the saved picks. The days behind them load after it is up, for the thank-you card and "what grows" on older picks.
+- Top bar: the All, OK, FL and date buttons do nothing on this page, so one rule in `meridian.css` (`:has([data-front-page])`) hides
+  them while it is on screen (owner yes, 2027-01-02). They come back with the full home page and every other screen.
 
 ## Who to thank: the rule and why
 One rush hit its target on a quarter of days or fewer, then on three quarters or more, for 14 days or longer, starting on a day that
