@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
-import { sortStores, whoToThank, growsFor } from '../engine/front-page.js';
+import { sortStores, slowElsewhere, whoToThank, growsFor } from '../engine/front-page.js';
 import { isoAdd } from '../engine/speed-pick.js';
 
 const data = vi.hoisted(() => ({ loadSpeedPicks: vi.fn(), loadRushDays: vi.fn(), setSpeedPicksOn: vi.fn() }));
@@ -40,6 +40,28 @@ describe('sorting the stores', () => {
   it('15 over is still work, 14 is not', () => {
     expect(sortStores([pick('0003708', 195)], TODAY).work).toHaveLength(1);
     expect(sortStores([pick('0003708', 194.4)], TODAY).hold).toHaveLength(1);
+  });
+});
+
+describe('another rush running slow', () => {
+  const other = (over = {}, p = pick('0037566', 170)) => ({ ...p, numbers: { ...p.numbers, 1: { target: 145, weekly: [{ week: W[0], seconds: 150 }] }, 2: { target: 185, weekly: [{ week: W[0], seconds: 160 }] }, ...over } });
+  const at = (seconds, target = 145, week = W[0]) => ({ target, weekly: [{ week, seconds }] });
+  it('names it at 15 over, not at 14', () => {
+    expect(slowElsewhere(other({ 1: at(160) }))).toMatchObject({ rush: 1, over: 15 });
+    expect(slowElsewhere(other({ 1: at(159) }))).toBeNull();
+    expect(slowElsewhere(other({ 1: at(186.5) }))).toMatchObject({ rush: 1, over: 42 });
+  });
+  it('names the one further over, and never the pick itself', () => {
+    expect(slowElsewhere(other({ 1: at(165), 2: at(240, 185) }))).toMatchObject({ rush: 2, over: 55 });
+    expect(slowElsewhere(other({}, pick('0037566', 300)))).toBeNull();
+  });
+  it('skips a rush with no target, no number, or only another week', () => {
+    expect(slowElsewhere(other({ 1: { weekly: [{ week: W[0], seconds: 300 }] }, 2: { target: 185 } }))).toBeNull();
+    expect(slowElsewhere(other({ 1: at(0), 2: at(300, 185, W[1]) }))).toBeNull();
+    expect(slowElsewhere(nothing('0044689', 'needs-four-weeks'))).toBeNull();
+  });
+  it('a store with no pick has all three checked', () => {
+    expect(slowElsewhere(nothing('0035064', 'near-target', { numbers: { reason: 'near-target', 1: at(120), 2: at(203, 185), 3: at(150, 150) } }))).toMatchObject({ rush: 2, over: 18 });
   });
 });
 
@@ -139,6 +161,16 @@ describe('the page', () => {
     await act(async () => root.unmount()); root = createRoot(el); width = 1400;
     await show(state(many.slice(0, 3))); expect(el.querySelector('[data-left]')).toBeNull(); // nothing for a second column
     spy.mockRestore();
+  });
+  it('a good dinner does not hide a slow breakfast', async () => {
+    const b = pick('0037566', 170); b.numbers[1] = { target: 145, weekly: [{ week: W[0], seconds: 187 }] };
+    const near = nothing('0035064', 'near-target', { numbers: { reason: 'near-target', 2: { target: 185, weekly: [{ week: W[0], seconds: 203 }] } } });
+    const t = await show(state([pick('0005183', 260), b, pick('0006972', 190), near, nothing('0035242', 'near-target')]));
+    expect(el.querySelector('[data-hold="37566"]').textContent).toContain('Breakfast is 42 over');
+    expect(el.querySelector('[data-hold="6972"] [data-slow]')).toBeNull();
+    expect(t).toContain('2 had a good week of Feb 8 at the rush you\u2019re working on'); expect(t).toContain('1 has another rush running slow.');
+    expect(el.querySelector('[data-near]').textContent).toBe('Cottondale doesn\u2019t need a move. Every rush is close to target.');
+    expect(el.querySelector('[data-near-slow="35064"]').textContent).toBe('Holdenville has no pick, but lunch was 18 over in the week of Feb 8.');
   });
   it('a quiet day says so', async () => {
     const t = await show(state([pick('0006972', 190), nothing('0035064', 'near-target')]));

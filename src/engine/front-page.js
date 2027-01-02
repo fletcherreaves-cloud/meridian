@@ -7,6 +7,12 @@ import { MIN_OVER, RUSHES, isHolidayWeek, isoAdd, mondayOf, whatGrows } from './
 const nums = p => p.numbers?.[p.rush] || {};
 export const lastWeek = p => nums(p).weekly?.[0] || null;
 export const overLast = p => { const w = lastWeek(p); return w ? Math.round(w.seconds) - Math.round(p.target) : Math.round(p.seconds - p.target); };
+// The slowest rush that isn't the pick, when it was 15+ over its own target in the same newest full week. Null when there is none,
+// or when that rush has no target or no number for the week. A store with no pick has all three rushes checked.
+export function slowElsewhere(p) {
+  const at = (r, week) => { const n = p.numbers?.[r], w = n?.weekly?.find(x => !week || x.week === week), t = Number(n?.target); return w && Number(w.seconds) > 0 && t > 0 ? { rush: Number(r), week: w.week, over: Math.round(w.seconds) - Math.round(t) } : null; };
+  return Object.keys(RUSHES).filter(r => Number(r) !== p.rush).map(r => at(r, lastWeek(p)?.week)).filter(x => x && x.over >= MIN_OVER).sort((x, y) => y.over - x.over)[0] || null;
+}
 const byCost = (a, b) => (nums(b).cost || 0) - (nums(a).cost || 0);
 
 // work: has a pick and its newest full week was 15+ over. hold: has a pick, newest full week closer than that, so change nothing.

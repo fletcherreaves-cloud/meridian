@@ -5,7 +5,7 @@ import * as React from 'react';
 import { STORE_NAMES, sName, unpadLoc } from '../constants.js';
 import { businessDate, dKey } from '../utils/date.js';
 import { RUSHES, isoAdd } from '../engine/speed-pick.js';
-import { LOOK_DAYS, growsFor, lastWeek, overLast, sortStores, whoToThank } from '../engine/front-page.js';
+import { LOOK_DAYS, growsFor, lastWeek, overLast, slowElsewhere, sortStores, whoToThank } from '../engine/front-page.js';
 import { loadRushDays, loadSpeedPicks } from '../lib/speed-pick-data.js';
 import { loadUserSetting, reportRuntimeError, saveUserSetting } from '../lib/supabase.js';
 import { PARTS, soFarWords, gapWords } from './speed-pick-block.js';
@@ -117,6 +117,7 @@ export function FrontPage({ userName = '', onNav, onFull, now = new Date() }) {
   const top = Object.entries(tally).sort((x, y) => y[1] - x[1])[0];
   const aw = a && lastWeek(a), gap = a ? Math.round(aw.seconds) - Math.round(a.seconds) : 0;
   const held = g.hold.find(p => p.loc === open), leave = g.hold.length + g.near.length, unknown = [...g.unknown, ...g.late];
+  const slow = new Map([...g.hold, ...g.near].map(p => [p, slowElsewhere(p)])), also = g.hold.filter(p => slow.get(p)).length, calm = g.near.filter(p => !slow.get(p));
   const holdWeek = g.hold[0] && lastWeek(g.hold[0])?.week;
   const work = h(React.Fragment, null,
     a ? div({ 'data-lead': unpadLoc(a.loc), style: { background: MOVE, color: INK, borderRadius: 24, padding: '22px clamp(18px,4vw,28px) 20px', fontSize: 16, lineHeight: 1.45 } },
@@ -136,13 +137,15 @@ export function FrontPage({ userName = '', onNav, onFull, now = new Date() }) {
       div({ style: { fontSize: 18.5, fontWeight: 800, lineHeight: 1.2, marginBottom: 5, textWrap: 'balance' } }, `Thank ${name(thank.loc)}, and ask what changed around ${day(thank.since)}`),
       div({ style: { fontSize: 15, lineHeight: 1.45 } }, `Before that, ${thank.before[0]} of ${thank.before[1]} ${RUSHES[thank.rush].name.toLowerCase()} rushes hit the target. Since then, ${thank.after[0]} of ${thank.after[1]} have. Whatever they did is worth trying at the other stores.`)),
     leave > 0 && h(React.Fragment, null, H2(`Leave these alone today: ${leave}`, wide && !thank),
-      g.hold.length > 0 && div({ style: sub }, `${g.hold.length} had a good week of ${shortDay(holdWeek)}, so don\u2019t change anything there. Look again after the next normal week, because about half slip back.`),
+      g.hold.length > 0 && div({ style: sub }, `${g.hold.length} had a good week of ${shortDay(holdWeek)} at the rush you\u2019re working on, so don\u2019t change anything at that rush. Look again after the next normal week, because about half slip back.${also ? ` ${also} ${also === 1 ? 'has' : 'have'} another rush running slow.` : ''}`),
       g.hold.length > 0 && div({ style: { display: 'grid', gridTemplateColumns: `repeat(auto-fill,minmax(${wide ? 176 : 150}px,1fr))`, gap: 8, marginTop: 10 } }, g.hold.map(p => h('button', { key: p.loc, type: 'button', 'data-hold': unpadLoc(p.loc), 'aria-expanded': open === p.loc, onClick: () => toggle(p.loc),
         style: { background: open === p.loc ? 'var(--text)' : 'var(--surf2)', color: open === p.loc ? 'var(--bg)' : 'var(--text)', border: 0, borderRadius: 14, padding: '11px 13px', minHeight: 60, textAlign: 'left', fontFamily: 'inherit', cursor: 'pointer' } },
         span({ style: { display: 'block', fontSize: 15.5, fontWeight: 800, lineHeight: 1.2 } }, name(p.loc)),
-        span({ style: { fontSize: 13.5, lineHeight: 1.35 } }, `${RUSHES[p.rush].name} ${Math.round(lastWeek(p).seconds)}, target ${Math.round(p.target)}`)))),
+        span({ style: { fontSize: 13.5, lineHeight: 1.35 } }, `${RUSHES[p.rush].name} ${Math.round(lastWeek(p).seconds)}, target ${Math.round(p.target)}`),
+        slow.get(p) && span({ 'data-slow': '', style: { display: 'block', fontSize: 13.5, fontWeight: 700, lineHeight: 1.35, marginTop: 2 } }, `${RUSHES[slow.get(p).rush].name} is ${slow.get(p).over} over`)))),
       held && why(held),
-      g.near.length > 0 && div({ 'data-near': '', style: { display: 'flex', gap: 10, marginTop: 16, fontSize: 15, lineHeight: 1.45 } }, mark('near'), span(null, h('b', null, list(g.near.map(p => name(p.loc)).sort())), ` ${g.near.length === 1 ? 'doesn\u2019t' : 'don\u2019t'} need a move. Every rush is close to target.`))),
+      calm.length > 0 && div({ 'data-near': '', style: { display: 'flex', gap: 10, marginTop: 16, fontSize: 15, lineHeight: 1.45 } }, mark('near'), span(null, h('b', null, list(calm.map(p => name(p.loc)).sort())), ` ${calm.length === 1 ? 'doesn\u2019t' : 'don\u2019t'} need a move. Every rush is close to target.`)),
+      g.near.filter(p => slow.get(p)).map(p => div({ key: p.loc, 'data-near-slow': unpadLoc(p.loc), style: { display: 'flex', gap: 10, marginTop: 12, fontSize: 15, lineHeight: 1.45 } }, mark('unknown'), span(null, h('b', null, name(p.loc)), ` has no pick, but ${RUSHES[slow.get(p).rush].name.toLowerCase()} was ${slow.get(p).over} over in the week of ${shortDay(slow.get(p).week)}.`)))),
     unknown.length > 0 && h(React.Fragment, null, H2('What we don\u2019t know yet', wide && !thank && !leave),
       unknown.map(p => div({ key: p.loc, 'data-unknown': unpadLoc(p.loc), style: { display: 'flex', gap: 12, alignItems: 'center', padding: '11px 2px', borderBottom: '1px solid var(--bdr)' } }, mark('unknown'),
         span({ style: { fontSize: 15, lineHeight: 1.45, minWidth: 0 } }, p.pick_date !== today ? `${name(p.loc)}: today\u2019s numbers aren\u2019t in yet.`
