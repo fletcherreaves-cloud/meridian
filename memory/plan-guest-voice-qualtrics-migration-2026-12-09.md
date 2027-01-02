@@ -185,3 +185,11 @@ Comments come through with the score, restaurant name (no number), channel and a
   closed if Qualtrics offers it. Which day its week starts on is not known yet.
 - It lands in the owner's inbox only. Nothing in Meridian reads it yet.
 
+### Weekly and monthly schedules (test copies received 2027-01-02 17:15 to 17:17 UTC)
+
+- Subjects "Weekly Qualtrics" and "Monthly Qualtrics". Each schedule sends two emails: `Export.pdf` (25 pages) and `Export.csv`.
+- The two CSVs were byte for byte the same file. Both PDFs read "This Week" and "This Month", so neither one is set to the period that just closed.
+- These CSVs carry **no "Filter Selection" line**, unlike the daily one, so the file alone does not say what dates it covers. A reader must refuse or label such a file.
+- On the daily file, the Restaurant-Level pages and both Order Accuracy pages read "All Time"; only the Franchisee Overview is "This Week"; the rest are "This Month".
+- All 27 stores were in the main table by then. A store appears once it has a response.
+
