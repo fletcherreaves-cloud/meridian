@@ -1,0 +1,44 @@
+name: Time Off Missed Notices
+
+# Run by hand only. Sends an "approved" or "denied" notice to anyone whose request was decided but who was never told.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Count only, send nothing (1 = on, 0 = send)'
+        required: false
+        default: '1'
+      expect:
+        description: 'How many should go out. Nothing is sent if the number found is different'
+        required: false
+        default: '0'
+
+concurrency:
+  group: time-off-missed-notices
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Send missed notices
+        run: node scripts/time-off-missed-notices.mjs
+        env:
+          VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RESEND_API_KEY:            ${{ secrets.RESEND_API_KEY }}
+          TIMEOFF_EMAIL_MODE:        ${{ vars.TIMEOFF_EMAIL_MODE || 'recipient' }}
+          TIMEOFF_EMAIL_OWNER:       ${{ vars.TIMEOFF_EMAIL_OWNER }}
+          TIMEOFF_EMAIL_ALLOWLIST:   ${{ vars.TIMEOFF_EMAIL_ALLOWLIST }}
+          DRY_RUN:                   ${{ github.event.inputs.dry_run || '1' }}
+          EXPECT:                    ${{ github.event.inputs.expect || '0' }}

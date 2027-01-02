@@ -49,4 +49,47 @@ Also: react to weather and events in time to control labor; follow up on schedul
 - #3 kitchen: see above, 26 of 27 stores.
 - #1 "3+ items": dinners in the top third for KVS items per order ran 34 s slower than the bottom third, 26 of 27 stores. Dinner median is 2.5 items, breakfast 1.9.
 - #4 pre-shift: about 5 s faster. #4 travel paths: no measurable difference (-1.2 s [-3.9, +1.4], 16 stores), which fits "acted on", not ticked off.
-- #1 live threes: not visible. `hme_dt_daily` carries a running average and car count for the day, not queue depth. #5: no feed of who was positioned where.
+- #1 live threes: not visible. `hme_dt_daily` carries a running average and car count for the day, not queue depth. #5: no feed of who was positioned where. **Owner idea, 2027-01-01:** an opt-in photo of the DSPT that the app reads. Needs a sample sheet first. Plan: manager confirms what was read, the photo is deleted after, names follow existing role/store access, never counted against anyone for skipping it.
+
+### Positioning sheet photo: how names get matched (owner's design, 2027-01-01)
+Sheets will mostly carry first names only. Fill in what we're sure of; the manager picks the missing or unclear ones from who's on and unplaced, or skips. Never guess silently. Save partial sheets. Learn each store's nicknames from the picks, as a first guess that can always be changed.
+
+Measured (Management API SQL, totals only), dinners Nov 30 to Dec 27, people assigned to a LifeLenz shift covering 5:30-6:30 PM and not marked absent, 738 store-dinners, 14.5 people each:
+- First name unique among people on that shift: 98.6%. Every first name unique: 671 of 738 dinners. Against the whole active store roster: 93.2%.
+- Same or one letter off from someone else on shift: 3.0%. This is the "ask" pile even when the handwriting is clear.
+- 883 people on those shifts: 718 match the roster name exactly; 56 share a last name but go by a different first name (only 4 are simple shortenings, so a nickname dictionary won't do it; the LifeLenz pull already gives both names). 103 had no active-roster match.
+- Ceiling, not a forecast: assumes the person is on the schedule and the name is read right. Handwriting is untested until we have a sample sheet.
+- We have: schedule (daily pull), roster, job titles. We don't have: clock-ins as they happen, availability. Schedule covers most of what availability would add.
+
+### Duet's check of the merged page (2027-01-01) and what changed
+- **Cards use the last four FULL weeks (Nov 30 to Dec 27), never a partial or holiday week.** Dec 26-31 looked better almost everywhere and hid real misses. Rule for the build: a card's number, its bar and its visit/call sort all use the same four full weeks.
+- **A progress bar starts where the store was when the card appeared**, not "usual". Madill had got worse (180 to 197), so "usual" showed progress nobody made.
+- On full weeks: Ada's visit is dinner (+52, about 145 cars) not lunch (+28, about 260). Ardmore-Cooper (dinner +47, over 12 of 12 weeks) moves to visit, Chipley (dinner +40) and Mossy Head (+33) and Tishomingo (+56) to call. Sulphur dinner is over in 11 of 12 weeks (Duet had 12; the week of Dec 7 was 165 against 180).
+- **Problems have nights.** Madill Thu/Fri dinners average 234, other nights 165 (Oct 26 to Dec 23); Friday is highest in Aug 19 to Oct 25 too. Ada Thursdays: median 295 against 126-193 on other nights, and highest in the earlier period too. All stores: Thu/Fri about 20 s slower.
+- Holds in weeks we didn't use (Duet, Aug 1 to Oct 25): slow kitchen +58 s at 26 of 26 stores, bigger orders +36 s at 25 of 26. Busy dinners +32 s there, so "how busy hardly mattered" was wrong: it matters, less than the kitchen. Kitchen explains about a quarter of night-to-night swing. More crew hours alone: no faster.
+- Quick answer back from stores is LATER (owner: "nowhere near that yet"). "Talk it through" launches with set answers, so no cost per chat.
+- **Use the 4-week average against target, not week-by-week, for "seconds past target per car"** (Duet's method, adopted): dinner 37 in Oct 5 to Nov 1, 48 in Nov 30 to Dec 27; breakfast 15 to 9; lunch 18 to 17 (26 stores, no Lindsay). The 38/49 and 16/11 above were week-by-week.
+- Above-store list: one visit and one call per patch, everyone else "leave for now, their turn comes later" (7 / 7 / 13).
+- Presentation: "Meridian, one move at a time" (private to the owner). Nothing is built until he answers its decisions 1 (direction) and 2 (start step 2 after GM Messages).
+
+## Owner answers, Jan 1, 2027 (morning): approved
+
+1. Is this the direction? **Yes.**
+2. Start step 2 once GM Messages is done? **Yes.** Stop and show him before step 3 (his new front page).
+3. Station procedures for kitchen and drive-thru: **he believes he can get them.** They go in a private table, never in this repo.
+4. Can a store answer back on a card? **"Sure."** Leave room for it in the step 2 table; not built in step 2.
+5. Owners and supervisors seeing more than Time Off: **only when decided together, staged one group at a time.**
+
+Same morning, standing instruction while any of this is built: Time Off is live, so every change gets "lots of testing and verifying".
+What that means in practice: full suite, database rules acted out as real roles and rolled back, and a line-by-line comparison of every
+Time Off screen per role against the version that is live, before he is shown a preview.
+
+## Step 1, GM Messages (v6.357)
+
+- A GM writes to the managers at their own store, nobody else, in the app, by email or both. Managers don't send. Off by default;
+  the switch is Settings > Teams ("GMs can message their managers").
+- The send goes through four database functions (`supabase/schema-timeoff-gm-messages-2027-01-01.sql`), which decide who the managers are.
+  No row policies changed. Limits: 120 characters for the subject, 2,000 for the message, 10 messages a day per GM.
+- Measured before the preview, switch off: 31 Time Off screens across six roles identical to v6.354; 25 database checks as intended, rolled back;
+  14,183 tests passed; eager size 760 KB of 850 KB.
+- To turn it off for everyone: the switch. To remove it: the rollback notes at the top of the SQL file.
