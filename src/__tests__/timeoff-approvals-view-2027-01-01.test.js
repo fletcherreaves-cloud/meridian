@@ -138,4 +138,29 @@ describe('on screen', () => {
     await settle();
     expect(document.querySelectorAll('[data-upcoming-row]')).toHaveLength(3);
   });
+  it('the Approvals tab says where each person works: on the cards, in Needs action now and in Coming up', async () => {
+    const { ApprovalsTab } = await import('../views/time-off.js');
+    const soon = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+    const rows = [req('p1', 'crew', '0003708', 'pto', '2099-06-01', '2099-06-01', 'pending'), req('p2', 'tech', '', 'pto', '2099-06-02', '2099-06-02', 'pending'), req('c1', 'crew', '0003708', 'vacation', soon, soon, 'approved')];
+    await act(async () => { root.render(React.createElement(ApprovalsTab, { me: { id: 'adm', role: 'admin' }, requests: rows, profilesById: Object.fromEntries(profiles.map(p => [p.id, p])), isAdmin: true, policies: {}, onDecided: () => {} })); });
+    await settle();
+    const at = id => [...container.querySelectorAll(`[data-request-store="${id}"]`)].map(e => e.textContent);
+    expect(at('p1')).toHaveLength(2); // Needs action now, and its card
+    expect(at('p1').every(t => t.includes('Ardmore-Broadway'))).toBe(true);
+    expect(at('p2')).toEqual(['Above store', 'Above store']);
+    expect(container.querySelector('[data-coming-up] [data-request-store="c1"]').textContent).toContain('Ardmore-Broadway');
+  });
+  // Owner, 2027-01-01: a request for Oct 1 showed "SEP 1" on its little calendar. The month was read in the phone's time zone.
+  it('the little calendar shows the right month for the first of a month, in Central time', async () => {
+    const { DateChip } = await import('../components/PersonBadge.js');
+    const tz = process.env.TZ;
+    process.env.TZ = 'America/Chicago';
+    try {
+      expect(new Date('2027-10-01T00:00:00Z').getDate()).toBe(30); // really running in Central time
+      const shows = async iso => { await act(async () => { root.render(React.createElement(DateChip, { iso })); }); return container.textContent; };
+      expect(await shows('2027-10-01')).toBe('Oct1');
+      expect(await shows('2027-01-01')).toBe('Jan1');
+      expect(await shows('2027-06-18')).toBe('Jun18');
+    } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+  });
 });
