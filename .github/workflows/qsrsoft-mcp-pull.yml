@@ -34,6 +34,13 @@ on:
         required: false
         default: '0'
 
+# One run at a time (2027-01-02). The sign-in token changes on every use, so two runs reading it together would leave one holding a
+# dead token and could end the connection. GitHub's own 11:00 UTC tick and the hourly pg_cron dispatch can land together; the
+# second now waits for the first. One group for every branch: they all share the same token.
+concurrency:
+  group: qsrsoft-mcp-pull
+  cancel-in-progress: false
+
 jobs:
   pull:
     runs-on: ubuntu-latest
