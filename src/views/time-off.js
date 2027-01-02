@@ -946,6 +946,9 @@ export function adminLandingSignals({
 // What a change in the request list looks like: one added, decided, moved or removed.
 export const requestsSignature = rows => (rows || []).map(r => [r.id, r.status, r.bucket, r.startDate, r.endDate].join('|')).sort().join(',');
 
+// Where the person works, on its own line under their name (owner, 2027-01-01: "Add location to this screen").
+const requestStore = r => span({ 'data-request-store': r.id, style: { display: 'block', fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, storeOrAbove(r.loc));
+
 export function ApprovalsTab({
   me, requests, profilesById, blackouts = [], onDecided, onOpenPerson,
   isAdmin = false, roster = [], balances = [], policies, accountStatus = [], dismissals = [], statusChanges, onGoToSync, onGoToReports,
@@ -1032,7 +1035,8 @@ export function ApprovalsTab({
                 h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role), size: 26 }),
                 div({ style: { flex: 1, minWidth: 0, fontSize: 12.5 } },
                   span({ style: { fontWeight: 700 } }, who?.name || who?.email || NO_NAME),
-                  span({ style: { color: 'var(--text2)' } }, ` · ${BUCKET_LABEL[r.bucket] || r.bucket} · waiting since ${fmtDate(String(r.createdAt || r.startDate).slice(0, 10))}`)),
+                  span({ style: { color: 'var(--text2)' } }, ` · ${BUCKET_LABEL[r.bucket] || r.bucket} · waiting since ${fmtDate(String(r.createdAt || r.startDate).slice(0, 10))}`),
+                  requestStore(r)),
                 idx === 0 && h(StatusPill, { label: 'Oldest', tone: 'warn' }));
             }),
             landing.exceptionCount > 0 && btn({ onClick: onGoToSync, type: 'button',
@@ -1048,7 +1052,8 @@ export function ApprovalsTab({
           style: { display: 'flex', alignItems: 'center', gap: 8, padding: '5px 4px', background: 'none', border: 'none', font: 'inherit', fontSize: 12.5, color: 'var(--text)', textAlign: 'left', cursor: onOpenPerson ? 'pointer' : 'default' } },
           span({ style: { width: 9, height: 9, borderRadius: '50%', background: bucketColorOf(r.bucket), flexShrink: 0 } }),
           span({ style: { flex: 1, minWidth: 0 } }, span({ style: { fontWeight: 700 } }, who?.name || who?.email || NO_NAME),
-            span({ style: { color: 'var(--text2)' } }, ` · ${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtSpan(r)}${r.status === 'pending' ? ' · waiting' : ''}`)));
+            span({ style: { color: 'var(--text2)' } }, ` · ${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtSpan(r)}${r.status === 'pending' ? ' · waiting' : ''}`),
+            requestStore(r)));
       })),
       landing.allUpcomingCount > 0 && btn({ onClick: () => setShowUpcoming(true), type: 'button', 'data-see-upcoming': '',
         style: { textAlign: 'left', background: 'none', border: 'none', padding: '4px 4px 0', fontSize: 12.5, fontWeight: 700, color: 'var(--accent)', cursor: 'pointer' } },
@@ -1182,6 +1187,7 @@ export function ApprovalsTab({
             h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role) }),
             div(null,
               div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || NO_NAME) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
+              requestStore(r),
               div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${fmtDaysCount(r.daysRequested, policies, r.bucket)}`),
               prevBefore != null && div({ style: { marginTop: 3 } }, h(BalancePreview, { before: prevBefore, after: prevBefore - (Number(r.daysRequested) || 0), days: r.daysRequested, bucket: r.bucket, policies, label: 'If approved', compact: true })),
               r.note && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 4 } }, r.note),
