@@ -2,13 +2,18 @@
 // @ts-nocheck
 // 2026-10-17, owner: "And, yes, build it" -- renders the REAL FobReferenceTablePanel, built on
 // the REAL ReportShell + the REAL engine/fob-reference.js computation.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { FobReferenceTablePanel } from '../views/fob-reference-table.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+// The fixture is September 2026, so the clock is held in October 2026. On the real clock these
+// tests broke when the last closed day reached 2027: September left both L3M and YTD.
+beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-10-17T18:00:00Z'), toFake: ['Date'] }); });
+afterEach(() => { vi.useRealTimers(); });
 
 const STORES = [{ loc: '3708' }];
 
