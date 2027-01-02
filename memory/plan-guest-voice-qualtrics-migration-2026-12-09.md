@@ -192,4 +192,6 @@ Comments come through with the score, restaurant name (no number), channel and a
 - These CSVs carry **no "Filter Selection" line**, unlike the daily one, so the file alone does not say what dates it covers. A reader must refuse or label such a file.
 - On the daily file, the Restaurant-Level pages and both Order Accuracy pages read "All Time"; only the Franchisee Overview is "This Week"; the rest are "This Month".
 - All 27 stores were in the main table by then. A store appears once it has a response.
+- **After the owner changed the settings (tests at 17:26 to 17:28 UTC):** the monthly and the original "Qualtrics Reports" test emails now carry the "Filter Selection" line on every page, and their two files were byte for byte the same. So one reader can handle both.
+- The plan: the original schedule runs every night at about 22:30 Central, which catches the last night of each week and month before the window starts over. Check the first few nights to learn when Qualtrics starts its day and its week.
 
