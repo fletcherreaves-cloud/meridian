@@ -125,6 +125,21 @@ describe('the page', () => {
     expect(el.querySelectorAll('[data-store]')).toHaveLength(4);
     await press('Show all 6'); expect(el.querySelectorAll('[data-store]')).toHaveLength(6);
   });
+  it('uses two columns when there is room, and one when there is not', async () => {
+    const many = [...['0003708', '0005183', '0005985', '0010422', '0010915', '0011657', '0013113', '0020475', '0029760'].map((l, i) => pick(l, 210, 1000 - i)), nothing('0035064', 'near-target'), nothing('0044689', 'needs-four-weeks')];
+    let width = 1028; const spy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+    const wide = await show(state(many));
+    const left = el.querySelector('[data-left]'), right = el.querySelector('[data-right]');
+    expect(left.querySelector('[data-lead]')).not.toBeNull(); expect(left.querySelectorAll('[data-store]')).toHaveLength(7);
+    expect(right.textContent).toContain('Leave these alone today'); expect(right.textContent).toContain('What we don\u2019t know yet'); expect(right.querySelector('[data-store]')).toBeNull();
+    await act(async () => root.unmount()); root = createRoot(el); width = 358;
+    const phone = await show(state(many));
+    expect(el.querySelector('[data-left]')).toBeNull(); expect(el.querySelectorAll('[data-store]')).toHaveLength(4);
+    for (const t of ['Start here', 'Leave these alone today: 1', 'That\u2019s all 11.']) { expect(wide).toContain(t); expect(phone).toContain(t); }
+    await act(async () => root.unmount()); root = createRoot(el); width = 1400;
+    await show(state(many.slice(0, 3))); expect(el.querySelector('[data-left]')).toBeNull(); // nothing for a second column
+    spy.mockRestore();
+  });
   it('a quiet day says so', async () => {
     const t = await show(state([pick('0006972', 190), nothing('0035064', 'near-target')]));
     expect(t).toContain('No store needs a push today'); expect(t).not.toContain('Start here');
