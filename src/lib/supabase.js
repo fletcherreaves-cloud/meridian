@@ -10791,6 +10791,8 @@ export async function loadTimeOffPolicies() {
     vacationLockedMessage: data.vacation_locked_message || null,
     // Settings > Teams switch (owner, 2026-12-22). Written only by setTimeOffLeadersCanDecide, never by the policies form.
     leadersCanDecide: data.leaders_can_decide === true,
+    // Same idea: written only by setTimeOffGmMessages (src/lib/time-off-gm-messages-data.js). Missing column reads as off.
+    gmMessages: data.gm_messages === true,
   };
 }
 
@@ -12525,14 +12527,14 @@ export async function loadPendingTimeOffAnnouncements(userId) {
     // mistaken send must stop it blocking anyone not yet acknowledged.
     const ids = [...new Set(reads.map(r => r.announcement_id))];
     const { data: anns, error: annErr } = await supabase.from('time_off_announcements')
-      .select('id, title, body, active').in('id', ids).eq('active', true);
+      .select('id, title, body, active, audience_value').in('id', ids).eq('active', true);
     if (annErr) { console.warn('[time_off_announcements] pending-join load error:', annErr.message); return []; }
     const byId = new Map((anns || []).map(a => [a.id, a]));
     return reads
       .filter(r => byId.has(r.announcement_id))
       .map(r => {
         const a = byId.get(r.announcement_id);
-        return { readId: r.id, announcementId: r.announcement_id, deliveredAt: r.delivered_at, title: a.title, body: a.body };
+        return { readId: r.id, announcementId: r.announcement_id, deliveredAt: r.delivered_at, title: a.title, body: a.body, fromName: a.audience_value?.sentBy === 'gm' ? a.audience_value.fromName || null : null };
       });
   } catch (e) {
     console.warn('[time_off_announcement_reads] pending load exception:', e?.message || e);
