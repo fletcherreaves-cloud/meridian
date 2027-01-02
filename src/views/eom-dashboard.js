@@ -9,12 +9,14 @@
 import { confirmAction } from '../components/ConfirmDialog.js';
 import { realLocs } from '../engine/accessible-locs.js';
 import * as React from 'react';
-import { STORE_NAMES, getStoreOrg, supervisorGroups, groupsAt, operatorGroups, DEFAULT_TARGETS, INV_ORG_COORDS, isStoreActive } from '../constants.js';
+import { STORE_NAMES, getStoreOrg, supervisorGroups, groupsAt, operatorGroups, DEFAULT_TARGETS, INV_ORG_COORDS, isStoreActive, activeStoreLocs } from '../constants.js';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
 import { ClosedStoreNote } from '../components/ClosedStoreNote.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { PanelChrome } from '../components/PanelChrome.js';
 import { EOMDataRefreshButton } from '../components/EOMDataRefreshButton.js';
+import { EOMReportChecklist } from './eom-report-checklist.js';
+import { monthInfo } from '../engine/report-checklist.js';
 import { LocationSelector, ActionMenus, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import {
   loadQsrOnHand, loadQsrFob, loadEomCountStatus, saveEomCountStatus, loadEomPeriods,
@@ -1907,6 +1909,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   const scopedLocs = useMemo(() => locationSelectorLocs(locSelValue, locTree), [locSelValue, locTree]);
   // dispatch #224 Task 3/5 — Operator rollup tier, same live-flat-map read as patchGroups above.
   const opGroups = useMemo(() => { try { return operatorGroups() || {}; } catch { return {}; } }, []);
+  // All stores = the store registry, not `stores`, which is empty until data loads: an empty list would read as "every report is in".
+  const checklistLocs = useMemo(() => activeStoreLocs(locSelValue.level === 'all' ? undefined : scopedLocs.map(unpad), monthInfo(period).end).sort((a, b) => a - b), [locSelValue, scopedLocs, period]);
   const operatorOfLoc = useCallback((u) => {
     for (const op of Object.keys(opGroups || {})) if ((opGroups[op] || []).map(unpad).includes(u)) return op;
     return null;
@@ -3603,6 +3607,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     snapshot: 'A plain, printable Store/State/Count%/FOB%/FOB$ snapshot to send to a team — no diagnosis/communication workflow columns.',
     recount: 'Which items were recounted in the EOM close window and whether the recount helped or hurt the final result — sorted by class.',
     swing: 'Every material count-swing this period, locked (real loss, no recovery chance) vs recovered (washed out by a later count), with manager attribution and a coaching list of top items to recount at count time.',
+    files: 'Which month-end reports have arrived for each store, and what still has to be downloaded.',
     mystore: 'Your store\'s month-end food cost: where you stand, then what to check, one thing at a time.',
   };
   // Single-store roles (GM/SM-AM-DM) see ONLY their own store's recap — the other 9 tabs are all
@@ -3611,7 +3616,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   const TAB_LIST = singleStoreLoc
     ? [['mystore', 'My Store']]
     : [['scoreboard', 'Scoreboard'], ['eom', 'EOM Count'], ['progress', 'Cadence'], ['compliance', 'Count Cycle'], ['supervisor', 'Supervisor Rollup'],
-       ['missing', 'Missing Items'], ['snapshot', 'Team Snapshot'], ['recount', 'Recount Impact'], ['swing', 'Count Swings']];
+       ['missing', 'Missing Items'], ['snapshot', 'Team Snapshot'], ['recount', 'Recount Impact'], ['swing', 'Count Swings'],
+       ...(ownerPreview ? [['files', 'Reports In']] : [])];   // only the person who downloads the reports
   const tabsSlot = div({ style: { display: 'flex', border: '1px solid var(--bdr2)', borderRadius: '6px', overflow: 'hidden', flexShrink: 0 } },
     TAB_LIST.map(([k, label]) =>
       h('button', {
@@ -3698,12 +3704,14 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
     ? 'Team snapshot · Store / State / Count % / FOB % / FOB $ · read-only, print-friendly'
     : mode === 'recount'
     ? 'Recount-impact report · which items were recounted this close window and whether it helped or hurt · sorted by class'
+    : mode === 'files'
+    ? 'Month-end reports · what is in, what is missing, what to download again'
     : mode === 'swing'
     ? 'Count-swing ledger · every material count swing this period, locked vs recovered, with manager attribution'
     : mode === 'mystore'
     ? 'Your store\'s month-end food cost · where you stand, then what to check, one thing at a time'
     : 'Year-round progress mode · last-count freshness + FOB / diagnosis results (count % fills in during the last 3 days)')
-    + ((mode === 'supervisor' || mode === 'missing' || mode === 'snapshot' || mode === 'recount' || mode === 'swing' || mode === 'mystore') ? '' : (dataAsOf ? ` · data as of ${dataAsOf.toLocaleDateString()}` : ''));
+    + ((mode === 'supervisor' || mode === 'missing' || mode === 'snapshot' || mode === 'recount' || mode === 'swing' || mode === 'files' || mode === 'mystore') ? '' : (dataAsOf ? ` · data as of ${dataAsOf.toLocaleDateString()}` : ''));
 
   // Dispatch #202 originally hid PanelChrome's location/date/export/action bands entirely for
   // mode==='supervisor', since EOMSupervisorPanel brought its own internal month+year+groupType
@@ -3720,7 +3728,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   // Dispatch #227 — the three new report tabs are the same shape as Supervisor Rollup: their own
   // self-contained Print button + print-CSS class hooks, not the 4-tab CSV/action bands. `printableMode`
   // gates the RoutePanelShell class hooks below for all four "own print button" tabs together.
-  const reportMode = mode === 'missing' || mode === 'snapshot' || mode === 'recount' || mode === 'swing';
+  const reportMode = mode === 'missing' || mode === 'snapshot' || mode === 'recount' || mode === 'swing' || mode === 'files';
   const printableMode = supervisorMode || reportMode;
   // 'mystore' (owner req, 2026-09-27) — self-contained like Supervisor Rollup/the report tabs
   // (own header, own Share action), and the district-wide location filter + CSV export + Reports/
@@ -3897,6 +3905,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         ? div({ style: { padding: '40px', textAlign: 'center', color: 'var(--text3)' } }, 'Loading…')
         : h(EOMRecountImpactPanel, { rows: recountImpactRows, crossStore: crossStoreConsistency, period, scopeLabel: scopeLabel(), locationSummary: recountLocationSummary, mode: recountMode, onModeChange: setRecountMode })
       : null,
+    mode === 'files' && ownerPreview ? h(EOMReportChecklist, { locs: checklistLocs, period }) : null,
     mode === 'swing'
       ? (loading || fobPending)
         ? div({ style: { padding: '40px', textAlign: 'center', color: 'var(--text3)' } }, 'Loading…')
@@ -5121,7 +5130,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
             style: { background: 'none', color: 'var(--text3)', border: '1px solid var(--bdr2)', borderRadius: '6px', padding: '8px 14px', fontWeight: 600, cursor: 'pointer', fontSize: '13px' },
           }, 'Reset to defaults'))),
 
-    div({ style: { marginTop: '14px', fontSize: '11px', color: 'var(--text3)' } },
+    mode !== 'files' && div({ style: { marginTop: '14px', fontSize: '11px', color: 'var(--text3)' } },
       'Count progress is inferred from each item\'s last-counted / last-submitted date landing inside the count window. ',
       'FOB % is dollar-weighted MTD (Σ components ÷ Σ product sales). 🔬 Diagnose runs the food-cost decision tree ',
       '(top-5 variance, ±$50, incomplete count, waste patterns, transfers) on the cloud-pulled streams. ',

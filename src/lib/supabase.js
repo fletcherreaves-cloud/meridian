@@ -8208,6 +8208,21 @@ export async function loadQsrOnHandItemHistory({ loc, wrin } = {}) {
   }));
 }
 
+// Files for the month-end report checklist (src/engine/report-checklist.js): what arrived since the month began, and this month's
+// counts that first showed up after it closed. Throws on a failed read: an empty answer here would read as "everything is missing".
+export async function loadMonthEndReportFiles({ types, start, end, closeISO }) {
+  if (!supabase) return { files: [], counted: [] };
+  const [files, counted] = await Promise.all([
+    fetchAll((from, to) => supabase.from('pending_reports').select('id,report_type,filename,uploaded_at')
+      .in('report_type', types).gte('uploaded_at', start).order('id').range(from, to), 1000, 'pending_reports checklist'),
+    fetchAll((from, to) => supabase.from('qsr_onhand_item_history').select('loc,count_date,wrin,first_seen')
+      .gte('count_date', start).lte('count_date', end).gte('first_seen', closeISO)
+      .order('loc').order('count_date').order('wrin').range(from, to), 1000, 'qsr_onhand_item_history checklist'),
+  ]);
+  if (files._partial || counted._partial) throw new Error('The list of files did not load completely.');
+  return { files, counted };
+}
+
 // ── QSRSoft Forms completion — Forms dashboard Slice 2 ───────────────────────────────────────────
 // Reads qsr_forms_completion (schema-qsr-forms-completion.sql, Slice 1). Empty until Slice 3's
 // pull script ships -- the panel renders an honest "no data yet" state against a real empty read,
