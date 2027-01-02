@@ -8,14 +8,14 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const data = vi.hoisted(() => ({ picks: [], weeks: [], history: [], targets: {}, days: [], hours: [], saved: {}, writes: [] }));
-vi.mock('../lib/speed-report-data.js', () => ({ loadSpeedReport: vi.fn(async () => ({ picks: data.picks, newest: '2027-01-02', weeks: data.weeks, history: data.history, targets: data.targets, error: data.error || null })), loadStoreDays: vi.fn(async () => ({ days: data.days, hours: data.hours })) }));
+vi.mock('../lib/speed-report-data.js', () => ({ loadSpeedReport: vi.fn(async () => ({ picks: data.picks, newest: '2027-01-02', weeks: data.weeks, history: data.history, lost: data.lost, targets: data.targets, error: data.error || null })), loadStoreDays: vi.fn(async () => ({ days: data.days, hours: data.hours })) }));
 vi.mock('../lib/speed-pick-data.js', () => ({ loadSpeedPicks: vi.fn(async () => ({ on: true, known: true, picks: data.picks, newest: '2027-01-02', error: null })), loadRushDays: vi.fn(async () => []) }));
 vi.mock('../lib/supabase.js', async o => ({ ...(await o()), loadUserSetting: vi.fn(async k => data.saved[k] ?? null), saveUserSetting: vi.fn(async (k, v) => { data.writes.push([k, v]); }), reportRuntimeError: vi.fn(async () => {}) }));
 
-import { BIG, buildReport, byDay, compare, evaluate, people, slowPart, stance, trend, weeksBefore } from '../engine/speed-report.js';
+import { BIG, SWING, buildReport, byDay, compare, evaluate, people, slowPart, square, stance, trend, weeksBefore } from '../engine/speed-report.js';
 import { isoAdd, pickSpeed } from '../engine/speed-pick.js';
 import { HomeWithFrontPage, resetPeek } from '../views/front-page.js';
-import { compareWords, moveWords } from '../views/speed-report.js';
+import { SpeedReport, cell, compareWords, moveWords } from '../views/speed-report.js';
 
 const AS_OF = '2027-01-02', USED = ['2026-12-14', '2026-12-07', '2026-11-30', '2026-11-16'], BEFORE = ['2026-11-09', '2026-11-02', '2026-10-26', '2026-10-19'];
 const T = { 1: 120, 2: 150, 3: 180 };
@@ -28,7 +28,7 @@ const pickOf = (loc, secs, cars) => {
 };
 const A = '0005183', B = '0033704', C = '0035064';
 beforeEach(() => {
-  Object.assign(data, { error: null, saved: {}, writes: [], days: [], hours: [], targets: { [A]: T, [B]: T, [C]: T } });
+  Object.assign(data, { error: null, lost: false, saved: {}, writes: [], days: [], hours: [], targets: { [A]: T, [B]: T, [C]: T } });
   data.picks = [pickOf(A, [130, 190, 300], [100, 200, 90]), pickOf(B, [125, 150, 310], [100, 200, 20]), pickOf(C, [118, 149, 181])];
   data.weeks = USED.flatMap(w => [...wk(A, w, [130, 190, 300], [100, 200, 90]), ...wk(B, w, [125, 150, 310], [100, 200, 20]), ...wk(C, w, [118, 149, 181])]);
   data.history = BEFORE.flatMap(w => [...wk(A, w, [130, 190, 240]), ...wk(B, w, [125, 150, 312]), ...wk(C, w, [118, 149, 179])]);
@@ -65,7 +65,7 @@ describe('against itself and the others', () => {
   it('own trend is the four normal weeks before, and it says so when there is no history', () => {
     const rep = buildReport(data), c = compare(rep, A, 3, [A, B]);
     expect(c.before).toEqual([...BEFORE].sort()); expect(Math.round(c.own)).toBe(240); expect(c.patchCount).toBe(1);
-    expect(compareWords(c, 'own', 'Chickasha', 3)).toContain('60 seconds slower'); expect(compareWords(c, 'own', 'Chickasha', 3)).toContain('more than it usually moves');
+    expect(compareWords(c, 'own', 'Chickasha', 3)).toContain('60 seconds slower'); expect(compareWords(c, 'own', 'Chickasha', 3)).toContain('more than usual, but it could still be chance');
     const bare = buildReport({ ...data, history: [] }), n = compare(bare, A, 3, []);
     for (const way of ['own', 'lastYear']) expect(compareWords(n, way, 'Chickasha', 3)).toContain('Not enough history yet');
     expect(evaluate(bare, A, 3).verdict).toBe('none');
@@ -83,6 +83,34 @@ describe('against itself and the others', () => {
     data.weeks.push(...wk(A, '2026-12-21', [100, 100, 100]), ...wk(A, '2026-11-23', [100, 100, 100]));
     const t = trend(buildReport(data), A, 3);
     expect(t).toHaveLength(12); expect(t.filter(w => w.used)).toHaveLength(4); expect(t.filter(w => w.before)).toHaveLength(4); expect(t.filter(w => w.holiday).map(w => w.week)).toEqual(['2026-11-23', '2026-12-21']);
+  });
+});
+
+describe('one square in each view', () => {
+  const at = (rep, loc) => rep.rows.find(r => r.loc === loc);
+  it('against target is seconds over; own trend is the same change Evaluate uses', () => {
+    const rep = buildReport(data);
+    expect([1, 2, 3].map(k => square(at(rep, A), k, 'target'))).toEqual([10, 40, 120]);
+    expect([1, 2, 3].map(k => square(at(rep, A), k, 'own'))).toEqual([0, 0, 60]);
+    for (const r of rep.rows) for (const k of [1, 2, 3]) expect(square(r, k, 'own')).toBe(evaluate(rep, r.loc, k).mine);
+  });
+  it('last year is the same four weeks 364 days back, and a store without them has no number, never zero', () => {
+    data.history.push(...USED.flatMap(w => wk(A, isoAdd(w, -364), [100, 190, 330])));
+    const rep = buildReport(data);
+    expect([1, 2, 3].map(k => square(at(rep, A), k, 'lastYear'))).toEqual([30, 0, -30]);
+    expect(square(at(rep, B), 3, 'lastYear')).toBe(null);
+    expect(square(at(buildReport({ ...data, history: [] }), A), 3, 'own')).toBe(null);
+  });
+});
+
+describe('color in each view', () => { // read from cell() itself: happy-dom can't keep a mixed color
+  const tone = (rep, loc, k, view) => cell(rep.rows.find(r => r.loc === loc), k, view).style.background;
+  it('own trend marks faster and slower apart, only past the limit; last year is one color whatever the change', () => {
+    for (const w of data.history) if (w.loc === B && w.rush === 1) w.seconds = 125 + SWING[1];
+    data.history.push(...USED.flatMap(w => wk(A, isoAdd(w, -364), [330, 190, 100])));
+    const rep = buildReport(data), slow = tone(rep, A, 3, 'own'), fast = tone(rep, B, 1, 'own'), usual = tone(rep, B, 3, 'own');
+    expect(fast).toContain('--good'); expect(new Set([slow, fast, usual]).size).toBe(3); expect(tone(rep, A, 1, 'own')).toBe(usual);
+    expect([1, 2, 3].map(k => tone(rep, A, k, 'lastYear'))).toEqual([usual, usual, usual]);
   });
 });
 
@@ -147,9 +175,79 @@ describe('on the front page', () => {
   });
 });
 
+describe('the map: three views and one Location button', () => {
+  let root, el, writes;
+  const settle = async () => { for (let i = 0; i < 12; i++) await act(async () => { await new Promise(r => setTimeout(r, 5)); }); };
+  const mount = async (props = {}) => { el = document.createElement('div'); document.body.append(el); root = createRoot(el); await act(async () => { root.render(React.createElement(SpeedReport, { now: new Date('2027-01-02T10:00:00'), onBack() {}, onOld() {}, onOff() {}, ...props })); }); await settle(); };
+  const press = async b => { await act(async () => { b.click(); }); await settle(); };
+  const byText = (t, from = el) => { const b = [...from.querySelectorAll('button')].find(x => x.textContent.includes(t)); expect(b, t).toBeTruthy(); return b; };
+  const view = t => press(byText(t, el.querySelector('[aria-label="Show the map as"]')));
+  const cells = () => Object.fromEntries([...el.querySelectorAll('[data-cell]')].map(c => [c.dataset.cell, c.textContent]));
+  const cellOf = id => el.querySelector(`[data-cell="${id}"]`);
+  const stores = () => [...el.querySelectorAll('[data-row]')].map(r => r.dataset.row);
+  const choose = async t => { await press(el.querySelector('[data-location-trigger]')); await press(byText(t, document.querySelector('[data-location-popover]'))); };
+  beforeEach(() => { globalThis.IS_REACT_ACT_ENVIRONMENT = true; vi.useFakeTimers({ now: new Date('2027-01-02T10:00:00'), toFake: ['Date'] }); writes = data.writes.length; });
+  afterEach(async () => { await act(async () => root.unmount()); el.remove(); vi.useRealTimers(); expect(data.writes).toHaveLength(writes); });
+
+  it('opens on Against target, all stores, with the map it always had', async () => {
+    await mount();
+    expect(el.querySelector('[aria-label="Show the map as"] [aria-pressed="true"]').textContent).toBe('Against target');
+    expect(el.querySelector('[data-location-trigger]').textContent).toContain('All stores');
+    expect(el.querySelector('[data-map]').textContent).toContain('Seconds over targetLocation');
+    expect(el.querySelector('[data-view-words]').textContent).toBe('Green is at target. The stronger the square, the further over. Tap one for the reason. Weeks of Nov 16, Nov 30, Dec 7 and Dec 14.');
+    expect(stores()).toEqual(['33704', '5183', '35064']);
+    expect(cells()).toEqual({ '33704|1': '+5', '33704|2': '0', '33704|3': '+130', '5183|1': '+10', '5183|2': '+40', '5183|3': '+120', '35064|1': '\u22122', '35064|2': '\u22121', '35064|3': '+1' });
+  });
+  it('Own trend: seconds against its own weeks before, a word past the limit, and Too new without them', async () => {
+    data.history = data.history.filter(w => w.loc !== C).map(w => (w.loc === B && w.rush === 1 ? { ...w, seconds: 125 + SWING[1] } : w));
+    await mount(); await view('Own trend');
+    expect(cells()).toMatchObject({ '5183|1': '0', '5183|3': '+60slower', '33704|1': '\u221225faster', '33704|3': '\u22122', '35064|1': 'Too new', '35064|3': 'Too new' });
+    expect(cellOf('5183|3').getAttribute('aria-label')).toContain('60 seconds slower than its own normal weeks before, more than usual');
+    expect(stores()).toEqual(['33704', '5183', '35064']); // same order as Against target
+    await press(cellOf('5183|3')); expect(el.querySelector('[data-compare]').dataset.compare).toBe('own');
+    await view('Against target'); expect(cells()['5183|3']).toBe('+120');
+  });
+  it('Last year: plain seconds in one color, with no verdict however big the change', async () => {
+    data.history.push(...USED.flatMap(w => [...wk(A, isoAdd(w, -364), [330, 190, 100]), ...wk(B, isoAdd(w, -364), [125, 150, 310])]));
+    await mount(); await view('Last year');
+    expect(cells()).toEqual({ '33704|1': '0', '33704|2': '0', '33704|3': '0', '5183|1': '\u2212200', '5183|2': '0', '5183|3': '+200', '35064|1': 'Too new', '35064|2': 'Too new', '35064|3': 'Too new' });
+    expect(cellOf('5183|3').getAttribute('aria-label')).toMatch(/200 seconds slower than the same weeks last year$/);
+    await press(cellOf('5183|3')); const says = el.querySelector('[data-compare="lastYear"]').textContent;
+    expect(says).toBe('200 seconds slower than the same weeks last year: 300 now, 100 then.');
+  });
+  it('when the earlier weeks fail to load it says so, and calls no store too new', async () => {
+    data.history = []; data.lost = true; await mount(); await view('Own trend');
+    expect(el.querySelector('[data-lost]')).toBeTruthy(); expect(el.textContent).not.toMatch(/Too new(?! *\.)/); expect(cells()['5183|3']).toBe('\u2013');
+  });
+  it('one store shows its three rushes, in every view and in the table, and All Locations brings the rest back', async () => {
+    await mount(); await choose('Chickasha');
+    expect(stores()).toEqual(['5183']); expect(Object.keys(cells())).toEqual(['5183|1', '5183|2', '5183|3']);
+    const why = el.querySelector('[data-why]'); expect([why.dataset.why, why.dataset.rush]).toEqual(['5183', '3']);
+    await view('Own trend'); expect(cells()).toEqual({ '5183|1': '0', '5183|2': '0', '5183|3': '+60slower' });
+    await press(byText('Every number')); expect(el.querySelectorAll('[data-numbers] tbody tr')).toHaveLength(1);
+    await choose('All Locations'); expect(stores()).toHaveLength(3); expect(el.querySelectorAll('[data-numbers] tbody tr')).toHaveLength(3);
+  });
+  it('opened from the front page at a store: that square is open, the others are still there', async () => {
+    await mount({ loc: '33704', rush: 3 });
+    const why = el.querySelector('[data-why]'); expect([why.dataset.why, why.dataset.rush]).toEqual(['33704', '3']); expect(stores()).toHaveLength(3);
+  });
+  it('Show me why leaves the one store for the one it names', async () => {
+    await mount(); await choose('35064'); expect(stores()).toEqual(['35064']);
+    await press(byText('Show me why')); expect(stores()).toHaveLength(3); expect(el.querySelector('[data-why]').dataset.why).toBe('5183');
+  });
+  it('a change past the limit is not called proof, either way', async () => {
+    await mount({ loc: A, rush: 3 }); const e = () => el.querySelector('[data-evaluate]');
+    expect(e().dataset.evaluate).toBe('worse'); expect(e().textContent).toContain('Moved more than usual next to the other stores, for the worse. It could still be chance, so check the next four weeks.'); expect(e().textContent).toContain('About 1 square in 10');
+    for (const w of data.history) if (w.loc === B && w.rush === 3) w.seconds = 400;
+    await act(async () => root.unmount()); el.remove(); await mount({ loc: B, rush: 3 });
+    expect(e().dataset.evaluate).toBe('better'); expect(e().textContent).toContain('Moved more than usual next to the other stores, for the better. It could still be chance, so check the next four weeks before passing it on.');
+  });
+});
+
 describe('kept apart', () => {
   const src = f => readFileSync(process.cwd() + f, 'utf8');
   it('the picks and their morning job never read the earlier weeks', () => { for (const f of ['/scripts/lib/speed-rush-pull.mjs', '/src/engine/speed-pick.js', '/src/lib/speed-pick-data.js', '/src/engine/front-page.js']) expect(src(f)).not.toContain('speed_rush_history'); });
   it('the report only reads', () => { const s = src('/src/lib/speed-report-data.js'); for (const w of ['.insert(', '.upsert(', '.update(', '.delete(', '.rpc(']) expect(s).not.toContain(w); });
+  it('nothing on it claims a cause', () => { const s = src('/src/views/speed-report.js'); for (const w of ['not the season', 'it\\u2019s this store', 'what changed', 'usually moves']) expect(s).not.toContain(w); });
   it('nothing on it is smaller than 13 pixels', () => { expect([...src('/src/views/speed-report.js').matchAll(/fontSize: (\d+(\.\d+)?)/g)].filter(m => Number(m[1]) < 13)).toEqual([]); });
 });

@@ -16,19 +16,20 @@ async function readWeeks(table, from, to) {
   }
 }
 
-// { picks, newest, weeks, history, targets, error }. Without the earlier weeks the report still stands: it says there is no history yet.
+// { picks, newest, weeks, history, lost, targets, error }. Without the earlier weeks the report still stands. `lost` says the read
+// failed, so a store is not called too new when the history simply didn't load.
 export async function loadSpeedReport(todayISO) {
   if (!supabase) return { error: 'Not connected' };
   const from = isoAdd(todayISO, -BACK), span = [[from, todayISO], [isoAdd(from, -YEAR), isoAdd(todayISO, -YEAR)]];
   const both = t => Promise.all(span.map(([a, b]) => readWeeks(t, a, b))).then(x => x.flat());
-  const [p, weeks, history, tg] = await Promise.all([
-    loadSpeedPicks(todayISO), both('speed_rush_weeks'), both('speed_rush_history').catch(() => []),
+  const [p, weeks, earlier, tg] = await Promise.all([
+    loadSpeedPicks(todayISO), both('speed_rush_weeks'), both('speed_rush_history').catch(() => null),
     supabase.from('yearly_targets').select('loc, oepe_pk1, oepe_pk2, oepe_pk3').eq('year', Number(todayISO.slice(0, 4))).limit(200),
   ]);
   if (p.error) return { error: p.error };
   const targets = {};
   for (const t of tg.data || []) targets[String(t.loc).padStart(7, '0')] = { 1: Number(t.oepe_pk1), 2: Number(t.oepe_pk2), 3: Number(t.oepe_pk3) };
-  return { picks: p.picks, newest: p.newest, weeks, history, targets, error: null };
+  return { picks: p.picks, newest: p.newest, weeks, history: earlier || [], lost: !earlier, targets, error: null };
 }
 
 const CENTRAL = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hourCycle: 'h23' });

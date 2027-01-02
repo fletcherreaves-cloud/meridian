@@ -22,7 +22,7 @@ const pad = l => String(l).padStart(7, '0');
 
 // One row per store, every rush in it. weeks and history: [{ loc, week_start, rush, cars, seconds, parked_cars }]; where both have a
 // week, `weeks` (the picks' own table) wins. targets: { paddedLoc: { 1: sec, 2: sec, 3: sec } }.
-export function buildReport({ picks = [], weeks = [], history = [], targets = {} }) {
+export function buildReport({ picks = [], weeks = [], history = [], targets = {}, lost = false }) {
   const at = {};
   for (const r of [...history, ...weeks]) ((at[pad(r.loc)] ||= {})[r.rush] ||= {})[r.week_start] = { cars: Number(r.cars), seconds: Number(r.seconds), parked: Number(r.parked_cars || 0) };
   const asOf = picks.reduce((m, p) => (!m || p.pick_date > m ? p.pick_date : m), null);
@@ -42,7 +42,7 @@ export function buildReport({ picks = [], weeks = [], history = [], targets = {}
     return { loc, pick: p, weeks: [...used].sort(), saved, rushes, worst: overs[0] || null, by };
   }).sort((a, b) => (b.rushes[b.worst]?.over ?? -1e9) - (a.rushes[a.worst]?.over ?? -1e9));
   const piles = sortStores(picks, asOf);
-  return { asOf, rows, piles, first: piles.work[0] || null };
+  return { asOf, rows, piles, first: piles.work[0] || null, lost };
 }
 
 const row = (rep, loc) => rep.rows.find(r => r.loc === pad(loc));
@@ -51,18 +51,29 @@ export function weeksBefore(r, rush) {
   const from = r.weeks[0]; if (!from) return [];
   return Object.keys(r.by[rush] || {}).filter(w => w < from && w >= isoAdd(from, -7 * 9) && !isHolidayWeek(w) && ok(r.by[rush][w])).sort().reverse().slice(0, WEEKS).sort();
 }
+// Seconds slower (above zero) or faster than those weeks. Null without at least three of them.
 const change = (r, rush) => { const b = weeksBefore(r, rush); return b.length >= MIN_BEFORE && r.rushes[rush] ? Math.round(r.rushes[rush].seconds) - Math.round(avg(b.map(w => r.by[rush][w]))) : null; };
+// Seconds over the same weeks a year earlier. Null when too few of them are there.
+const yearAgo = (r, rush) => { const a = r.weeks.map(w => r.by[rush]?.[isoAdd(w, -YEAR)]).filter(ok); return a.length && a.length >= Math.min(MIN_BEFORE, r.weeks.length) ? avg(a) : null; };
+
+// One square of the map: seconds over target, against its own four normal weeks before, or against the same weeks last year.
+export function square(r, rush, view) {
+  const x = r.rushes[rush]; if (!x) return null;
+  if (view === 'own') return change(r, rush);
+  if (view === 'lastYear') { const y = yearAgo(r, rush); return y == null ? null : Math.round(x.seconds) - Math.round(y); }
+  return x.over;
+}
 
 // One store and rush beside its own trend, the same weeks last year, the rest of its patch, and every other store.
 export function compare(rep, loc, rush, patch = []) {
   const r = row(rep, loc), x = r?.rushes[rush]; if (!x) return null;
-  const before = weeksBefore(r, rush), lastYear = r.weeks.map(w => r.by[rush]?.[isoAdd(w, -YEAR)]).filter(ok), need = Math.min(MIN_BEFORE, r.weeks.length);
+  const before = weeksBefore(r, rush);
   const others = rep.rows.filter(o => o.loc !== r.loc), mates = others.filter(o => patch.map(pad).includes(o.loc));
   const over = list => weigh(list.map(o => ({ v: o.rushes[rush]?.over, w: o.rushes[rush]?.cars })));
   return {
     now: x.seconds, over: x.over,
     own: before.length >= MIN_BEFORE ? avg(before.map(w => r.by[rush][w])) : null, before,
-    lastYear: lastYear.length >= need && lastYear.length ? avg(lastYear) : null,
+    lastYear: yearAgo(r, rush), lost: rep.lost,
     patch: over(mates), patchCount: mates.filter(o => o.rushes[rush]?.over != null).length,
     all: over(others), allCount: others.filter(o => o.rushes[rush]?.over != null).length,
     parkedAll: weigh(others.map(o => ({ v: o.rushes[rush]?.parked, w: o.rushes[rush]?.cars }))),
@@ -77,8 +88,8 @@ export function trend(rep, loc, rush) {
   return Array.from({ length: TREND_WEEKS }, (_, i) => isoAdd(last, -7 * (TREND_WEEKS - 1 - i))).map(w => ({ week: w, seconds: ok(s[w]) ? s[w].seconds : null, lastYear: ok(s[isoAdd(w, -YEAR)]) ? s[isoAdd(w, -YEAR)].seconds : null, used: r.weeks.includes(w), before: base.has(w), holiday: isHolidayWeek(w) }));
 }
 
-// Did it get better than its own trend, and than the other stores over the same weeks? Nobody records which stores changed something,
-// so "the others" is all of them.
+// Did its own trend move more than usual next to the other stores over the same weeks? About 1 square in 10 passes by ordinary swing,
+// so a pass is a reason to look again, not proof. Nobody records which stores changed something, so "the others" is all of them.
 export function evaluate(rep, loc, rush) {
   const r = row(rep, loc), mine = r ? change(r, rush) : null;
   const rest = weigh(rep.rows.filter(o => o !== r).map(o => ({ v: change(o, rush), w: o.rushes[rush]?.cars })));
