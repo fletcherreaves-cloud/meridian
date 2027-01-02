@@ -48,7 +48,7 @@ export function TimeOffAnnouncementGate({ announcements, onAcknowledged }) {
 
   return h(ModalShell, {
     title: current.title,
-    subtitle: list.length > 1 ? `Message 1 of ${list.length} -- read each to continue` : 'From Meridian Time Off',
+    subtitle: list.length > 1 ? `Message 1 of ${list.length} -- read each to continue` : `From ${current.fromName || 'Time Off'}`,
     icon: '📣',
     hideClose: true,
     closeOnBackdrop: false,

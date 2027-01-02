@@ -164,6 +164,8 @@ const ToModal = (props) => h(TimeOffOverlay, null, h(ModalShell, { closeIcon: h(
 const ToIconButton = (props) => h(IconButton, { ...props, glyph: h(Ph, { name: props.kind, size: 'md' }) });
 // Communications tab (2026-12-22) is its own lazy chunk: only Time Off admins ever open it.
 const LazyCommunicationsTab = React.lazy(() => import('./time-off-comms.js'));
+const LazyGmMessages = React.lazy(() => import('./time-off-gm-messages.js'));
+const LazyGmMessagesSwitch = React.lazy(() => import('./time-off-gm-messages.js').then(m => ({ default: m.GmMessagesSwitch })));
 const LazyApprovalFlow = React.lazy(() => import('./time-off-approval-flow.js'));
 const LazyApprovals = React.lazy(() => import('./time-off-approvals.js'));
 const LazyUpcomingList = React.lazy(() => import('./time-off-approvals.js').then(m => ({ default: m.UpcomingList })));
@@ -5123,6 +5125,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
               : 'Off: only Time Off admins and the people on the approval chain can approve or deny. Turn on to let a GM, supervisor, OM, DO or VP do it for anyone below them at their own stores.')),
         h(ToggleSwitch, { on: leadersOn, disabled: leadersSaving, label: 'Leaders outside the chain can approve', onChange: saveLeaders })),
       leadersError && div({ role: 'alert', style: { fontSize: 12, color: 'var(--crit)' } }, `Could not save: ${leadersError}`))),
+    card(h(React.Suspense, { fallback: null }, h(LazyGmMessagesSwitch, { on: !!policies?.gmMessages, onChanged, Toggle: ToggleSwitch }))),
     waitingCount > 0 && Banner({ tone: 'info' },
       `${waitingCount} approval step${waitingCount === 1 ? ' is' : 's are'} set up for people who haven't signed in yet. Each one starts working the moment that person first signs in; until then the next live rule, or the org-wide default, covers the request.`),
     Banner({ tone: orgRows.length ? 'info' : 'warn' },
@@ -9037,7 +9040,7 @@ function AdminActionAuditTab({ requests, roster, nameOf, storeLabelOf, onOpenPer
 // WIDENS what `isAdmin` unlocks (users/announcements/settings-write stay isAdmin-only, unchanged),
 // it only lets a second, narrower population reach the SAME tab id, which AdminReportsTab itself
 // then renders in locked, 3-section form for that population (its own `scopeLock` prop).
-export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = false, iManageHierarchy = false, scopedReports = false }) {
+export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = false, iManageHierarchy = false, scopedReports = false, gmMessages = false }) {
   return [
     { id: 'request', label: 'My Time Off' },
     // Team Calendar is for people who approve, manage or administer (owner, 2026-12-28: "remove team calendar from view of
@@ -9046,6 +9049,8 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
     (isAdmin || iOversee) && { id: 'approvals', label: 'Approvals' },
     iManageDirectReports && { id: 'team-balances', label: 'My Team' },
     iManageHierarchy && { id: 'my-people', label: 'My People' },
+    // A GM messaging their own store's managers (owner, 2027-01-01). Only while Settings > Teams has it on.
+    gmMessages && { id: 'messages', label: 'Messages' },
     isAdmin && { id: 'users', label: 'Users' },
     // Record Time Off (owner ask, 2026-12-20; renamed from Record Vacation 2026-12-21) -- same admin gate as
     // Users. The id stays 'record-vacation' so saved links and tests keep working.
@@ -9662,6 +9667,10 @@ function ComposeAnnouncementModal({ roster = [], stagedInvites = [], onClose, on
 // audience_value, for the list view below. Pure/local (not worth promoting to the engine file --
 // it's a display string, not a resolution decision).
 function _audienceSummary(a) {
+  if (a.audienceValue?.sentBy === 'gm') {
+    const n = a.audienceValue.personIds?.length || 0;
+    return `From ${a.audienceValue.fromName || 'a GM'}, ${sName(unpadLoc(a.audienceValue.loc))} · ${n} manager${n === 1 ? '' : 's'}`;
+  }
   if (a.audienceType === 'bulk') return 'Everyone';
   if (a.audienceType === 'individual') return `${a.audienceValue?.personIds?.length || 0} individual${a.audienceValue?.personIds?.length === 1 ? '' : 's'}`;
   const roles = a.audienceValue?.roles;
@@ -9732,7 +9741,7 @@ export function AdminAnnouncementsTab({ roster = [], stagedInvites = [] }) {
                     style: { background: 'none', border: '.5px solid var(--bdr)', borderRadius: 6, color: 'var(--text2)', fontSize: 11, cursor: 'pointer', padding: '4px 8px' } },
                     busyId === a.id ? 'Working…' : a.active ? 'Deactivate' : 'Reactivate'))),
               stats && div({ style: { marginTop: 8, paddingTop: 8, borderTop: '.5px solid var(--bdr)', fontSize: 11, color: 'var(--text3)' } },
-                `Delivered to ${stats.delivered} · Acknowledged by ${stats.acknowledged} · Pending ${stats.delivered - stats.acknowledged}`),
+                a.audienceValue?.sentBy === 'gm' && a.channels && !a.channels.includes('alert') ? `Emailed to ${stats.delivered}` : `Delivered to ${stats.delivered} · Acknowledged by ${stats.acknowledged} · Pending ${stats.delivered - stats.acknowledged}`),
             );
           })),
     showCompose && h(ComposeAnnouncementModal, { roster, stagedInvites, onClose: () => setShowCompose(false), onSent: async () => { setShowCompose(false); await load(); } }),
@@ -10184,9 +10193,14 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
   const scopedReportsAccess = !isAdmin && !!myReportsScopeLock && myReportsScopeLock.scopeValue.id != null;
   // An owner on Time Off only looks and approves, and changes nothing: no My Team (proposes balances) or My People (signs people out).
   const viewOnlyOwner = isViewOnlyOwner({ role: me?.role, positionTag: me?.position_tag, isAdmin });
-  const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: !viewOnlyOwner && myDirectReports.length > 0, iManageHierarchy: !viewOnlyOwner && myHierarchyRoster.length > 0, scopedReports: scopedReportsAccess || viewOnlyOwner });
+  const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: !viewOnlyOwner && myDirectReports.length > 0, iManageHierarchy: !viewOnlyOwner && myHierarchyRoster.length > 0, scopedReports: scopedReportsAccess || viewOnlyOwner,
+    gmMessages: meView?.role === 'gm' && !effectiveAdmin && (simulating || !!policies?.gmMessages) });
   // The calendar tab can go away while it is open (View as, or the last waiting request was decided): show My Time Off.
-  const shownTab = tab === 'calendar' && !TABS.some(t => t.id === 'calendar') ? 'request' : tab;
+  const shownTab = (tab === 'calendar' || tab === 'messages') && !TABS.some(t => t.id === tab) ? 'request' : tab;
+
+  // View as GM shows an admin the Messages screen with that store's managers; it cannot send.
+  const gmPreviewLoc = simulating && meView?.role === 'gm' ? singleRealLoc(meView.accessible_locs) : null;
+  const gmPreview = simulating ? { on: !!policies?.gmMessages, people: gmPreviewLoc ? profiles.filter(p => ['sm_am_dm', 'manager'].includes(p.role) && !p.disabled_at && !p.merged_into && unpadLoc(singleRealLoc(p.accessible_locs)) === unpadLoc(gmPreviewLoc)).map(p => ({ id: p.id, name: p.name || 'Manager', title: p.position_tag })) : [] } : null;
 
   return div({ ..._toRoot, style: { display: 'flex', flexDirection: 'column', minHeight: '100%', background: 'var(--bg)' } },
     error && div({ style: { padding: '8px 14px', color: 'var(--crit)', fontSize: 12 } }, error),
@@ -10262,6 +10276,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, initial
       // admin gate on this line, same "additive, every employee-visible tab is still valid under
       // Admin view" posture 'team-balances' just above already has.
       tab === 'my-people' && h(MyPeopleTab, { roster: myHierarchyRoster }),
+      shownTab === 'messages' && h(React.Suspense, { fallback: div({ style: { padding: 24, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Loading…') },
+        h(LazyGmMessages, { preview: gmPreview })),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, pendingInvites, balances: balancesBothYears, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: TEAMS_SETTINGS_ENABLED ? (s => { setRoutingPrefill({ ...s }); setTab('settings'); }) : undefined, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles, requests }),
       // `scopeLock` is null for a real admin (full, unrestricted Reports, unchanged) and the

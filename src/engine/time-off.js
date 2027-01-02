@@ -2746,6 +2746,7 @@ export function timeOffComprehensiveReportRows(report, {
 // a new action type this map hasn't caught up with still renders (prettified generically below),
 // it just won't yet have a nicer chip label.
 const _AUDIT_ACTION_LABEL = {
+  'announcement.gm_send': 'GM message sent', 'announcement.gm_stop': 'GM message stopped',
   'request.submit': 'Request submitted', 'request.draft_save': 'Draft saved', 'request.draft_expired': 'Draft expired',
   'request.approve': 'Request approved', 'request.override_approve': 'Request approved (override)',
   'request.deny': 'Request denied', 'request.reopen': 'Request reopened', 'request.cancel': 'Request cancelled',
@@ -2806,6 +2807,11 @@ export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf 
         : `${nameOf(pid || targetId)} submitted a ${bucketLabel(_fld(after, 'bucket'))} request`;
       return lead +
         (when ? ` for ${when}` : '') + (days != null ? ` (${days} day${days === 1 ? '' : 's'})` : '');
+    }
+    case 'announcement.send': case 'announcement.gm_send': {
+      const n = after?.targetCount, title = after?.title ? ` "${after.title}"` : '';
+      const who = action === 'announcement.send' ? (n === 1 ? 'person' : 'people') : (n === 1 ? 'manager' : 'managers');
+      return `Sent${title ? '' : ' a message'}${title}${n != null ? ` to ${n} ${who}` : ''}${action !== 'announcement.send' && after?.loc ? ` at ${storeLabelOf(after.loc)}` : ''}`;
     }
     case 'request.draft_save':
       return `${nameOf(targetId)} saved an in-progress request draft`;
@@ -3101,7 +3107,7 @@ const _AUDIT_FIELD_LABELS = {
   ptoDaysPerYear: 'PTO days per year', vacationDaysPerYear: 'Vacation days per year',
   holidayDaysPerYear: 'Holiday days per year',
   prorationMethod: 'Proration method',
-  vacationLockedMessage: 'Vacation-locked message', vacationSelfServiceLocked: 'Vacation self-service locked', leadersCanDecide: 'Leaders outside the chain can approve',
+  vacationLockedMessage: 'Vacation-locked message', vacationSelfServiceLocked: 'Vacation self-service locked', leadersCanDecide: 'Leaders outside the chain can approve', gmMessages: 'GMs can message their managers',
   'unitsByBucket.pto.displayUnit': 'PTO display unit', 'unitsByBucket.pto.hoursPerDay': 'PTO hours per day',
   'unitsByBucket.vacation.displayUnit': 'Vacation display unit', 'unitsByBucket.vacation.hoursPerDay': 'Vacation hours per day',
   'unitsByBucket.holiday.displayUnit': 'Holiday display unit', 'unitsByBucket.holiday.hoursPerDay': 'Holiday hours per day',
@@ -3189,6 +3195,10 @@ export function timeOffAuditDetails(entry, { nameOf = String, storeLabelOf = Str
     add('Store', loc ? (unpadLoc(loc) === OFFICE_LOC ? 'Above store' : storeLabelOf(loc)) : null);
     for (const x of entry.setups || []) add(_AUDIT_BUCKET_LABEL[x.bucket] || x.bucket, `${x.days} days given`);
     if (entry.before && entry.after) add('Change', balanceMoves(before, after).join(', '));
+  } else if (entry.action === 'announcement.gm_send') {
+    add('Title', after.title); add('Store', after.loc ? storeLabelOf(after.loc) : null);
+    add('Sent by', (after.channels || []).map(c => ({ alert: 'Alert', email: 'Email' })[c] || c).join(' and '));
+    add('Sent to', after.targetCount != null ? `${after.targetCount} ${after.targetCount === 1 ? 'manager' : 'managers'}` : null);
   } else {
     const a = _flattenAuditPayload(entry.before), b = _flattenAuditPayload(entry.after), opts = { nameOf, storeLabelOf };
     const show = (k, v) => /_date$|Date$/.test(k) && typeof v === 'string' ? fmtDate(v) : _fmtDiffVal(Array.isArray(v) && /_ids$|Ids$/.test(k) ? v.map(nameOf) : v, k, opts);
