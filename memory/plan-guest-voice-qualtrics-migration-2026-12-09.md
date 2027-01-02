@@ -174,3 +174,14 @@ Comments come through with the score, restaurant name (no number), channel and a
 - "Over previous month" is against almost no responses until a full month has gone by, so it means nothing at first.
 - Comments and crew recognition can carry names and contact details: private table, never the repo or job logs.
 
+### First scheduled email (received 2027-01-02 09:03 UTC, 3:03 AM Central)
+
+- Arrived on its own, same sender and subject as the test, same 118 blocks in the same order, so a parser can key on page plus title. Two blocks share a title on different
+  pages, so the title alone is not enough.
+- Comment sentiment and the Google comment block, both empty in the test, carry data now.
+- A store can be absent from one table and present in another in the same file (26 stores in Breakout by Restaurant, 22 in the driver tables, 17 in Comments by Restaurant).
+- **The windows leave a gap.** Every block is "This Week", "This Month" or the accuracy page's own start date, and the email leaves at 3 AM. Responses that come in after the
+  last email of a week or a month are never in any email, because the next one has already rolled over. Keep the daily email, and add one that is set to the week and month just
+  closed if Qualtrics offers it. Which day its week starts on is not known yet.
+- It lands in the owner's inbox only. Nothing in Meridian reads it yet.
+
