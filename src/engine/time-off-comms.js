@@ -177,7 +177,13 @@ export function summarizeEmailLog(rows = [], { now, windowMs = DAY_MS } = {}) {
 // Problems an admin should act on: the LATEST email to each address within the lookback is failed / bounced / marked
 // spam (a later successful send resolves an earlier failure), plus every active bounce/complaint flag. And invites
 // whose links are expiring with no reminders left, or have expired without a sign-in.
-export function commNeedsAttention({ logRows = [], suppressions = [], inviteStates = [], now, lookbackMs = 14 * DAY_MS, expiringWithinMs = 2 * DAY_MS } = {}) {
+// Two kinds are left out because nobody can act on them (owner, 2027-01-02); both stay in the email log:
+//   - texts to a phone, which are not a person's email;
+//   - a sign-in email to an address its person no longer uses, once an email has gone through at their new one. Only the
+//     sign-in kinds, because Time Off notices can go to a work address that differs from the sign-in one on purpose.
+// profiles: [{ id, email }], the addresses people use now.
+const SIGN_IN_KINDS = new Set(['invite', 'invite_reminder', 'sign_in', 'auth_other']);
+export function commNeedsAttention({ logRows = [], suppressions = [], inviteStates = [], profiles = [], now, lookbackMs = 14 * DAY_MS, expiringWithinMs = 2 * DAY_MS } = {}) {
   const t = nowMs(now);
   const latest = new Map();
   for (const r of logRows) {
@@ -189,9 +195,16 @@ export function commNeedsAttention({ logRows = [], suppressions = [], inviteStat
   }
   const active = suppressions.filter(s => !s.clearedAt);
   const supByEmail = new Map(active.map(s => [normEmail(s.email), s]));
+  const emailNow = new Map(profiles.filter(p => p.id && p.email).map(p => [p.id, normEmail(p.email)]));
+  const replaced = (e, r) => {
+    const cur = SIGN_IN_KINDS.has(r.kind) && r.profileId ? emailNow.get(r.profileId) : null;
+    const next = cur && cur !== e ? latest.get(cur) : null;
+    return !!next && next.status === 'delivered' && ms(next.createdAt) > ms(r.createdAt);
+  };
   const problems = [];
   const seen = new Set();
   for (const [e, r] of latest) {
+    if (isTextAlertAddress(e) || replaced(e, r)) { seen.add(e); continue; }
     if (!PROBLEM_STATUSES.has(r.status) && !supByEmail.has(e)) continue;
     seen.add(e);
     const sup = supByEmail.get(e) || null;
@@ -201,7 +214,7 @@ export function commNeedsAttention({ logRows = [], suppressions = [], inviteStat
   }
   for (const s of active) {
     const e = normEmail(s.email);
-    if (seen.has(e)) continue;
+    if (seen.has(e) || isTextAlertAddress(e)) continue;
     problems.push({ email: e, profileId: null, loc: null, kind: null, subject: '', status: s.reason, error: s.detail || '', at: s.lastEventAt, suppressed: true });
   }
   problems.sort((a, b) => (ms(b.at) || 0) - (ms(a.at) || 0));
@@ -300,7 +313,7 @@ export function buildCommSummaryEmail({ now, summary, attention, waiting = 0, co
 ${failuresHtml}
 <p style="margin:0 0 6px;font-weight:700">Invites running out with no reminders left</p>
 ${expiringHtml}
-${waiting ? `<p style="margin:0 0 14px;color:#666">${waiting} reminder${waiting === 1 ? ' is' : 's are'} due and waiting for the next run (sends are spread out to stay under the sign-in email limit).</p>` : ''}
+${waiting ? `<p style="margin:0 0 14px;color:#666">${waiting} reminder${waiting === 1 ? ' is' : 's are'} due and waiting for the next run.</p>` : ''}
 <p style="margin:0">${link('Open the Communication console')}</p>
 </div>`;
   const text = [
