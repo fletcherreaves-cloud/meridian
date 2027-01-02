@@ -15,6 +15,7 @@
 //    search/LocationSelector pills to narrow to one store/state/patch. Fixed by reusing the
 //    same shared LocationSelector component (components/PanelControls.js, 'progressive' mode)
 //    every ReportShell-based report already filters with.
+import { pickLocation } from './helpers/open-location-picker.js';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -161,28 +162,7 @@ describe('MonthlyProjectionsPanel location filter (dispatch, 2026-12-06)', () =>
     expect(container.textContent).toContain('Ardmore-Broadway');
     expect(container.textContent).toContain('Durant');
 
-    // The pill picker itself must be present (its own "All Locations" pill, same component
-    // every ReportShell-based report already uses).
-    const allPill = [...container.querySelectorAll('button')].find(b => b.textContent === 'All Locations');
-    expect(allPill, 'no LocationSelector "All Locations" pill found').toBeTruthy();
-
-    // 'progressive' mode reveals one tier at a time (All -> State -> Patch -> Store): 3708 is a
-    // real OK store, in the 'ZüKarr Eaves' seed supervisor group (constants.js's
-    // DEF_SETTINGS.supervisorGroups -- the live-aware supervisorOf()'s seed fallback, which
-    // takes priority over INV_ORG_COORDS['3708'].sup once any seed entry exists for the loc), so
-    // the store pill only appears after clicking through its real State then Patch pill, same as
-    // a person using the control would have to.
-    const statePill = [...container.querySelectorAll('button')].find(b => b.textContent === 'OK');
-    expect(statePill, 'no OK state pill found').toBeTruthy();
-    await act(async () => { statePill.click(); });
-
-    const patchPill = [...container.querySelectorAll('button')].find(b => b.textContent === 'ZüKarr Eaves');
-    expect(patchPill, 'no ZüKarr Eaves patch pill found').toBeTruthy();
-    await act(async () => { patchPill.click(); });
-
-    const storePill = [...container.querySelectorAll('button')].find(b => (b.textContent || '').includes('3708'));
-    expect(storePill, 'no per-store pill found').toBeTruthy();
-    await act(async () => { storePill.click(); });
+    await pickLocation(container, /^3708/);
 
     expect(container.textContent).toContain('Ardmore-Broadway');
     expect(container.textContent).not.toContain('Durant');

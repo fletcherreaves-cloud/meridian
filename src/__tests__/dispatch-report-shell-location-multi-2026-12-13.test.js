@@ -9,7 +9,7 @@
 // ReportShell consumer (Loss Prevention Summary, Targets vs Actual, etc. — already covered by
 // report-shell.test.js with no locationMulti passed) keeps today's single-pick behavior
 // unchanged; Custom Report Builder turns it on (see custom-report-builder.js).
-import { openLocationPicker } from './helpers/open-location-picker.js';
+import { openLocationPicker, locationChoices } from './helpers/open-location-picker.js';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -44,15 +44,14 @@ describe('ReportShell -- locationMulti opt-in', () => {
   let container, root;
   afterEach(() => { act(() => root?.unmount()); container?.remove(); });
 
-  it('defaults to the single-pick dropdown when locationMulti is not passed (unchanged for every other ReportShell consumer)', async () => {
+  it('defaults to the single-pick Location button when locationMulti is not passed (unchanged for every other ReportShell consumer)', async () => {
     ({ container, root } = await mount({
       title: 'Report', stores: STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
       onRun: vi.fn(), getExportData: () => ({ title: 't', headers: [], rows: [] }), children: null,
     }));
-    const selects = [...container.querySelectorAll('select')];
-    const locSelect = selects.find(s => [...s.options].some(o => o.textContent.includes('Ardmore')));
-    expect(locSelect).toBeTruthy();
-    expect(locSelect.multiple).toBe(false);
+    const pop = await openLocationPicker(container);
+    expect(locationChoices(pop).some(t => t.includes('Ardmore'))).toBe(true);
+    expect(pop.querySelector('[role="checkbox"]')).toBeNull(); // one pick, not a checklist
   });
 
   // 2026-12-14 (location-selector rollout, owner's 2nd message: "make sure they both have the

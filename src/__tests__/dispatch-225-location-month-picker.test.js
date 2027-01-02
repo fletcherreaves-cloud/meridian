@@ -7,6 +7,7 @@
 // controls, not an isolated helper — a revert of the wiring (control renders but nothing reads
 // its value; period list is fetched but never shown) would fail these, unlike a test that only
 // imports buildLocationHierarchy/locationSelectorLocs directly.
+import { pickLocation } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -118,9 +119,7 @@ describe('dispatch #225 — shared LocationSelector narrows visible rows (real c
 
   it('picking the OK state pill narrows the visible rows to the OK store only — not just renders the control', async () => {
     await renderPanel(root);
-    const okPill = [...container.querySelectorAll('button')].find(b => b.textContent === 'OK');
-    expect(okPill, 'OK state pill not found in the shared LocationSelector').toBeTruthy();
-    await act(async () => { okPill.click(); await Promise.resolve(); });
+    await pickLocation(container, 'OK');
     const text = container.textContent;
     expect(text).toMatch(new RegExp(OK_NAME));
     expect(text).not.toMatch(new RegExp(FL_NAME));
@@ -130,9 +129,7 @@ describe('dispatch #225 — shared LocationSelector narrows visible rows (real c
 
   it('picking the FL state pill narrows the other way', async () => {
     await renderPanel(root);
-    const flPill = [...container.querySelectorAll('button')].find(b => b.textContent === 'FL');
-    expect(flPill, 'FL state pill not found').toBeTruthy();
-    await act(async () => { flPill.click(); await Promise.resolve(); });
+    await pickLocation(container, 'FL');
     const text = container.textContent;
     expect(text).toMatch(new RegExp(FL_NAME));
     expect(text).not.toMatch(new RegExp(OK_NAME));
@@ -188,9 +185,7 @@ describe('dispatch #225 Task 3 — Supervisor Rollup composes the shared locatio
     // reflects storeData.length AFTER hasTargets||hasFOB filtering (0 here — no FOB/targets data
     // in this fixture), so instead assert narrowing behavior directly: picking a state pill
     // should not blow up and the panel should still render its own content.
-    const okPill = [...container.querySelectorAll('button')].find(b => b.textContent === 'OK');
-    expect(okPill, 'OK state pill not found').toBeTruthy();
-    await act(async () => { okPill.click(); await Promise.resolve(); });
+    await pickLocation(container, 'OK');
     expect(container.textContent).toMatch(/EOM Supervisor Summary/);
     // groupType toggle is untouched by the location pick (still renders, still independent).
     expect(container.textContent).toMatch(/By Supervisor/);

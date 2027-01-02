@@ -7,6 +7,7 @@
 // prove the new Reports entry point correctly reuses the SAME lastWeekly/daysSinceWeekly
 // resolution Count Cycle's own reactive "📋 Follow-Up" button already relies on, not a new
 // compliance engine.
+import { pickLocation } from './helpers/open-location-picker.js';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -61,14 +62,7 @@ describe('SpotCheckRulerReportPanel', () => {
 
   it('picking a store resolves the SAME lastWeekly session Count Cycle\'s own reactive button uses, and offers Open Follow-Up', async () => {
     ({ container, root } = await mount({ stores: STORES, onClose: () => {} }));
-    const select = container.querySelector('select');
-    const setValue = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
-    await act(async () => {
-      setValue.call(select, 'store:3708'); // LocationSelector's mode:'store' dropdown option value shape
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await pickLocation(container, /^3708/);
 
     expect(container.textContent).toContain('Ardmore-Broadway');
     expect(container.textContent).toContain('2026-08-11');
@@ -78,14 +72,7 @@ describe('SpotCheckRulerReportPanel', () => {
 
   it('clicking Open Follow-Up opens the real SpotCheckRulerModal for that store/date', async () => {
     ({ container, root } = await mount({ stores: STORES, onClose: () => {} }));
-    const select = container.querySelector('select');
-    const setValue = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
-    await act(async () => {
-      setValue.call(select, 'store:3708');
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await pickLocation(container, /^3708/);
     const openBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Open Follow-Up'));
     await act(async () => { openBtn.click(); await Promise.resolve(); });
 

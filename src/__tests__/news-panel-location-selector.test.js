@@ -4,6 +4,7 @@
 // HAD a story, flat, no state/patch tier -- Notes 62). Replaced with the standard LocationSelector
 // (feedback-selector-ui-standard: All -> State -> Patch -> Store). Renders the REAL NewsPanel and
 // drives the real selector, not an isolated call to the filtering logic.
+import { openLocationPicker, locationChoices } from './helpers/open-location-picker.js';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -49,7 +50,7 @@ describe('NewsPanel — standard LocationSelector', () => {
   it('the standard selector is present (All Locations pill + a state-tier pill), not the old flat coverage-chip list', async () => {
     ({ container, root } = mountRoot());
     await renderPanel(root);
-    const labels = [...container.querySelectorAll('button')].map(b => b.textContent);
+    const labels = locationChoices(await openLocationPicker(container));
     expect(labels).toContain('All Locations');
     // Progressive mode surfaces a state tier (OK/FL) once stores resolve -- the old chip row
     // never had one.

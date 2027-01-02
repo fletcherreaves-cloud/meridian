@@ -131,7 +131,7 @@ export function TopBottomTab({ stores, ds, onSelectStore }) {
     // a time (see memory/dispatch-104.md's "Resolution" for why this was the fallback taken
     // without a live owner confirmation, not a guessed dropdown).
     div({ style: { padding: '8px 14px', borderBottom: '.5px solid var(--bdr)' } },
-      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive' })),
+      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive', collapsed: true })),
     div({ style: { padding: '6px 14px', borderBottom: '.5px solid var(--bdr)', display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap', background: 'var(--surf2)' } },
       span({ style: { fontSize: 8, color: 'var(--text3)', marginRight: 2 } }, 'Window:'),
       WINDOW_PRESETS.map(w => btn({

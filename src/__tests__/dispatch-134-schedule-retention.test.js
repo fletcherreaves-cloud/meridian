@@ -16,6 +16,7 @@
 // -> Store), so the component-wiring tests below now click through that hierarchy instead of a
 // single flat store pill. Store 6838 (Defuniak Springs, FL) is INV_ORG_COORDS-seeded under
 // State 'FL' / Patch 'Brad Denley'.
+import { pickLocation } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -257,21 +258,9 @@ async function flush(container, maxTicks = 10) {
   }
 }
 
-// Navigates the broadened mode:'progressive' LocationSelector (State -> Patch -> Store) down to
-// store 6838's pill and clicks it — replaces the old single flat-pill click now that dispatch
-// #140 item 4 broadened the selector.
+// Opens the Location button and picks store 6838.
 async function pickStore6838(container) {
-  const stateBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'FL');
-  expect(stateBtn, 'FL state pill not found').toBeTruthy();
-  await act(async () => { stateBtn.click(); });
-  await flush(container);
-  const patchBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Brad Denley');
-  expect(patchBtn, 'Brad Denley patch pill not found').toBeTruthy();
-  await act(async () => { patchBtn.click(); });
-  await flush(container);
-  const storePill = [...container.querySelectorAll('button')].find(b => /6838/.test(b.textContent));
-  expect(storePill, 'store pill not found once its Patch is selected').toBeTruthy();
-  await act(async () => { storePill.click(); });
+  await pickLocation(container, /6838/);
   await flush(container);
 }
 
@@ -338,11 +327,7 @@ describe('ScheduleRetentionSection — real render, real click, real numbers', (
   it('picking a Patch (broader than a single store) shows a "pick a store" empty state, not a per-store view (dispatch #140 item 4)', async () => {
     await act(async () => { root.render(React.createElement(ScheduleRetentionSection, { ds: { schedRows: ALL_ROWS, jobHours: [] }, stores: [{ loc: '6838' }] })); });
     await flush(container);
-    const stateBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'FL');
-    await act(async () => { stateBtn.click(); });
-    await flush(container);
-    const patchBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Brad Denley');
-    await act(async () => { patchBtn.click(); });
+    await pickLocation(container, 'Brad Denley');
     await flush(container);
 
     expect(container.textContent).toMatch(/pick a store/i);

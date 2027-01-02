@@ -1197,9 +1197,8 @@ function MorningBriefPanel({ds, settings, customSignalDefs, darRows, refreshDar,
           // `mode:'full', variant:'dropdown'` compact treatment analytics.js's own brief-scope
           // selector uses for an identical "pick a scope, generate/view a brief" case.
           stores && h('div',{style:{display:'flex',alignItems:'center',gap:5}},
-            h('span',{style:{fontSize:'10px',color:'#4a6080'}},'Scope:'),
             h(LocationSelector,{stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES,
-              value:locSel, onChange:setLocSel, mode:'full', variant:'dropdown'})),
+              value:locSel, onChange:setLocSel, mode:'full', collapsed: true, variant:'dropdown'})),
           // Standard export + print controls (owner ask, 2026-12-14), replacing the old one-off
           // "📤 Export Brief" raw-.html-file download: ExportDropdown (CSV/JSON of the scoped
           // brief's per-store rows, the same shared component every other panel's Export control

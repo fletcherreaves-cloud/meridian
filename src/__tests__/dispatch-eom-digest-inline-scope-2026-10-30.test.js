@@ -11,6 +11,7 @@
 // SAME scope/patch/oneStore state (locSelValue/onLocSelChange) the main panel's own copy already
 // uses -- no separate state, so picking a store in the modal immediately re-scopes the digest
 // live, without closing it.
+import { openLocationPicker, pickLocation, locationChoices } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -95,13 +96,12 @@ describe('EOM Digest modal — inline Scope selector (owner req 2026-10-30)', ()
   beforeEach(() => { ({ container, root } = mountRoot()); });
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); });
 
-  it('renders a "Scope" location selector inside the modal, All Locations active by default', async () => {
+  it('renders its own Location button inside the modal, All Locations active by default', async () => {
     await renderPanel(root);
     await openDigestModal(container);
     const card = modalCard(container);
-    expect(card.textContent).toContain('Scope');
-    const allBtn = [...card.querySelectorAll('button')].find(b => b.textContent === 'All Locations');
-    expect(allBtn, 'All Locations pill not found inside the modal').toBeTruthy();
+    expect(card.textContent).toContain('All stores');
+    expect(locationChoices(await openLocationPicker(card))).toContain('All Locations');
   });
 
   it('picking a store inside the modal\'s own selector narrows the Store-level digest to just that store, live, without closing the modal', async () => {
@@ -113,18 +113,7 @@ describe('EOM Digest modal — inline Scope selector (owner req 2026-10-30)', ()
     await act(async () => { storeTab.click(); });
     expect(card.textContent).toMatch(/Email 2 groups/);
 
-    // Drill State -> Patch -> Store via the modal's own pills (progressive mode: All Locations ->
-    // states appear -> picking a state reveals its patch(es) -> picking a patch reveals its
-    // stores). Store 3708's live supervisor is ZüKarr Eaves (constants.js supervisorGroups seed).
-    const okStateBtn = [...card.querySelectorAll('button')].find(b => b.textContent === 'OK');
-    expect(okStateBtn, 'OK state pill not found').toBeTruthy();
-    await act(async () => { okStateBtn.click(); });
-    const patchBtn = [...card.querySelectorAll('button')].find(b => b.textContent === 'ZüKarr Eaves');
-    expect(patchBtn, 'ZüKarr Eaves patch pill not found after narrowing to OK').toBeTruthy();
-    await act(async () => { patchBtn.click(); });
-    const storeBtn = [...card.querySelectorAll('button')].find(b => b.textContent.startsWith('3708'));
-    expect(storeBtn, '3708 store pill not found after narrowing to OK/ZüKarr Eaves').toBeTruthy();
-    await act(async () => { storeBtn.click(); });
+    await pickLocation(card, /^3708/);
 
     expect(card.textContent).toContain('📧 Email 1 group');
     expect(card.textContent).not.toContain('Chipley');
@@ -134,8 +123,7 @@ describe('EOM Digest modal — inline Scope selector (owner req 2026-10-30)', ()
     await renderPanel(root);
     await openDigestModal(container);
     const card = modalCard(container);
-    const okStateBtn = [...card.querySelectorAll('button')].find(b => b.textContent === 'OK');
-    await act(async () => { okStateBtn.click(); });
+    await pickLocation(card, 'OK');
     // Still the same modal instance -- ModalShell's own onClose was never called.
     expect(modalCard(container).textContent).toContain('EOM Digest —');
   });

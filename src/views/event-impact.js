@@ -95,7 +95,7 @@ export function EventImpactPanel({ onClose }) {
   const headerExtra = div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
     h('select', { value: evType, onChange: e => setEvType(e.target.value), style: simpleSelectStyle },
       TYPES.map(([v, l]) => h('option', { key: v, value: v }, l))),
-    h(LocationSelector, { stores: allStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locScope, onChange: setLocScope, mode: 'progressive' }));
+    h(LocationSelector, { stores: allStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locScope, onChange: setLocScope, mode: 'progressive', collapsed: true }));
 
   return h(ModalShell, { title: 'Event Impact Registry', subtitle: 'Measured per-store sales lift by event type — editable; feeds the forecast', icon: '📈', onClose, maxWidth: 860, headerExtra, tintHeader: true,
     footer: div({ style: { display: 'flex', alignItems: 'center', gap: 10 } },

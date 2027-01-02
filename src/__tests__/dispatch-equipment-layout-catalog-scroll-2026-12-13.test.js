@@ -8,6 +8,7 @@
 // body, taking the floor plan (the drag TARGET) out of view with it. Fixed by giving the
 // palette column its own bounded, independently-scrollable (sticky + overflowY:auto + capped
 // maxHeight) pane.
+import { pickLocation } from './helpers/open-location-picker.js';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
 vi.mock('../lib/supabase.js', () => ({
@@ -39,12 +40,7 @@ describe('EquipmentLayoutPanel -- catalog palette gets its own scrollable pane',
   it('the "Equipment Catalog" column has overflowY:auto and a bounded maxHeight, independent of the panel body', async () => {
     await mount({ stores: [{ loc: '3708' }], onClose: () => {} });
     // Pick a store so the catalog/floor/inspector columns actually render.
-    const select = [...container.querySelectorAll('select')][0];
-    await act(async () => {
-      select.value = select.options[1]?.value ?? select.value;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-      await Promise.resolve();
-    });
+    await pickLocation(container, /^3708/);
     const label = [...container.querySelectorAll('div')].find(d => d.textContent === 'Equipment Catalog');
     expect(label, 'Equipment Catalog column not found').toBeTruthy();
     const pane = label.parentElement;

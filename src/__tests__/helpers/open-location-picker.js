@@ -9,3 +9,14 @@ export async function openLocationPicker(root = document) {
   if (!pop) throw new Error('the location picker did not open');
   return pop;
 }
+
+// Opens the picker and presses one choice, the way a person does. `what`: the exact words on it, or a pattern.
+// The list closes itself after a single pick, so each pick opens it again.
+export async function pickLocation(root, what) {
+  const pop = await openLocationPicker(root);
+  const b = [...pop.querySelectorAll('button')].find(x => what instanceof RegExp ? what.test(x.textContent) : x.textContent === what);
+  if (!b) throw new Error(`"${what}" is not in the location picker`);
+  await act(async () => { b.click(); await Promise.resolve(); await Promise.resolve(); });
+}
+// The words on every choice in the open list.
+export const locationChoices = (pop) => [...pop.querySelectorAll('button')].map(b => b.textContent);

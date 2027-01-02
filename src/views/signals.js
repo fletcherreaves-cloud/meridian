@@ -2485,10 +2485,9 @@ export function CorrelationsTab({ ds }) {
 
     // ── Store + target selectors ─────────────────────────────────────────
     div({ style: { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '10px 12px', background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)' } },
-      span({ style: { fontSize: 10, color: 'var(--text3)', fontWeight: 500 } }, 'Store:'),
       h(LocationSelector, {
         stores: LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'store', variant: 'dropdown',
+        mode: 'store', collapsed: true, pickOne: true, variant: 'dropdown',
         value: { level: 'store', id: selLoc },
         // No "All Stores" concept here -- correlations are inherently per-store. Picking
         // LocationSelector's "All Locations" option falls back to the first store rather than

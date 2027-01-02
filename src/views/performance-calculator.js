@@ -180,7 +180,7 @@ export function PerformanceCalculatorSection({ ds }) {
       // use case for a single-store what-if calculator.
       h(LocationSelector, {
         stores: LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'store', variant: 'dropdown',
+        mode: 'store', collapsed: true, variant: 'dropdown',
         value: selLoc ? { level: 'store', id: selLoc } : { level: 'all', id: null },
         onChange: v => setSelLoc(v.level === 'store' ? v.id : ''),
       }),

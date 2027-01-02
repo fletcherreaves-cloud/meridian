@@ -404,7 +404,7 @@ export function ScheduleRetentionSection({ ds, stores }) {
       (loc ? ' ' + storeLabel + ' · ' + periodLabel + ' · ' + weeks.length + ' week' + (weeks.length === 1 ? '' : 's') : '')),
 
     div({ style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr)' } },
-      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: v => { setScope(v); setInspectWeekKey(null); }, mode: 'progressive' }),
+      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: v => { setScope(v); setInspectWeekKey(null); }, mode: 'progressive', collapsed: true }),
       loc && div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
         h(WeekRangeControl, { weeks: allWeeksForStore, value: weekRange, onChange: setWeekRange }),
         h(ExportDropdown, {
@@ -700,7 +700,7 @@ export function ScheduleRetentionRollupSection({ ds, stores, settings }) {
       (marksLoaded ? includedCount + ' of ' + storeSplits.length + ' store' + (storeSplits.length === 1 ? '' : 's') + ' in scope have a usable mark.' : 'Loading marks…')),
 
     div({ style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr)' } },
-      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive' }),
+      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive', collapsed: true }),
       div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         span({ style: { fontSize: 11, color: 'var(--text3)' } }, 'Group by:'),
         ...ROLLUP_DIMENSIONS.map(d => btn({

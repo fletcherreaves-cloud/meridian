@@ -369,7 +369,7 @@ export function EquipmentLayoutPanel({ stores, onClose }) {
       h(LocationSelector, {
         stores: (stores && stores.length) ? stores : activeStoreLocs().map(l => ({ loc: l })),
         invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        value: locValue, onChange: setLocValue, mode: 'store', variant: 'dropdown',
+        value: locValue, onChange: setLocValue, mode: 'store', collapsed: true, pickOne: true, variant: 'dropdown',
       }),
     ),
     !loc

@@ -3,6 +3,7 @@
 // Task #79 Phase 1 — Location Dossier panel render test. Mounts the real LocationDossierPanel,
 // picks a real store, clicks Run Report, asserts the real factual-metrics grid and top-findings
 // section render from real (mocked-at-the-network-boundary) data.
+import { pickLocation } from './helpers/open-location-picker.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -36,12 +37,6 @@ function mountEl(el) {
   act(() => { root.render(el); });
 }
 
-function setSelectValue(el, v) {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
-  setter.call(el, v);
-  el.dispatchEvent(new Event('change', { bubbles: true }));
-}
-
 describe('Location Dossier panel (2026-11-13)', () => {
   it('renders the factual grid and top findings after picking a store and running', async () => {
     const { LocationDossierPanel } = await import('../views/location-dossier.js');
@@ -53,11 +48,7 @@ describe('Location Dossier panel (2026-11-13)', () => {
 
     mountEl(h(LocationDossierPanel, { ds, stores, onClose: () => {} }));
 
-    // ReportShell renders two <select> dropdowns (date range, then location) -- find the one
-    // whose options include the real store, not just the first <select> in the DOM.
-    const select = [...container.querySelectorAll('select')].find(s => s.textContent.includes('Ardmore-Broadway'));
-    expect(select, 'store dropdown not found').toBeTruthy();
-    await act(async () => { setSelectValue(select, 'store:3708'); });
+    await pickLocation(container, /Ardmore-Broadway/);
 
     const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Run Report'));
     expect(runBtn, 'Run Report button not found').toBeTruthy();
@@ -93,8 +84,7 @@ describe('Location Dossier panel (2026-11-13)', () => {
     }
     mountEl(h(Harness));
 
-    const select = [...container.querySelectorAll('select')].find(s => s.textContent.includes('Ardmore-Broadway'));
-    await act(async () => { setSelectValue(select, 'store:3708'); });
+    await pickLocation(container, /Ardmore-Broadway/);
     const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Run Report'));
     await act(async () => { runBtn.click(); await Promise.resolve(); });
 
@@ -131,8 +121,7 @@ describe('Location Dossier panel (2026-11-13)', () => {
     const ds = { laborRows: rows };
 
     mountEl(h(LocationDossierPanel, { ds, stores, onClose: () => {} }));
-    const select = [...container.querySelectorAll('select')].find(s => s.textContent.includes('Ardmore-Broadway'));
-    await act(async () => { setSelectValue(select, 'store:3708'); });
+    await pickLocation(container, /Ardmore-Broadway/);
     const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Run Report'));
     await act(async () => { runBtn.click(); await Promise.resolve(); });
 

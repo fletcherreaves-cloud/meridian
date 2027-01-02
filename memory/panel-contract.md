@@ -553,3 +553,15 @@ curated-home (multi-line call sites / bespoke layouts).
 Every search/filter text box uses `SearchInput` (`src/components/SearchInput.js`), never a bare `h('input')`: same props,
 plus a built-in x that clears it and keeps the cursor in the box. `search-input-clear-2026-12-29.test.js` fails on a plain
 input whose placeholder starts with Search, Filter or Find.
+
+## 2026-12 to 2027-01: one Location button everywhere (v6.163, v6.364, v6.368)
+
+Every report screen shows **one Location button** (`LocationSelector` with `collapsed: true`), whatever its `mode`.
+- `mode: 'progressive'` keeps its name and its values (all, state, patch, store; no operator or saved group). Collapsed, it lists
+  all of them at once, because the list closes on a pick.
+- `pickOne: true` for a screen that needs exactly one store: no "All Locations", and the button reads "Choose a store".
+- Don't put a "Scope:" or "Store:" label beside it. The button already says Location.
+- Left spread out on purpose: Time Off, and forms where the store list is the answer (`admin.js`, `bulk-import.js`, `report-subscriptions.js`).
+- Guard: `src/__tests__/one-button-pickers-rest-2027-01-02.test.js`. Tests reach the list with `helpers/open-location-picker.js`.
+- Still hand-written store dropdowns (one plain select each): `analytics.js`, `gm-monthly-recap.js`, `launch-planner.js`,
+  `location-intel.js`, `lifelenz.js`, `store-dash.js`, `calendar.js`, parts of `signals.js`. Convert when next touched.

@@ -5,6 +5,7 @@
 // that only imports a grouping helper can't tell "built" from "built but never wired in").
 // Mocks src/lib/supabase.js's loaders, matching dispatch #38's own RevealName test pattern
 // (src/__tests__/reveal-name.test.js) -- no live Supabase session in this sandbox.
+import { openLocationPicker, pickLocation, locationChoices } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -1517,31 +1518,25 @@ describe('SecurityPanel — dispatch #120: progressive LocationSelector (State -
     // The old Org pills are gone entirely -- not renamed, removed (see scopeMatches' own comment).
     expect(btnByText('MCDOK')).toBeFalsy();
     expect(btnByText('Emerald Arches')).toBeFalsy();
-    // Progressive mode: only the State tier (+ "All Locations") shows before any State is picked
-    // -- Patch and Store pills for 13113/5183/6178 are NOT all on screen at once.
-    expect(btnByText('All Locations')).toBeTruthy();
-    expect(btnByText('OK')).toBeTruthy();
-    expect(btnByText('FL')).toBeTruthy();
-    expect(btnByText('Robert Spencer')).toBeFalsy();
-    expect(btnByText('13113 — Madill-Hwy 70')).toBeFalsy();
+    // One Location button: no state, patch or store is on screen until it is pressed.
+    for (const t of ['All Locations', 'OK', 'FL', 'Robert Spencer', '13113 — Madill-Hwy 70']) expect(btnByText(t)).toBeFalsy();
+    const choices = locationChoices(await openLocationPicker(container));
+    for (const t of ['All Locations', 'OK', 'FL', 'Robert Spencer', '13113 — Madill-Hwy 70']) expect(choices).toContain(t);
   });
 
   it('picking the OK State pill filters to exactly the OK stores (13113, 5183), excluding the FL store (6178) -- same store set the old MCDOK Org pill reached', async () => {
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
-    await click(btnByText('OK'));
+    await pickLocation(container, 'OK');
     expect(container.textContent).toMatch(/Store 13113/);
     expect(container.textContent).toMatch(/Store 5183/);
     expect(container.textContent).not.toMatch(/Store 6178/);
-    // Picking OK reveals ITS Patch tier -- both supervisors, since both have an OK store present.
-    expect(btnByText('Robert Spencer')).toBeTruthy();
-    expect(btnByText('Krystiana Langford')).toBeTruthy();
   });
 
   it('picking the FL State pill filters to exactly the FL store (6178), excluding both OK stores -- same store set the old Emerald Arches Org pill reached', async () => {
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
-    await click(btnByText('FL'));
+    await pickLocation(container, 'FL');
     expect(container.textContent).toMatch(/Store 6178/);
     expect(container.textContent).not.toMatch(/Store 13113/);
     expect(container.textContent).not.toMatch(/Store 5183/);
@@ -1550,20 +1545,18 @@ describe('SecurityPanel — dispatch #120: progressive LocationSelector (State -
   it('the Patch tier is a genuinely finer scope than the old Org tier -- Robert Spencer isolates 13113 from 5183, though both are OK/mcdok', async () => {
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
-    await click(btnByText('OK'));
-    await click(btnByText('Robert Spencer'));
+    await pickLocation(container, 'OK');
+    await pickLocation(container, 'Robert Spencer');
     expect(container.textContent).toMatch(/Store 13113/);
     expect(container.textContent).not.toMatch(/Store 5183/); // same state AND same old org -- only Patch can separate these
     expect(container.textContent).not.toMatch(/Store 6178/);
-    // Picking the Patch reveals its Store tier.
-    expect(btnByText('13113 — Madill-Hwy 70')).toBeTruthy();
   });
 
   it('the other Patch under the same state isolates the sibling store instead', async () => {
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
-    await click(btnByText('OK'));
-    await click(btnByText('Krystiana Langford'));
+    await pickLocation(container, 'OK');
+    await pickLocation(container, 'Krystiana Langford');
     expect(container.textContent).toMatch(/Store 5183/);
     expect(container.textContent).not.toMatch(/Store 13113/);
     expect(container.textContent).not.toMatch(/Store 6178/);
@@ -1572,13 +1565,7 @@ describe('SecurityPanel — dispatch #120: progressive LocationSelector (State -
   it('a Store pill (reached via State -> Patch) filters to EXACTLY that store', async () => {
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
-    await click(btnByText('OK'));
-    await click(btnByText('Robert Spencer'));
-    // Store pills carry the store name too (matching the shared LocationSelector's own label
-    // convention, PanelControls.js's storeLabel) -- click on the real label, not the bare loc.
-    const storeBtn = btnByText('13113 — Madill-Hwy 70');
-    expect(storeBtn).toBeTruthy();
-    await click(storeBtn);
+    await pickLocation(container, '13113 — Madill-Hwy 70');
     expect(container.textContent).toMatch(/Store 13113/);
     expect(container.textContent).not.toMatch(/Store 5183/);
     expect(container.textContent).not.toMatch(/Store 6178/);
@@ -1587,10 +1574,10 @@ describe('SecurityPanel — dispatch #120: progressive LocationSelector (State -
   it('"All Locations" resets back to unfiltered after a State/Patch/Store selection', async () => {
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
-    await click(btnByText('OK'));
-    await click(btnByText('Robert Spencer'));
+    await pickLocation(container, 'OK');
+    await pickLocation(container, 'Robert Spencer');
     expect(container.textContent).not.toMatch(/Store 5183/);
-    await click(btnByText('All Locations'));
+    await pickLocation(container, 'All Locations');
     expect(container.textContent).toMatch(/Store 13113/);
     expect(container.textContent).toMatch(/Store 5183/);
     expect(container.textContent).toMatch(/Store 6178/);
@@ -1918,26 +1905,14 @@ describe('SecurityPanel — dispatch #120: full 27-store dataset at a mobile vie
     expect(ALL_LOCS.length).toBeGreaterThan(20);
   });
 
-  it('before any selection, the location scope shows only "All Locations" + the State tier -- zero individual store pills, regardless of viewport', async () => {
+  it('the page shows no store, state or patch choices, just one Location button; the list opens over it and holds every store', async () => {
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
-    const storeLabelBtns = [...container.querySelectorAll('button')].filter(b => /^\d+ — /.test(b.textContent));
-    expect(storeLabelBtns.length).toBe(0);
-    const stateBtns = [...container.querySelectorAll('button')].filter(b => b.textContent === 'OK' || b.textContent === 'FL');
-    expect(stateBtns.length).toBe(2); // just the two real states -- not one pill per store
-  });
-
-  it('after drilling State -> Patch, the revealed Store tier is bounded to that one patch, never all 27 at once', async () => {
-    await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
-    await flush(container);
-    const okBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'OK');
-    await act(async () => { okBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const patchBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Robert Spencer');
-    expect(patchBtn).toBeTruthy();
-    await act(async () => { patchBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const storeLabelBtns = [...container.querySelectorAll('button')].filter(b => /^\d+ — /.test(b.textContent));
-    expect(storeLabelBtns.length).toBeGreaterThan(0);
-    expect(storeLabelBtns.length).toBeLessThan(10); // one supervisor's patch, nowhere near all 27
+    const onPage = [...container.querySelectorAll('button')].map(b => b.textContent);
+    expect(onPage.filter(t => /^\d+ — /.test(t) || t === 'OK' || t === 'FL')).toEqual([]);
+    const pop = await openLocationPicker(container);
+    expect(container.contains(pop)).toBe(false);
+    expect(locationChoices(pop).filter(t => /^\d+ — /.test(t)).length).toBeGreaterThan(20);
   });
 });
 

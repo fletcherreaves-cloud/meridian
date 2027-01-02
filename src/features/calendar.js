@@ -889,7 +889,7 @@ function CalendarManagerPanel({stores, ds, settings, userEvents, onUpdate, onClo
             btn({className:'btn btn-sm',style:{fontSize:'8px'},onClick:()=>{setViewY(today.getFullYear());setViewM(today.getMonth()+1);}},'Today')
           ),
           h(LocationSelector,{stores:LOCS.map(l=>({loc:l})),invOrgCoords:INV_ORG_COORDS,storeNames:STORE_NAMES,
-            value:locScope,onChange:setLocScope,mode:'progressive'}),
+            value:locScope,onChange:setLocScope,mode:'progressive', collapsed: true}),
           div({style:{display:'flex',gap:2,border:'.5px solid var(--bdr)',borderRadius:'var(--r)',overflow:'hidden'}},
             ...[['month','📆 Month'],['agenda','📋 Agenda']].map(([v,l])=>btn({key:v,onClick:()=>setGridView(v),
               style:{padding:'3px 8px',border:'none',fontSize:'9px',cursor:'pointer',

@@ -1306,8 +1306,7 @@ export function FOBEOMPanel({stores, ds, settings, onClose, embedded}) {
           periodOptions.map(p=>h('option',{key:p,value:p},periodLabel(p))))
       ),
       div({style:{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}},
-        span({style:{fontSize:'9px',fontWeight:700,textTransform:'uppercase',letterSpacing:'.5px',color:'var(--text3)',whiteSpace:'nowrap'}},'Store Scope:'),
-        h(LocationSelector,{stores,invOrgCoords:INV_ORG_COORDS,storeNames:STORE_NAMES,value:locSelValue,onChange:onLocSelChange,mode:'progressive'})
+        h(LocationSelector,{stores,invOrgCoords:INV_ORG_COORDS,storeNames:STORE_NAMES,value:locSelValue,onChange:onLocSelChange,mode:'progressive', collapsed: true})
       ),
       autoPending&&span({style:{fontSize:'9px',color:'var(--text3)'}},'☁ Loading auto data…'),
       !autoPending&&!autoErr&&span({

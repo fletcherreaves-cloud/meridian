@@ -199,7 +199,7 @@ function DARDaypartPanel({stores, ds, settings, onClose}) {
         // panel's own DAR row-filter only ever targets one real store at a time).
         h(LocationSelector, {
           stores: LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-          mode: 'store', variant: 'dropdown',
+          mode: 'store', collapsed: true, variant: 'dropdown',
           value: selLoc ? { level: 'store', id: selLoc } : { level: 'all', id: null },
           onChange: v => setSelLoc(v.level === 'store' ? v.id : ''),
         }),

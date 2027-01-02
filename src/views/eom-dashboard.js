@@ -3564,7 +3564,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   // patch/oneStore state every downstream consumer in this file already reads — this replaces
   // only the widget, not the filtering. "N shown" kept exactly as it was (owner-visible).
   const locationSlot = div({ style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
-    h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locSelValue, onChange: onLocSelChange, mode: 'progressive' }),
+    h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locSelValue, onChange: onLocSelChange, mode: 'progressive', collapsed: true }),
     span({ style: { color: 'var(--text3)', fontSize: '12px' } }, `${rows.length} shown`),
     // Closed-store note (Duet card 5 review, round 4): this panel totals over `stores` = the ACTIVE roster, so a
     // period that starts on/before a store's last day omits that store's counts. Said, not silent.
@@ -4232,8 +4232,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         // on the main screen, modal open or not) immediately re-scopes digestStoreRows -> digest
         // -> this whole modal, live, without closing it first.
         div({ style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' } },
-          span({ style: { fontSize: '11px', color: 'var(--text3)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Scope'),
-          h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locSelValue, onChange: onLocSelChange, mode: 'progressive' })),
+          h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locSelValue, onChange: onLocSelChange, mode: 'progressive', collapsed: true })),
         div({ style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '12px' } },
           div({ style: { display: 'flex', border: '1px solid var(--bdr2)', borderRadius: '6px', overflow: 'hidden' } },
             levelTab('district', 'District'), levelTab('patch', 'Patch'), levelTab('org', 'Market'), levelTab('operator', 'Operator'), levelTab('store', 'Store')),

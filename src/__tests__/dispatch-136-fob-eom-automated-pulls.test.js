@@ -11,6 +11,7 @@
 // renders the REAL FOBEOMPanel (not an isolated helper) and reads what it actually puts on
 // screen — a revert of the wiring (loaders called but never merged into storeData, or merged but
 // a manual upload silently clobbered) would fail these.
+import { openLocationPicker, locationChoices } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import * as XLSX from 'xlsx';
@@ -97,7 +98,7 @@ describe('FOBEOMPanel automated pulls (task #136)', () => {
   it('shows Period + Store Scope pickers even with zero files uploaded (the old anyLoaded gate no longer hides them)', async () => {
     await render();
     expect(container.textContent).toMatch(/Period:/);
-    expect(container.textContent).toMatch(/Store Scope:/);
+    expect(locationChoices(await openLocationPicker(container))).toContain('All Locations');
     expect(container.querySelector('select')).toBeTruthy();
   });
 

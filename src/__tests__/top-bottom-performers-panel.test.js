@@ -6,6 +6,7 @@
 // TopBottomTab consumer, not rankPerformers() directly, so a bug in the panel's own
 // sort/render wiring (e.g. hardcoding ascending order regardless of direction) fails this test
 // even though the engine function underneath would still be correct.
+import { openLocationPicker, pickLocation, locationChoices } from './helpers/open-location-picker.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -233,7 +234,7 @@ describe('Top/Bottom Performers -- FOB % (dispatch #104)', () => {
 // standard, but reveal one tier at a time instead of all 30+ pills flat/simultaneous. Uses REAL
 // INV_ORG_COORDS store ids (unlike the synthetic 900xx fixtures above) because the hierarchy is
 // built from that map -- a synthetic loc has no state/patch and would trivially pass.
-describe('Top/Bottom Performers -- location selector progressive reveal (dispatch #104)', () => {
+describe('Top/Bottom Performers -- location selector one Location button (owner ask 2027-01-02)', () => {
   let container, root;
   // 6972 (Robert Spencer) and 5183 (Krystiana Langford) -- picked because their live-resolved
   // patch (supervisorOf()/whoRan(), what buildLocationHierarchy actually renders) still matches
@@ -253,40 +254,19 @@ describe('Top/Bottom Performers -- location selector progressive reveal (dispatc
     container.remove();
   });
 
-  const pillButtons = () => [...container.querySelectorAll('button')];
-
-  it('shows only All + State pills by default -- no Patch or Store pills yet', () => {
+  it('shows one button, and no state, patch or store until it is pressed', async () => {
     act(() => { root.render(React.createElement(TopBottomTab, { stores: REAL_STORES, ds: {} })); });
-    const labels = pillButtons().map(b => b.textContent);
-    expect(labels).toContain('All Locations');
-    expect(labels).toContain('OK');
-    expect(labels).toContain('FL');
-    // Neither store's own patch (sup) name, nor any bare store loc/name pill, is present yet.
-    expect(labels).not.toContain(INV_ORG_COORDS[okLoc1].sup);
-    expect(labels.some(l => l && l.startsWith(okLoc1))).toBe(false);
+    const onScreen = [...container.querySelectorAll('button')].map(b => b.textContent);
+    expect(onScreen).not.toContain('OK');
+    expect(onScreen).not.toContain(INV_ORG_COORDS[okLoc1].sup);
+    const labels = locationChoices(await openLocationPicker(container));
+    for (const t of ['All Locations', 'OK', 'FL', INV_ORG_COORDS[okLoc1].sup, INV_ORG_COORDS[okLoc2].sup]) expect(labels).toContain(t);
   });
 
-  it('clicking a State pill reveals that state\'s Patch pills, still no Store pills', () => {
-    act(() => { root.render(React.createElement(TopBottomTab, { stores: REAL_STORES, ds: {} })); });
-    const okBtn = pillButtons().find(b => b.textContent === 'OK');
-    act(() => { okBtn.click(); });
-    const labels = pillButtons().map(b => b.textContent);
-    expect(labels).toContain(INV_ORG_COORDS[okLoc1].sup);
-    expect(labels).toContain(INV_ORG_COORDS[okLoc2].sup);
-    // FL's own patch must not leak in just because a State was picked.
-    expect(labels).not.toContain(INV_ORG_COORDS[flLoc].sup);
-    expect(labels.some(l => l && l.startsWith(okLoc1))).toBe(false);
-  });
-
-  it('clicking a Patch pill reveals that patch\'s Store pills, and selecting one scopes the ranking to it', () => {
+  it('picking a store scopes the ranking to it', async () => {
     const ds = mkFixtureForLoc(okLoc1);
     act(() => { root.render(React.createElement(TopBottomTab, { stores: REAL_STORES, ds })); });
-    act(() => { pillButtons().find(b => b.textContent === 'OK').click(); });
-    const patchBtn = pillButtons().find(b => b.textContent === INV_ORG_COORDS[okLoc1].sup);
-    act(() => { patchBtn.click(); });
-    const storeBtn = pillButtons().find(b => b.textContent && b.textContent.startsWith(okLoc1));
-    expect(storeBtn).toBeTruthy();
-    act(() => { storeBtn.click(); });
+    await pickLocation(container, new RegExp('^' + okLoc1));
     // scope.level:'store' narrows locationSelectorLocs (unchanged logic) to exactly this one loc
     // -- same substance as the pre-existing 'full' mode, just revealed progressively.
     const rows = [...container.querySelectorAll('[data-testid="performer-row"]')].map(el => el.getAttribute('data-loc'));
