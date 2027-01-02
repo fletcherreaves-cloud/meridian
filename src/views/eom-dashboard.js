@@ -3783,6 +3783,12 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         tabs: tabsSlot,
       })),
 
+    // On the page itself, not only inside the Reports menu, where the owner could not find it.
+    ownerPreview && !mystoreMode && div({ className: 'eom-no-print', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px', margin: '12px 0' } },
+      h('button', { type: 'button', onClick: () => setRecapOpen(true), disabled: allRows.length === 0,
+        style: { background: 'var(--surf)', color: 'var(--text)', border: '1px solid #f5bc00', borderRadius: '8px', padding: '10px 16px', minHeight: '44px', fontSize: '14px', fontWeight: 700, cursor: allRows.length ? 'pointer' : 'default' } }, 'Supervisor recap notes'),
+      span({ style: { fontSize: '12px', color: 'var(--text2)' } }, 'One draft for each supervisor. Only you see these, and nothing is sent.')),
+
     // Count Cycle (mode==='compliance') renders its OWN compact summary line inline
     // (CountCycleSection) instead of these tiles — SummaryTiles only knows the EOM/Cadence
     // shapes (dispatch #98 fixed exactly this "wrong tiles for the mode" bug for Cadence;
@@ -3964,7 +3970,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
                   chk(reviewed, 'Reviewed', () => updateStatus(r.loc, { diagnosisStatus: reviewed ? 'pending' : 'reviewed' })),
                   chk(commsSent, 'Comms', () => updateStatus(r.loc, { commsStatus: commsSent ? 'none' : 'sent' }))));
             }))))
-      : h('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: '13px' } },
+      // Its own sideways scroll: without it this 1,200px table slides the whole page on a phone.
+      : div({ style: { overflowX: 'auto' } }, h('table', { style: { width: '100%', minWidth: '900px', borderCollapse: 'collapse', fontSize: '13px' } },
         h('thead', null, h('tr', { style: { textAlign: 'left', color: 'var(--text3)', fontSize: '11px', textTransform: 'uppercase' } },
           [['Store'], ['Count progress'], ['By class'], ['Last count'],
            ['FOB % vs tgt', 'Food-Over-Base as a % of product sales, MTD, dollar-weighted (Σ FOB $ ÷ Σ product sales), against the store\'s FOB target. Red = over target (worse food cost) → prioritize the diagnosis; green = under.'],
@@ -4044,7 +4051,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
                   title: 'Create a read-only, no-login share link to this store\'s EOM report (scoped + expiring). Copies the URL.',
                   onClick: () => createShare(r.loc, r.name, r.components),
                   style: { background: 'none', border: '1px solid var(--bdr2)', borderRadius: '5px', color: 'var(--text2)', cursor: 'pointer', fontSize: '12px', padding: '3px 7px', marginLeft: '4px' },
-                }, '🔗 Share'))))))),
+                }, '🔗 Share')))))))),
     shareMsg ? div({ style: { position: 'fixed', bottom: '16px', left: '50%', transform: 'translateX(-50%)', zIndex: 500, background: 'var(--surf)', border: '1px solid var(--bdr2)', borderRadius: '8px', padding: '9px 14px', fontSize: '12.5px', color: shareMsg.startsWith('✓') ? '#4ade80' : shareMsg.startsWith('Share failed') ? 'var(--crit)' : 'var(--text2)', boxShadow: '0 6px 20px rgba(0,0,0,.4)', maxWidth: '90vw' }, onClick: () => setShareMsg('') }, shareMsg) : null,
 
     // 📊 FOB Report modal (Notes 42 #1) — OK/FL summary → opportunities → patch → store, scoped.

@@ -97,6 +97,14 @@ describe('the recap popup', () => {
 
 describe('where it is wired', () => {
   const src = fs.readFileSync(process.cwd() + '/src/views/eom-dashboard.js', 'utf8'), view = fs.readFileSync(process.cwd() + '/src/views/supervisor-recap-view.js', 'utf8') + fs.readFileSync(process.cwd() + '/src/engine/supervisor-recap.js', 'utf8');
+  it('has a button on the page itself for the owner, not only a menu choice', () => {
+    const src = fs.readFileSync(process.cwd() + '/src/views/eom-dashboard.js', 'utf8');
+    expect(src).toMatch(/ownerPreview && !mystoreMode && div\([\s\S]{0,500}setRecapOpen\(true\)[\s\S]{0,500}'Supervisor recap notes'\)/);
+  });
+  it('the store table scrolls in its own box, so a phone page does not slide side to side', () => {
+    const src = fs.readFileSync(process.cwd() + '/src/views/eom-dashboard.js', 'utf8');
+    expect(src).toMatch(/overflowX: 'auto' \} \}, h\('table', \{ style: \{ width: '100%', minWidth: '900px'[^}]*\} \},\s*h\('thead'[\s\S]{0,160}\['Store'\], \['Count progress'\]/);
+  });
   it('only the owner can open it, and it has no way to send', () => {
     expect(src).toMatch(/ownerPreview \? \[\{ label: 'Supervisor recap notes \(only you\)'/);
     expect(src).toMatch(/ownerPreview && recapOpen && h\(SupervisorRecapModal/);

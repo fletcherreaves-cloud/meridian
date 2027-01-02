@@ -1,6 +1,6 @@
 # Supervisor recap notes (v6.365)
 
-Owner, 2027-01-01: "yes, build it in" (the December recap notes had been written by hand). End of Month > Reports > Supervisor recap notes, owner only
+Owner, 2027-01-01: "yes, build it in" (the December recap notes had been written by hand). End of Month, "Supervisor recap notes" button near the top of the page (also in the Reports menu), owner only
 (`ownerPreview`, same gate as the screened food cost report). Drafts only: there is no send path in `supervisor-recap.js` or `supervisor-recap-view.js`, and a test holds that.
 
 - Engine: `buildSupervisorRecaps` in `src/engine/supervisor-recap.js`, pure. It reads `screenStore` (what is different from what the store always does), not the raw variance list.
