@@ -23,6 +23,16 @@ The wider plan and his answers: `memory/plan-one-move-redesign-2027-01-01.md` (a
   cannot change a saved one.
 - Replay for the morning of Jan 1: 24 picks (21 dinner, 1 lunch, 2 breakfast), 2 close to target, 1 store short of four weeks.
 
+## Changed after the reviewer's check (v6.366)
+The picks themselves do not change: replayed for Dec 14, 21 and 22 and Jan 1 and 2, 27 of 27 stores gave the same answer each time.
+- A day other stores have and this one does not, older than yesterday, is saved as `day-missing` (closed early, or never reported)
+  and says so with the day and rush. It is no longer called late. The pick before the gap is remembered.
+- The hourly look-back asks for missing rushes only from 4 to 11 AM Central, so a store that closed early is not asked about all day.
+- A store short of four weeks shows its worst rush so far beside its name.
+- "What grows": slowest third of the same days against the fastest third. On the 24 picks of Jan 1 it is a different part from the
+  longest one at 3 stores (38609, 43380, 43701), and halves instead of thirds name the same part 24 of 24 times. It is a pattern,
+  not a cause, and the screen says so. Picks saved before this keep their old line, because a saved pick is never changed.
+
 ## Done when (agreed with the owner's reviewer)
 One full week of 27 stores by 3 rushes matches the report 81 of 81; two normal weeks of picks graded a week later with 8 in 10
 still at least 10 seconds over; late numbers show as late; a second login cannot see it on the live site; Time Off passes every

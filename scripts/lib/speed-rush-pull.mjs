@@ -1,7 +1,8 @@
 // Speed by rush + this morning's saved picks (one move a day, step 2, 2027-01-01). Called by scripts/qsrsoft-mcp-pull.mjs with
 // the access token it already has, after that job has saved its daily totals. Never a job of its own: the sign-in token changes
 // on every use, so two jobs would lock each other out.
-import { RUSHES, RULE_VERSION, isoAdd, mondayOf, normalWeeks, pickSpeed } from '../../src/engine/speed-pick.js';
+import { RUSHES, RULE_VERSION, isoAdd, missingRushes, mondayOf, normalWeeks, pickSpeed, whatGrows } from '../../src/engine/speed-pick.js';
+import { centralHour } from './count-window.mjs';
 
 const TENANT = '00000000-0000-0000-0000-000000000001';
 const FIELDS = [
@@ -87,23 +88,28 @@ async function readAll(make) {
 
 // Every store's answer for one morning. Pure: rows in, answers out.
 export function picksFor({ asOf, dayRows, weekRows, targets, previous = {} }) {
-  const weeks = {}, count = {};
+  const weeks = {}, count = {}, days = {}, anyone = new Set();
   for (const r of weekRows) ((weeks[r.loc] ||= {})[r.week_start] ||= {})[r.rush] = { cars: r.cars, seconds: r.seconds, line: r.line_time, win1: r.win1_time, win2: r.win2_time };
-  for (const r of dayRows) if (r.cars > 0) { const m = mondayOf(r.dt); ((count[r.loc] ||= {})[m] ||= new Set()).add(`${r.dt}|${r.rush}`); }
+  for (const r of dayRows) if (r.cars > 0) { const m = mondayOf(r.dt); ((count[r.loc] ||= {})[m] ||= new Set()).add(`${r.dt}|${r.rush}`); anyone.add(`${r.dt}|${r.rush}`);
+    (((days[r.loc] ||= {})[r.rush] ||= {})[m] ||= []).push({ cars: r.cars, seconds: r.seconds, line: r.line_time, win1: r.win1_time, win2: r.win2_time }); }
   const out = {};
   for (const loc of Object.keys(targets)) {
     const whole = new Set(Object.entries(count[loc] || {}).filter(([, s]) => s.size === 21).map(([m]) => m));
-    out[loc] = pickSpeed({ asOf, weeks: weeks[loc] || {}, whole, targets: targets[loc], previous: previous[loc] ?? null });
+    const p = pickSpeed({ asOf, weeks: weeks[loc] || {}, whole, targets: targets[loc], previous: previous[loc] ?? null });
+    for (const [rush, x] of Object.entries(p.rushes || {})) x.grows = whatGrows(p.weeks.flatMap(m => days[loc]?.[rush]?.[m] || []));
+    const missing = p.status === 'late' ? missingRushes({ asOf, monday: p.weeks[0], have: count[loc]?.[p.weeks[0]] || new Set(), anyone }) : [];
+    out[loc] = missing.length ? { status: 'nothing', reason: 'day-missing', rush: null, weeks: p.weeks, missing } : p;
   }
   return out;
 }
 
 const round1 = v => (v == null ? null : Math.round(v * 10) / 10);
 export function pickRow(loc, asOf, p) {
-  const numbers = { reason: p.reason };
+  const numbers = { reason: p.reason, ...(p.missing ? { missing: p.missing } : {}) };
   for (const [r, x] of Object.entries(p.rushes || {})) {
     numbers[r] = { cars: x.cars, seconds: round1(x.seconds), target: x.target, over: round1(x.over), cost: Math.round(x.cost),
       parts: { line: round1(x.parts.line), win1: round1(x.parts.win1), win2: round1(x.parts.win2) },
+      grows: x.grows ? { ...x.grows, slow: round1(x.grows.slow), fast: round1(x.grows.fast) } : null,
       weekly: x.weekly.map(w => ({ week: w.week, cars: w.cars, seconds: round1(w.seconds) })) };
   }
   return { tenant_id: TENANT, kind: 'speed', loc, pick_date: asOf, status: p.status, rush: p.rush, seconds: round1(p.seconds), target: p.target ?? null, weeks: p.weeks || [], numbers, rule_version: RULE_VERSION };
@@ -112,15 +118,15 @@ export function pickRow(loc, asOf, p) {
 export async function savePicks({ db, asOf, stores }) {
   const from = normalWeeks(asOf).at(-1);
   const [dayRows, weekRows, tg, prev] = await Promise.all([
-    readAll(() => db.from('speed_rush_days').select('loc, dt, rush, cars').gte('dt', from).order('dt').order('loc').order('rush')),
+    readAll(() => db.from('speed_rush_days').select('loc, dt, rush, cars, seconds, line_time, win1_time, win2_time').gte('dt', from).order('dt').order('loc').order('rush')),
     readAll(() => db.from('speed_rush_weeks').select('loc, week_start, rush, cars, seconds, line_time, win1_time, win2_time').gte('week_start', from).order('week_start').order('loc').order('rush')),
     db.from('yearly_targets').select('loc, oepe_pk1, oepe_pk2, oepe_pk3').eq('year', Number(asOf.slice(0, 4))),
-    readAll(() => db.from('one_move_picks').select('loc, pick_date, status, rush').eq('kind', 'speed').lte('pick_date', asOf).gte('pick_date', isoAdd(asOf, -21)).order('pick_date').order('loc')),
+    readAll(() => db.from('one_move_picks').select('loc, pick_date, status, rush, reason:numbers->>reason').eq('kind', 'speed').lte('pick_date', asOf).gte('pick_date', isoAdd(asOf, -21)).order('pick_date').order('loc')),
   ]);
   if (tg.error) throw new Error(`targets: ${tg.error.message}`);
   const active = new Set(stores), targets = {}, previous = {}, done = new Set();
   for (const t of tg.data) if (active.has(nsn7(t.loc))) targets[nsn7(t.loc)] = { 1: t.oepe_pk1, 2: t.oepe_pk2, 3: t.oepe_pk3 };
-  for (const p of prev) { if (p.pick_date === asOf) done.add(p.loc); else previous[p.loc] = p.status === 'pick' ? p.rush : null; }
+  for (const p of prev) { if (p.pick_date === asOf) done.add(p.loc); else if (p.reason !== 'day-missing') previous[p.loc] = p.status === 'pick' ? p.rush : null; }
   const all = picksFor({ asOf, dayRows, weekRows, targets, previous });
   const late = Object.keys(all).filter(l => all[l].status === 'late');
   const rows = Object.entries(all).filter(([l, p]) => p.status !== 'late' && !done.has(l)).map(([l, p]) => pickRow(l, asOf, p));
@@ -131,8 +137,12 @@ export async function savePicks({ db, asOf, stores }) {
   return { saved: rows.length, already: done.size, late };
 }
 
-// Stores whose numbers for the last closed day are in but whose rushes are not, so the hourly look-back asks again.
-export async function lateRushStores(db, lastClosedISO, reported) {
+// Stores whose numbers for the last closed day are in but whose rushes are not, so the hourly look-back asks again. Only in the
+// morning: the report is usually in by 6 AM Central, and a store that closed early never fills in, so later tries ask for nothing.
+export const ASK_AGAIN = [4, 11];
+export async function lateRushStores(db, lastClosedISO, reported, now = new Date()) {
+  const hour = centralHour(now);
+  if (hour < ASK_AGAIN[0] || hour >= ASK_AGAIN[1]) return [];
   if (!reported.length || !(await isOn(db))) return [];
   const { data, error } = await db.from('speed_rush_days').select('loc').eq('dt', lastClosedISO);
   if (error) { console.warn('[speed-pick] could not check the rushes:', error.message); return []; }

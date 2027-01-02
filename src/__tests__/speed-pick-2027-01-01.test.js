@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
-import { pickSpeed, normalWeeks, isHolidayWeek, thanksgiving, isoAdd } from '../engine/speed-pick.js';
+import { pickSpeed, normalWeeks, isHolidayWeek, thanksgiving, isoAdd, whatGrows, missingRushes } from '../engine/speed-pick.js';
 import { parseRushCsv, rushRange, picksFor, pickRow, pullRushes, savePicks, lateRushStores } from '../../scripts/lib/speed-rush-pull.mjs';
 
 const data = vi.hoisted(() => ({ loadSpeedPicks: vi.fn(), setSpeedPicksOn: vi.fn() }));
@@ -72,6 +72,34 @@ describe('the rule', () => {
     expect(pickSpeed({ asOf: AS_OF, weeks: weeksOf({ 1: 200, 2: 200, 3: 300 }), whole: new Set(W.slice(0, 3)), targets: T }).reason).toBe('needs-four-weeks');
     expect(run({ 1: 200, 2: 200, 3: 300 }, { targets: { 1: 120, 2: null, 3: 180 } }).reason).toBe('no-target');
   });
+  it('a store short of four weeks still says how it is doing so far', () => {
+    const r = pickSpeed({ asOf: AS_OF, weeks: weeksOf({ 1: 120, 2: 150, 3: 364 }), whole: new Set(W.slice(0, 3)), targets: T });
+    expect(r).toMatchObject({ status: 'nothing', reason: 'needs-four-weeks', rush: null });
+    expect(r.rushes[3].over).toBe(184);
+    expect(pickSpeed({ asOf: AS_OF, weeks: {}, whole: new Set(W.slice(1, 2)), targets: T }).rushes).toBeUndefined();
+  });
+});
+
+describe('what grows on slow days', () => {
+  const d = (seconds, line, win2, cars = 100) => ({ cars, seconds, line, win1: 20, win2 });
+  it('names the part that grows, not the longest one', () => {
+    const days = Array.from({ length: 12 }, (_, i) => (i < 4 ? d(260, 110, 130) : i < 8 ? d(200, 70, 110) : d(150, 30, 100)));
+    expect(whatGrows(days)).toEqual({ part: 'line', slow: 110, fast: 30, days: 12 });
+  });
+  it('says nothing from too few days or too little growth', () => {
+    expect(whatGrows(Array.from({ length: 11 }, (_, i) => d(150 + i * 10, 30 + i * 10, 100)))).toBeNull();
+    expect(whatGrows(Array.from({ length: 12 }, () => d(150, 30, 100)))).toBeNull();
+  });
+});
+
+describe('a missing day is not a late one', () => {
+  const keys = n => new Set(Array.from({ length: n }, (_, i) => isoAdd(W[0], i)).flatMap(dt => [1, 2, 3].map(x => `${dt}|${x}`)));
+  const without = (...k) => { const s = keys(7); k.forEach(x => s.delete(x)); return s; };
+  it('yesterday can still come in, and a day nobody has is late for everyone', () => {
+    expect(missingRushes({ asOf: AS_OF, monday: W[0], have: without('2027-02-14|3'), anyone: keys(7) })).toEqual([]);
+    expect(missingRushes({ asOf: AS_OF, monday: W[0], have: without('2027-02-11|3'), anyone: without('2027-02-11|3') })).toEqual([]);
+    expect(missingRushes({ asOf: AS_OF, monday: W[0], have: without('2027-02-11|3'), anyone: keys(7) })).toEqual([{ dt: '2027-02-11', rush: 3 }]);
+  });
 });
 
 const HEAD = 'Service Time Statistics\n\nColumns: Date (date)\nDate,Loc,Time Slice,DT GCs,DT Line Time,DT Win1 Time,DT Win2 Time,DT Parked Count,OEPE,OEPE W/O Parked';
@@ -128,6 +156,26 @@ describe('saving', () => {
     expect(await savePicks({ db, asOf: AS_OF, stores: ['0003708'] })).toMatchObject({ saved: 0, already: 1 });
     expect(db.writes).toEqual([]);
   });
+  it('a store that closed early is saved as a day missing, and its pick is remembered', async () => {
+    const weeks = [...weekRows('0003708', secs), ...weekRows('0006972', secs)];
+    const db = fakeDb({ yearly_targets: tg, speed_rush_days: [...dayRows('0003708'), ...dayRows('0006972', '2027-02-11|3')], speed_rush_weeks: weeks });
+    expect(await savePicks({ db, asOf: AS_OF, stores: ['0003708', '0006972'] })).toEqual({ saved: 2, already: 0, late: [] });
+    const row = db.writes[0].rows.find(x => x.loc === '0006972');
+    expect(row).toMatchObject({ status: 'nothing', rush: null, numbers: { reason: 'day-missing', missing: [{ dt: '2027-02-11', rush: 3 }] } });
+    // The week after: breakfast was the pick before the gap, and costs a little less than dinner. It is kept.
+    const close = { 1: 170, 2: 155, 3: 231 }, before = { kind: 'speed', loc: '0003708', status: 'pick', rush: 1, pick_date: '2027-02-13' };
+    const gap = { kind: 'speed', loc: '0003708', status: 'nothing', rush: null, pick_date: '2027-02-14', reason: 'day-missing' };
+    const wk = weekRows('0003708', close).map(x => (x.week_start === W[0] && x.rush === 1 ? { ...x, seconds: 175 } : x));
+    const db2 = fakeDb({ yearly_targets: tg.slice(0, 1), speed_rush_days: dayRows('0003708'), speed_rush_weeks: wk, one_move_picks: [before, gap] });
+    await savePicks({ db: db2, asOf: AS_OF, stores: ['0003708'] });
+    expect(db2.writes[0].rows[0]).toMatchObject({ rush: 1, numbers: { reason: 'kept' } });
+  });
+  it('saves what grows on slow days beside the parts', async () => {
+    const days = dayRows('0003708').map((x, i) => { const slow = Math.floor(i / 3) % 2; return { ...x, seconds: slow ? 260 : 190, line_time: slow ? 120 : 50, win1_time: 20, win2_time: 110 }; });
+    const db = fakeDb({ yearly_targets: tg.slice(0, 1), speed_rush_days: days, speed_rush_weeks: weekRows('0003708', secs) });
+    await savePicks({ db, asOf: AS_OF, stores: ['0003708'] });
+    expect(db.writes[0].rows[0].numbers[3].grows).toEqual({ part: 'line', slow: 120, fast: 50, days: 28 });
+  });
   it('a closed store with a target gets no row', () => {
     expect(Object.keys(picksFor({ asOf: AS_OF, dayRows: [], weekRows: [], targets: {} }))).toEqual([]);
   });
@@ -139,9 +187,12 @@ describe('saving', () => {
     expect(db.writes.map(w => w.t)).toEqual(['speed_rush_days', 'speed_rush_weeks']);
   });
   it('looks again each hour only for stores whose rushes are missing, and not when switched off', async () => {
+    const at = h => new Date(Date.UTC(2027, 1, 15, h + 6, 5)); // Central is six hours behind in February
     const rows = [1, 2, 3].map(rush => ({ loc: 'a', dt: '2027-02-14', rush })).concat({ loc: 'b', dt: '2027-02-14', rush: 1 });
-    expect(await lateRushStores(fakeDb({ one_move_settings: [{ enabled: true }], speed_rush_days: rows }), '2027-02-14', ['a', 'b'])).toEqual(['b']);
-    expect(await lateRushStores(fakeDb({ one_move_settings: [{ enabled: false }], speed_rush_days: rows }), '2027-02-14', ['a', 'b'])).toEqual([]);
+    expect(await lateRushStores(fakeDb({ one_move_settings: [{ enabled: true }], speed_rush_days: rows }), '2027-02-14', ['a', 'b'], at(8))).toEqual(['b']);
+    expect(await lateRushStores(fakeDb({ one_move_settings: [{ enabled: false }], speed_rush_days: rows }), '2027-02-14', ['a', 'b'], at(8))).toEqual([]);
+    // Mornings only, so a store that closed early is not asked about all day.
+    for (const h of [3, 11, 20]) expect(await lateRushStores(fakeDb({ one_move_settings: [{ enabled: true }], speed_rush_days: rows }), '2027-02-14', ['a', 'b'], at(h))).toEqual([]);
   });
   it('the daily totals are saved before the rushes are asked for, and a failure there cannot stop them', () => {
     const src = readFileSync(process.cwd() + '/scripts/qsrsoft-mcp-pull.mjs', 'utf8');
@@ -162,7 +213,7 @@ describe('the database rules', () => {
 describe('the screen', () => {
   let root, el;
   const pick = (loc, over, o = {}) => pickRow(loc, AS_OF, { status: 'pick', reason: 'new', rush: 3, seconds: 180 + over, target: 180, over, cars: 4000, weeks: W,
-    rushes: { 3: { cars: 4000, seconds: 180 + over, target: 180, over, cost: over * 4000, parts: { line: 60, win1: 20, win2: 110 }, weekly: [{ week: W[0], cars: 1000, seconds: 200 }, { week: W[1], cars: 1000, seconds: 228 }] } }, ...o });
+    rushes: { 3: { cars: 4000, seconds: 180 + over, target: 180, over, cost: over * 4000, parts: { line: 60, win1: 20, win2: 110 }, grows: { part: 'line', slow: 95, fast: 41, days: 28 }, weekly: [{ week: W[0], cars: 1000, seconds: 200 }, { week: W[1], cars: 1000, seconds: 228 }] } }, ...o });
   const nothing = (loc, reason) => pickRow(loc, AS_OF, { status: 'nothing', reason, rush: null, weeks: [] });
   const now = new Date('2027-02-15T09:00:00');
   const show = async (state, props = {}) => { data.loadSpeedPicks.mockResolvedValue(state); await act(async () => { root.render(React.createElement(SpeedPickBlock, { now, ...props })); }); return el.textContent; };
@@ -175,9 +226,27 @@ describe('the screen', () => {
     expect([...el.querySelectorAll('[data-speed-pick]')].map(x => x.dataset.speedPick)).toEqual(['3708', '6972']);
     expect(t).toContain('230 seconds a car. The target is 180.');
     expect(t).toContain('200 seconds the week of Feb 8, 28 faster than the week of Feb 1.');
-    expect(t).toContain('Most of the time goes to the second window: 110 seconds.');
+    expect(t).toContain('the line from ordering to the first window grows the most: 95 seconds on slow days, 41 on fast ones.');
+    expect(t.split('not a cause')).toHaveLength(2); // said once, not on every store
     expect(t).toMatch(/close to target: .*Holdenville/);
     expect(t).toMatch(/Not enough to go on yet: .*Lindsay/);
+  });
+  it('says what grows when it is slow, and a pick saved before that keeps its old line', async () => {
+    const p = pick('0003708', 50); p.numbers[3].grows = { part: 'line', slow: 118.4, fast: 41, days: 28 };
+    expect(pickWords(p).where).toBe("When dinner is slow, the line from ordering to the first window grows the most: 118 seconds on slow days, 41 on fast ones.");
+    p.numbers[3].grows = null; expect(pickWords(p).where).toBe('');
+    delete p.numbers[3].grows; expect(pickWords(p).where).toContain('Most of the time goes to');
+  });
+  it('a store short of four weeks shows its number beside its name', async () => {
+    const p = nothing('0044689', 'needs-four-weeks'); p.weeks = W.slice(0, 3); p.numbers[3] = { over: 184.2, cost: 9 }; p.numbers[1] = { over: 2, cost: 1 };
+    expect(await show({ on: true, known: true, picks: [pick('0003708', 50), p, nothing('0006972', 'no-target')] })).toMatch(/Lindsay[^.]*: dinner is 184 seconds over target across its 3 full weeks\. .*Ada[^.]*\. A store needs four full weeks/);
+  });
+  it('a missing day reads as missing, not late', async () => {
+    const p = nothing('0006178', 'day-missing'); p.weeks = [W[0]]; p.numbers.missing = [{ dt: '2027-02-11', rush: 3 }];
+    const t = await show({ on: true, known: true, picks: [pick('0003708', 50), p] });
+    expect(t).toMatch(/A day is missing: .*Chipley.* \(Thu, Feb 11, dinner\)\. No pick from a partial week\. The next one comes Mon, Feb 22, or sooner/);
+    expect(t).not.toContain('late');
+    expect(t).toContain('1 of 2 stores');
   });
   it('shows five, then all', async () => {
     await show({ on: true, known: true, picks: ['0003708', '0005183', '0005985', '0006972', '0010422', '0010915', '0011657'].map((l, i) => pick(l, 20 + i)) });
