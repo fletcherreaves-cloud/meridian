@@ -13,7 +13,7 @@ const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const FIRST = 5;
-const PARTS = { line: 'the line from ordering to the first window', win1: 'the first window', win2: 'the second window' };
+export const PARTS = { line: 'the line from ordering to the first window', win1: 'the first window', win2: 'the second window' };
 
 const day = iso => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const shortDay = iso => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -27,7 +27,7 @@ export function soFarWords(p) {
   return `${sName(unpadLoc(p.loc))}: ${rows[0].over >= MIN_OVER ? `${RUSHES[rows[0].r].name.toLowerCase()} is ${Math.round(rows[0].over)} seconds over target across ${weeks}` : `close to target across ${weeks}`}.`;
 }
 // The days a store is missing from the newest week: "Chipley (Thu, Feb 11, dinner)".
-const gapWords = p => {
+export const gapWords = p => {
   const by = {}; for (const m of p.numbers?.missing || []) (by[m.dt] ||= []).push(m.rush);
   return `${sName(unpadLoc(p.loc))} (${Object.entries(by).map(([dt, r]) => day(dt) + (r.length === 3 ? '' : `, ${r.map(x => RUSHES[x].name.toLowerCase()).join(' and ')}`)).join('; ')})`;
 };

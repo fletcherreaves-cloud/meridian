@@ -1,6 +1,6 @@
-# One move a day, step 3: the owner's front page (on paper, 2027-01-02)
+# One move a day, step 3: the owner's front page (2027-01-02)
 
-Status: **paper and a mockup only. Do not build until the owner has seen it and said go.** Wider plan:
+Status: **built as v6.367 on the owner's go (Jan 1 evening: "Yes, build front page"). Not live until he has tried the preview and said so.** Wider plan:
 `memory/plan-one-move-redesign-2027-01-01.md`. Picks it stands on: `memory/one-move-speed-picks-2027-01-01.md`.
 
 ## What it does that nothing in the app does now
@@ -41,5 +41,23 @@ Better question for Jan 4-10 and Jan 11-17: are picked rushes still over more of
 No scores, no charts on the first screen, no food cost yet (that is step 4), no dollars. Each row opens the reason: four weeks against
 target, and what grows on slow days.
 
-## Before it could ship
-Its own switch, only his login, today's home page kept as it is behind it, and the full Time Off check before and after.
+## How it is built
+- `src/engine/front-page.js` sorts the saved picks (`sortStores`) and finds who to thank (`whoToThank`). It never makes a pick.
+- `src/views/front-page.js`: `FrontPage` is the page, `HomeWithFrontPage` is the switch. `homeFor` in `App.js` uses it only when
+  `isDeveloper && userRole === 'admin' && !viewAsActive`. Everyone else gets today's home page through the same line as before.
+- It loads as its own chunk. If the chunk can't be fetched or the page breaks, today's home page shows in its place.
+- Switch: "Open my full home page" looks for now, a reload comes back. "Keep this as my home page" turns the front page off, and
+  "Use the new front page" turns it on. Saved per person under `user_settings` key `front_page` (`{off}`), with a copy on the device.
+- The page needs only the saved picks. The days behind them load after it is up, for the thank-you card and "what grows" on older picks.
+
+## Who to thank: the rule and why
+One rush hit its target on a quarter of days or fewer, then on three quarters or more, for 14 days or longer, starting on a day that
+hit. Time with parked cars counted must fall 15% too, and at least 7 of the good days must be outside the holiday weeks.
+Tried on Oct 5 to Dec 14, week by week, without the holiday condition: it named one store, which then held 12 of the next 14 days.
+A first version with 10 good days that could start on a miss also named a store that fell straight back (4 of 14). One case is thin, so
+treat the rule as careful, not proven.
+On Jan 1 two stores passed 14 days; one of them mostly on Christmas and New Year's weeks, which look fast everywhere. That is the holiday condition.
+Most days there is nobody to thank, and the card is not there.
+
+## Before it ships
+His go after the preview, and the full Time Off check before and after. Live order matters: it needs v6.363 and v6.366 first.
