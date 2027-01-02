@@ -21,6 +21,7 @@ import { InfoIcon } from '../engine/forecast.js';
 import { canSeePipelineDetail } from '../engine/permissions.js';
 import { DAYPART_SLOTS } from '../engine/labor-standard.js';
 import { oepeTarget } from '../engine/oepe-windows.js';
+import { SpeedPickBlock } from './speed-pick-block.js';
 
 // Local HTML-escaper for the print report only -- same tiny pattern every print/export builder
 // in this codebase repeats locally (record-day.js, analytics.js, eom-dashboard.js, etc.) rather
@@ -926,7 +927,7 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
       h(DateRangeControl, { presets: DATE_RANGE_PRESETS, value: dateRange, onChange: setDateRange }),
       h(LocationSelector, {
         stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
-        mode: 'full', variant: 'checklist', multi: true,
+        mode: 'full', variant: 'checklist', multi: true, collapsed: true,
         value: multiLocs ? { level: 'multi', ids: multiLocs }
           : orgFilter === 'all' ? { level: 'all', id: null }
           : orgFilter === 'fl' ? { level: 'state', id: 'FL' }
@@ -986,6 +987,7 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
               ' only) Avg speed are real; DT Parked%, Punch/Need, and 2nd Side Usage aren\'t tracked by either fallback and show as "—".'),
 
             // ── HME Cloud DT timer (today, separate source) ───────
+            isDeveloper && userRole === 'admin' && h(SpeedPickBlock, { activeLocs }),
             h(HmeTodayStrip, { hmeRows, activeLocs }),
 
             // ── Summary cards ─────────────────────────────────────

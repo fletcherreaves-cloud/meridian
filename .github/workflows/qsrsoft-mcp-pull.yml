@@ -25,6 +25,10 @@ on:
         description: 'Trailing window size in days (default: 7)'
         required: false
         default: '7'
+      rush_weeks:
+        description: 'Full weeks of speed by rush to ask for (default: 2; raise to backfill)'
+        required: false
+        default: '2'
       debug:
         description: 'Verbose per-day logging (1 = on)'
         required: false
@@ -52,4 +56,5 @@ jobs:
           VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           QSRSOFT_MCP_DAYS_BACK:     ${{ github.event.inputs.days_back || '7' }}
+          QSRSOFT_MCP_RUSH_WEEKS:    ${{ github.event.inputs.rush_weeks || '2' }}
           QSRSOFT_MCP_DEBUG:         ${{ github.event.inputs.debug || '0' }}

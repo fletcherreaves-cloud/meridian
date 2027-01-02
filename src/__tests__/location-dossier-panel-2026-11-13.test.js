@@ -3,7 +3,7 @@
 // Task #79 Phase 1 — Location Dossier panel render test. Mounts the real LocationDossierPanel,
 // picks a real store, clicks Run Report, asserts the real factual-metrics grid and top-findings
 // section render from real (mocked-at-the-network-boundary) data.
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
@@ -16,6 +16,11 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
   return { ...actual, loadStoreDemographics: () => Promise.resolve([]) };
 });
 vi.mock('../lib/sage-client.js', () => ({ callSageOnce: vi.fn(() => Promise.resolve('Test narrative.')) }));
+
+// The fixtures run August to November 2026, so the clock is held at the day these were written.
+// On the real clock the L3M read lost its rising half once the last closed day reached 2027.
+beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-11-14T18:00:00Z'), toFake: ['Date'] }); });
+afterEach(() => { vi.useRealTimers(); });
 
 let container, root;
 afterEach(() => {

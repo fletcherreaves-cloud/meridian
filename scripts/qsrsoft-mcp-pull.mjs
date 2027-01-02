@@ -53,6 +53,7 @@ import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
 import { getFreshAccessToken } from './lib/qsrsoft-mcp-auth.mjs';
 import { callTool } from './lib/qsrsoft-mcp-client.mjs';
 import { loadPullScheduleConfig, isDueToRun } from './lib/pull-schedule-config.mjs';
+import { isOn as speedPickOn, lateRushStores, pullRushes, savePicks } from './lib/speed-rush-pull.mjs';
 import { centralBusinessDateISO, centralLastClosedBusinessDateISO } from './lib/count-window.mjs';
 
 const STORE_NSNS = [
@@ -61,6 +62,7 @@ const STORE_NSNS = [
   37566, 38609, 43380, 43701, 44689,
 ];
 const DAYS_BACK = parseInt(process.env.QSRSOFT_MCP_DAYS_BACK || '7', 10);
+const RUSH_WEEKS = parseInt(process.env.QSRSOFT_MCP_RUSH_WEEKS || '2', 10); // full weeks of rushes to ask for; raise it once to backfill
 // A day that genuinely hasn't happened yet for a long-tenured McDonald's drive-thru is not a
 // real outcome — a 0/null drive-thru transaction count on a report row is the signal MyQSRSoft
 // gives when that store/day's report isn't ready yet (see header "EMPTY-DAY TRAP" note). Both
@@ -280,6 +282,11 @@ async function readLateStores(lastClosedISO) {
   return lateStoresPure(tables);
 }
 
+async function readLateRushes(lastClosedISO) {
+  const { data, error } = await supabase.from('qsr_mcp_service_time_stats').select('loc').eq('dt', lastClosedISO);
+  return error ? [] : lateRushStores(supabase, lastClosedISO, data.map(r => r.loc));
+}
+
 // Pure: true when either table's newest dt is missing or older than the last closed business date
 // (newestDts: { [table]: 'YYYY-MM-DD' | null }).
 export function yesterdayMissingPure(newestDts, lastClosedISO) {
@@ -337,6 +344,7 @@ async function main() {
   const lastClosedISO = centralLastClosedBusinessDateISO(now);
   const yesterdayMissing = yesterdayMissingPure(await readNewestDts(), lastClosedISO);
   const lateStores = yesterdayMissing ? [] : await readLateStores(lastClosedISO);
+  if (!yesterdayMissing) for (const loc of await readLateRushes(lastClosedISO)) if (!lateStores.includes(loc)) lateStores.push(loc);
   const gate = await shouldSkipRun(supabase, lastRunAt, { yesterdayMissing, lateStores });
   if (gate.skip) {
     console.log(`[qsrsoft-mcp-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
@@ -406,6 +414,22 @@ async function main() {
 
   console.log(`[qsrsoft-mcp-pull] ✓ time_slice_summary: ${totalTimeSliceSaved} row(s) saved; service_time_stats: ${totalServiceTimeSaved} row(s) saved, across ${coveredDates.size}/${dates.length} day(s)`);
 
+  // Speed by rush and this morning's picks (2027-01-01). Last, and on its own: if it fails, the daily totals above are already
+  // saved. It still fails the run, so the failure is seen.
+  let speedPickFailed = false;
+  try {
+    if (await speedPickOn(supabase)) {
+      const r = await pullRushes({ db: supabase, callTool, token: accessToken, lastClosedISO, weeksBack: RUSH_WEEKS });
+      const { data: stores, error } = await supabase.from('qsr_mcp_service_time_stats').select('loc').gte('dt', pullDatesPure(lastClosedISO, 7)[6]);
+      if (error) throw new Error(error.message);
+      const p = await savePicks({ db: supabase, asOf: todayISO, stores: [...new Set(stores.map(s => s.loc))] });
+      console.log(`[qsrsoft-mcp-pull] ✓ speed by rush: ${r.days} day rows, ${r.weeks} week rows; picks saved ${p.saved}, already saved ${p.already}, numbers late ${p.late.length}`);
+    }
+  } catch (e) {
+    speedPickFailed = true;
+    console.error('[qsrsoft-mcp-pull] ✗ speed by rush:', e.message);
+  }
+
   const staleness = await checkStaleness(todayISO);
 
   const code = tracker.finalize({
@@ -414,6 +438,7 @@ async function main() {
     formatRerun: () => 're-run the whole workflow — no per-day rerun flag exists yet',
   });
   if (code) process.exit(code);
+  if (speedPickFailed) process.exit(1);
   if (staleness.stale) process.exit(1); // logged above; fail the run so sync-failure-watch.yml catches it
 }
 
