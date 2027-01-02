@@ -35,7 +35,16 @@ A daily count will not fix these. Check the recipe, the yield and the machine se
 - `qsr_variance_stat.cls` is lower case through October and capitalized after. Compare in lower case. `dol_diff` < 0 is a loss.
 - `qsr_fob` has no sales after 2026-11-29. Use `fob_rows` for November on (fractions, not percents).
 
-## Proposed test (not approved yet)
-Six stores count their five every day for four weeks; the other stores carry on as they are. Compare month-end stat
-variance with each store's own last three months. Chance alone moves that gap by up to about 0.26 points with six stores
-(9 times in 10), so a pass needs more than that. A smaller change means running a second month, not calling it a win.
+## Proposed test, by patch (planning approved 2027-01-02; nothing goes to a store until the owner sends it)
+The owner wants it run by whole supervisor patches, and is open to more than one. This replaces the earlier six-store idea.
+- **Score:** net loss on the store's own five foods as a share of sales, not total stat variance. Total stat variance is
+  two to three times noisier (chance alone moves it 0.18 to 0.25 points, 1 time in 20).
+- **Chance alone, five-food score, whole patches against the rest (1 time in 20):** one patch 0.100 points, two 0.091,
+  three 0.086, four 0.080.
+- **Design:** four patches count daily Feb 1 to 28 and four do not. Each store is compared with its own last three full
+  months, then the counting patches with the rest. A pass is 0.08 points better than the rest. If it falls short, the
+  halves trade in March before anyone calls it.
+- **Weak points:** the counting patches were chosen partly because they lose more, so some may improve by themselves
+  (check against six months as well as three). The other half will be working on a slow rush, not standing still. Eight
+  patches is a small number.
+- The leadership plans themselves (names, dollars, PowerPoint) live in a private artifact, never in this repo.
